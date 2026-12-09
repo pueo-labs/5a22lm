@@ -12,17 +12,17 @@ The stock Ricoh 5A22 (a 65C816 core) is planned to run the unmodified TinyStorie
 
 The blank cartridge draws one title. These four frames are that title, rendered from the tiles in [src/rom_blank.s](src/rom_blank.s).
 
-| ![Blank LoROM boot frame, 5A22LM in phosphor green on black](docs/screens/boot.png) | ![The same title, larger](docs/screens/title.png) |
+| ![Blank LoROM boot frame, 5A22LM in cream on a blue field](docs/screens/boot.png) | ![The same title, larger](docs/screens/title.png) |
 | ![The six glyphs, spaced](docs/screens/glyphs.png) | ![The title with wide SNES pixels](docs/screens/wide.png) |
 
-Square pixels, a close view, the glyph sheet, and wide pixels (8 by 7). Phosphor green is BGR555 `$1743` on black. This is not an emulator capture and not a console photo.
+Square pixels, a close view, the glyph sheet, and wide pixels (8 by 7). The field is BGR555 `$38C2`, the ink is `$433D`, and the shadow is `$1840`. This is not an emulator capture and not a console photo.
 
 ## Highlights
 
 - **Same model, same rule as ricohlm:** unmodified `stories260K`, int8 per-row scales, verified token by token against a host integer reference.
 - **Estimated speed, not measured:** about 2.6 s/token (FastROM, tuned PPU multiplier) to 4.8 s/token (SlowROM, textbook form) at position 50, at the 5% overhead assumption. The same clocks at ricohlm's 15% are about 2.8 to 5.2 s. ricohlm measured 15.1 to 21.9 s/token in emulation ([docs/math.md](docs/math.md) section 4).
 - **Longer context:** 256 positions planned in 128 KiB WRAM, against 84 on the NES.
-- **Same games, SNES picture, full agent harness:** every ricohlm cartridge comes back as a Super version, redrawn with 4bpp layers and sprites. The terminal and Midnight Signal stay phosphor. The agent work is context, constrained tools, and evals, not a chat box ([docs/feature-parity.md](docs/feature-parity.md)).
+- **Same games, SNES picture, full agent harness:** every ricohlm cartridge comes back as a Super version, redrawn with 4bpp layers and sprites. The terminal and Midnight Signal use that same period palette. The agent work is context, constrained tools, and evals, not a chat box ([docs/feature-parity.md](docs/feature-parity.md)).
 - **Honest prior art:** not the first language model on a SNES. [elya-snes](https://github.com/Scottcjn/elya-snes) runs a custom-trained ternary model at a reported several tokens per second. The question here is ricohlm's: can a standard open Llama checkpoint run as published? ([docs/prior-art.md](docs/prior-art.md))
 
 ## Quickstart

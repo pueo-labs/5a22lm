@@ -75,7 +75,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
     compare_machine(&cpu.wram, &script, &frame)?;
     let crc = frame.crc;
     Ok(format!(
-        "pad-screen: {GLYPHS} glyphs, {KEYS_N} keys, {} scripted buttons. The cursor clamps. The prompt is PAD. Token CRC-16 is {crc:04X}. The cursor rests on M in amber $0A5F. The other keys are phosphor green $1743 on black. The multiplier product is 0. This is a cartridge trace of a scripted pad. It is not a live controller. It is not a model trace. It is not a console time. The core does not draw the picture. The cartridge strobes $2137 and stores $213C and $213D around the VRAM upload. This core reads those registers as 0, so the stored bytes are not a latch and not a console time.",
+        "pad-screen: {GLYPHS} glyphs, {KEYS_N} keys, {} scripted buttons. The cursor clamps. The prompt is PAD. Token CRC-16 is {crc:04X}. The cursor rests on M in gold $129F. The other keys are cream $433D on field $38C2. The multiplier product is 0. This is a cartridge trace of a scripted pad. It is not a live controller. It is not a model trace. It is not a console time. The core does not draw the picture. The cartridge strobes $2137 and stores $213C and $213D around the VRAM upload. This core reads those registers as 0, so the stored bytes are not a latch and not a console time.",
         EVENTS.len()
     ))
 }
@@ -233,10 +233,12 @@ fn compose(script: &Script) -> Result<Frame, String> {
     let tokens: Vec<usize> = prompt[..usize::from(plen)].iter().map(|b| usize::from(*b)).collect();
     let crc = crate::agent::token_crc(&tokens)?;
     let mut palette = [0_u8; 16];
-    palette[2] = 0x43;
-    palette[3] = 0x17;
-    palette[10] = 0x5F;
-    palette[11] = 0x0A;
+    palette[0] = 0xC2;
+    palette[1] = 0x38;
+    palette[2] = 0x3D;
+    palette[3] = 0x43;
+    palette[10] = 0x9F;
+    palette[11] = 0x12;
     Ok(Frame {
         map,
         palette,
@@ -295,9 +297,14 @@ fn expect_frame(frame: &Frame) -> Result<(), String> {
     if tile != 14 {
         return Err("pad status is not NO MODEL".to_string());
     }
-    if frame.palette[2] != 0x43 || frame.palette[3] != 0x17 || frame.palette[10] != 0x5F || frame.palette[11] != 0x0A
+    if frame.palette[0] != 0xC2
+        || frame.palette[1] != 0x38
+        || frame.palette[2] != 0x3D
+        || frame.palette[3] != 0x43
+        || frame.palette[10] != 0x9F
+        || frame.palette[11] != 0x12
     {
-        return Err("pad palette is not phosphor green and amber on black".to_string());
+        return Err("pad palette is not the period field, ink, and gold cursor".to_string());
     }
     Ok(())
 }

@@ -162,11 +162,16 @@ ROW_N    = 3
     sep #$30
     .a8
     .i8
-    stz PALETTE
-    stz PALETTE+1
-    lda #$43
+    ; CGRAM is 0bbbbbgggggrrrrr, the same colors as the blank title.
+    ; $38C2 is the field: R=2 G=6 B=14. $433D is the ink: R=29 G=25 B=16.
+    ; $129F is the cursor: R=31 G=20 B=4.
+    lda #$c2
+    sta PALETTE
+    lda #$38
+    sta PALETTE+1
+    lda #$3d
     sta PALETTE+2
-    lda #$17
+    lda #$43
     sta PALETTE+3
     stz PALETTE+4
     stz PALETTE+5
@@ -174,11 +179,9 @@ ROW_N    = 3
     stz PALETTE+7
     stz PALETTE+8
     stz PALETTE+9
-    ; CGRAM is 0bbbbbgggggrrrrr, the same order as the blank ROM.
-    ; $1743 is that green. $0A5F is amber: R=31 G=18 B=2.
-    lda #$5f
+    lda #$9f
     sta PALETTE+10
-    lda #$0a
+    lda #$12
     sta PALETTE+11
     stz PALETTE+12
     stz PALETTE+13
@@ -514,10 +517,10 @@ ROW_N    = 3
     lda a:TILE
     sta MAP, x
     lda a:PAL
-    bne @amber
+    bne @mark
     lda #$00
     bra @store
-@amber:
+@mark:
     lda #$04
 @store:
     sta MAP+1, x

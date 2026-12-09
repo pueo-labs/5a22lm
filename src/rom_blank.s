@@ -1,4 +1,4 @@
-; Blank SlowROM LoROM. Boots to phosphor green "5A22LM" on black.
+; Blank SlowROM LoROM. Boots to "5A22LM" in cream on a blue field.
 ; No model, no multiply, no NMI work. Reset still enters emulation mode.
 ; CLC / XCE switches to native mode. CLD clears decimal mode. The stack is
 ; set with a 16-bit index, then A, X and Y return to 8 bits before any I/O
@@ -117,13 +117,23 @@
     stz SETINI
 
     stz CGADD
-    stz CGDATA
-    stz CGDATA
-    ; Color 1, phosphor green, BGR555: R=3 G=26 B=5 -> $1743.
+    ; Color 0 is the field. BGR555 R=2 G=6 B=14 -> $38C2.
+    lda #$c2
+    sta CGDATA
+    lda #$38
+    sta CGDATA
+    ; Color 1 is the ink. R=29 G=25 B=16 -> $433D.
+    lda #$3d
+    sta CGDATA
     lda #$43
     sta CGDATA
-    lda #$17
+    ; Color 2 is the shadow under a stroke. R=0 G=2 B=6 -> $1840.
+    lda #$40
     sta CGDATA
+    lda #$18
+    sta CGDATA
+    stz CGDATA
+    stz CGDATA
 
     lda #$80
     sta VMAIN
@@ -176,16 +186,17 @@ forever:
     bra forever
 .endproc
 
-; Tile 0 is blank. Then '5','A','2','L','M'. 2bpp, plane 0 holds the glyph.
+; Tile 0 is blank. Then '5','A','2','L','M'. 2bpp.
+; Plane 0 is the stroke. Plane 1 is that stroke one row lower, where the stroke is clear.
 tiles:
     .repeat 16
         .byte $00
     .endrepeat
-    .byte $7e,$00, $40,$00, $40,$00, $7c,$00, $02,$00, $02,$00, $7c,$00, $00,$00
-    .byte $38,$00, $44,$00, $44,$00, $7c,$00, $44,$00, $44,$00, $44,$00, $00,$00
-    .byte $7c,$00, $04,$00, $04,$00, $7c,$00, $40,$00, $40,$00, $7c,$00, $00,$00
-    .byte $40,$00, $40,$00, $40,$00, $40,$00, $40,$00, $40,$00, $7c,$00, $00,$00
-    .byte $42,$00, $66,$00, $5a,$00, $42,$00, $42,$00, $42,$00, $42,$00, $00,$00
+    .byte $7e,$00, $40,$3e, $40,$00, $7c,$00, $02,$7c, $02,$00, $7c,$02, $00,$7c
+    .byte $38,$00, $44,$38, $44,$00, $7c,$00, $44,$38, $44,$00, $44,$00, $00,$44
+    .byte $7c,$00, $04,$78, $04,$00, $7c,$00, $40,$3c, $40,$00, $7c,$00, $00,$7c
+    .byte $40,$00, $40,$00, $40,$00, $40,$00, $40,$00, $40,$00, $7c,$00, $00,$7c
+    .byte $42,$00, $66,$00, $5a,$24, $42,$18, $42,$00, $42,$00, $42,$00, $00,$42
 TILE_BYTES = * - tiles
 
 name_tiles:

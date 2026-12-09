@@ -184,24 +184,28 @@ pub fn hv_measure(start: &[u8], end: &[u8]) -> Option<u64> {
     (span != 0).then_some(span)
 }
 
-/// Phosphor green and amber on black. The cursor glyph is the amber.
+/// Cream ink and a gold cursor on the blue field. The cursor glyph is the gold.
 pub fn picture_pad(frame: &EmuFrame) -> Result<(), String> {
-    picture_ok(frame)?;
-    let mut amber = 0_usize;
-    for px in &frame.rgb {
-        let (r, g, b) = (px[0], px[1], px[2]);
-        if r > 80 && g > 40 && r > g && b + 20 < g {
-            amber += 1;
-        }
-    }
-    if amber < 8 {
-        return Err(format!("amber pixels are {amber}, expected at least 8"));
+    picture_field(frame)?;
+    let gold = frame.rgb.iter().filter(|px| is_gold(**px)).count();
+    if gold < 8 {
+        return Err(format!("gold pixels are {gold}, expected at least 8"));
     }
     Ok(())
 }
 
-/// Phosphor green on black. Green must show, and most of the frame must be near black.
-pub fn picture_ok(frame: &EmuFrame) -> Result<(), String> {
+/// Cream ink and the shadow under it, on the blue field.
+pub fn picture_title(frame: &EmuFrame) -> Result<(), String> {
+    picture_field(frame)?;
+    let shadow = frame.rgb.iter().filter(|px| is_shadow(**px)).count();
+    if shadow < 4 {
+        return Err(format!("shadow pixels are {shadow}, expected at least 4"));
+    }
+    Ok(())
+}
+
+/// The field is BGR555 $38C2 and the ink is $433D, however a core expands 5-bit color.
+fn picture_field(frame: &EmuFrame) -> Result<(), String> {
     if frame.width < 256 || frame.height < 224 {
         return Err(format!(
             "frame is {}x{}, expected at least 256x224",
@@ -211,24 +215,44 @@ pub fn picture_ok(frame: &EmuFrame) -> Result<(), String> {
     if frame.rgb.len() != (frame.width as usize) * (frame.height as usize) {
         return Err("frame buffer length does not match its size".to_string());
     }
-    let mut black = 0_usize;
-    let mut green = 0_usize;
+    let mut field = 0_usize;
+    let mut ink = 0_usize;
     for px in &frame.rgb {
-        if px[0] < 16 && px[1] < 16 && px[2] < 16 {
-            black += 1;
+        if is_field(*px) {
+            field += 1;
         }
-        if px[1] > 40 && px[1] > px[0].saturating_add(20) && px[1] > px[2].saturating_add(20) {
-            green += 1;
+        if is_cream(*px) {
+            ink += 1;
         }
     }
     let n = frame.rgb.len();
-    if green < 20 {
-        return Err(format!("phosphor pixels are {green}, expected at least 20"));
+    if ink < 20 {
+        return Err(format!("cream pixels are {ink}, expected at least 20"));
     }
-    if black * 2 < n {
-        return Err(format!("near-black pixels are {black} of {n}"));
+    if field * 2 < n {
+        return Err(format!("field pixels are {field} of {n}"));
     }
     Ok(())
+}
+
+fn is_field(px: [u8; 3]) -> bool {
+    let (r, g, b) = (px[0], px[1], px[2]);
+    b > 80 && b > r.saturating_add(40) && b > g.saturating_add(20) && r < 40 && g < 80
+}
+
+fn is_cream(px: [u8; 3]) -> bool {
+    let (r, g, b) = (px[0], px[1], px[2]);
+    r > 180 && g > 150 && b > 90 && b < 180 && r > b && g > b
+}
+
+fn is_gold(px: [u8; 3]) -> bool {
+    let (r, g, b) = (px[0], px[1], px[2]);
+    r > 200 && (120..210).contains(&g) && b < 60 && r > g
+}
+
+fn is_shadow(px: [u8; 3]) -> bool {
+    let (r, g, b) = (px[0], px[1], px[2]);
+    (30..80).contains(&b) && r < 16 && g < 30 && b > g
 }
 
 pub fn check(repo: &Path) -> Result<String, String> {
@@ -309,9 +333,9 @@ pub fn check(repo: &Path) -> Result<String, String> {
     for (name, path) in &present {
         let run = run_frames(Path::new(path), &image, 180, false)?;
         let frame = run.frame.ok_or_else(|| format!("{name} drew no frame"))?;
-        picture_ok(&frame).map_err(|e| format!("{name} blank ROM: {e}"))?;
+        picture_title(&frame).map_err(|e| format!("{name} blank ROM: {e}"))?;
         lines.push(format!(
-            "{name} blank ROM is phosphor on black at {}x{}",
+            "{name} blank ROM is cream on a blue field at {}x{}",
             frame.width, frame.height
         ));
     }
@@ -350,7 +374,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
             pad_ram += 1;
             pad_spans.push(clocks);
             lines.push(format!(
-                "{name} pad screen matches the host nametable and shows green and amber at {}x{}. The VRAM upload is {clocks} master clocks from the H/V latch (start {} end {}). That is a latch, not a console time and not a seconds-per-token figure.",
+                "{name} pad screen matches the host nametable and shows cream and gold at {}x{}. The VRAM upload is {clocks} master clocks from the H/V latch (start {} end {}). That is a latch, not a console time and not a seconds-per-token figure.",
                 frame.width,
                 frame.height,
                 hex_bytes(start),
@@ -359,7 +383,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
         } else {
             picture_pad(&frame).map_err(|err| format!("{name} pad screen: {err}"))?;
             lines.push(format!(
-                "{name} pad screen shows green and amber at {}x{}. It does not publish system RAM.",
+                "{name} pad screen shows cream and gold at {}x{}. It does not publish system RAM.",
                 frame.width, frame.height
             ));
         }
@@ -527,7 +551,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
         ("the outer pair", &outers),
     ]);
     Ok(format!(
-        "emu: {} cores, {matched} published the result table and matched the host integer rows. A core that returns no system RAM is not a result. The blank ROM shows phosphor green on black. The pad screen shows phosphor green and amber on black. That picture is an emulator framebuffer, not a console photo. H/V clocks are the latch, not a console time and not a seconds-per-token figure. {upload} It is not the matrix bench. {round} It is not the five-station model round. Issue #22 stays open.\n{}",
+        "emu: {} cores, {matched} published the result table and matched the host integer rows. A core that returns no system RAM is not a result. The blank ROM shows cream ink and a shadow on a blue field. The pad screen shows that field and ink, and a gold cursor. That picture is an emulator framebuffer, not a console photo. H/V clocks are the latch, not a console time and not a seconds-per-token figure. {upload} It is not the matrix bench. {round} It is not the five-station model round. Issue #22 stays open.\n{}",
         present.len(),
         lines.join("\n")
     ))
@@ -1082,19 +1106,41 @@ mod tests {
     }
 
     #[test]
-    fn phosphor_on_black_passes_and_a_flat_frame_does_not() {
-        let mut rgb = vec![[0, 0, 0]; 256 * 224];
+    fn period_picture_rejects_phosphor_and_a_flat_frame() {
+        let mut rgb = vec![[16, 49, 115]; 256 * 224];
         for px in rgb.iter_mut().take(30) {
-            *px = [24, 214, 41];
+            *px = [238, 205, 131];
         }
-        picture_ok(&EmuFrame {
+        for px in rgb.iter_mut().skip(30).take(8) {
+            *px = [0, 16, 49];
+        }
+        picture_title(&EmuFrame {
             width: 256,
             height: 224,
             rgb: rgb.clone(),
         })
-        .expect("green on black");
+        .expect("cream on the field");
+        for px in rgb.iter_mut().skip(40).take(10) {
+            *px = [255, 164, 32];
+        }
+        picture_pad(&EmuFrame {
+            width: 256,
+            height: 224,
+            rgb: rgb.clone(),
+        })
+        .expect("gold cursor");
+        let mut phosphor = vec![[0, 0, 0]; 256 * 224];
+        for px in phosphor.iter_mut().take(30) {
+            *px = [24, 213, 41];
+        }
+        assert!(picture_title(&EmuFrame {
+            width: 256,
+            height: 224,
+            rgb: phosphor,
+        })
+        .is_err());
         rgb.fill([0, 0, 0]);
-        assert!(picture_ok(&EmuFrame {
+        assert!(picture_title(&EmuFrame {
             width: 256,
             height: 224,
             rgb,

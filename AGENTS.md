@@ -52,7 +52,7 @@ Work here may come from several agent tools, and sessions can end partway throug
 - **No committed weights or images:** never commit `.bin`, `.pt`, `.gguf`, `.sfc`, `.smc` or `.rom` files, or any Nintendo or commercial firmware.
 - **Parity before speed:** no speed number in docs, commits or PRs without its parity tier and status beside it. No real-hardware claim without the recorded setup.
 - **Math changes:** any change to number formats, tables or kernels updates `docs/math.md` in the same PR, including bounds.
-- **Look:** phosphor green or amber on black only. No neon, no magenta palettes.
+- **Look:** period SNES color. A field, an ink, and a highlight from the 15-bit palette, in the range of a 1991-1995 game. No neon, and no phosphor terminal.
 
 ## Deeper docs
 - [README.md](README.md): pitch, language rule, how it runs.

@@ -442,7 +442,7 @@ VERBS:
             past 2 MiB is rejected. A text symlink is rejected and not followed.
             A text fifo is rejected and not opened.
   build     --target blank [--out <file.sfc>] [--force] [--dry-run] [--json]
-            Assemble the phosphor blank SlowROM LoROM and patch its checksum.
+            Assemble the blank SlowROM LoROM and patch its checksum.
   rom-check <file.sfc> [--json]
             Check LoROM geometry, header, checksum, and the SEI/CLC/XCE reset.
             The fourth byte must be CLD.
@@ -536,11 +536,11 @@ VERBS:
             It is not a model trace and not a console time.
   emu       Run the matrix bench and the blank ROM on installed libretro
             cores. Mesen-S and bsnes are the two lineages. The result table
-            must match the host core. The blank ROM must show phosphor green
-            on black. The pad screen must show phosphor green and amber on
-            black, and its nametable must match the host on cores that
-            publish system RAM. The pad ROM stores an H/V latch around the
-            VRAM upload. A core that publishes RAM must return a counter.
+            must match the host core. The blank ROM must show cream ink and
+            a shadow on a blue field. The pad screen must show that field
+            and ink, and a gold cursor. Its nametable must match the host on
+            cores that publish system RAM. The pad ROM stores an H/V latch
+            around the VRAM upload. A core that publishes RAM must return a counter.
             A zero read is not a latch and not a console time. That span is
             the upload, not the matrix bench, and not a seconds-per-token
             figure. The agent loop ROM stores an H/V latch around the first

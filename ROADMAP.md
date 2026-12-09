@@ -66,7 +66,7 @@ Starts from: [`ricohlm` Wave 1](https://github.com/pueo-labs/ricohlm/blob/main/R
 Starts from: [`ricohlm` Wave 2](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md): the pure-6502 auditor, the converter and the blank NES 2.0 boot ROM. Pushes: 24-bit addressing and LoROM layout; Rust-only host tooling.
 
 - **65816 language-rule auditor** with planted violations. `sim65` cannot run 65816. The rules run in `5a22lm-cli audit` now, and `tools/audit/auditor.s` assembles. The pinned emulator runs that binary in Wave 5 (D14).
-- **Blank LoROM boot ROM** with a valid SNES header and checksum, booting to a phosphor title screen. The README picture is that title rendered from the tile bytes. It is not an emulator frame. `build --target blank` and `rom-check` cover the ROM. CI on GitHub-hosted runners runs `cargo test`, clippy, and `5a22lm-cli all`, which includes `mac-check`.
+- **Blank LoROM boot ROM** with a valid SNES header and checksum, booting to a period title screen. The README picture is that title rendered from the tile bytes. It is not an emulator frame. `build --target blank` and `rom-check` cover the ROM. CI on GitHub-hosted runners runs `cargo test`, clippy, and `5a22lm-cli all`, which includes `mac-check`.
 - **Weight and tokenizer converter** in Rust. `convert` writes canonical-v1 signed row-major tables, SHA-256 pins for `stories260K.bin` and `tok512.bin`, no MMC5 row-sum table, no quarter-square table, and no ROM bank map (D18, [docs/math.md](docs/math.md) section 2.1). The packer still waits on issue #28.
 
 **Exit:** auditor passes on the tree and catches all planted violations (met for R1-R6); blank LoROM assembles with a valid header and checksum (met); converter manifest is byte-for-byte reproducible across two runs (met on the host, including a synthetic checkpoint in CI; the pinned checkpoint runs when `models/` is present and is skipped when it is not). The per-MAC bench from Wave 1 is still open and still blocks any measured speed claim and any packed layout.
@@ -84,7 +84,7 @@ Starts from: [`ricohlm` Wave 3](https://github.com/pueo-labs/ricohlm/blob/main/R
 
 Starts from: [`ricohlm` Wave 4](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md): story terminal, model inspector, palette toggle, progress bar, prompt presets, decoding controls, settings persistence, boot self-test. Pushes: 128 KiB WRAM (256-position context), DMA and HDMA for display updates, more colors and background layers for the terminal, FastROM.
 
-- **Story Terminal and Model Inspector**, green/amber toggle, live progress bar, prompt presets and an on-screen pad keyboard with the on-cart tokenizer, sampling and repetition controls, optional SPC700 telemetry audio.
+- **Story Terminal and Model Inspector**, the period palette, live progress bar, prompt presets and an on-screen pad keyboard with the on-cart tokenizer, sampling and repetition controls, optional SPC700 telemetry audio.
 - **SlowROM and FastROM builds** of the stock terminal.
 - **Independent emulator check** with MesenCE and a second lineage (`ares` or `bsnes`).
 

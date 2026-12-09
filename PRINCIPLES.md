@@ -7,7 +7,7 @@
 3. **Real hardware, honestly.** Real-hardware claims are made only after a run on a real console, with the board, ROM speed (SlowROM or FastROM) and flash cart or EPROM setup written down. Emulator results are labeled as emulator results.
 4. **Period hardware only.** Plain LoROM or HiROM cartridges, plus the cartridge SRAM of commercial boards. Their capacities are taken from the commercial boards that existed, not from theoretical maxima. Coprocessor cartridges (SA-1) are a separate optional track, labeled as such.
 5. **Readable 65816.** One person should be able to read the forward pass end to end. Every kernel has a comment block stating its contract, cycle count and the math it implements.
-6. **Phosphor look.** Green or amber text on true black, a warm glow from palette choice only. No neon, no magenta.
+6. **Period picture.** The console's own 15-bit color, in the range of a 1991-1995 game: a field, an ink, and a highlight. No neon, and no phosphor terminal.
 
 ## Non-goals
 

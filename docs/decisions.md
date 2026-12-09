@@ -86,10 +86,11 @@ Each call is made from the research in [research.md](research.md) and [math.md](
 **Call:** ca65 and ld65 are cc65 V2.19, commit `555282497c3ecf8b313d87d5973093af19c35bd5`. CI builds that commit from source. The binaries report `V2.18 - Git 5552824`, which is the version string that release publishes.
 **Why:** V2.19 is the latest stable cc65 release and it assembles 65816, including `.p816` and `.smart` register-width tracking. A newer snapshot is not the stable pin.
 
-## D17. Picture: phosphor for the terminal and the radio, 16-bit for the other games
+## D17. Picture: period SNES color
 
 **Call (Dec 8, 2026):** The stock terminal and Super Midnight Signal stay phosphor green or amber on true black. The other Super games are redrawn for the SNES: 256x224, 4bpp backgrounds and sprites, the background mode the scene needs. Mode 7 only while inference is idle. No neon and no magenta. No NES tile stretched to 16-bit, and no Nintendo art.
-**Why:** The owner asked for the same games, rebuilt with what the SNES can show. The phosphor gate still binds the terminal and the radio. It does not flatten Turtle, the museum, or the groovebox to two colors. The model stays `stories260K`. The picture is the super part.
+**Amendment (Dec 9, 2026):** The owner rejected the phosphor gate. The picture uses the console's 15-bit color, in the range of a 1991-1995 game. The blank title is field `$38C2` (R=2 G=6 B=14), ink `$433D` (R=29 G=25 B=16), and a one-row shadow `$1840` (R=0 G=2 B=6). The pad screen uses that field and ink, and the cursor is gold `$129F` (R=31 G=20 B=4). The terminal and Midnight Signal use the same palette, not a green or amber terminal. Later screens use more of CGRAM, 4bpp layers, and the mode the scene needs. Mode 7 still runs only while the multiplier is idle. No neon, no stretched NES tile, and no Nintendo art.
+**Why:** The owner asked for the same games, rebuilt with what the SNES can show. The console had color. A phosphor terminal was a monochrome-monitor look, and it does not bind the picture. The model stays `stories260K`. The picture is the super part.
 
 ## D18. `stories260K` stays, and the packer waits on the layout
 
