@@ -17,7 +17,7 @@ use crate::convert::convert_stock;
 use crate::ref_model::{
     crc16_ccitt, crc16_update_token, IntTransformer, Tokenizer, MAX_POS,
 };
-use crate::sfc::{sha256_hex, EXPECTED_MODEL_SHA256};
+use crate::sfc::{read_capped, sha256_hex, EXPECTED_MODEL_SHA256};
 
 pub const BYTES_PER_POS: usize = 340;
 pub const BLOB_VERSION: u8 = 1;
@@ -123,7 +123,7 @@ pub fn measure(model_path: &Path, tok_path: &Path) -> Result<PrefixReceipt, Stri
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).map_err(|e| format!("prefix scratch: {e}"))?;
     let outcome = (|| {
-        let model_bytes = fs::read(model_path).map_err(|e| format!("read model: {e}"))?;
+        let model_bytes = read_capped(model_path, crate::convert::MODEL_READ_CAP)?;
         let hash = hash_bytes(&sha256_hex(&model_bytes))?;
         if sha256_hex(&model_bytes) != EXPECTED_MODEL_SHA256 {
             return Err("prefix receipt requires the pinned stories260K hash".to_string());
@@ -395,5 +395,30 @@ mod tests {
         assert_eq!(receipt.generated, GEN_STEPS);
         // Three blobs. Each header plus CRC is 46 bytes. The payloads are 15 positions.
         assert_eq!(receipt.blob_bytes, 3 * 46 + 15 * BYTES_PER_POS);
+    }
+
+    #[test]
+    fn measure_rejects_a_non_file_and_an_oversize_model() {
+        let err = match measure(Path::new("."), Path::new(".")) {
+            Err(err) => err,
+            Ok(_) => panic!("measure accepted a directory"),
+        };
+        assert!(err.contains("not a regular file"), "{err}");
+        let dir = std::env::temp_dir().join(format!("a22lm-prefix-cap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let model = dir.join("model.bin");
+        let tok = dir.join("tok.bin");
+        std::fs::write(&tok, [0_u8; 4]).unwrap();
+        let file = std::fs::File::create(&model).unwrap();
+        file.set_len((crate::convert::MODEL_READ_CAP as u64) + 1)
+            .unwrap();
+        drop(file);
+        let err = match measure(&model, &tok) {
+            Err(err) => err,
+            Ok(_) => panic!("measure accepted an oversize model"),
+        };
+        assert!(err.contains("byte cap"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

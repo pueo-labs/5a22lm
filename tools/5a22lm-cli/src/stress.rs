@@ -18,7 +18,9 @@ use crate::prefix::{self, PrefixBlob};
 use crate::ref_model::{
     FloatTransformer, IntTransformer, Q_QK, Tokenizer, crc16_ccitt, softmax_f64,
 };
-use crate::sfc::{EXPECTED_MODEL_SHA256, EXPECTED_TOK_SHA256, sha256_bytes, sha256_hex};
+use crate::sfc::{
+    read_capped, sha256_bytes, sha256_hex, EXPECTED_MODEL_SHA256, EXPECTED_TOK_SHA256,
+};
 
 const STEPS: usize = 256;
 const WINDOW: usize = 48;
@@ -152,11 +154,11 @@ pub fn measure(model_path: &Path, tok_path: &Path) -> Result<StressReceipt, Stri
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).map_err(|e| format!("stress scratch: {e}"))?;
     let outcome = (|| {
-        let model_bytes = fs::read(model_path).map_err(|e| format!("read model: {e}"))?;
+        let model_bytes = read_capped(model_path, crate::convert::MODEL_READ_CAP)?;
+        let tok_bytes = read_capped(tok_path, crate::convert::TOK_READ_CAP)?;
         if sha256_hex(&model_bytes) != EXPECTED_MODEL_SHA256 {
             return Err("stress receipt requires the pinned stories260K hash".to_string());
         }
-        let tok_bytes = fs::read(tok_path).map_err(|e| format!("read tokenizer: {e}"))?;
         if sha256_hex(&tok_bytes) != EXPECTED_TOK_SHA256 {
             return Err("stress receipt requires the pinned tok512 hash".to_string());
         }
@@ -550,5 +552,41 @@ mod tests {
         assert!(text.contains("mismatch is rejected"));
         assert!(text.contains("not a console time"));
         assert!(text.contains("#18 stays open"));
+    }
+
+    #[test]
+    fn measure_rejects_a_non_file_and_an_oversize_read() {
+        let err = match measure(Path::new("."), Path::new(".")) {
+            Err(err) => err,
+            Ok(_) => panic!("measure accepted a directory"),
+        };
+        assert!(err.contains("not a regular file"), "{err}");
+        let dir = std::env::temp_dir().join(format!("a22lm-stress-cap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let model = dir.join("model.bin");
+        let tok = dir.join("tok.bin");
+        std::fs::write(&tok, [0_u8; 4]).unwrap();
+        let file = std::fs::File::create(&model).unwrap();
+        file.set_len((crate::convert::MODEL_READ_CAP as u64) + 1)
+            .unwrap();
+        drop(file);
+        let err = match measure(&model, &tok) {
+            Err(err) => err,
+            Ok(_) => panic!("measure accepted an oversize model"),
+        };
+        assert!(err.contains("byte cap"), "{err}");
+        std::fs::write(&model, [0_u8; 4]).unwrap();
+        let tok_file = std::fs::File::create(&tok).unwrap();
+        tok_file
+            .set_len((crate::convert::TOK_READ_CAP as u64) + 1)
+            .unwrap();
+        drop(tok_file);
+        let err = match measure(&model, &tok) {
+            Err(err) => err,
+            Ok(_) => panic!("measure accepted an oversize tokenizer"),
+        };
+        assert!(err.contains("byte cap"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

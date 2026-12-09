@@ -416,14 +416,17 @@ VERBS:
             Lineage KV prefix blob: three prefixes, 32 greedy tokens, KV CRC.
             Resume copies the blob and runs the last prefix token. Host wall
             time is the integer reference, not a console time. The blob is not
-            a ROM bank. It is not part of all. CI has no model file. The
-            flagship size and the hardware match are not in this receipt.
+            a ROM bank. It is not part of all. CI has no model file. The model
+            read stops at 2 MiB, and a non-file is rejected. The flagship size
+            and the hardware match are not in this receipt.
   stress    [--model <path>] [--tokenizer <path>] [--json]
             256 teacher-forced positions, then cold fill, a resident prefix
             blob, and a token-id replay. Replay is not a warm hit. The save
             stores both SHA-256s and rejects a mismatch. Host wall time is
             the integer reference, not a console time. It is not part of all.
-            CI has no model file. On-cart DRY is not in this receipt.
+            CI has no model file. The model read stops at 2 MiB and the
+            tokenizer read stops at 1 MiB, and a non-file is rejected.
+            On-cart DRY is not in this receipt.
   all       Run audit, build build/blank.sfc, mac-check, t0, context, the
             model-free tools rule, the model-free prefix rule, the model-free
             stress rule, and hygiene. convert, t3, fixup, prefill, the tools

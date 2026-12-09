@@ -526,8 +526,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         crate::convert::convert_stock(&model_path, &tok_path, &dir, false, false).unwrap();
-        let model_sha = crate::sfc::sha256_bytes(&std::fs::read(&model_path).unwrap());
-        let tok_sha = crate::sfc::sha256_bytes(&std::fs::read(&tok_path).unwrap());
+        let model_sha = crate::sfc::sha256_bytes(
+            &crate::sfc::read_capped(&model_path, crate::convert::MODEL_READ_CAP).unwrap(),
+        );
+        let tok_sha = crate::sfc::sha256_bytes(
+            &crate::sfc::read_capped(&tok_path, crate::convert::TOK_READ_CAP).unwrap(),
+        );
         let tok = crate::ref_model::Tokenizer::load(&tok_path).unwrap();
         let mut model = crate::ref_model::IntTransformer::load(&dir).unwrap();
         let prefix = tok.encode("Once upon a time", true, false);
