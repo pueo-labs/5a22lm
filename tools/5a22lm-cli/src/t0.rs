@@ -28,8 +28,9 @@ pub fn check(repo: &Path) -> Result<String, String> {
     let n = check_results(&rom, &cpu.wram)?;
     let math = crate::mathbench::check(repo)?;
     let tok = crate::tokbench::check(repo)?;
+    let scan = crate::scanbench::check(repo)?;
     Ok(format!(
-        "t0-check: {n} kernel results match the integer reference on the 65816 core (CRC-16, LFSR-16, argmax)\n{math}\n{tok}"
+        "t0-check: {n} kernel results match the integer reference on the 65816 core (CRC-16, LFSR-16, argmax)\n{math}\n{tok}\n{scan}"
     ))
 }
 
@@ -250,5 +251,6 @@ mod tests {
         assert!(msg.contains("12 kernel results"), "{msg}");
         assert!(msg.contains("math-check:"), "{msg}");
         assert!(msg.contains("tok-check:"), "{msg}");
+        assert!(msg.contains("scan-check:"), "{msg}");
     }
 }

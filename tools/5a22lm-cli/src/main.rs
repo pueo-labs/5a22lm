@@ -10,6 +10,7 @@ mod macbench;
 mod mathbench;
 mod ref_model;
 mod rombuild;
+mod scanbench;
 mod sfc;
 mod t0;
 mod tokbench;
@@ -318,8 +319,9 @@ VERBS:
             the host bus model, not a seconds-per-token figure.
   t0        Assemble the no-model kernel benches and run them on the Rust 65816
             core. CRC-16, LFSR-16, signed argmax, division, multiply, shifts,
-            softmax, SwiGLU, RoPE, RMSNorm, the short-row sampler, and a synthetic
-            BPE tokenizer must match the integer reference.
+            softmax, SwiGLU, RoPE, RMSNorm, the short-row sampler, a synthetic
+            BPE tokenizer, and a 512-logit sampler scan must match the integer
+            reference. The scan walks every logit. The kept top-k list is at most 8.
             This does not choose a ROM bank map.
   convert   [--model <path>] [--tokenizer <path>] [--out <dir>] [--dry-run]
             [--allow-custom-hashes] [--json]
