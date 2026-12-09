@@ -1,12 +1,15 @@
-; Model-free tool loop. No weights, no pad screen, no H/V latch.
+; Model-free tool loop. No weights and no pad screen.
 ;
 ; Direct page stays at $0000. That is not a decision on optimization rule 8
 ; and not a decision on the ROM bank map. The script after the marker is the
 ; only copy of the cases. The host parses those same bytes and calls agent::run.
 ; Records are 96 bytes at WRAM $0400. $0010 = 1 means done.
 ;
-; This core runs the opcodes this file uses. It does not time the PPU counters.
-; A bus-clock total from that core is not a console time, so this file does not
+; Around the first round of the first case it reads $2137, then $213C and
+; $213D twice each, and stores the eight bytes at WRAM $07F0. That round is
+; the script, not the five-station model round. The host core returns 0 for
+; those registers. Those zeros are not a latch and not a console time. A
+; bus-clock total from that core is not a console time, so this file does not
 ; publish one.
 
 .p816
@@ -46,6 +49,8 @@ KEPT     = $0A40
 BUILD    = $0C00
 IMAGE    = $0E00
 REC0     = $0400
+HV_OPEN  = $07F0
+HV_CLOSE = $07F4
 HALF     = 256
 TOOL_N   = 5
 DONE_T   = 4
@@ -892,6 +897,52 @@ DONE_T   = 4
     rts
 .endproc
 
+; Direct page is $0000, so the counter registers are absolute. The first
+; read strobes the latch and is discarded. Only case 0 round 0 is stored.
+.proc latch_open
+    rep #$20
+    .a16
+    lda a:CASE_I
+    bne @skip
+    lda a:ROUND
+    bne @skip
+    sep #$20
+    .a8
+    lda a:SLHV
+    lda a:OPHCT
+    sta a:HV_OPEN
+    lda a:OPHCT
+    sta a:HV_OPEN+1
+    lda a:OPVCT
+    sta a:HV_OPEN+2
+    lda a:OPVCT
+    sta a:HV_OPEN+3
+@skip:
+    rts
+.endproc
+
+.proc latch_close
+    rep #$20
+    .a16
+    lda a:CASE_I
+    bne @skip
+    lda a:ROUND
+    bne @skip
+    sep #$20
+    .a8
+    lda a:SLHV
+    lda a:OPHCT
+    sta a:HV_CLOSE
+    lda a:OPHCT
+    sta a:HV_CLOSE+1
+    lda a:OPVCT
+    sta a:HV_CLOSE+2
+    lda a:OPVCT
+    sta a:HV_CLOSE+3
+@skip:
+    rts
+.endproc
+
 .proc one_case
     jsr clear_work
     jsr load_case
@@ -909,7 +960,11 @@ DONE_T   = 4
     lda a:ROUND
     cmp a:ROUNDS
     beq @finish
+    jsr latch_open
     jsr run_round
+    jsr latch_close
+    rep #$20
+    .a16
     lda a:ROUND
     bne @later
     jsr save_round0

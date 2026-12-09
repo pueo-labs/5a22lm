@@ -523,8 +523,13 @@ VERBS:
             VRAM upload. A core that publishes RAM must return a counter.
             A zero read is not a latch and not a console time. That span is
             the upload, not the matrix bench, and not a seconds-per-token
-            figure. That picture is an emulator framebuffer, not a console
-            photo. H/V clocks are the latch, not a console time.
+            figure. The agent loop ROM stores an H/V latch around the first
+            round of the first scripted case. A core that publishes RAM must
+            return a counter, and its records must match the host. A zero
+            read is not a latch and not a console time. That span is the
+            script, not the five-station model round, and not a
+            seconds-per-token figure. That picture is an emulator framebuffer,
+            not a console photo. H/V clocks are the latch, not a console time.
             It is not part of all. The GitHub runner has no cores. Issue #22
             stays open.
   all       Run audit, build build/blank.sfc, mac-check, t0, context, the

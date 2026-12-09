@@ -378,8 +378,69 @@ pub fn check(repo: &Path) -> Result<String, String> {
     } else {
         "The pad VRAM upload spans differ by core, so this run does not publish one number.".to_string()
     };
+    let agent = crate::agentbench::linked_rom(repo)?;
+    let agent_host = Cpu::run(
+        &agent,
+        &RunOptions {
+            fast: false,
+            nmi_at: None,
+            bad_nmi: false,
+        },
+    )?;
+    if agent_host.wram[0x0010] != 1 {
+        return Err("host agent loop did not set the done flag".to_string());
+    }
+    let mut agent_spans = Vec::new();
+    for (name, path) in &present {
+        let clear = *name == "snes9x";
+        let run = run_core(Path::new(path), &agent, 0x0010, 1, 600, clear)?;
+        if run.wram.len() < 0x07F8 {
+            lines.push(format!("{name} agent loop does not publish system RAM."));
+            continue;
+        }
+        if run.wram[0x0400..0x0700] != agent_host.wram[0x0400..0x0700] {
+            return Err(format!(
+                "{name} agent loop records differ from the host core after {} frames",
+                run.frames
+            ));
+        }
+        if run.wram[0x0700] != 0 || run.wram[0x0701] != 0 {
+            return Err(format!("{name} agent loop wrote past the records"));
+        }
+        let start = &run.wram[0x07F0..0x07F4];
+        let end = &run.wram[0x07F4..0x07F8];
+        let clocks = hv_measure(start, end).ok_or_else(|| {
+            format!(
+                "{name} agent loop H/V latch is not a counter (start {} end {}). A zero read is not a latch and not a console time.",
+                hex_bytes(start),
+                hex_bytes(end)
+            )
+        })?;
+        agent_spans.push(clocks);
+        lines.push(format!(
+            "{name} agent loop records match the host after {} frames. The first round of the first case is {clocks} master clocks from the H/V latch (start {} end {}). That is a latch of the script, not a model trace, not a console time, and not a seconds-per-token figure.",
+            run.frames,
+            hex_bytes(start),
+            hex_bytes(end)
+        ));
+    }
+    if agent_spans.len() < 2 {
+        return Err(format!(
+            "need two cores that publish the agent loop latch\n{}",
+            lines.join("\n")
+        ));
+    }
+    let round = if agent_spans.windows(2).all(|pair| pair[0] == pair[1]) {
+        format!(
+            "The first scripted round is {} master clocks from the H/V latch on every core that published it.",
+            agent_spans[0]
+        )
+    } else {
+        "The first scripted round spans differ by core, so this run does not publish one number."
+            .to_string()
+    };
     Ok(format!(
-        "emu: {} cores, {matched} published the result table and matched the host integer rows. A core that returns no system RAM is not a result. The blank ROM shows phosphor green on black. The pad screen shows phosphor green and amber on black. That picture is an emulator framebuffer, not a console photo. H/V clocks are the latch, not a console time and not a seconds-per-token figure. {upload} It is not the matrix bench. Issue #22 stays open.\n{}",
+        "emu: {} cores, {matched} published the result table and matched the host integer rows. A core that returns no system RAM is not a result. The blank ROM shows phosphor green on black. The pad screen shows phosphor green and amber on black. That picture is an emulator framebuffer, not a console photo. H/V clocks are the latch, not a console time and not a seconds-per-token figure. {upload} It is not the matrix bench. {round} It is not the five-station model round. Issue #22 stays open.\n{}",
         present.len(),
         lines.join("\n")
     ))

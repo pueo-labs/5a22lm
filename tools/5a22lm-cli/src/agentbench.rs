@@ -16,7 +16,17 @@ use crate::sfc;
 const MARKER: &[u8] = b"5A22LM-AGENTLOOP\0";
 const STRIDE: usize = 96;
 const REC0: usize = 0x0400;
+const HV_AT: usize = 0x07F0;
 const MAX_TOKENS: usize = 32;
+
+const LATCH_OPEN: &[u8] = &[
+    0xAD, 0x37, 0x21, 0xAD, 0x3C, 0x21, 0x8D, 0xF0, 0x07, 0xAD, 0x3C, 0x21, 0x8D, 0xF1, 0x07, 0xAD,
+    0x3D, 0x21, 0x8D, 0xF2, 0x07, 0xAD, 0x3D, 0x21, 0x8D, 0xF3, 0x07,
+];
+const LATCH_CLOSE: &[u8] = &[
+    0xAD, 0x37, 0x21, 0xAD, 0x3C, 0x21, 0x8D, 0xF4, 0x07, 0xAD, 0x3C, 0x21, 0x8D, 0xF5, 0x07, 0xAD,
+    0x3D, 0x21, 0x8D, 0xF6, 0x07, 0xAD, 0x3D, 0x21, 0x8D, 0xF7, 0x07,
+];
 const MAX_STEPS: usize = 4;
 
 struct Case {
@@ -49,7 +59,7 @@ struct Rec {
 }
 
 pub fn check(repo: &Path) -> Result<String, String> {
-    let rom = link_bench(repo)?;
+    let rom = linked_rom(repo)?;
     sfc::inspect(&rom)?;
     let cpu = Cpu::run(
         &rom,
@@ -93,9 +103,26 @@ pub fn check(repo: &Path) -> Result<String, String> {
             }
         }
     }
+    expect_latch_program(&rom)?;
+    if cpu.wram[HV_AT..HV_AT + 8] != [0; 8] {
+        return Err(format!(
+            "agent loop H/V bytes at $07F0 are {:02X?}. This core reads $2137, $213C, and $213D as 0.",
+            &cpu.wram[HV_AT..HV_AT + 8]
+        ));
+    }
     Ok(format!(
-        "agent-loop: 8 scripted cases on the 65816. The fixed script agrees across 3 rounds. Token CRC-16 is {agree_crc:04X}. A gap of 256 keeps the first token. A smaller gap keeps the phrase. A negative gap keeps the phrase. The step cap stops after one step. An observation that does not fit beside the prefix and the card is not appended. A turn that crosses the room keeps its tail. A newer turn that fills the room drops the older turn. A second round that changes a token is marked diverged. An empty observation is a fault. This is a cartridge trace of the script. It is not a model trace. It is not a console time. The pad screen and the H/V latch are not in this run."
+        "agent-loop: 8 scripted cases on the 65816. The fixed script agrees across 3 rounds. Token CRC-16 is {agree_crc:04X}. A gap of 256 keeps the first token. A smaller gap keeps the phrase. A negative gap keeps the phrase. The step cap stops after one step. An observation that does not fit beside the prefix and the card is not appended. A turn that crosses the room keeps its tail. A newer turn that fills the room drops the older turn. A second round that changes a token is marked diverged. An empty observation is a fault. This is a cartridge trace of the script. It is not a model trace. It is not a console time. The pad screen is not in this run. The cartridge strobes $2137 and stores $213C and $213D around the first round of the first case. This core reads those registers as 0, so the stored bytes are not a latch and not a console time. That round is not the five-station model round."
     ))
+}
+
+fn expect_latch_program(rom: &[u8]) -> Result<(), String> {
+    if !rom.windows(LATCH_OPEN.len()).any(|window| window == LATCH_OPEN) {
+        return Err("agent loop ROM is missing the $2137 bookend at $07F0".to_string());
+    }
+    if !rom.windows(LATCH_CLOSE.len()).any(|window| window == LATCH_CLOSE) {
+        return Err("agent loop ROM is missing the $2137 bookend at $07F4".to_string());
+    }
+    Ok(())
 }
 
 enum Want {
@@ -324,7 +351,7 @@ fn parse_case(rest: &mut &[u8]) -> Result<Case, String> {
     })
 }
 
-fn link_bench(repo: &Path) -> Result<Vec<u8>, String> {
+pub fn linked_rom(repo: &Path) -> Result<Vec<u8>, String> {
     let ca65 = crate::audit::find_tool("ca65")?;
     let ld65 = crate::audit::find_tool("ld65")?;
     let scratch = std::env::temp_dir().join(format!("a22lm-agent-{}", std::process::id()));
@@ -401,6 +428,10 @@ mod tests {
         assert!(msg.contains("cartridge trace of the script"), "{msg}");
         assert!(msg.contains("not a model trace"), "{msg}");
         assert!(msg.contains("not a console time"), "{msg}");
-        assert!(msg.contains("H/V latch are not in this run"), "{msg}");
+        assert!(msg.contains("pad screen is not in this run"), "{msg}");
+        assert!(msg.contains("first round of the first case"), "{msg}");
+        assert!(msg.contains("stored bytes are not a latch"), "{msg}");
+        assert!(msg.contains("not the five-station model round"), "{msg}");
+        assert!(!msg.contains("master clocks"), "{msg}");
     }
 }
