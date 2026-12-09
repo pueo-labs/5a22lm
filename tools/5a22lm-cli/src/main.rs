@@ -1,9 +1,10 @@
 //! Offline host CLI for 5a22lm. Verbs: doctor, audit, hygiene, build,
-//! rom-check, mac-check, convert, t3, t0, and all.
+//! rom-check, mac-check, convert, t3, t0, fixup, and all.
 
 mod audit;
 mod convert;
 mod cpu;
+mod fixup;
 mod hygiene;
 mod mac;
 mod macbench;
@@ -50,9 +51,10 @@ fn dispatch() -> Result<(), String> {
         "t0" => finish("t0", json, t0::check(&repo)),
         "convert" => cmd_convert(&repo, &args, json),
         "t3" => cmd_t3(&repo, &args, json),
+        "fixup" => cmd_fixup(&repo, &args, json),
         "all" => cmd_all(&repo, json),
         other => Err(format!(
-            "unknown verb '{other}'. Verbs: doctor, audit, hygiene, build, rom-check, mac-check, convert, t3, t0, all"
+            "unknown verb '{other}'. Verbs: doctor, audit, hygiene, build, rom-check, mac-check, convert, t3, t0, fixup, all"
         )),
     }
 }
@@ -192,6 +194,13 @@ fn cmd_t3(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
             report.residual_sat
         )),
     )
+}
+
+fn cmd_fixup(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
+    let model = flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
+    let tok = flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
+    let report = fixup::measure(&model, &tok)?;
+    finish("fixup", json, Ok(fixup::format_report(&report)))
 }
 
 fn cmd_all(repo: &Path, json: bool) -> Result<(), String> {
@@ -336,8 +345,13 @@ VERBS:
             Integer-versus-float fidelity gate on the canonical tables.
             The gate is top-1 >= 92%, mean KL <= 0.05, max KL <= 0.50,
             residual saturation 0. Default steps is 48.
+  fixup     [--model <path>] [--tokenizer <path>] [--json]
+            Count signed-overflow fix-ups on the integer reference for the
+            five receipt prompts (48 greedy steps) and one held-out paragraph.
+            This does not choose the packed-ROM multiply form. It is not part
+            of all. CI has no model file.
   all       Run audit, build build/blank.sfc, mac-check, t0, and hygiene.
-            convert and t3 stay separate. CI has no model file.
+            convert, t3, and fixup stay separate. CI has no model file.
 
 Later waves add t1t2, the Super cartridges, and the rest of the ricohlm
 verb list. Pass --repo-root <dir> when the checkout is not the default.

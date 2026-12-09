@@ -188,6 +188,33 @@ pub fn latch_chain_e(x: &[i8]) -> Acc24 {
     latch_chain_raw(&vec![0i8; x.len()], x)
 }
 
+/// How many times `Acc24` takes the signed-overflow fix-up on the true
+/// products `w[j] * x[j]`, in that order. Each product fits in `i16`.
+pub fn true_product_fixups(w: &[i8], x: &[i8]) -> u32 {
+    let mut acc = Acc24::new();
+    for (&wv, &xv) in w.iter().zip(x.iter()) {
+        acc.add(i16::from(wv) * i16::from(xv));
+    }
+    acc.fixups
+}
+
+/// Fix-ups on the partial Design B actually adds: `mid_hi` after one `$211B`
+/// write of `w` and one `$211C` write of `x`, primed with `x[n-1]`.
+pub fn latch_chain_fixups(w: &[i8], x: &[i8]) -> u32 {
+    if w.is_empty() {
+        return 0;
+    }
+    let mut latch = Latch::new();
+    latch.write(0x211C, x[w.len() - 1] as u8);
+    let mut acc = Acc24::new();
+    for (&wv, &xv) in w.iter().zip(x.iter()) {
+        latch.write(0x211B, wv as u8);
+        latch.write(0x211C, xv as u8);
+        acc.add(latch.mid_hi());
+    }
+    acc.fixups
+}
+
 #[cfg(test)]
 pub fn latch_chain(w: &[i8], x: &[i8]) -> i32 {
     latch_chain_raw(w, x).value() - latch_chain_e(x).value()
@@ -303,6 +330,8 @@ mod tests {
         let x = vec![127i8; 64];
         let acc = textbook(&w, &x);
         assert_eq!(acc.value(), 64 * 127 * 127);
-        assert!(acc.fixups > 0);
+        assert_eq!(acc.fixups, 16);
+        assert_eq!(true_product_fixups(&w, &x), 16);
+        assert_eq!(latch_chain_fixups(&w, &x), latch_chain_raw(&w, &x).fixups);
     }
 }

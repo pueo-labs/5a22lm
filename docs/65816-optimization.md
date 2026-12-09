@@ -61,7 +61,21 @@ The repo's current estimate uses elya-snes's tuned PPU figure, 179.2 clocks per 
 - **Data bank = the weight bank, in `$80-$BF`.** Those banks map FastROM at `$8000-$FFFF`, the I/O ports at `$2000-$5FFF`, and the low 8 KiB WRAM mirror at `$0000-$1FFF` ([source] fullsnes memory map). One DBR value reaches weights, ports and the activation vector with plain `abs` addressing. Banks `$C0-$FF` have no I/O window and are unsuitable.
 - **A=16, X=8 for the whole matrix**, set once with `REP #$20` / `SEP #$10`.
 - **Activations `x_q[0..n-1]` live at a fixed address in `$0000-$1FFF`.**
-- **24-bit row sum: 16 bits in A plus a high byte fixed up on signed overflow.** Each summand fits in signed 16 bits, so after `CLC` / `ADC` the V flag says the 16-bit sum wrapped. A `BVS` to an out-of-line fix-up (increment the high byte if the wrapped result is negative, decrement it if positive, then branch back) keeps the full sum exact. Not taken, `BVS` is 2 cycles. A host simulation on random int8 data took the fix-up on 1.8% of MACs, and on every second MAC for the all-127 edge vector ([derived] simulation, `check` method in section 9). This replaces ricohlm's biased-unsigned `bcc / inc` ([source] ricohlm math.md 3.1), because the signed product needs no bias.
+- **24-bit row sum: 16 bits in A plus a high byte fixed up on signed overflow.** Each summand fits in signed 16 bits, so after `CLC` / `ADC` the V flag says the 16-bit sum wrapped. A `BVS` to an out-of-line fix-up (increment the high byte if the wrapped result is negative, decrement it if positive, then branch back) keeps the full sum exact. Not taken, `BVS` is 2 cycles. An earlier host script reported 1.8% of MACs on random int8 data. On this repository's `Acc24`, the all-127 row of length 64 takes the fix-up 16 times out of 64, which is 25%. `5a22lm-cli fixup` counts the same accumulator on `stories260K`. Weight matrices, query-key dots excluded: 551,624 of 96,470,016 true-product MACs (0.571%) and 553,401 latch-chain MACs (0.573%). Counting the length-8 query-key dots as well, those dots add 4,690,560 MACs and zero fix-ups, and the rates become 0.545% and 0.547%. The corpus is the five receipt prompts at 48 greedy steps plus one 132-token held-out paragraph, SHA-256 `bfbc53f9172b400962fad9df520940fff1102cc11776799b628c3dfe1c2d0516`. No matrix kind is over 10%. `wk` is the hottest kind at 1.577%. One `w1` row reaches 20 of 64 (31.25%), so the fix-up path stays required. The latch-chain partial and the true product disagree by a few thousand fix-ups in 96 million, so the rate does not choose between those forms. This is a host count on the integer reference, not a console measurement and not an emulator clock ([measured] host). This replaces ricohlm's biased-unsigned `bcc / inc` ([source] ricohlm math.md 3.1), because the signed product needs no bias.
+
+Percents below are truncated, the same way `fixup` prints them.
+
+| Kind | MACs | True-product fix-ups | Latch-chain fix-ups |
+| --- | ---: | ---: | ---: |
+| wq | 7,618,560 | 73,259 (0.961%) | 72,997 (0.958%) |
+| wk | 3,809,280 | 60,089 (1.577%) | 60,127 (1.578%) |
+| wv | 3,809,280 | 4,690 (0.123%) | 4,823 (0.126%) |
+| wo | 7,618,560 | 36,889 (0.484%) | 36,948 (0.484%) |
+| w1 | 20,474,880 | 148,074 (0.723%) | 148,224 (0.723%) |
+| w3 | 20,474,880 | 142,331 (0.695%) | 142,581 (0.696%) |
+| w2 | 20,474,880 | 5,771 (0.028%) | 5,769 (0.028%) |
+| classifier | 12,189,696 | 80,521 (0.660%) | 81,932 (0.672%) |
+| qk | 4,690,560 | 0 | 0 |
 
 ### 3.2 Design A: zero-latch, 16-bit operands
 
@@ -101,7 +115,7 @@ A host simulation of the documented latch rule matched the plain integer dot pro
 
 Cost per MAC, FastROM: `ldx` 4 fetch-or-ROM cycles = 24, `stx` 2 fetches + 1 I/O = 18, `ldy` 3 fetches + 1 WRAM = 26, `sty` 18, `clc` 12, `adc` 2 fetches + 2 I/O = 24, `bvs` 12: **134 bus clocks, 15 code bytes**. SlowROM: **166**. ca65 V2.19 assembles this sequence to 15 bytes (`AE ll hh 86 1B AC ll hh 84 1C 18 65 35 70 rr`) ([derived] assembled on the host).
 
-Extra costs, all [estimate]: refresh x1.030, about 3 clocks per MAC of per-row overhead (save the sum, switch DBR, call and return) on 64-wide rows, about 2 clocks per MAC of overflow fix-ups, and one zero row per distinct input vector (21 per token, about 0.6% of MACs). Total about **143 wall clocks per MAC FastROM, 176 SlowROM**, against the 179.2 and 220.5 the repo assumes.
+Extra costs: refresh x1.030, about 3 clocks per MAC of per-row overhead (save the sum, switch DBR, call and return) on 64-wide rows, and one zero row per distinct input vector (21 per token, about 0.6% of MACs) are still [estimate]. The fix-up piece inside the total below is the old allowance of about 2 clocks per MAC, from the 1.8% random rate times about 111 clocks for a taken `BVS`. At the measured weight-matrix latch-chain count, 553,401 of 96,470,016, that same taken cost is 0.637 clocks per MAC ([derived] `2 * 553401 / 96470016 / 0.018`, truncated to three decimals). The published total stays **143 wall clocks per MAC FastROM, 176 SlowROM**, because replacing 2 with 0.637 moves it by about 1.4 clocks and does not choose a kernel. Those totals are still set against the 179.2 and 220.5 the repo assumes.
 
 Parity risk: the result is only exact if nothing else writes `$210D-$210E` or `$211B-$2120` during the whole matrix, not only between two `$211B` writes. That makes the NMI rule stricter (section 6).
 
@@ -175,15 +189,15 @@ Each gain is that technique's own effect on the repo's formula at position 50, F
 | 5 | **Latch chain over zero-latch** (Design B over A) | 170 to 143 wall | 2.44 to 2.10 s (-14%) | section 3.2 and 3.3 |
 | 6 | **Classifier skip during prefill** | 32,768 fewer MACs per prompt token | -11% per prompt token, none while generating | ricohlm math.md 3.3 |
 | 7 | **Page-aligned D at `$2100`** for the ports | -12 per MAC; a misaligned D would cost +18 | 2.26 to 2.10 s (-7%) | WDC note 2, fullsnes `D=2100h` note |
-| 8 | **Signed-overflow fix-up** instead of a per-MAC 24-bit add | about 2 per MAC on average, against about 30 for adding a high byte on every MAC | about -0.4 s against the naive 24-bit form | section 3.1, host simulation |
+| 8 | **Signed-overflow fix-up** instead of a per-MAC 24-bit add | 0.637 clocks per MAC on the measured weight-matrix latch-chain rate, against about 30 for adding a high byte on every MAC. The old allowance was about 2, from a 1.8% random rate | the naive 24-bit form is still the expensive one. The 2.10 s planning figure is unchanged, because the 143-clock total still includes the old 2 | section 3.1, `fixup` on the integer reference |
 
 Combined estimate for Design B, position 50: **2.10 s per token FastROM, 2.60 s SlowROM** with the repo's 5% overhead, or 2.30 s and 2.84 s with ricohlm's 15%. At position 255: 3.25 s FastROM and 4.01 s SlowROM. For comparison, the repo's current figures are 2.56, 3.15 and 3.71 ([derived] same formula, attention at 179.2 and 220.5).
 
 ## 9. How these were checked, and what is not verified
 
-- **Checked on the host, and the check now lives in the repository.** `mac-check` applies fullsnes's write-twice rule (`M7A = new * 256 + old`, `$211C` also sets `old`, the product read as bits 8 to 23) and runs the textbook, zero-latch, and latch-chain forms. The latch model matches 4,800 random rows. The assembled bench ROM matches nine rows (widths 64 and 172, the edge vectors, and the fix-up counts) on the small Rust 65816 core. A flag-only NMI keeps every row. An NMI that writes `$211B` changes at least one. The fast run takes fewer host bus clocks than the slow run. Those clock totals are the host bus model, not a seconds-per-token figure, and they are not an emulator wall clock. The earlier host script's 1.8% fix-up rate on random data is still the figure in section 3.1. None of this ran on a console, on MesenCE, or on ares. **[unverified] on hardware.**
+- **Checked on the host, and the check now lives in the repository.** `mac-check` applies fullsnes's write-twice rule (`M7A = new * 256 + old`, `$211C` also sets `old`, the product read as bits 8 to 23) and runs the textbook, zero-latch, and latch-chain forms. The latch model matches 4,800 random rows. The assembled bench ROM matches nine rows (widths 64 and 172, the edge vectors, and the fix-up counts) on the small Rust 65816 core. A flag-only NMI keeps every row. An NMI that writes `$211B` changes at least one. The fast run takes fewer host bus clocks than the slow run. Those clock totals are the host bus model, not a seconds-per-token figure, and they are not an emulator wall clock. The fix-up rate on `stories260K` activations is the host count in section 3.1, not the earlier script's 1.8%. None of this ran on a console, on MesenCE, or on ares. **[unverified] on hardware.**
 - **[unverified]** That real consoles and accurate emulators implement `old` exactly as fullsnes describes for single writes to `$211B`. The SNESdev page documents the same rule ("M7A = (value << 8) | mode7_latch"). The Rust core follows that rule. An independent emulator has not.
-- **[unverified]** The overflow fix-up rate on real `stories260K` activations. Random data gave 1.8%.
+- **Checked on the host.** The overflow fix-up rate on `stories260K` activations is section 3.1. An earlier random-data script reported 1.8%. The console and the emulators have not run this count.
 - **[unverified]** The per-row overhead (3 clocks per MAC) and the unrolled code size (about 101 KiB).
 - **[unverified]** Whether the 16-bit `$211A` store in Design A is harmless on hardware outside Mode 7. fullsnes describes M7SEL as a Mode 7 display setting only.
 - **Not consulted.** The Eyes and Lichty programming manual (no copy was available, so every cycle fact here is from the WDC datasheet), Anomie's register docs, the SNESdev forums and the Super Famicom wiki pages on timing. A follow-up pass should cross-check sections 1 and 2 against them.

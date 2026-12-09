@@ -6,6 +6,7 @@
 //! Context on this reference is 256 positions, the SNES baseline. The float
 //! cache still covers the trained 512.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
@@ -23,6 +24,119 @@ pub const RECEIPT_PROMPTS: [(&str, &str); 5] = [
     ("lily_had", "Lily had a"),
     ("tim_went", "Tim went to the"),
 ];
+
+/// Matrix kinds for the signed-overflow fix-up counter. `qk` is the int8
+/// query-key dot. The attention value mix is not in this list: its summand
+/// is a scaled probability, not an int8 product.
+pub const FIXUP_KINDS: [&str; 9] = ["wq", "wk", "wv", "wo", "w1", "w3", "w2", "classifier", "qk"];
+
+pub const FIX_WQ: usize = 0;
+pub const FIX_WK: usize = 1;
+pub const FIX_WV: usize = 2;
+pub const FIX_WO: usize = 3;
+pub const FIX_W1: usize = 4;
+pub const FIX_W3: usize = 5;
+pub const FIX_W2: usize = 6;
+pub const FIX_CLASSIFIER: usize = 7;
+pub const FIX_QK: usize = 8;
+
+#[derive(Clone, Debug)]
+pub struct WorstRow {
+    pub fixups: u32,
+    pub n_in: u32,
+    pub ppm: u64,
+    pub label: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct FixupSnapshot {
+    pub macs: [u64; 9],
+    pub true_fixups: [u64; 9],
+    pub latch_fixups: [u64; 9],
+    pub worst_true_count: [WorstRow; 9],
+    pub worst_true_rate: [WorstRow; 9],
+    pub worst_latch_count: [WorstRow; 9],
+    pub worst_latch_rate: [WorstRow; 9],
+}
+
+struct FixupMeter {
+    place: String,
+    kind: usize,
+    macs: [u64; 9],
+    true_fixups: [u64; 9],
+    latch_fixups: [u64; 9],
+    worst_true_count: [WorstRow; 9],
+    worst_true_rate: [WorstRow; 9],
+    worst_latch_count: [WorstRow; 9],
+    worst_latch_rate: [WorstRow; 9],
+}
+
+fn blank_worst() -> WorstRow {
+    WorstRow {
+        fixups: 0,
+        n_in: 0,
+        ppm: 0,
+        label: String::new(),
+    }
+}
+
+fn blank_worsts() -> [WorstRow; 9] {
+    std::array::from_fn(|_| blank_worst())
+}
+
+fn ppm(fixups: u32, n_in: u32) -> u64 {
+    if n_in == 0 {
+        0
+    } else {
+        u64::from(fixups) * 1_000_000 / u64::from(n_in)
+    }
+}
+
+fn consider_count(slot: &mut WorstRow, fixups: u32, n_in: u32, rate: u64, label: &str) {
+    if fixups > slot.fixups {
+        slot.fixups = fixups;
+        slot.n_in = n_in;
+        slot.ppm = rate;
+        slot.label = label.to_string();
+    }
+}
+
+fn consider_rate(slot: &mut WorstRow, fixups: u32, n_in: u32, rate: u64, label: &str) {
+    if rate > slot.ppm {
+        slot.fixups = fixups;
+        slot.n_in = n_in;
+        slot.ppm = rate;
+        slot.label = label.to_string();
+    }
+}
+
+impl FixupMeter {
+    fn new() -> Self {
+        Self {
+            place: String::new(),
+            kind: 0,
+            macs: [0; 9],
+            true_fixups: [0; 9],
+            latch_fixups: [0; 9],
+            worst_true_count: blank_worsts(),
+            worst_true_rate: blank_worsts(),
+            worst_latch_count: blank_worsts(),
+            worst_latch_rate: blank_worsts(),
+        }
+    }
+
+    fn snapshot(&self) -> FixupSnapshot {
+        FixupSnapshot {
+            macs: self.macs,
+            true_fixups: self.true_fixups,
+            latch_fixups: self.latch_fixups,
+            worst_true_count: self.worst_true_count.clone(),
+            worst_true_rate: self.worst_true_rate.clone(),
+            worst_latch_count: self.worst_latch_count.clone(),
+            worst_latch_rate: self.worst_latch_rate.clone(),
+        }
+    }
+}
 
 pub fn crc16_ccitt(data: &[u8], init: u16) -> u16 {
     let mut crc = init;
@@ -479,6 +593,7 @@ pub struct IntTransformer {
     pub other_sat: usize,
     pub max_abs_res_q11: i32,
     pub max_abs_qk_q9: i32,
+    fixup: RefCell<Option<FixupMeter>>,
 }
 
 impl IntTransformer {
@@ -549,6 +664,7 @@ impl IntTransformer {
             other_sat: 0,
             max_abs_res_q11: 0,
             max_abs_qk_q9: 0,
+            fixup: RefCell::new(None),
         })
     }
 
@@ -579,6 +695,7 @@ impl IntTransformer {
             other_sat: 0,
             max_abs_res_q11: 0,
             max_abs_qk_q9: 0,
+            fixup: RefCell::new(None),
         })
     }
 
@@ -626,6 +743,82 @@ impl IntTransformer {
         (out, m_x, e_x)
     }
 
+    pub fn start_fixup_count(&mut self) {
+        *self.fixup.borrow_mut() = Some(FixupMeter::new());
+    }
+
+    pub fn set_fixup_place(&self, place: &str) {
+        if let Some(meter) = self.fixup.borrow_mut().as_mut() {
+            meter.place = place.to_string();
+        }
+    }
+
+    pub fn set_fixup_kind(&self, kind: usize) {
+        if let Some(meter) = self.fixup.borrow_mut().as_mut() {
+            meter.kind = kind;
+        }
+    }
+
+    pub fn fixup_totals(&self) -> Option<FixupSnapshot> {
+        self.fixup.borrow().as_ref().map(FixupMeter::snapshot)
+    }
+
+    fn note_fixup(&self, n_in: u32, true_fx: u32, latch_fx: u32, row_label: impl Fn() -> String) {
+        let mut guard = self.fixup.borrow_mut();
+        let Some(meter) = guard.as_mut() else {
+            return;
+        };
+        let kind = meter.kind;
+        meter.macs[kind] += u64::from(n_in);
+        meter.true_fixups[kind] += u64::from(true_fx);
+        meter.latch_fixups[kind] += u64::from(latch_fx);
+        let true_ppm = ppm(true_fx, n_in);
+        let latch_ppm = ppm(latch_fx, n_in);
+        let beats = true_fx > meter.worst_true_count[kind].fixups
+            || latch_fx > meter.worst_latch_count[kind].fixups
+            || true_ppm > meter.worst_true_rate[kind].ppm
+            || latch_ppm > meter.worst_latch_rate[kind].ppm;
+        if !beats {
+            return;
+        }
+        let label = format!("{} {} {}", meter.place, FIXUP_KINDS[kind], row_label());
+        consider_count(
+            &mut meter.worst_true_count[kind],
+            true_fx,
+            n_in,
+            true_ppm,
+            &label,
+        );
+        consider_rate(
+            &mut meter.worst_true_rate[kind],
+            true_fx,
+            n_in,
+            true_ppm,
+            &label,
+        );
+        consider_count(
+            &mut meter.worst_latch_count[kind],
+            latch_fx,
+            n_in,
+            latch_ppm,
+            &label,
+        );
+        consider_rate(
+            &mut meter.worst_latch_rate[kind],
+            latch_fx,
+            n_in,
+            latch_ppm,
+            &label,
+        );
+    }
+
+    fn record_fixup_zeros(&self, macs: u64) {
+        if let Some(meter) = self.fixup.borrow_mut().as_mut() {
+            let kind = meter.kind;
+            meter.macs[kind] += macs;
+        }
+    }
+
     fn matvec_rescale(
         &self,
         m: &QMatrix,
@@ -635,18 +828,31 @@ impl IntTransformer {
         out_q: i32,
         sat_counter: &mut usize,
     ) -> Vec<i16> {
+        let metering = self.fixup.borrow().is_some();
         if m_x == 0 {
+            if metering {
+                self.record_fixup_zeros((m.n_out * m.n_in) as u64);
+            }
             return vec![0; m.n_out];
         }
         let mut out = Vec::with_capacity(m.n_out);
         for i in 0..m.n_out {
-            let row = &m.w[i * m.n_in..(i + 1) * m.n_in];
-            let mut acc = 0_i64;
-            for (j, &qj) in row.iter().enumerate() {
-                let xj = x_q[j] as i64;
-                if xj != 0 {
-                    acc += xj * (qj as i64);
+            let acc = {
+                let row = &m.w[i * m.n_in..(i + 1) * m.n_in];
+                let mut acc = 0_i64;
+                for (j, &qj) in row.iter().enumerate() {
+                    let xj = x_q[j] as i64;
+                    if xj != 0 {
+                        acc += xj * (qj as i64);
+                    }
                 }
+                acc
+            };
+            if metering {
+                let row = &m.w[i * m.n_in..(i + 1) * m.n_in];
+                let true_fx = crate::mac::true_product_fixups(row, x_q);
+                let latch_fx = crate::mac::latch_chain_fixups(row, x_q);
+                self.note_fixup(m.n_in as u32, true_fx, latch_fx, || format!("row {i}"));
             }
             out.push(rescale_acc(
                 acc,
@@ -793,10 +999,13 @@ impl IntTransformer {
             let rms_att = self.layers[l].rms_att;
             let (xb_q, mx, ex) = self.rmsnorm_quant(&x, &rms_att);
             let mut other_sat = self.other_sat;
+            self.set_fixup_kind(FIX_WQ);
             let mut q =
                 self.matvec_rescale(&self.layers[l].wq, &xb_q, mx, ex, Q_QK, &mut other_sat);
+            self.set_fixup_kind(FIX_WK);
             let mut k =
                 self.matvec_rescale(&self.layers[l].wk, &xb_q, mx, ex, Q_QK, &mut other_sat);
+            self.set_fixup_kind(FIX_WV);
             let v = self.matvec_rescale(&self.layers[l].wv, &xb_q, mx, ex, Q_RES, &mut other_sat);
             self.other_sat = other_sat;
             self.rope_inplace(&mut q, 8, pos);
@@ -822,6 +1031,8 @@ impl IntTransformer {
                     min_ev = self.v_cache_e[ts];
                 }
             }
+            self.set_fixup_kind(FIX_QK);
+            let metering = self.fixup.borrow().is_some();
             for h in 0..8 {
                 let kvh = (h >> 1) * 8;
                 let qh_off = h * 8;
@@ -830,8 +1041,21 @@ impl IntTransformer {
                     let ts = l * MAX_POS + t;
                     let mkt = self.k_cache_m[ts] as i64;
                     if mq == 0 || mkt == 0 {
+                        if metering {
+                            self.record_fixup_zeros(8);
+                        }
                         scores_q6.push(0);
                         continue;
+                    }
+                    if metering {
+                        let mut qs = [0_i8; 8];
+                        let mut ks = [0_i8; 8];
+                        qs.copy_from_slice(&q_q[qh_off..qh_off + 8]);
+                        let kbase = ts * 32 + kvh;
+                        ks.copy_from_slice(&self.k_cache_q[kbase..kbase + 8]);
+                        let true_fx = crate::mac::true_product_fixups(&qs, &ks);
+                        let latch_fx = crate::mac::latch_chain_fixups(&qs, &ks);
+                        self.note_fixup(8, true_fx, latch_fx, || format!("head {h} pos {t}"));
                     }
                     let ekt = self.k_cache_e[ts] as i32;
                     let mut dot = 0_i64;
@@ -879,6 +1103,7 @@ impl IntTransformer {
             }
             let (att_q, ma, ea) = self.quantize_vec_i16(&att_out_q11, Q_RES);
             let mut other_sat = self.other_sat;
+            self.set_fixup_kind(FIX_WO);
             let wo_out =
                 self.matvec_rescale(&self.layers[l].wo, &att_q, ma, ea, Q_RES, &mut other_sat);
             self.other_sat = other_sat;
@@ -889,12 +1114,15 @@ impl IntTransformer {
             let rms_ffn = self.layers[l].rms_ffn;
             let (xb_q, mx, ex) = self.rmsnorm_quant(&x, &rms_ffn);
             let mut other_sat = self.other_sat;
+            self.set_fixup_kind(FIX_W1);
             let hb = self.matvec_rescale(&self.layers[l].w1, &xb_q, mx, ex, Q_RES, &mut other_sat);
+            self.set_fixup_kind(FIX_W3);
             let hb2 = self.matvec_rescale(&self.layers[l].w3, &xb_q, mx, ex, Q_RES, &mut other_sat);
             self.other_sat = other_sat;
             let gated_q11 = self.swiglu_q11(&hb, &hb2);
             let (g_q, mg, eg) = self.quantize_vec_i16(&gated_q11, Q_RES);
             let mut other_sat = self.other_sat;
+            self.set_fixup_kind(FIX_W2);
             let w2_out =
                 self.matvec_rescale(&self.layers[l].w2, &g_q, mg, eg, Q_RES, &mut other_sat);
             self.other_sat = other_sat;
@@ -906,6 +1134,7 @@ impl IntTransformer {
         let rms_final = self.rms_final;
         let (xf_q, mxf, exf) = self.rmsnorm_quant(&x, &rms_final);
         let mut other_sat = self.other_sat;
+        self.set_fixup_kind(FIX_CLASSIFIER);
         let logits = self.matvec_rescale(&self.emb, &xf_q, mxf, exf, Q_QK, &mut other_sat);
         self.other_sat = other_sat;
         logits
@@ -1355,6 +1584,7 @@ mod tests {
             other_sat: 0,
             max_abs_res_q11: 0,
             max_abs_qk_q9: 0,
+            fixup: RefCell::new(None),
         }
     }
 
