@@ -2,7 +2,7 @@
 ;
 ; The rules enforced on this tree:
 ;   R1  Cart source ends in .s or .inc.
-;   R2  No .import or .importzp (no cc65 C runtime).
+;   R2  No .import, .importzp, .autoimport, .forceimport, or .macpack.
 ;   R3  .incbin only from tables/, and the path contains no "..".
 ;       .include has no ".." and is not absolute, so it stays in the tree.
 ;   R4  No SA-1 ($2200-$23FF) or Super FX ($3000-$34FF) operands.

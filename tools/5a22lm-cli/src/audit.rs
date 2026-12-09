@@ -104,12 +104,12 @@ fn scan_file(path: &Path, out: &mut Vec<Violation>) -> Result<(), String> {
     for (idx, line) in text.lines().enumerate() {
         let code = code_portion(line);
         let lower = code.to_ascii_lowercase();
-        if import_directive(&lower) {
+        if let Some(detail) = runtime_directive(&lower) {
             out.push(Violation {
                 rule: "R2",
                 path: rel.clone(),
                 line: idx + 1,
-                detail: "cc65 runtime import".to_string(),
+                detail: detail.to_string(),
             });
         }
         if let Some(inc) = incbin_path(&code) {
@@ -156,14 +156,32 @@ fn selects_65816(text: &str) -> bool {
         || lower.contains(".setcpu '65816'")
 }
 
-fn import_directive(lower_code: &str) -> bool {
+/// cc65 runtime imports and macro packages. `.import` does not match
+/// `.importzp` once the character after the word is checked, so both are listed.
+fn runtime_directive(lower_code: &str) -> Option<&'static str> {
+    const WORDS: &[(&str, &str)] = &[
+        (".autoimport", "cc65 .autoimport"),
+        (".forceimport", "cc65 .forceimport"),
+        (".importzp", "cc65 runtime import"),
+        (".import", "cc65 runtime import"),
+        (".macpack", "cc65 .macpack"),
+    ];
+    WORDS
+        .iter()
+        .find(|(word, _)| directive_word(lower_code, word))
+        .map(|(_, detail)| *detail)
+}
+
+fn directive_word(lower_code: &str, directive: &str) -> bool {
     let bytes = lower_code.as_bytes();
-    let needle = b".import";
+    let needle = directive.as_bytes();
     let mut i = 0;
     while i + needle.len() <= bytes.len() {
         if &bytes[i..i + needle.len()] == needle {
-            let boundary_before = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
-            if boundary_before {
+            let before_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+            let after = i + needle.len();
+            let after_ok = after == bytes.len() || !bytes[after].is_ascii_alphanumeric();
+            if before_ok && after_ok {
                 return true;
             }
         }
@@ -582,6 +600,38 @@ mod tests {
             !violations
                 .iter()
                 .any(|v| v.path.ends_with("stay.s") && v.rule == "R3"),
+            "{violations:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn autoimport_forceimport_and_macpack_are_rejected() {
+        let dir = std::env::temp_dir().join(format!("a22lm-audit-rt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("auto.s"), ".p816\n.autoimport on\n").unwrap();
+        std::fs::write(dir.join("force.s"), ".p816\n.forceimport _printf\n").unwrap();
+        std::fs::write(dir.join("pack.s"), ".p816\n.macpack longbranch\n").unwrap();
+        std::fs::write(dir.join("zp.s"), ".p816\n.importzp sp\n").unwrap();
+        std::fs::write(dir.join("note.s"), ".p816\nlda $10 ; .macpack longbranch\n").unwrap();
+        let mut violations = Vec::new();
+        audit_tree(&dir, &mut violations).unwrap();
+        for (name, detail) in [
+            ("auto.s", ".autoimport"),
+            ("force.s", ".forceimport"),
+            ("pack.s", ".macpack"),
+            ("zp.s", "runtime import"),
+        ] {
+            assert!(
+                violations
+                    .iter()
+                    .any(|v| v.rule == "R2" && v.path.ends_with(name) && v.detail.contains(detail)),
+                "{name} {violations:?}"
+            );
+        }
+        assert!(
+            !violations.iter().any(|v| v.path.ends_with("note.s")),
             "{violations:?}"
         );
         let _ = std::fs::remove_dir_all(&dir);

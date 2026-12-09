@@ -362,7 +362,8 @@ VERBS:
             including the planted self-test. A source file past 2 MiB is rejected.
             A symlink is rejected and not followed. A fifo, socket, or device
             is rejected and not opened. An .include that contains .. or starts
-            with / is rejected.
+            with / is rejected. .autoimport, .forceimport, and .macpack are
+            rejected along with .import and .importzp.
   hygiene   Reject tracked weights, ROM images, Python, em dashes, en dashes,
             emoji, cancel-in-progress, and self-hosted runners. Names are raw
             git paths, so a newline in a name cannot hide a file. A text file
