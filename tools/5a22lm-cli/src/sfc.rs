@@ -13,6 +13,8 @@ use std::path::Path;
 pub const LOROM_HEADER: usize = 0x7FC0;
 pub const MIN_ROM: usize = 32 * 1024;
 pub const MAX_ROM: usize = 8 * 1024 * 1024;
+/// Bytes read from a reset or NMI vector. This is not a disassembler.
+const VECTOR_WINDOW: usize = 96;
 
 pub const EXPECTED_MODEL_SHA256: &str =
     "b0a507e7ad0f626624f17112325e66691f9076d622e1d3274d103d00299f2696";
@@ -186,8 +188,10 @@ pub fn inspect(rom: &[u8]) -> Result<SfcReport, String> {
 /// the matrix loop uses. Read-modify-write counts as a write: INC, DEC, ASL,
 /// LSR, ROL, ROR, TSB, and TRB, absolute or direct page. The scan is not a
 /// disassembler: it stops at the first `$40`. An indexed write is judged by
-/// its base address. HDMA tables, bank-crossing weights, and the save layout
-/// are reported as not checked. An execution trace is issue #17.
+/// its base address. The FastROM claim is the first 96 bytes at the reset
+/// vector: a `STA $420D` and a `JML` or `JSL` into bank `$80-$FF` later in
+/// the image do not count. HDMA tables, bank-crossing weights, and the save
+/// layout are reported as not checked. An execution trace is issue #17.
 pub fn preflight(rom: &[u8]) -> Result<Vec<String>, String> {
     let report = inspect(rom)?;
     check_fastrom_claim(rom, report.fastrom)?;
@@ -204,8 +208,12 @@ fn check_fastrom_claim(rom: &[u8], fastrom: bool) -> Result<(), String> {
     if !fastrom {
         return Ok(());
     }
-    let memsel = rom.windows(3).any(|w| w == [0x8D, 0x0D, 0x42]);
-    let high = long_call_to_high_bank(rom);
+    let reset = u16::from_le_bytes([rom[0x7FFC], rom[0x7FFD]]);
+    let start = (reset - 0x8000) as usize;
+    let end = (start + VECTOR_WINDOW).min(rom.len());
+    let path = &rom[start..end];
+    let memsel = path.windows(3).any(|w| w == [0x8D, 0x0D, 0x42]);
+    let high = long_call_to_high_bank(path);
     if memsel && high {
         return Ok(());
     }
@@ -217,7 +225,7 @@ fn check_fastrom_claim(rom: &[u8], fastrom: bool) -> Result<(), String> {
         "no JML or JSL to bank $80-$FF"
     };
     Err(format!(
-        "FastROM bit set at $00:FFD5 (file 0x7FD5) but the image has {missing}"
+        "FastROM bit set at $00:FFD5 (file 0x7FD5) but the reset path at ${reset:04X} has {missing}"
     ))
 }
 
@@ -266,7 +274,7 @@ fn check_nmi_latch(rom: &[u8]) -> Result<(), String> {
             "NMI vector ${vec:04X} at $00:FFEA points past the image"
         ));
     }
-    let end = (start + 96).min(rom.len());
+    let end = (start + VECTOR_WINDOW).min(rom.len());
     let mut i = start;
     while i + 2 < end {
         if rom[i] == 0x40 {
@@ -625,18 +633,40 @@ mod tests {
 
     #[test]
     fn preflight_accepts_fastrom_when_memsel_and_a_high_bank_call_are_present() {
+        // JML ($5C) and JSL ($22) both count, inside the reset window.
+        for op in [0x5Cu8, 0x22] {
+            let mut rom = base_rom();
+            rom[LOROM_HEADER + 0x15] = 0x30;
+            rom[0x20] = 0x8D;
+            rom[0x21] = 0x0D;
+            rom[0x22] = 0x42;
+            rom[0x24] = op;
+            rom[0x25] = 0x00;
+            rom[0x26] = 0x80;
+            rom[0x27] = 0x80;
+            fix_lorom_checksum(&mut rom).unwrap();
+            let notes = preflight(&rom).unwrap();
+            assert_eq!(notes.len(), 3);
+        }
+    }
+
+    #[test]
+    fn preflight_rejects_fastrom_bytes_that_are_not_on_the_reset_path() {
         let mut rom = base_rom();
         rom[LOROM_HEADER + 0x15] = 0x30;
-        rom[0x20] = 0x8D;
-        rom[0x21] = 0x0D;
-        rom[0x22] = 0x42;
-        rom[0x24] = 0x5C;
-        rom[0x25] = 0x00;
-        rom[0x26] = 0x80;
-        rom[0x27] = 0x80;
+        // Past the 96-byte reset window. A whole-image search would accept these.
+        rom[0x1000] = 0x8D;
+        rom[0x1001] = 0x0D;
+        rom[0x1002] = 0x42;
+        rom[0x1004] = 0x5C;
+        rom[0x1005] = 0x00;
+        rom[0x1006] = 0x80;
+        rom[0x1007] = 0x80;
         fix_lorom_checksum(&mut rom).unwrap();
-        let notes = preflight(&rom).unwrap();
-        assert_eq!(notes.len(), 3);
+        let err = preflight(&rom).unwrap_err();
+        assert!(err.contains("reset path"), "{err}");
+        assert!(err.contains("$8000"), "{err}");
+        assert!(err.contains("8D 0D 42"), "{err}");
     }
 
     #[test]

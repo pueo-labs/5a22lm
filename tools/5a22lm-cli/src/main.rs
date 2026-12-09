@@ -445,8 +445,9 @@ VERBS:
             Check LoROM geometry, header, checksum, and the SEI/CLC/XCE reset.
             The stock map byte is $20 or $30. A low nibble of 0 is not enough.
             The stock chipset byte is $00, $01, or $02. A coprocessor chipset is rejected.
-            Also reject a FastROM bit with no MEMSEL store and no high-bank
-            call, a RAM chipset whose size byte is 0, and an NMI absolute store
+            Also reject a FastROM bit whose first 96 reset bytes lack a MEMSEL
+            store or a high-bank call. Bytes later in the image do not count.
+            Also reject a RAM chipset whose size byte is 0, and an NMI absolute store
             to the multiplier latch, including STZ absolute and STA long,X into
             bank zero. Read-modify-write of that latch (INC, DEC, ASL, LSR, ROL,
             ROR, TSB, TRB), absolute or direct page, is rejected too. A direct-page
