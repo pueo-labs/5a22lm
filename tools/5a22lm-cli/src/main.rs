@@ -446,6 +446,7 @@ VERBS:
             The fourth byte must be CLD.
             The stock map byte is $20 or $30. A low nibble of 0 is not enough.
             The stock chipset byte is $00, $01, or $02. A coprocessor chipset is rejected.
+            The stock destination byte is $00 or $01.
             Also reject a FastROM bit whose first 96 reset bytes lack a MEMSEL
             store or a high-bank call. Bytes later in the image do not count.
             Also reject a RAM chipset whose size byte is 0, and an NMI absolute store

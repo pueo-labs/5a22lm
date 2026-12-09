@@ -197,6 +197,7 @@ pub fn preflight(rom: &[u8]) -> Result<Vec<String>, String> {
     check_reset_cld(rom, report.reset)?;
     check_fastrom_claim(rom, report.fastrom)?;
     check_sram_header(rom)?;
+    check_destination(rom)?;
     check_nmi_latch(rom)?;
     Ok(vec![
         "HDMA tables are not checked; a table is not separable from other bytes without a map or an execution trace".to_string(),
@@ -272,6 +273,17 @@ fn check_sram_header(rom: &[u8]) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+fn check_destination(rom: &[u8]) -> Result<(), String> {
+    // SNESdev: $00 and $01 are always NTSC. Other codes are not settled here.
+    let country = rom[LOROM_HEADER + 0x19];
+    if matches!(country, 0x00 | 0x01) {
+        return Ok(());
+    }
+    Err(format!(
+        "destination ${country:02X} at $00:FFD9 (file 0x7FD9) is not stock NTSC $00 or $01"
+    ))
 }
 
 fn check_nmi_latch(rom: &[u8]) -> Result<(), String> {
@@ -496,6 +508,34 @@ mod tests {
         assert!(err.contains("CLD"), "{err}");
         assert!(err.contains("$EA"), "{err}");
         assert!(err.contains("$00:8003"), "{err}");
+    }
+
+    #[test]
+    fn preflight_rejects_a_destination_outside_00_and_01() {
+        // $02 is Europe. $0F is Canada. The page does not call either always NTSC.
+        for country in [0x02u8, 0x0F, 0x10] {
+            let mut rom = base_rom();
+            rom[LOROM_HEADER + 0x19] = country;
+            fix_lorom_checksum(&mut rom).unwrap();
+            let err = preflight(&rom).unwrap_err();
+            assert!(
+                err.contains(&format!("destination ${country:02X}")),
+                "{err}"
+            );
+            assert!(err.contains("$00:FFD9"), "{err}");
+            assert!(err.contains("$00 or $01"), "{err}");
+        }
+    }
+
+    #[test]
+    fn preflight_accepts_japan_and_north_america() {
+        for country in [0x00u8, 0x01] {
+            let mut rom = base_rom();
+            rom[LOROM_HEADER + 0x19] = country;
+            fix_lorom_checksum(&mut rom).unwrap();
+            let notes = preflight(&rom).unwrap();
+            assert_eq!(notes.len(), 3);
+        }
     }
 
     #[test]
