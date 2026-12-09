@@ -7,8 +7,8 @@
 ;       .include is a quoted path with no "..", no backslash, and not absolute.
 ;   R4  No SA-1 ($2200-$23FF) or Super FX ($3000-$34FF) operands.
 ;       A leading zero, an underscore, or a literal expression does not
-;       hide that address. $7E3000 is a different bank and is not this
-;       window.
+;       hide that address. A character constant is a literal.
+;       $7E3000 is a different bank and is not this window.
 ;   R5  No tracked weight or ROM image (.bin .pt .gguf .sfc .smc .nes .rom).
 ;   R6  Every cart .s file selects the 65816 (.p816 or .setcpu "65816").
 ;

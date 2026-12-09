@@ -103,7 +103,7 @@ fn scan_file(path: &Path, out: &mut Vec<Violation>) -> Result<(), String> {
     }
     for (idx, line) in text.lines().enumerate() {
         let code = code_portion(line);
-        let lower = code.to_ascii_lowercase();
+        let lower = lower_code(&code);
         if let Some(detail) = runtime_directive(&lower) {
             out.push(Violation {
                 rule: "R2",
@@ -244,10 +244,10 @@ fn directive_path(code: &str, directive: &str) -> Option<PathArg> {
 
 /// A bank-0 address in the SA-1 or Super FX window. ca65 folds `$03000`,
 /// `12288`, `%0011000000000000`, `12_288`, `$2FFF+1+1`, `$1800<<1`,
-/// `$1800*2`, `$6000/2`, `~$CFFF&$FFFF`, and `>$013000<<8` to `lda $3000`.
-/// A literal expression uses ca65 precedence, including the byte operators
-/// `<`, `>`, and `^`. A symbol stops the fold, so `stz vmadd+1` stays clean.
-/// `$7E3000` is a different bank.
+/// `$1800*2`, `$6000/2`, `~$CFFF&$FFFF`, `>$013000<<8`, and `'0'<<8` to
+/// `lda $3000`. A literal expression uses ca65 precedence, including the
+/// byte operators `<`, `>`, and `^` and a character constant. A symbol stops
+/// the fold, so `stz vmadd+1` stays clean. `$7E3000` is a different bank.
 fn coprocessor_operand(lower_code: &str) -> bool {
     let b = lower_code.as_bytes();
     let mut i = 0;
@@ -276,7 +276,12 @@ fn starts_literal(bytes: &[u8], i: usize) -> bool {
 }
 
 fn starts_expr(bytes: &[u8], i: usize) -> bool {
-    if starts_literal(bytes, i) || bytes[i] == b'~' || bytes[i] == b'(' || bytes[i] == b'^' {
+    if starts_literal(bytes, i)
+        || bytes[i] == b'~'
+        || bytes[i] == b'('
+        || bytes[i] == b'^'
+        || bytes[i] == b'\''
+    {
         return true;
     }
     if bytes[i] == b'<' && !two_char_op(bytes, i) {
@@ -390,6 +395,9 @@ impl<'a> Parser<'a> {
         if bytes.is_empty() {
             return Fold::None;
         }
+        if bytes[0] == b'\'' {
+            return self.char_literal();
+        }
         let radix: i64 = if bytes[0] == b'$' {
             self.at += 1;
             16
@@ -426,6 +434,16 @@ impl<'a> Parser<'a> {
         }
         self.at += n;
         Fold::Value(acc)
+    }
+
+    fn char_literal(&mut self) -> Fold {
+        let bytes = self.rest().as_bytes();
+        if bytes.len() >= 3 && bytes[0] == b'\'' && bytes[1] != b'\'' && bytes[2] == b'\'' {
+            let value = i64::from(bytes[1]);
+            self.at += 3;
+            return Fold::Value(value);
+        }
+        Fold::None
     }
 }
 
@@ -639,6 +657,40 @@ fn fold_byte(value: Fold, shift: u32) -> Fold {
         Fold::Value(n) => Fold::Value(i64::from((n as u32 >> shift) & 0xFF)),
         other => other,
     }
+}
+
+/// Lowercase a code line, but keep a character constant's byte. `'A'+$34BE`
+/// is `$34FF` in the Super FX window. Lowercasing the letter first would
+/// move that sum out of the window. Bytes inside double quotes still fold,
+/// so an include path is unchanged.
+fn lower_code(code: &str) -> String {
+    let bytes = code.as_bytes();
+    let mut out = String::with_capacity(code.len());
+    let mut i = 0;
+    let mut in_string = false;
+    while i < bytes.len() {
+        let ch = code[i..].chars().next().unwrap_or('\u{FFFD}');
+        if ch == '"' {
+            in_string = !in_string;
+            out.push(ch);
+            i += 1;
+            continue;
+        }
+        if !in_string
+            && ch == '\''
+            && i + 2 < bytes.len()
+            && bytes[i + 1].is_ascii()
+            && bytes[i + 1] != b'\''
+            && bytes[i + 2] == b'\''
+        {
+            out.push_str(&code[i..i + 3]);
+            i += 3;
+            continue;
+        }
+        out.push(ch.to_ascii_lowercase());
+        i += ch.len_utf8();
+    }
+    out
 }
 
 fn code_portion(line: &str) -> String {
@@ -950,6 +1002,17 @@ mod tests {
         assert!(coprocessor_operand("lda .hibyte($013000)<<8"));
         assert!(coprocessor_operand("lda .bankbyte($300000)<<8"));
         assert!(coprocessor_operand("lda >$013000 << 8 | $00"));
+        assert!(coprocessor_operand("lda '0'<<8"));
+        assert!(coprocessor_operand("lda '0' << 8"));
+        assert!(coprocessor_operand("lda '0'*256"));
+        assert!(coprocessor_operand(&lower_code("lda 'A'+$34BE")));
+        assert!(!coprocessor_operand("lda '0'"));
+        assert!(!coprocessor_operand(".byte '5', 'a'"));
+        assert!(!coprocessor_operand("don't"));
+        assert_eq!(
+            lower_code(".INCLUDE \"Tables/W.BIN\""),
+            ".include \"tables/w.bin\""
+        );
         assert!(coprocessor_operand("lda $2800+$0800"));
         assert!(coprocessor_operand("lda $3500-1"));
         assert!(!coprocessor_operand("lda $7e3000"));
