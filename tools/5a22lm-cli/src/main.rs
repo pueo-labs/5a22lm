@@ -449,8 +449,10 @@ VERBS:
             The stock destination byte is $00 or $01.
             Also reject a FastROM bit whose first 96 reset bytes lack a MEMSEL
             store or a high-bank call. The store counts when the previous
-            instruction is LDA # with bit 0 set. Those bytes count only as
-            instructions. An RTI opcode ends that path. An operand that looks
+            instruction is LDA # with bit 0 set. The last straight-line write
+            to $420D is the one that counts. Those bytes count only as
+            instructions. A JML ends that path. A JSL returns, so the walk
+            continues. An RTI opcode ends that path too. An operand that looks
             like STA $420D or like JML does not count. Bytes later in the
             image do not count.
             Also reject a RAM chipset whose size byte is 0, and an NMI absolute store

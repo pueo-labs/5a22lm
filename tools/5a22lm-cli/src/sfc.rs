@@ -192,9 +192,12 @@ pub fn inspect(rom: &[u8]) -> Result<SfcReport, String> {
 /// its base address. The FastROM claim is the first 96 bytes at the reset
 /// vector, read as instructions. `STA $420D` is opcode `$8D` only, and it
 /// counts when the previous instruction is `LDA #` with bit 0 set. The
-/// accumulator is not tracked through any other instruction. `JML` and
-/// `JSL` count only as opcodes, and only into bank `$80-$FF`. An RTI opcode
-/// ends that path. The same bytes later in the image do not count. HDMA
+/// accumulator is not tracked through any other instruction. The last
+/// straight-line write to `$420D` is the one that counts. `STZ`, a
+/// read-modify-write, or a long store clears it. `JML` and `JSL` count only
+/// as opcodes, and only into bank `$80-$FF`. A `JML` ends the path. A `JSL`
+/// returns, so the walk continues. An RTI opcode ends that path too. The
+/// same bytes later in the image do not count. HDMA
 /// tables, bank-crossing weights, and the save layout are reported as not
 /// checked. An execution trace is issue #17.
 pub fn preflight(rom: &[u8]) -> Result<Vec<String>, String> {
@@ -247,9 +250,12 @@ fn check_fastrom_claim(rom: &[u8], fastrom: bool) -> Result<(), String> {
 }
 
 /// Walk the reset path as instructions. M and X start 8-bit.
-/// An RTI opcode ends the walk. `STA $420D` is opcode `$8D` only, and only
-/// when the previous instruction was `LDA #` with bit 0 set. A long or
-/// indexed store is not this claim. The accumulator is not tracked further.
+/// An RTI opcode ends the walk, and so does `JML`, which does not return.
+/// `JSL` returns, so the walk continues and the later bank byte wins.
+/// `STA $420D` is opcode `$8D` only, and only when the previous instruction
+/// was `LDA #` with bit 0 set. A later `STZ`, read-modify-write, indexed
+/// store, or bank-0 long store clears that claim. The accumulator is not
+/// tracked further.
 fn fastrom_path(path: &[u8]) -> (bool, bool) {
     let mut i = 0;
     let mut m16 = false;
@@ -266,10 +272,22 @@ fn fastrom_path(path: &[u8]) -> (bool, bool) {
         if i + len > path.len() {
             break;
         }
-        if op == 0x8D && path[i + 1] == 0x0D && path[i + 2] == 0x42 && loaded_bit0 {
-            memsel = true;
-        } else if matches!(op, 0x22 | 0x5C) && path[i + 3] >= 0x80 {
-            high = true;
+        let abs = if len >= 3 {
+            u16::from_le_bytes([path[i + 1], path[i + 2]])
+        } else {
+            0
+        };
+        // STZ, read-modify-write, and indexed absolute stores clear the bit.
+        // A bank-0 long store does too. writes_abs is true for STA absolute,
+        // which is handled first so a known immediate is not cleared here.
+        let clears = abs == 0x420D
+            && (writes_abs(op) || (matches!(op, 0x8F | 0x9F) && path[i + 3] == 0));
+        if op == 0x8D && abs == 0x420D {
+            memsel = loaded_bit0;
+        } else if clears {
+            memsel = false;
+        } else if matches!(op, 0x22 | 0x5C) {
+            high = path[i + 3] >= 0x80;
         }
         // The low byte of A is what a 16-bit store writes to $420D first.
         loaded_bit0 = op == 0xA9 && (path[i + 1] & 1) == 1;
@@ -277,6 +295,9 @@ fn fastrom_path(path: &[u8]) -> (bool, bool) {
             apply_width(op, path[i + 1], &mut m16, &mut x16);
         }
         i += len;
+        if op == 0x5C {
+            break;
+        }
     }
     (memsel, high)
 }
@@ -1023,6 +1044,75 @@ mod tests {
         fix_lorom_checksum(&mut rom).unwrap();
         let notes = preflight(&rom).unwrap();
         assert_eq!(notes.len(), 3);
+    }
+
+    fn rom_with_fastrom_plant(bytes: &[u8]) -> Vec<u8> {
+        let mut rom = base_rom();
+        rom[LOROM_HEADER + 0x15] = 0x30;
+        rom[4..4 + bytes.len()].copy_from_slice(bytes);
+        // The plant ends in RTI. Point NMI at that opcode.
+        rom[0x7FEA] = (3 + bytes.len()) as u8;
+        rom[0x7FEB] = 0x80;
+        fix_lorom_checksum(&mut rom).unwrap();
+        rom
+    }
+
+    #[test]
+    fn preflight_rejects_a_later_write_that_clears_memsel() {
+        // The last straight-line write before JML is the one that counts.
+        let plants: &[&[u8]] = &[
+            // LDA #$01 / STA, then LDA #$00 / STA.
+            &[
+                0xA9, 0x01, 0x8D, 0x0D, 0x42, 0xA9, 0x00, 0x8D, 0x0D, 0x42, 0x5C, 0x00, 0x80, 0x80,
+                0x40,
+            ],
+            // STZ $420D.
+            &[
+                0xA9, 0x01, 0x8D, 0x0D, 0x42, 0x9C, 0x0D, 0x42, 0x5C, 0x00, 0x80, 0x80, 0x40,
+            ],
+            // INC $420D. The value is no longer the immediate.
+            &[
+                0xA9, 0x01, 0x8D, 0x0D, 0x42, 0xEE, 0x0D, 0x42, 0x5C, 0x00, 0x80, 0x80, 0x40,
+            ],
+            // STA long to bank 0. A long store is not the claim, and it overwrites.
+            &[
+                0xA9, 0x01, 0x8D, 0x0D, 0x42, 0x8F, 0x0D, 0x42, 0x00, 0x5C, 0x00, 0x80, 0x80, 0x40,
+            ],
+            // JSL returns, so the later STA of zero runs.
+            &[
+                0xA9, 0x01, 0x8D, 0x0D, 0x42, 0x22, 0x00, 0x80, 0x80, 0xA9, 0x00, 0x8D, 0x0D, 0x42,
+                0x5C, 0x00, 0x80, 0x80, 0x40,
+            ],
+        ];
+        for plant in plants {
+            let err = preflight(&rom_with_fastrom_plant(plant)).unwrap_err();
+            assert!(err.contains("bit 0"), "{err}");
+            assert!(!err.contains("no JML"), "{err}");
+        }
+    }
+
+    #[test]
+    fn preflight_keeps_the_last_good_store_and_ignores_bytes_after_jml() {
+        let plants: &[&[u8]] = &[
+            // A zero store, then LDA #$01 / STA, then JML.
+            &[
+                0xA9, 0x00, 0x8D, 0x0D, 0x42, 0xA9, 0x01, 0x8D, 0x0D, 0x42, 0x5C, 0x00, 0x80, 0x80,
+                0x40,
+            ],
+            // STA of zero after JML is not fetched.
+            &[
+                0xA9, 0x01, 0x8D, 0x0D, 0x42, 0x5C, 0x00, 0x80, 0x80, 0xA9, 0x00, 0x8D, 0x0D, 0x42,
+                0x40,
+            ],
+            // JSL to a low bank returns. The later JML is the one that leaves.
+            &[
+                0xA9, 0x01, 0x8D, 0x0D, 0x42, 0x22, 0x00, 0x80, 0x7F, 0x5C, 0x00, 0x80, 0x80, 0x40,
+            ],
+        ];
+        for plant in plants {
+            let notes = preflight(&rom_with_fastrom_plant(plant)).unwrap();
+            assert_eq!(notes.len(), 3);
+        }
     }
 
     #[test]
