@@ -152,7 +152,7 @@ The `t0` attention bench runs one head on the Rust 65816 core and does not choos
 | Pre-packed `(x, W)` words, one 16-bit store per MAC | 136.0 FastROM lower bound, but building the pairs at runtime costs more than it saves ([reported] elya-snes footnote 2) | Out. |
 | Weights as immediates (`ldx #W`) | Saves 12 clocks per MAC on Design B (2-byte `ldx #` instead of 3-byte `ldx abs` plus a ROM byte) ([derived]) | Out under the language rule ([optimization.md](optimization.md) rule 22). |
 | Zero-activation skip | ricohlm measured 3.3% exact zeros ([source] ricohlm harness-and-evals). A per-MAC `beq` costs more than 3.3% of 134 clocks. | Out for row-major kernels. |
-| Classifier skip during prompt prefill | ricohlm skips the 512 x 64 classifier for prompt tokens with bit-identical KV state ([source] ricohlm math.md section 3.3). That is 32,768 MACs, 11.2% of a position-50 token. | **In.** A pure port. |
+| Classifier skip during prompt prefill | ricohlm skips the 512 x 64 classifier for prompt tokens with bit-identical KV state ([source] ricohlm math.md section 3.3). That is 32,768 MACs, 11.2% of a position-50 token. | **In on the host reference.** `prefill` skips final RMSNorm and the classifier except on the last prompt token. KV CRC and 8 greedy token ids match. |
 | `MVN` / `MVP` | 7 cycles per byte (WDC table): 3 fetches + read + write + 2 internal, about 46 clocks per byte for WRAM to WRAM from FastROM code ([derived]) | Only for WRAM to WRAM, which DMA cannot do ([source] fullsnes). |
 | General DMA | 8 clocks per byte plus channel setup; stops the CPU ([source] fullsnes) | For VRAM, CGRAM, OAM and SRAM copies, between tokens. |
 | HDMA | Runs every scanline, even in forced blank ([source] fullsnes), and steals cycles mid-line. elya-snes measured an HDMA sky at 2.33% of the model's time ([reported]). | Off during inference, as rule 17 says. Writes to `$210D-$210E` or `$211B-$2120` would also break Design B. |
@@ -189,7 +189,7 @@ Each gain is that technique's own effect on the repo's formula at position 50, F
 | 3 | **FastROM** (`MEMSEL`, header bit, `$80+` link) | 176 to 143 wall | 2.52 to 2.10 s (-17%) | SNESdev Timing, fullsnes MEMSEL |
 | 4 | **No width changes in the hot loop**, A=16 with X=8 | avoids +36 per MAC | avoids 2.10 to 2.57 s | WDC notes 1 and 8 |
 | 5 | **Latch chain over zero-latch** (Design B over A) | 170 to 143 wall | 2.44 to 2.10 s (-14%) | section 3.2 and 3.3 |
-| 6 | **Classifier skip during prefill** | 32,768 fewer MACs per prompt token | -11% per prompt token, none while generating | ricohlm math.md 3.3 |
+| 6 | **Classifier skip during prefill** | 32,768 fewer MACs per prompt token | 11.2% fewer MACs on a position-50 prompt token, none while generating. The host-reference wall time is in [math.md](math.md) and is not this estimate | ricohlm math.md 3.3, `prefill` |
 | 7 | **Page-aligned D at `$2100`** for the ports | -12 per MAC; a misaligned D would cost +18 | 2.26 to 2.10 s (-7%) | WDC note 2, fullsnes `D=2100h` note |
 | 8 | **Signed-overflow fix-up** instead of a per-MAC 24-bit add | 0.637 clocks per MAC on the measured weight-matrix latch-chain rate, against about 30 for adding a high byte on every MAC. The old allowance was about 2, from a 1.8% random rate | the naive 24-bit form is still the expensive one. The 2.10 s planning figure is unchanged, because the 143-clock total still includes the old 2 | section 3.1, `fixup` on the integer reference |
 

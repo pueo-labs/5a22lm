@@ -702,6 +702,8 @@ pub struct IntTransformer {
     pub other_sat: usize,
     pub max_abs_res_q11: i32,
     pub max_abs_qk_q9: i32,
+    /// Prompt tokens whose final RMSNorm and classifier were not run.
+    pub logits_skipped: u64,
     fixup: RefCell<Option<FixupMeter>>,
 }
 
@@ -773,6 +775,7 @@ impl IntTransformer {
             other_sat: 0,
             max_abs_res_q11: 0,
             max_abs_qk_q9: 0,
+            logits_skipped: 0,
             fixup: RefCell::new(None),
         })
     }
@@ -804,6 +807,7 @@ impl IntTransformer {
             other_sat: 0,
             max_abs_res_q11: 0,
             max_abs_qk_q9: 0,
+            logits_skipped: 0,
             fixup: RefCell::new(None),
         })
     }
@@ -819,6 +823,23 @@ impl IntTransformer {
         self.other_sat = 0;
         self.max_abs_res_q11 = 0;
         self.max_abs_qk_q9 = 0;
+        self.logits_skipped = 0;
+    }
+
+    /// CRC-16/CCITT of the packed int8 KV cache, scales included, init 0xFFFF.
+    pub fn kv_crc16(&self) -> u16 {
+        fn fold_i8(crc: u16, data: &[i8]) -> u16 {
+            let bytes: Vec<u8> = data.iter().map(|v| *v as u8).collect();
+            crc16_ccitt(&bytes, crc)
+        }
+        let mut crc = 0xFFFF;
+        crc = fold_i8(crc, &self.k_cache_q);
+        crc = crc16_ccitt(&self.k_cache_m, crc);
+        crc = crc16_ccitt(&self.k_cache_e, crc);
+        crc = fold_i8(crc, &self.v_cache_q);
+        crc = crc16_ccitt(&self.v_cache_m, crc);
+        crc = crc16_ccitt(&self.v_cache_e, crc);
+        crc
     }
 
     pub fn quantize_vec_i16(&self, vec: &[i16], q_bits: i32) -> (Vec<i8>, u8, u8) {
@@ -1070,6 +1091,17 @@ impl IntTransformer {
     }
 
     pub fn forward(&mut self, token: usize, pos: usize) -> Vec<i16> {
+        self.forward_inner(token, pos, false)
+    }
+
+    /// Writes this position's KV, then returns before final RMSNorm and the
+    /// tied classifier. The result is empty. The last prompt token, and every
+    /// generated token, use `forward`.
+    pub fn forward_skip_logits(&mut self, token: usize, pos: usize) -> Vec<i16> {
+        self.forward_inner(token, pos, true)
+    }
+
+    fn forward_inner(&mut self, token: usize, pos: usize, skip_logits: bool) -> Vec<i16> {
         assert!(pos < MAX_POS, "position {pos} is past the 256 cap");
         let mw = self.emb.sm[token] as i64;
         let shift = (self.emb.se[token] as i32) - Q_RES;
@@ -1210,6 +1242,10 @@ impl IntTransformer {
                 x[i] = clamp_i16((x[i] as i64) + (w2_out[i] as i64), &mut self.residual_sat);
                 self.max_abs_res_q11 = self.max_abs_res_q11.max((x[i] as i32).abs());
             }
+        }
+        if skip_logits {
+            self.logits_skipped += 1;
+            return Vec::new();
         }
         let rms_final = self.rms_final;
         let (xf_q, mxf, exf) = self.rmsnorm_quant(&x, &rms_final);
@@ -1664,6 +1700,7 @@ mod tests {
             other_sat: 0,
             max_abs_res_q11: 0,
             max_abs_qk_q9: 0,
+            logits_skipped: 0,
             fixup: RefCell::new(None),
         }
     }

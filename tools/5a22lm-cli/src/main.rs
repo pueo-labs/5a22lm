@@ -1,5 +1,5 @@
 //! Offline host CLI for 5a22lm. Verbs: doctor, audit, hygiene, build,
-//! rom-check, mac-check, convert, t3, t0, fixup, and all.
+//! rom-check, mac-check, convert, t3, t0, fixup, prefill, and all.
 
 mod attnbench;
 mod audit;
@@ -10,6 +10,7 @@ mod hygiene;
 mod mac;
 mod macbench;
 mod mathbench;
+mod prefill;
 mod ref_model;
 mod rescalebench;
 mod rombuild;
@@ -53,9 +54,10 @@ fn dispatch() -> Result<(), String> {
         "convert" => cmd_convert(&repo, &args, json),
         "t3" => cmd_t3(&repo, &args, json),
         "fixup" => cmd_fixup(&repo, &args, json),
+        "prefill" => cmd_prefill(&repo, &args, json),
         "all" => cmd_all(&repo, json),
         other => Err(format!(
-            "unknown verb '{other}'. Verbs: doctor, audit, hygiene, build, rom-check, mac-check, convert, t3, t0, fixup, all"
+            "unknown verb '{other}'. Verbs: doctor, audit, hygiene, build, rom-check, mac-check, convert, t3, t0, fixup, prefill, all"
         )),
     }
 }
@@ -204,6 +206,13 @@ fn cmd_fixup(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
     let tok = flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
     let report = fixup::measure(&model, &tok)?;
     finish("fixup", json, Ok(fixup::format_report(&report)))
+}
+
+fn cmd_prefill(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
+    let model = flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
+    let tok = flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
+    let report = prefill::measure(&model, &tok)?;
+    finish("prefill", json, Ok(prefill::format_report(&report)))
 }
 
 fn cmd_all(repo: &Path, json: bool) -> Result<(), String> {
@@ -358,8 +367,13 @@ VERBS:
             five receipt prompts (48 greedy steps) and one held-out paragraph.
             This does not choose the packed-ROM multiply form. It is not part
             of all. CI has no model file.
+  prefill   [--model <path>] [--tokenizer <path>] [--json]
+            Compare KV CRC and greedy token ids with the classifier skip on
+            and off. Prompt tokens other than the last skip final RMSNorm and
+            the classifier. Host wall time is the integer reference, not a
+            console time. It is not part of all. CI has no model file.
   all       Run audit, build build/blank.sfc, mac-check, t0, and hygiene.
-            convert, t3, and fixup stay separate. CI has no model file.
+            convert, t3, fixup, and prefill stay separate. CI has no model file.
 
 Later waves add t1t2, the Super cartridges, and the rest of the ricohlm
 verb list. Pass --repo-root <dir> when the checkout is not the default.
