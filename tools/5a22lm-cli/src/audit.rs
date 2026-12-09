@@ -242,15 +242,22 @@ fn directive_path(code: &str, directive: &str) -> Option<PathArg> {
     Some(PathArg::Quoted(body[..stop].to_string()))
 }
 
+/// A bank-0 address in the SA-1 or Super FX window. Leading zeros still count,
+/// and underscores are ignored, because ca65 accepts `$03000`, `$00003000`,
+/// and `$30_00` (with underline_in_numbers) as `lda $3000`. A longer value
+/// such as `$7E3000` is a different bank and is not this window.
 fn coprocessor_operand(lower_code: &str) -> bool {
     let b = lower_code.as_bytes();
     let mut i = 0;
-    while i + 5 <= b.len() {
+    while i < b.len() {
         if b[i] == b'$' {
-            let hex = &lower_code[i + 1..];
-            let digits: String = hex.chars().take_while(|c| c.is_ascii_hexdigit()).collect();
-            if digits.len() == 4
-                && let Ok(addr) = u16::from_str_radix(&digits, 16)
+            let rest = &lower_code[i + 1..];
+            let digits: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_hexdigit() || *c == '_')
+                .filter(|c| *c != '_')
+                .collect();
+            if let Some(addr) = bank0_addr(&digits)
                 && ((0x2200..=0x23FF).contains(&addr) || (0x3000..=0x34FF).contains(&addr))
             {
                 return true;
@@ -259,6 +266,18 @@ fn coprocessor_operand(lower_code: &str) -> bool {
         i += 1;
     }
     false
+}
+
+fn bank0_addr(digits: &str) -> Option<u16> {
+    if digits.is_empty() {
+        return None;
+    }
+    let significant = digits.trim_start_matches('0');
+    if significant.len() > 4 {
+        return None;
+    }
+    let significant = if significant.is_empty() { "0" } else { significant };
+    u16::from_str_radix(significant, 16).ok()
 }
 
 fn code_portion(line: &str) -> String {
@@ -529,8 +548,14 @@ mod tests {
         assert_eq!(code_portion("lda $10 ; $3000"), "lda $10 ");
         assert!(!coprocessor_operand("lda $2134"));
         assert!(coprocessor_operand("lda $3000"));
+        assert!(coprocessor_operand("lda $03000"));
+        assert!(coprocessor_operand("lda $003000"));
+        assert!(coprocessor_operand("lda $00003000"));
+        assert!(coprocessor_operand("lda $30_00"));
         assert!(coprocessor_operand("lda $2200"));
+        assert!(coprocessor_operand("lda $02200"));
         assert!(!coprocessor_operand("lda $7e3000"));
+        assert!(!coprocessor_operand("lda $7e_3000"));
         assert!(matches!(
             directive_path(".incbin \"tables/w.bin\"", ".incbin"),
             Some(PathArg::Quoted(path)) if path == "tables/w.bin"
