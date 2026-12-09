@@ -249,7 +249,10 @@ fn directive_path(code: &str, directive: &str) -> Option<PathArg> {
 /// when the count is a literal up to 4096. A `.macro` or `.mac` argument, and
 /// a parenthesized `.define` argument, is substituted from the call, so a
 /// literal passed into `.repeat` or an address is still `$3000`.
-/// `vmadd = $2116` / `stz vmadd+1` is `$2117`. `$7E3000` is a different bank.
+/// `.ident` of a literal string, `.concat`, or `.sprintf` is the symbol
+/// with that name. A `.sprintf` width or precision above 64 is rejected
+/// and is not expanded. `vmadd = $2116` / `stz vmadd+1` is `$2117`.
+/// `$7E3000` is a different bank.
 #[cfg(test)]
 fn coprocessor_operand(lower_code: &str) -> bool {
     let known = HashMap::new();
@@ -313,7 +316,8 @@ fn starts_expr(bytes: &[u8], i: usize) -> bool {
         && (dot_word_at(bytes, i, b"bitnot")
             || dot_word_at(bytes, i, b"lobyte")
             || dot_word_at(bytes, i, b"hibyte")
-            || dot_word_at(bytes, i, b"bankbyte"))
+            || dot_word_at(bytes, i, b"bankbyte")
+            || dot_word_at(bytes, i, b"ident"))
 }
 
 fn starts_ident(bytes: &[u8], i: usize) -> bool {
@@ -610,11 +614,337 @@ fn parse_primary(parser: &mut Parser<'_>, depth: u32) -> Fold {
         let _ = parser.eat_ascii(")");
         return inner;
     }
+    if parser.eat_dot("ident") {
+        return ident_symbol(parser, depth);
+    }
     match parser.known_ident() {
         Fold::None => {}
         other => return other,
     }
     parser.literal()
+}
+
+enum TextFold {
+    Value(String),
+    Flag,
+}
+
+/// `.ident("base")` is the symbol `base`. The scan stores names in lowercase.
+fn ident_symbol(parser: &mut Parser<'_>, depth: u32) -> Fold {
+    parser.skip_ws();
+    if !parser.eat_ascii("(") {
+        return Fold::Flag;
+    }
+    let text = parse_text(parser, depth + 1);
+    parser.skip_ws();
+    if !parser.eat_ascii(")") {
+        return Fold::Flag;
+    }
+    match text {
+        TextFold::Flag => Fold::Flag,
+        TextFold::Value(name) => lookup_name(parser, &name),
+    }
+}
+
+fn lookup_name(parser: &Parser<'_>, name: &str) -> Fold {
+    let key = name.to_ascii_lowercase();
+    if parser.poison.contains(&key) {
+        return Fold::Flag;
+    }
+    match parser.known.get(&key) {
+        Some(value) => Fold::Value(*value),
+        None => Fold::None,
+    }
+}
+
+fn parse_text(parser: &mut Parser<'_>, depth: u32) -> TextFold {
+    if depth > 32 {
+        return TextFold::Flag;
+    }
+    parser.skip_ws();
+    if parser.rest().starts_with('"') {
+        return parse_quoted(parser);
+    }
+    if parser.eat_dot("concat") {
+        return parse_concat(parser, depth);
+    }
+    if parser.eat_dot("sprintf") {
+        return parse_sprintf(parser, depth);
+    }
+    TextFold::Flag
+}
+
+fn parse_quoted(parser: &mut Parser<'_>) -> TextFold {
+    let rest = parser.rest();
+    let bytes = rest.as_bytes();
+    if bytes.first() != Some(&b'"') {
+        return TextFold::Flag;
+    }
+    let mut out = String::new();
+    let mut i = 1;
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            parser.at += i + 1;
+            return TextFold::Value(out);
+        }
+        out.push(bytes[i] as char);
+        i += 1;
+    }
+    TextFold::Flag
+}
+
+fn parse_concat(parser: &mut Parser<'_>, depth: u32) -> TextFold {
+    parser.skip_ws();
+    if !parser.eat_ascii("(") {
+        return TextFold::Flag;
+    }
+    let mut joined = String::new();
+    loop {
+        match parse_text(parser, depth + 1) {
+            TextFold::Value(part) => joined.push_str(&part),
+            TextFold::Flag => return TextFold::Flag,
+        }
+        parser.skip_ws();
+        if parser.eat_ascii(",") {
+            continue;
+        }
+        break;
+    }
+    parser.skip_ws();
+    if !parser.eat_ascii(")") {
+        return TextFold::Flag;
+    }
+    TextFold::Value(joined)
+}
+
+struct NumSpec {
+    zero: bool,
+    alt: bool,
+    width: Option<usize>,
+    prec: Option<usize>,
+    conv: u8,
+}
+
+enum Piece {
+    Lit(String),
+    Arg(NumSpec),
+}
+
+/// ca65 accepts a much wider field. The scan refuses it so a short source
+/// line cannot force a multi-megabyte name.
+const SPRINTF_FIELD_CAP: usize = 64;
+
+fn parse_sprintf(parser: &mut Parser<'_>, depth: u32) -> TextFold {
+    parser.skip_ws();
+    if !parser.eat_ascii("(") {
+        return TextFold::Flag;
+    }
+    let TextFold::Value(fmt) = parse_text(parser, depth + 1) else {
+        return TextFold::Flag;
+    };
+    let Some(pieces) = sprintf_pieces(&fmt) else {
+        return TextFold::Flag;
+    };
+    let mut out = String::new();
+    for piece in pieces {
+        match piece {
+            Piece::Lit(text) => out.push_str(&text),
+            Piece::Arg(spec) => {
+                parser.skip_ws();
+                if !parser.eat_ascii(",") {
+                    return TextFold::Flag;
+                }
+                let Some(rendered) = sprintf_arg(parser, depth, &spec) else {
+                    return TextFold::Flag;
+                };
+                out.push_str(&rendered);
+            }
+        }
+    }
+    parser.skip_ws();
+    if parser.rest().starts_with(',') || !parser.eat_ascii(")") {
+        return TextFold::Flag;
+    }
+    TextFold::Value(out)
+}
+
+fn sprintf_arg(parser: &mut Parser<'_>, depth: u32, spec: &NumSpec) -> Option<String> {
+    if spec.conv == b's' {
+        return match parse_text(parser, depth + 1) {
+            TextFold::Value(text) => Some(text),
+            TextFold::Flag => None,
+        };
+    }
+    let value = parse_expr(parser, depth + 1);
+    parser.skip_ws();
+    let rest = parser.rest();
+    if !rest.is_empty() && !rest.starts_with(',') && !rest.starts_with(')') {
+        return None;
+    }
+    let Fold::Value(value) = value else {
+        return None;
+    };
+    render_int(value, spec)
+}
+
+fn sprintf_pieces(fmt: &str) -> Option<Vec<Piece>> {
+    let bytes = fmt.as_bytes();
+    let mut i = 0;
+    let mut out = Vec::new();
+    let mut lit = String::new();
+    while i < bytes.len() {
+        if bytes[i] != b'%' {
+            lit.push(bytes[i] as char);
+            i += 1;
+            continue;
+        }
+        if !lit.is_empty() {
+            out.push(Piece::Lit(std::mem::take(&mut lit)));
+        }
+        i += 1;
+        if i >= bytes.len() {
+            return None;
+        }
+        if bytes[i] == b'%' {
+            out.push(Piece::Lit("%".into()));
+            i += 1;
+            continue;
+        }
+        let mut zero = false;
+        let mut alt = false;
+        while i < bytes.len() && matches!(bytes[i], b'0' | b'#' | b'-' | b'+' | b' ') {
+            match bytes[i] {
+                b'0' => zero = true,
+                b'#' => alt = true,
+                _ => return None,
+            }
+            i += 1;
+        }
+        let width = take_field(bytes, &mut i)?;
+        let prec = if i < bytes.len() && bytes[i] == b'.' {
+            i += 1;
+            Some(take_field(bytes, &mut i)??)
+        } else {
+            None
+        };
+        if i >= bytes.len() {
+            return None;
+        }
+        let conv = bytes[i];
+        i += 1;
+        if !matches!(conv, b'd' | b'i' | b'u' | b'x' | b'X' | b's' | b'c') {
+            return None;
+        }
+        if conv == b's' && (zero || alt || width.is_some() || prec.is_some()) {
+            return None;
+        }
+        out.push(Piece::Arg(NumSpec {
+            zero,
+            alt,
+            width,
+            prec,
+            conv,
+        }));
+    }
+    if !lit.is_empty() {
+        out.push(Piece::Lit(lit));
+    }
+    Some(out)
+}
+
+/// `None` means the format is rejected. `Some(None)` means this field was absent.
+fn take_field(bytes: &[u8], i: &mut usize) -> Option<Option<usize>> {
+    if *i >= bytes.len() || !bytes[*i].is_ascii_digit() {
+        return Some(None);
+    }
+    let value = take_uint(bytes, i)?;
+    if value > SPRINTF_FIELD_CAP {
+        return None;
+    }
+    Some(Some(value))
+}
+
+fn take_uint(bytes: &[u8], i: &mut usize) -> Option<usize> {
+    if *i >= bytes.len() || !bytes[*i].is_ascii_digit() {
+        return None;
+    }
+    let mut value: usize = 0;
+    while *i < bytes.len() && bytes[*i].is_ascii_digit() {
+        value = value.checked_mul(10)?.checked_add((bytes[*i] - b'0') as usize)?;
+        *i += 1;
+    }
+    Some(value)
+}
+
+fn render_int(value: i64, spec: &NumSpec) -> Option<String> {
+    if spec.width.is_some_and(|w| w > SPRINTF_FIELD_CAP)
+        || spec.prec.is_some_and(|p| p > SPRINTF_FIELD_CAP)
+    {
+        return None;
+    }
+    if spec.conv == b'c' {
+        if spec.zero || spec.alt || spec.width.is_some() || spec.prec.is_some() {
+            return None;
+        }
+        let byte = u8::try_from(value).ok()?;
+        return Some(char::from(byte).to_string());
+    }
+    if value < 0 && (spec.zero || spec.prec.is_some() || matches!(spec.conv, b'u' | b'x' | b'X')) {
+        return None;
+    }
+    if spec.width.is_some() && spec.prec.is_some() {
+        return None;
+    }
+    let (prefix, digits) = match spec.conv {
+        b'd' | b'i' => {
+            if spec.alt {
+                return None;
+            }
+            if value < 0 {
+                ("-".to_string(), value.unsigned_abs().to_string())
+            } else {
+                (String::new(), value.to_string())
+            }
+        }
+        b'u' => {
+            if spec.alt {
+                return None;
+            }
+            (String::new(), value.to_string())
+        }
+        b'x' | b'X' => {
+            let mut digits = format!("{value:x}");
+            if spec.conv == b'X' {
+                digits.make_ascii_uppercase();
+            }
+            let prefix = if spec.alt {
+                if spec.conv == b'X' { "0X" } else { "0x" }
+            } else {
+                ""
+            };
+            (prefix.to_string(), digits)
+        }
+        _ => return None,
+    };
+    let digits = match spec.prec {
+        Some(prec) if digits.len() < prec => format!("{digits:0>prec$}"),
+        _ => digits,
+    };
+    let mut field = format!("{prefix}{digits}");
+    if let Some(width) = spec.width
+        && field.len() < width
+    {
+        let pad = width - field.len();
+        if spec.zero && spec.alt && !prefix.is_empty() {
+            return None;
+        }
+        field = if spec.zero {
+            format!("{prefix}{:0>pad$}{digits}", "")
+        } else {
+            format!("{field:>width$}")
+        };
+    }
+    Some(field)
 }
 
 impl<'a> Parser<'a> {
@@ -2166,6 +2496,47 @@ mod tests {
         assert!(!hit(
             ".macro lfsr_run seed, steps\nlda #seed\ncpx #steps\n.endmacro\nlfsr_run $0000, 1\nlfsr_run $0001, 8"
         ));
+        assert!(hit("base = $2fff\nlda .ident(\"base\")+1"));
+        assert!(hit("lda .ident(\"base\")+1\nbase = $2fff"));
+        assert!(hit("base = $2fff\nlda .ident ( \"base\" ) + 1"));
+        assert!(hit("Base = $2fff\nlda .ident(\"Base\")+1"));
+        assert!(hit(
+            "base = $2fff\nlda .ident(.concat(\"b\",\"a\",\"se\"))+1"
+        ));
+        assert!(hit("base = $3000\nlda .ident(.concat(\"base\"))"));
+        assert!(hit(
+            "lab1 = $2fff\nlda .ident(.sprintf(\"lab%d\",1))+1"
+        ));
+        assert!(hit(
+            "lab16 = $2fff\nlda .ident(.sprintf(\"lab%d\",$0f+1))+1"
+        ));
+        assert!(hit(
+            "lab10 = $2fff\nlda .ident(.sprintf(\"lab%x\",16))+1"
+        ));
+        assert!(hit(
+            "lab01 = $2fff\nlda .ident(.sprintf(\"lab%02x\",1))+1"
+        ));
+        assert!(hit(
+            "labff = $2fff\nlda .ident(.sprintf(\"lab%X\",255))+1"
+        ));
+        assert!(hit(
+            "lab0010 = $2fff\nlda .ident(.sprintf(\"lab%.4x\",16))+1"
+        ));
+        assert!(hit(
+            "base = $2fff\nlda .ident(.sprintf(\"ba%s\",\"se\"))+1"
+        ));
+        assert!(hit(
+            "a = $2fff\nlda .ident(.sprintf(\"%c\",97))+1"
+        ));
+        assert!(hit(
+            "base = $2fff\n.macro hide n\nlda .ident(\"base\")+n\n.endmacro\nhide 1"
+        ));
+        assert!(!hit("vmadd = $2116\nstz .ident(\"vmadd\")+1"));
+        assert!(!hit("base = $10\nlda .ident(\"base\")+1"));
+        assert!(!hit("lda .ident(\"zpad\")+1"));
+        assert!(!hit("lda .ident(.sprintf(\"%32d\",7))"));
+        assert!(hit("lda .ident(.sprintf(\"%99d\",1))"));
+        assert!(hit("lda .ident(.sprintf(\"%.99d\",1))"));
         assert!(!hit("vmadd = $2116\nstz vmadd+1"));
         assert!(!hit("exp_off = 2048\nlda luts + exp_off, y"));
         assert!(!hit("len = m_zero - m_empty\nlda len"));
