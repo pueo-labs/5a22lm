@@ -443,6 +443,7 @@ VERBS:
             Assemble the phosphor blank SlowROM LoROM and patch its checksum.
   rom-check <file.sfc> [--json]
             Check LoROM geometry, header, checksum, and the SEI/CLC/XCE reset.
+            The fourth byte must be CLD.
             The stock map byte is $20 or $30. A low nibble of 0 is not enough.
             The stock chipset byte is $00, $01, or $02. A coprocessor chipset is rejected.
             Also reject a FastROM bit whose first 96 reset bytes lack a MEMSEL

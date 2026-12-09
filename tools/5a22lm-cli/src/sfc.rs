@@ -194,6 +194,7 @@ pub fn inspect(rom: &[u8]) -> Result<SfcReport, String> {
 /// layout are reported as not checked. An execution trace is issue #17.
 pub fn preflight(rom: &[u8]) -> Result<Vec<String>, String> {
     let report = inspect(rom)?;
+    check_reset_cld(rom, report.reset)?;
     check_fastrom_claim(rom, report.fastrom)?;
     check_sram_header(rom)?;
     check_nmi_latch(rom)?;
@@ -202,6 +203,18 @@ pub fn preflight(rom: &[u8]) -> Result<Vec<String>, String> {
         "weight columns crossing a bank are not checked; there are no packed weights".to_string(),
         "save-layout size against the RAM byte is not checked; there is no packed save".to_string(),
     ])
+}
+
+fn check_reset_cld(rom: &[u8], reset: u16) -> Result<(), String> {
+    let off = (reset - 0x8000) as usize + 3;
+    let got = rom.get(off).copied().unwrap_or(0);
+    if got == 0xD8 {
+        return Ok(());
+    }
+    Err(format!(
+        "reset at ${reset:04X} fourth byte is ${got:02X}, expected CLD ($D8) at {}",
+        bus_of_file(off)
+    ))
 }
 
 fn check_fastrom_claim(rom: &[u8], fastrom: bool) -> Result<(), String> {
@@ -430,14 +443,15 @@ mod tests {
 
     fn base_rom() -> Vec<u8> {
         let mut rom = vec![0u8; 32 * 1024];
-        // Reset at $8000 is SEI CLC XCE. Native NMI at $8003 is a lone RTI.
+        // Reset at $8000 is SEI CLC XCE CLD. Native NMI at $8004 is a lone RTI.
         rom[0] = 0x78;
         rom[1] = 0x18;
         rom[2] = 0xFB;
-        rom[3] = 0x40;
+        rom[3] = 0xD8;
+        rom[4] = 0x40;
         rom[0x7FFC] = 0x00;
         rom[0x7FFD] = 0x80;
-        rom[0x7FEA] = 0x03;
+        rom[0x7FEA] = 0x04;
         rom[0x7FEB] = 0x80;
         let title = b"5A22LM";
         rom[LOROM_HEADER..LOROM_HEADER + title.len()].copy_from_slice(title);
@@ -471,6 +485,17 @@ mod tests {
             assert!(err.contains("$00:FFD5"), "{err}");
             assert!(err.contains("$20 or $30"), "{err}");
         }
+    }
+
+    #[test]
+    fn preflight_rejects_a_reset_that_skips_cld() {
+        let mut rom = base_rom();
+        rom[3] = 0xEA;
+        fix_lorom_checksum(&mut rom).unwrap();
+        let err = preflight(&rom).unwrap_err();
+        assert!(err.contains("CLD"), "{err}");
+        assert!(err.contains("$EA"), "{err}");
+        assert!(err.contains("$00:8003"), "{err}");
     }
 
     #[test]
