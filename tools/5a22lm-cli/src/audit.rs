@@ -253,14 +253,28 @@ fn directive_path(code: &str, directive: &str) -> Option<PathArg> {
 /// with that name. A `.sprintf` width or precision above 64 is rejected
 /// and is not expanded. A comparison, `.and`, `.or`, `.xor`, `&&`, `||`,
 /// or `.not` is folded. `.not` is the lowest prefix, then `.or`, `.xor`,
-/// and `.and`. An unknown side is not a value. `vmadd = $2116` /
+/// and `.and`. An unknown side is not a value. `.hiword` and `.loword`
+/// fold. `.defined` and `.def` are 1 after the symbol's line, and a label
+/// on that line counts. `.const` is 1 when the operand is a constant.
+/// `.sizeof` of an earlier `.byte`, `.byt`, `.word`, `.dbyt`, or `.res`
+/// is that many bytes. `.blank` and `.tcount` fold. `vmadd = $2116` /
 /// `stz vmadd+1` is `$2117`. `$7E3000` is a different bank.
 #[cfg(test)]
 fn coprocessor_operand(lower_code: &str) -> bool {
     let known = HashMap::new();
     let poison = HashSet::new();
+    let defined = HashSet::new();
+    let sizes = HashMap::new();
     let charmap = identity_map();
-    coprocessor_parts(lower_code, &known, &poison, &charmap, false)
+    coprocessor_parts(
+        lower_code,
+        &known,
+        &poison,
+        &charmap,
+        false,
+        &defined,
+        &sizes,
+    )
 }
 
 fn coprocessor_parts(
@@ -269,12 +283,22 @@ fn coprocessor_parts(
     poison: &HashSet<String>,
     charmap: &[u8; 256],
     charmap_opaque: bool,
+    defined: &HashSet<String>,
+    sizes: &HashMap<String, i64>,
 ) -> bool {
     let b = lower_code.as_bytes();
     let mut i = 0;
     while i < b.len() {
         if starts_expr(b, i)
-            && expr_in_window(&lower_code[i..], known, poison, charmap, charmap_opaque)
+            && expr_in_window(
+                &lower_code[i..],
+                known,
+                poison,
+                charmap,
+                charmap_opaque,
+                defined,
+                sizes,
+            )
         {
             return true;
         }
@@ -319,7 +343,15 @@ fn starts_expr(bytes: &[u8], i: usize) -> bool {
             || dot_word_at(bytes, i, b"lobyte")
             || dot_word_at(bytes, i, b"hibyte")
             || dot_word_at(bytes, i, b"bankbyte")
-            || dot_word_at(bytes, i, b"ident"))
+            || dot_word_at(bytes, i, b"ident")
+            || dot_word_at(bytes, i, b"hiword")
+            || dot_word_at(bytes, i, b"loword")
+            || dot_word_at(bytes, i, b"defined")
+            || dot_word_at(bytes, i, b"def")
+            || dot_word_at(bytes, i, b"const")
+            || dot_word_at(bytes, i, b"sizeof")
+            || dot_word_at(bytes, i, b"blank")
+            || dot_word_at(bytes, i, b"tcount"))
 }
 
 fn starts_ident(bytes: &[u8], i: usize) -> bool {
@@ -365,6 +397,8 @@ fn expr_in_window(
     poison: &HashSet<String>,
     charmap: &[u8; 256],
     charmap_opaque: bool,
+    defined: &HashSet<String>,
+    sizes: &HashMap<String, i64>,
 ) -> bool {
     let mut parser = Parser {
         text,
@@ -373,6 +407,8 @@ fn expr_in_window(
         poison,
         charmap,
         charmap_opaque,
+        defined,
+        sizes,
     };
     match parse_expr(&mut parser, 0) {
         Fold::Flag => true,
@@ -427,6 +463,10 @@ struct Parser<'a> {
     poison: &'a HashSet<String>,
     charmap: &'a [u8; 256],
     charmap_opaque: bool,
+    /// Names whose definition ca65 has already passed.
+    defined: &'a HashSet<String>,
+    /// Byte size of a label defined on an earlier line.
+    sizes: &'a HashMap<String, i64>,
 }
 
 impl<'a> Parser<'a> {
@@ -682,6 +722,9 @@ fn parse_primary(parser: &mut Parser<'_>, depth: u32) -> Fold {
     if parser.eat_dot("ident") {
         return ident_symbol(parser, depth);
     }
+    if let Some(folded) = named_call(parser, depth) {
+        return folded;
+    }
     match parser.known_ident() {
         Fold::None => {}
         other => return other,
@@ -709,6 +752,278 @@ fn ident_symbol(parser: &mut Parser<'_>, depth: u32) -> Fold {
         TextFold::Flag => Fold::Flag,
         TextFold::Value(name) => lookup_name(parser, &name),
     }
+}
+
+fn named_call(parser: &mut Parser<'_>, depth: u32) -> Option<Fold> {
+    if parser.eat_dot("hiword") {
+        return Some(fold_word(paren_expr(parser, depth), 16));
+    }
+    if parser.eat_dot("loword") {
+        return Some(fold_word(paren_expr(parser, depth), 0));
+    }
+    if parser.eat_dot("defined") || parser.eat_dot("def") {
+        return Some(defined_value(parser));
+    }
+    if parser.eat_dot("const") {
+        return Some(const_value(parser, depth));
+    }
+    if parser.eat_dot("sizeof") {
+        return Some(sizeof_value(parser));
+    }
+    if parser.eat_dot("blank") {
+        return Some(count_call(parser, true));
+    }
+    if parser.eat_dot("tcount") {
+        return Some(count_call(parser, false));
+    }
+    None
+}
+
+fn paren_expr(parser: &mut Parser<'_>, depth: u32) -> Fold {
+    if !parser.eat_ascii("(") {
+        return Fold::Flag;
+    }
+    let inner = parse_expr(parser, depth + 1);
+    parser.skip_ws();
+    if !parser.eat_ascii(")") {
+        return Fold::Flag;
+    }
+    inner
+}
+
+fn fold_word(value: Fold, shift: u32) -> Fold {
+    match value {
+        // ca65 keeps `$ffffffff` positive and `-1` negative. Both fit the
+        // low 32 bits, and the word operators read those bits.
+        Fold::Value(n) => Fold::Value(i64::from((n as u32 >> shift) & 0xFFFF)),
+        other => other,
+    }
+}
+
+fn defined_value(parser: &mut Parser<'_>) -> Fold {
+    let Some(name) = paren_ident(parser) else {
+        return Fold::Flag;
+    };
+    Fold::Value(i64::from(
+        parser.defined.contains(&name.to_ascii_lowercase()),
+    ))
+}
+
+fn sizeof_value(parser: &mut Parser<'_>) -> Fold {
+    let Some(name) = paren_ident(parser) else {
+        return Fold::Flag;
+    };
+    match parser.sizes.get(&name.to_ascii_lowercase()) {
+        Some(size) => Fold::Value(*size),
+        None => Fold::None,
+    }
+}
+
+/// `.const` is 1 only when the operand folds completely. A label is 0.
+/// An undefined name is an assembler error; 0 does not invent an address.
+fn const_value(parser: &mut Parser<'_>, depth: u32) -> Fold {
+    if !parser.eat_ascii("(") {
+        return Fold::Flag;
+    }
+    let inner = parse_expr(parser, depth + 1);
+    parser.skip_ws();
+    if parser.eat_ascii(")") {
+        return match inner {
+            Fold::Flag => Fold::Flag,
+            Fold::Value(_) => Fold::Value(1),
+            Fold::None => Fold::Value(0),
+        };
+    }
+    if matches!(inner, Fold::Flag) || !skip_to_paren(parser) {
+        return Fold::Flag;
+    }
+    Fold::Value(0)
+}
+
+fn count_call(parser: &mut Parser<'_>, blank: bool) -> Fold {
+    let Some(inner) = paren_raw(parser) else {
+        return Fold::Flag;
+    };
+    let Some(count) = count_tokens(inner) else {
+        return Fold::Flag;
+    };
+    if blank {
+        Fold::Value(i64::from(count == 0))
+    } else {
+        Fold::Value(count)
+    }
+}
+
+fn paren_ident(parser: &mut Parser<'_>) -> Option<String> {
+    let inner = paren_raw(parser)?;
+    let (name, rest) = take_name(inner.trim())?;
+    if rest.trim().is_empty() {
+        Some(name)
+    } else {
+        None
+    }
+}
+
+fn paren_raw<'a>(parser: &mut Parser<'a>) -> Option<&'a str> {
+    parser.skip_ws();
+    if !parser.eat_ascii("(") {
+        return None;
+    }
+    let start = parser.at;
+    let bytes = parser.text.as_bytes();
+    let mut i = start;
+    let mut depth = 1i32;
+    let mut in_string = false;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c == b'"' {
+            in_string = !in_string;
+            i += 1;
+            continue;
+        }
+        if !in_string && c == b'(' {
+            depth += 1;
+        }
+        if !in_string && c == b')' {
+            depth -= 1;
+            if depth == 0 {
+                let inner = &parser.text[start..i];
+                parser.at = i + 1;
+                return Some(inner);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn skip_to_paren(parser: &mut Parser<'_>) -> bool {
+    let bytes = parser.rest().as_bytes();
+    let mut depth = 1i32;
+    let mut in_string = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c == b'"' {
+            in_string = !in_string;
+            i += 1;
+            continue;
+        }
+        if !in_string && c == b'(' {
+            depth += 1;
+        }
+        if !in_string && c == b')' {
+            depth -= 1;
+            if depth == 0 {
+                parser.at += i + 1;
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+/// ca65 tokens inside `.tcount` and `.blank`. Braces group, so `{}` is empty.
+/// A dot word is one token. The result is `None` when a quote is not closed.
+fn count_tokens(text: &str) -> Option<i64> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    let mut count = 0i64;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c == b' ' || c == b'\t' || c == b'{' || c == b'}' {
+            i += 1;
+            continue;
+        }
+        if c == b'"' {
+            i += 1;
+            while i < bytes.len() && bytes[i] != b'"' {
+                i += 1;
+            }
+            if i >= bytes.len() {
+                return None;
+            }
+            i += 1;
+            count += 1;
+            continue;
+        }
+        if c == b'\'' {
+            if i + 2 < bytes.len() && bytes[i + 1] != b'\'' && bytes[i + 2] == b'\'' {
+                i += 3;
+                count += 1;
+                continue;
+            }
+            return None;
+        }
+        if c == b'.' {
+            i += 1;
+            if i < bytes.len() && (bytes[i].is_ascii_alphabetic() || bytes[i] == b'_') {
+                i += 1;
+                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    i += 1;
+                }
+            }
+            count += 1;
+            continue;
+        }
+        if c == b'$' || c == b'%' || c.is_ascii_digit() {
+            let hex = c == b'$';
+            let bin = c == b'%';
+            if hex || bin {
+                i += 1;
+            }
+            let start = i;
+            while i < bytes.len() && (bytes[i] == b'_' || digit_ok(bytes[i], hex, bin)) {
+                i += 1;
+            }
+            if i == start {
+                return None;
+            }
+            count += 1;
+            continue;
+        }
+        if c.is_ascii_alphabetic() || c == b'_' {
+            i += 1;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            count += 1;
+            continue;
+        }
+        if i + 1 < bytes.len() {
+            let two = &bytes[i..i + 2];
+            if two == b"<<"
+                || two == b">>"
+                || two == b"<="
+                || two == b">="
+                || two == b"<>"
+                || two == b"&&"
+                || two == b"||"
+            {
+                i += 2;
+                count += 1;
+                continue;
+            }
+        }
+        if c.is_ascii() {
+            i += 1;
+            count += 1;
+            continue;
+        }
+        return None;
+    }
+    Some(count)
+}
+
+fn digit_ok(c: u8, hex: bool, bin: bool) -> bool {
+    if bin {
+        return c == b'0' || c == b'1';
+    }
+    if hex {
+        return c.is_ascii_hexdigit();
+    }
+    c.is_ascii_digit()
 }
 
 fn lookup_name(parser: &Parser<'_>, name: &str) -> Fold {
@@ -1269,9 +1584,32 @@ fn flag_coprocessor(path: &Path, text: &str, rel: &str, out: &mut Vec<Violation>
     }
 }
 
-fn judge_line(line: &str, env: &ConstEnv, charmap: &[u8; 256], opaque: bool) -> (bool, Charmap) {
-    let hit = coprocessor_parts(line, &env.known, &env.poison, charmap, opaque);
-    let update = charmap_update(line, &env.known, &env.poison, charmap, opaque);
+fn judge_line(
+    line: &str,
+    env: &ConstEnv,
+    charmap: &[u8; 256],
+    opaque: bool,
+    defined: &HashSet<String>,
+    sizes: &HashMap<String, i64>,
+) -> (bool, Charmap) {
+    let hit = coprocessor_parts(
+        line,
+        &env.known,
+        &env.poison,
+        charmap,
+        opaque,
+        defined,
+        sizes,
+    );
+    let update = charmap_update(
+        line,
+        &env.known,
+        &env.poison,
+        charmap,
+        opaque,
+        defined,
+        sizes,
+    );
     (hit, update)
 }
 
@@ -1314,6 +1652,10 @@ struct Check<'a> {
     opaque: bool,
     depth: u32,
     budget: &'a Cell<i32>,
+    /// Symbols whose definition ca65 has already passed.
+    defined: &'a HashSet<String>,
+    /// Byte size of a label on an earlier line.
+    sizes: &'a HashMap<String, i64>,
 }
 
 fn r4_hits(steps: &[Step]) -> Vec<bool> {
@@ -1321,13 +1663,27 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
     let defs = collect_macros(steps);
     let mut charmap = identity_map();
     let mut opaque = false;
+    let mut defined = HashSet::new();
+    let mut sizes = HashMap::new();
     let mut hits = Vec::with_capacity(steps.len());
     let mut stack: Vec<Frame> = Vec::new();
     for step in steps {
-        if let Some(frame) = repeat_header(&step.lower, &env, &charmap, opaque) {
-            let (hit, update) = judge_line(&step.lower, &env, &charmap, opaque);
+        bind_labels(&step.lower, &mut defined);
+        if let Some(frame) = repeat_header(&step.lower, &env, &charmap, opaque, &defined, &sizes)
+        {
+            let (hit, update) =
+                judge_line(&step.lower, &env, &charmap, opaque, &defined, &sizes);
             hits.push(hit);
             apply_charmap(update, &mut charmap, &mut opaque);
+            record_line(
+                &step.lower,
+                &mut defined,
+                &mut sizes,
+                &env.known,
+                &env.poison,
+                &charmap,
+                opaque,
+            );
             stack.push(frame);
             continue;
         }
@@ -1343,12 +1699,23 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
                 opaque,
                 depth: 0,
                 budget: &budget,
+                defined: &defined,
+                sizes: &sizes,
             };
             stacked_hits(&step.lower, &stack, &check)
         };
         hits.push(hit);
-        let (_, update) = judge_line(&step.lower, &env, &charmap, opaque);
+        let (_, update) = judge_line(&step.lower, &env, &charmap, opaque, &defined, &sizes);
         apply_charmap(update, &mut charmap, &mut opaque);
+        record_line(
+            &step.lower,
+            &mut defined,
+            &mut sizes,
+            &env.known,
+            &env.poison,
+            &charmap,
+            opaque,
+        );
     }
     hits
 }
@@ -1357,13 +1724,28 @@ fn is_endrepeat(line: &str) -> bool {
     strip_word(line.trim(), ".endrepeat").is_some()
 }
 
-fn repeat_header(line: &str, env: &ConstEnv, charmap: &[u8; 256], opaque: bool) -> Option<Frame> {
+fn repeat_header(
+    line: &str,
+    env: &ConstEnv,
+    charmap: &[u8; 256],
+    opaque: bool,
+    defined: &HashSet<String>,
+    sizes: &HashMap<String, i64>,
+) -> Option<Frame> {
     let rest = strip_word(line.trim(), ".repeat")?;
     let (count_src, index, bad) = split_repeat(rest);
     let count = if bad || count_src.is_empty() {
         RepCount::Wide
     } else {
-        let (value, leftover) = eval_rest(&count_src, &env.known, &env.poison, charmap, opaque);
+        let (value, leftover) = eval_rest(
+            &count_src,
+            &env.known,
+            &env.poison,
+            charmap,
+            opaque,
+            defined,
+            sizes,
+        );
         match value {
             Fold::Value(n) if leftover.is_empty() && (0..=REPEAT_CAP).contains(&n) => {
                 RepCount::Value(n)
@@ -1404,7 +1786,16 @@ fn split_repeat(rest: &str) -> (String, Option<String>, bool) {
 }
 
 fn stacked_hits(line: &str, stack: &[Frame], check: &Check<'_>) -> bool {
-    if judge_line(line, check.env, check.charmap, check.opaque).0 {
+    if judge_line(
+        line,
+        check.env,
+        check.charmap,
+        check.opaque,
+        check.defined,
+        check.sizes,
+    )
+    .0
+    {
         return true;
     }
     for frame in stack {
@@ -1464,7 +1855,16 @@ fn search_repeat(
 }
 
 fn content_hits(line: &str, check: &Check<'_>) -> bool {
-    if judge_line(line, check.env, check.charmap, check.opaque).0 {
+    if judge_line(
+        line,
+        check.env,
+        check.charmap,
+        check.opaque,
+        check.defined,
+        check.sizes,
+    )
+    .0
+    {
         return true;
     }
     expand_call(line, check)
@@ -1839,7 +2239,7 @@ fn expand_call(line: &str, check: &Check<'_>) -> bool {
         .iter()
         .map(|body_line| apply_text(body_line, &bound))
         .collect();
-    let local = env_with_body(check.env, &body);
+    let local = env_with_body(check.env, &body, check.defined, check.sizes);
     let nested = Check {
         env: &local,
         defs: check.defs,
@@ -1847,6 +2247,8 @@ fn expand_call(line: &str, check: &Check<'_>) -> bool {
         opaque: check.opaque,
         depth: check.depth + 1,
         budget: check.budget,
+        defined: check.defined,
+        sizes: check.sizes,
     };
     region_hits(&body, &nested)
 }
@@ -1854,15 +2256,30 @@ fn expand_call(line: &str, check: &Check<'_>) -> bool {
 fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
     let mut charmap = *check.charmap;
     let mut opaque = check.opaque;
+    let mut defined = check.defined.clone();
+    let mut sizes = check.sizes.clone();
     let mut stack: Vec<Frame> = Vec::new();
     for line in lines {
         if check.budget.get() <= 0 {
             return true;
         }
         check.budget.set(check.budget.get() - 1);
-        if let Some(frame) = repeat_header(line, check.env, &charmap, opaque) {
-            let (hit, update) = judge_line(line, check.env, &charmap, opaque);
+        bind_labels(line, &mut defined);
+        if let Some(frame) =
+            repeat_header(line, check.env, &charmap, opaque, &defined, &sizes)
+        {
+            let (hit, update) =
+                judge_line(line, check.env, &charmap, opaque, &defined, &sizes);
             apply_charmap(update, &mut charmap, &mut opaque);
+            record_line(
+                line,
+                &mut defined,
+                &mut sizes,
+                &check.env.known,
+                &check.env.poison,
+                &charmap,
+                opaque,
+            );
             stack.push(frame);
             if hit {
                 return true;
@@ -1880,21 +2297,37 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
                 opaque,
                 depth: check.depth,
                 budget: check.budget,
+                defined: &defined,
+                sizes: &sizes,
             };
             stacked_hits(line, &stack, &here)
         };
         if hit {
             return true;
         }
-        let (_, update) = judge_line(line, check.env, &charmap, opaque);
+        let (_, update) = judge_line(line, check.env, &charmap, opaque, &defined, &sizes);
         apply_charmap(update, &mut charmap, &mut opaque);
+        record_line(
+            line,
+            &mut defined,
+            &mut sizes,
+            &check.env.known,
+            &check.env.poison,
+            &charmap,
+            opaque,
+        );
     }
     false
 }
 
 /// Equates inside an expanded body see the caller's literals. `addr = $2FFF+n`
 /// is folded after `n` has been replaced.
-fn env_with_body(outer: &ConstEnv, body: &[String]) -> ConstEnv {
+fn env_with_body(
+    outer: &ConstEnv,
+    body: &[String],
+    defined: &HashSet<String>,
+    sizes: &HashMap<String, i64>,
+) -> ConstEnv {
     let steps: Vec<Step> = body
         .iter()
         .map(|lower| Step {
@@ -1902,7 +2335,7 @@ fn env_with_body(outer: &ConstEnv, body: &[String]) -> ConstEnv {
             lower: lower.clone(),
         })
         .collect();
-    const_env_from(&steps, &outer.known, &outer.poison)
+    const_env_from(&steps, &outer.known, &outer.poison, defined, sizes)
 }
 
 fn expand_steps(
@@ -1963,14 +2396,221 @@ fn same_dir_include_name(name: &str) -> bool {
         && !name.starts_with('.')
 }
 
+enum Stor {
+    No,
+    Size(i64),
+    Unknown,
+}
+
+/// Labels at the start of a line, then the rest of that line.
+fn split_labels(line: &str) -> (Vec<String>, &str) {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    let mut labels = Vec::new();
+    loop {
+        while i < bytes.len() && (bytes[i] == b' ' || bytes[i] == b'\t') {
+            i += 1;
+        }
+        let start = i;
+        if i >= bytes.len() || !(bytes[i].is_ascii_alphabetic() || bytes[i] == b'_') {
+            return (labels, line[start..].trim_start());
+        }
+        i += 1;
+        while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+            i += 1;
+        }
+        let mut j = i;
+        while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
+            j += 1;
+        }
+        if j < bytes.len() && bytes[j] == b':' && bytes.get(j + 1) != Some(&b':') {
+            labels.push(line[start..i].to_string());
+            i = j + 1;
+            continue;
+        }
+        return (labels, line[start..].trim_start());
+    }
+}
+
+fn bind_labels(line: &str, defined: &mut HashSet<String>) {
+    for name in split_labels(line).0 {
+        defined.insert(name.to_ascii_lowercase());
+    }
+}
+
+/// A `=` / `:=` / `.set` name becomes defined on the next line. A macro does not.
+fn introduced_equate(line: &str) -> Option<String> {
+    let (_, rest) = split_labels(line);
+    let line = rest.trim();
+    if strip_word(line, ".define").is_some()
+        || strip_word(line, ".macro").is_some()
+        || strip_word(line, ".mac").is_some()
+    {
+        return None;
+    }
+    let (name, after) = take_name(line)?;
+    let after = after.trim_start();
+    if after.starts_with(":=") || strip_word(after, ".set").is_some() || after.starts_with('=') {
+        return Some(name);
+    }
+    None
+}
+
+fn record_line(
+    line: &str,
+    defined: &mut HashSet<String>,
+    sizes: &mut HashMap<String, i64>,
+    known: &HashMap<String, i64>,
+    poison: &HashSet<String>,
+    charmap: &[u8; 256],
+    opaque: bool,
+) {
+    let (labels, rest) = split_labels(line);
+    match storage_of(rest, known, poison, charmap, opaque, defined, sizes) {
+        Stor::Size(n) => {
+            for name in &labels {
+                sizes.insert(name.to_ascii_lowercase(), n);
+            }
+        }
+        Stor::No => {
+            for name in &labels {
+                sizes.entry(name.to_ascii_lowercase()).or_insert(0);
+            }
+        }
+        Stor::Unknown => {}
+    }
+    if let Some(name) = introduced_equate(line) {
+        defined.insert(name.to_ascii_lowercase());
+    }
+}
+
+fn storage_of(
+    rest: &str,
+    known: &HashMap<String, i64>,
+    poison: &HashSet<String>,
+    charmap: &[u8; 256],
+    opaque: bool,
+    defined: &HashSet<String>,
+    sizes: &HashMap<String, i64>,
+) -> Stor {
+    let rest = rest.trim_start();
+    if let Some(args) = strip_word(rest, ".res") {
+        return res_size(args, known, poison, charmap, opaque, defined, sizes);
+    }
+    if let Some(args) = strip_word(rest, ".byte").or_else(|| strip_word(rest, ".byt")) {
+        return item_bytes(args, 1);
+    }
+    if let Some(args) = strip_word(rest, ".word").or_else(|| strip_word(rest, ".dbyt")) {
+        return item_bytes(args, 2);
+    }
+    Stor::No
+}
+
+fn res_size(
+    args: &str,
+    known: &HashMap<String, i64>,
+    poison: &HashSet<String>,
+    charmap: &[u8; 256],
+    opaque: bool,
+    defined: &HashSet<String>,
+    sizes: &HashMap<String, i64>,
+) -> Stor {
+    let (value, rest) = eval_rest(args, known, poison, charmap, opaque, defined, sizes);
+    let rest = rest.trim_start();
+    if !rest.is_empty() && !rest.starts_with(',') {
+        return Stor::Unknown;
+    }
+    match value {
+        Fold::Value(n) if n >= 0 => Stor::Size(n),
+        _ => Stor::Unknown,
+    }
+}
+
+fn item_bytes(args: &str, width: i64) -> Stor {
+    let args = args.trim();
+    if args.is_empty() {
+        return Stor::Unknown;
+    }
+    let Some(items) = split_items(args) else {
+        return Stor::Unknown;
+    };
+    if items.is_empty() {
+        return Stor::Unknown;
+    }
+    let mut total = 0i64;
+    for item in items {
+        let Some(n) = one_item(item.trim(), width) else {
+            return Stor::Unknown;
+        };
+        total = total.saturating_add(n);
+    }
+    Stor::Size(total)
+}
+
+fn one_item(item: &str, width: i64) -> Option<i64> {
+    if item.is_empty() {
+        return None;
+    }
+    if let Some(rest) = item.strip_prefix('"') {
+        if width != 1 {
+            return None;
+        }
+        let end = rest.find('"')?;
+        if !rest[end + 1..].trim().is_empty() {
+            return None;
+        }
+        return i64::try_from(end).ok();
+    }
+    Some(width)
+}
+
+fn split_items(text: &str) -> Option<Vec<&str>> {
+    let bytes = text.as_bytes();
+    let mut items = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    let mut depth = 0i32;
+    let mut in_string = false;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c == b'"' {
+            in_string = !in_string;
+        } else if !in_string && c == b'(' {
+            depth += 1;
+        } else if !in_string && c == b')' {
+            depth -= 1;
+            if depth < 0 {
+                return None;
+            }
+        } else if !in_string && depth == 0 && c == b',' {
+            items.push(&text[start..i]);
+            start = i + 1;
+        }
+        i += 1;
+    }
+    if in_string || depth != 0 {
+        return None;
+    }
+    items.push(&text[start..]);
+    Some(items)
+}
+
 fn const_env(steps: &[Step]) -> ConstEnv {
-    const_env_from(steps, &HashMap::new(), &HashSet::new())
+    const_env_from(
+        steps,
+        &HashMap::new(),
+        &HashSet::new(),
+        &HashSet::new(),
+        &HashMap::new(),
+    )
 }
 
 fn const_env_from(
     steps: &[Step],
     seed: &HashMap<String, i64>,
     seed_poison: &HashSet<String>,
+    seed_defined: &HashSet<String>,
+    seed_sizes: &HashMap<String, i64>,
 ) -> ConstEnv {
     let lines: Vec<&str> = steps.iter().map(|step| step.lower.as_str()).collect();
     let mut resolved = seed.clone();
@@ -1980,26 +2620,62 @@ fn const_env_from(
     for _ in 0..64 {
         let mut changed = false;
         let mut sequential = HashMap::new();
+        let mut defined = seed_defined.clone();
+        let mut sizes = seed_sizes.clone();
         let mut charmap = identity_map();
         let mut opaque = false;
         for (i, line) in lines.iter().enumerate() {
+            // A label on this line is defined for the rest of the line.
+            // Its size, and an equate on this line, wait until the next line.
+            bind_labels(line, &mut defined);
             if !done[i] {
-                let found = equate_line(line, &resolved, &poison, &charmap, opaque);
+                let found = equate_line(
+                    line,
+                    &resolved,
+                    &poison,
+                    &charmap,
+                    opaque,
+                    &defined,
+                    &sizes,
+                );
                 if note_equate(found, &mut done[i], &mut resolved, &mut poison, &mut counts) {
                     changed = true;
                 }
             }
             // Charmap indexes see only names defined earlier in the file.
             // ca65 rejects a forward constant in `.charmap`.
-            if let Equate::Set(name, value) =
-                equate_line(line, &resolved, &poison, &charmap, opaque)
-                && !poison.contains(&name)
+            if let Equate::Set(name, value) = equate_line(
+                line,
+                &resolved,
+                &poison,
+                &charmap,
+                opaque,
+                &defined,
+                &sizes,
+            ) && !poison.contains(&name)
                 && resolved.get(&name) == Some(&value)
             {
                 sequential.insert(name, value);
             }
-            let update = charmap_update(line, &sequential, &poison, &charmap, opaque);
+            let update = charmap_update(
+                line,
+                &sequential,
+                &poison,
+                &charmap,
+                opaque,
+                &defined,
+                &sizes,
+            );
             apply_charmap(update, &mut charmap, &mut opaque);
+            record_line(
+                line,
+                &mut defined,
+                &mut sizes,
+                &sequential,
+                &poison,
+                &charmap,
+                opaque,
+            );
         }
         if !changed {
             break;
@@ -2065,6 +2741,8 @@ fn equate_line(
     poison: &HashSet<String>,
     charmap: &[u8; 256],
     charmap_opaque: bool,
+    defined: &HashSet<String>,
+    sizes: &HashMap<String, i64>,
 ) -> Equate {
     let line = line.trim();
     if let Some(rest) = strip_word(line, ".undef") {
@@ -2097,7 +2775,7 @@ fn equate_line(
     if rhs.is_empty() {
         return Equate::Later;
     }
-    let (value, rest) = eval_rest(rhs, known, poison, charmap, charmap_opaque);
+    let (value, rest) = eval_rest(rhs, known, poison, charmap, charmap_opaque, defined, sizes);
     match value {
         Fold::Flag => Equate::Bad(name),
         Fold::Value(value) if rest.is_empty() => Equate::Set(name, value),
@@ -2111,6 +2789,8 @@ fn eval_rest<'a>(
     poison: &'a HashSet<String>,
     charmap: &'a [u8; 256],
     charmap_opaque: bool,
+    defined: &'a HashSet<String>,
+    sizes: &'a HashMap<String, i64>,
 ) -> (Fold, &'a str) {
     let mut parser = Parser {
         text,
@@ -2119,6 +2799,8 @@ fn eval_rest<'a>(
         poison,
         charmap,
         charmap_opaque,
+        defined,
+        sizes,
     };
     let value = parse_expr(&mut parser, 0);
     parser.skip_ws();
@@ -2131,6 +2813,8 @@ fn charmap_update(
     poison: &HashSet<String>,
     charmap: &[u8; 256],
     charmap_opaque: bool,
+    defined: &HashSet<String>,
+    sizes: &HashMap<String, i64>,
 ) -> Charmap {
     let Some(rest) = strip_word(line.trim(), ".charmap") else {
         return Charmap::No;
@@ -2138,11 +2822,11 @@ fn charmap_update(
     if charmap_opaque {
         return Charmap::Opaque;
     }
-    let (index, after) = eval_rest(rest, known, poison, charmap, false);
+    let (index, after) = eval_rest(rest, known, poison, charmap, false, defined, sizes);
     let Some(after) = after.trim_start().strip_prefix(',') else {
         return Charmap::Opaque;
     };
-    let (value, after) = eval_rest(after, known, poison, charmap, false);
+    let (value, after) = eval_rest(after, known, poison, charmap, false, defined, sizes);
     if !after.trim().is_empty() {
         return Charmap::Opaque;
     }
@@ -2578,6 +3262,19 @@ mod tests {
         assert!(!coprocessor_operand("lda $2fff+($ffffffff<1)"));
         assert!(!coprocessor_operand("lda $3000 && 0"));
         assert!(coprocessor_operand("lda $10 || $3000"));
+        assert!(coprocessor_operand("lda .hiword($30000000)"));
+        assert!(coprocessor_operand("lda .loword($123000)"));
+        assert!(coprocessor_operand("lda .hiword($22000000)"));
+        assert!(coprocessor_operand("lda $2fff+.tcount(foo)"));
+        assert!(coprocessor_operand("lda $2ffe+.tcount(1+2)"));
+        assert!(coprocessor_operand("lda $2fff+.blank()"));
+        assert!(coprocessor_operand("lda $2fff+.blank({})"));
+        assert!(coprocessor_operand("lda $2fff+.const(1+2)"));
+        assert!(!coprocessor_operand("lda .hiword($02200000)"));
+        assert!(!coprocessor_operand("lda .loword($1234)"));
+        assert!(!coprocessor_operand("lda $2fff+.blank(1)"));
+        assert!(!coprocessor_operand("lda $2ffc+.tcount(1+2)"));
+        assert!(!coprocessor_operand("lda $2fff+.const(bar)"));
         assert!(!coprocessor_operand(
             ".assert * < $ffc0, error, \"attn bench overflowed the header\""
         ));
@@ -2710,6 +3407,26 @@ mod tests {
         assert!(hit("lda .ident(.sprintf(\"%99d\",1))"));
         assert!(hit("lda .ident(.sprintf(\"%.99d\",1))"));
         assert!(!hit("vmadd = $2116\nstz vmadd+1"));
+        assert!(hit("foo = $10\nlda $2fff+.defined(foo)"));
+        assert!(hit("lab: .byte 0\nlda $2fff+.defined(lab)"));
+        assert!(hit("lab: lda $2fff+.defined(lab)"));
+        assert!(hit("bar .set $10\nlda $2fff+.def(bar)"));
+        assert!(hit("base = $1800\nb: .res base\nlda .sizeof(b)*2"));
+        assert!(hit("b: .byte 1,2,3\nlda .sizeof(b)*$1000"));
+        assert!(hit("b: .byte \"ab\", 1\nlda .sizeof(b)*$1000"));
+        assert!(hit("b: .byt 1,2\nlda .sizeof(b)*$1800"));
+        assert!(hit("d: .dbyt 1\nlda .sizeof(d)*$1800"));
+        assert!(hit("w: .word 1,2\nlda .sizeof(w)*$c00"));
+        assert!(hit("b: .res $1800\nn = .sizeof(b)\nlda n+n"));
+        assert!(hit("foo = $10\nbase = $2ffe+.defined(foo)\nlda base+1"));
+        assert!(hit("foo = 1\n.repeat .defined(foo)+1, i\nlda $2fff+i\n.endrepeat"));
+        assert!(!hit("lda $2fff+.defined(foo)\nfoo = $10"));
+        assert!(!hit("lda $2fff+.defined(later)\nlater = 1"));
+        assert!(!hit("foo = $2fff+.defined(foo)\nlda foo"));
+        assert!(!hit("bar: .byte 1\nlda $2fff+.const(bar)"));
+        assert!(!hit("b: .byte 1,2,3\nlda .sizeof(b)"));
+        assert!(!hit("alone:\nlda .sizeof(alone)"));
+        assert!(!hit("lda .sizeof(w)\nw: .byte 1,2,3"));
         assert!(!hit("exp_off = 2048\nlda luts + exp_off, y"));
         assert!(!hit("len = m_zero - m_empty\nlda len"));
         assert!(!hit(".res 21 - (* - title), $20"));

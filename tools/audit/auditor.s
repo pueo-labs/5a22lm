@@ -17,6 +17,10 @@
 ;       from the call. .ident of a literal name, .concat, or .sprintf is
 ;       folded. A sprintf field wider than 64 is rejected.
 ;       A comparison, .and, .or, .xor, &&, ||, or .not is folded.
+;       .hiword and .loword fold. .defined and .def are 1 after the
+;       symbol's line, and a label on that line counts. .const is 1 for
+;       a constant. .sizeof of an earlier .byte, .byt, .word, .dbyt, or
+;       .res is that many bytes. .blank and .tcount fold.
 ;       $7E3000 is a different bank and is not this window.
 ;   R5  No tracked weight or ROM image (.bin .pt .gguf .sfc .smc .nes .rom).
 ;   R6  Every cart .s file selects the 65816 (.p816 or .setcpu "65816").
