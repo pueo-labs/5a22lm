@@ -338,8 +338,9 @@ VERBS:
             Check LoROM geometry, header, checksum, and the SEI/CLC/XCE reset.
             Also reject a FastROM bit with no MEMSEL store and no high-bank
             call, a RAM chipset whose size byte is 0, and an NMI absolute store
-            to the multiplier latch. HDMA, direct-page NMI stores, bank-crossing
-            weights, and the save layout are not checked.
+            to the multiplier latch. A direct-page store in that NMI is read as
+            if D is $2100. HDMA, bank-crossing weights, and the save layout are
+            not checked.
   mac-check Assemble the no-model matrix bench and run it on the Rust 65816
             core. Rows must match the integer dot product. Clock totals are
             the host bus model, not a seconds-per-token figure.

@@ -153,7 +153,7 @@ mod tests {
         let again = sfc::inspect(&bytes).unwrap();
         assert_eq!(again, report);
         let notes = sfc::preflight(&bytes).unwrap();
-        assert_eq!(notes.len(), 4);
+        assert_eq!(notes.len(), 3);
         assert!(notes.iter().all(|n| n.contains("not checked")));
         assert_eq!(bytes.len(), 32 * 1024);
         assert!(
