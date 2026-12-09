@@ -30,7 +30,7 @@ const EVENTS: [u8; 38] = [
 ];
 
 pub fn check(repo: &Path) -> Result<String, String> {
-    let rom = link_bench(repo)?;
+    let rom = linked_rom(repo)?;
     crate::sfc::inspect(&rom)?;
     let cpu = Cpu::run(
         &rom,
@@ -56,7 +56,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
     compare_machine(&cpu.wram, &script, &frame)?;
     let crc = frame.crc;
     Ok(format!(
-        "pad-screen: {GLYPHS} glyphs, {KEYS_N} keys, {} scripted buttons. The cursor clamps. The prompt is PAD. Token CRC-16 is {crc:04X}. The cursor rests on M in amber $7E42. The other keys are phosphor green $1743 on black. The multiplier product is 0. This is a cartridge trace of a scripted pad. It is not a live controller. It is not a model trace. It is not a console time. The core does not draw the picture. The H/V latch is not in this run.",
+        "pad-screen: {GLYPHS} glyphs, {KEYS_N} keys, {} scripted buttons. The cursor clamps. The prompt is PAD. Token CRC-16 is {crc:04X}. The cursor rests on M in amber $0A5F. The other keys are phosphor green $1743 on black. The multiplier product is 0. This is a cartridge trace of a scripted pad. It is not a live controller. It is not a model trace. It is not a console time. The core does not draw the picture. The H/V latch is not in this run.",
         EVENTS.len()
     ))
 }
@@ -216,8 +216,8 @@ fn compose(script: &Script) -> Result<Frame, String> {
     let mut palette = [0_u8; 16];
     palette[2] = 0x43;
     palette[3] = 0x17;
-    palette[10] = 0x42;
-    palette[11] = 0x7E;
+    palette[10] = 0x5F;
+    palette[11] = 0x0A;
     Ok(Frame {
         map,
         palette,
@@ -276,7 +276,7 @@ fn expect_frame(frame: &Frame) -> Result<(), String> {
     if tile != 14 {
         return Err("pad status is not NO MODEL".to_string());
     }
-    if frame.palette[2] != 0x43 || frame.palette[3] != 0x17 || frame.palette[10] != 0x42 || frame.palette[11] != 0x7E
+    if frame.palette[2] != 0x43 || frame.palette[3] != 0x17 || frame.palette[10] != 0x5F || frame.palette[11] != 0x0A
     {
         return Err("pad palette is not phosphor green and amber on black".to_string());
     }
@@ -307,7 +307,7 @@ fn compare_machine(wram: &[u8], script: &Script, frame: &Frame) -> Result<(), St
     }
     let regs = [
         (17, 0x0F_u8, "screen"),
-        (18, 0x01, "mode"),
+        (18, 0x00, "mode"),
         (19, 0x01, "main screen"),
         (20, 0x00, "tilemap"),
         (21, 0x01, "characters"),
@@ -394,7 +394,7 @@ fn take(rest: &mut &[u8]) -> Result<u8, String> {
     Ok(byte)
 }
 
-fn link_bench(repo: &Path) -> Result<Vec<u8>, String> {
+pub fn linked_rom(repo: &Path) -> Result<Vec<u8>, String> {
     let ca65 = crate::audit::find_tool("ca65")?;
     let ld65 = crate::audit::find_tool("ld65")?;
     let scratch = std::env::temp_dir().join(format!("a22lm-pad-{}", std::process::id()));

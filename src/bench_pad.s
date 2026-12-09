@@ -7,8 +7,9 @@
 ;
 ; The nametable lives at WRAM $0800. The core does not draw the PPU, so the
 ; work RAM copy is the picture this run checks. The cartridge still writes
-; the VRAM ports while the screen is blank. It writes the BG1 scroll pair
-; once. It does not write $211B-$2120. It does not read or write $2137.
+; the VRAM ports while the screen is blank. BG mode is 0, 2bpp, the same
+; arrangement as the blank title. It writes the BG1 scroll pair once. It
+; does not write $211B-$2120. It does not read or write $2137.
 ; $000E and $000F stay untouched. $0010 = 1 means done.
 ;
 ; Buttons are the script: 0 right, 1 left, 2 down, 3 up, 4 commit. The core's
@@ -169,9 +170,11 @@ ROW_N    = 3
     stz PALETTE+7
     stz PALETTE+8
     stz PALETTE+9
-    lda #$42
+    ; CGRAM is 0bbbbbgggggrrrrr, the same order as the blank ROM.
+    ; $1743 is that green. $0A5F is amber: R=31 G=18 B=2.
+    lda #$5f
     sta PALETTE+10
-    lda #$7e
+    lda #$0a
     sta PALETTE+11
     stz PALETTE+12
     stz PALETTE+13
@@ -771,8 +774,8 @@ ROW_N    = 3
     stz NMITIMEN
     stz HDMAEN
     stz MEMSEL
-    lda #$01
-    sta BGMODE
+    stz BGMODE
+    lda #$00
     sta a:$0412
     lda #$00
     sta BG1SC

@@ -517,8 +517,12 @@ VERBS:
   emu       Run the matrix bench and the blank ROM on installed libretro
             cores. Mesen-S and bsnes are the two lineages. The result table
             must match the host core. The blank ROM must show phosphor green
-            on black. H/V clocks are the latch, not a console time. It is not
-            part of all. The GitHub runner has no cores. Issue #22 stays open.
+            on black. The pad screen must show phosphor green and amber on
+            black, and its nametable must match the host on cores that
+            publish system RAM. That picture is an emulator framebuffer, not
+            a console photo. H/V clocks are the latch, not a console time.
+            It is not part of all. The GitHub runner has no cores. Issue #22
+            stays open.
   all       Run audit, build build/blank.sfc, mac-check, t0, context, the
             model-free tools rule, the model-free prefix rule, the model-free
             stress rule, the model-free agent rule, the same rule on the 65816,

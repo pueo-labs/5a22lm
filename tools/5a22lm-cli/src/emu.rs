@@ -171,6 +171,22 @@ pub fn hv_span(start: &[u8], end: &[u8]) -> Option<u64> {
     Some(if b >= a { b - a } else { frame - a + b })
 }
 
+/// Phosphor green and amber on black. The cursor glyph is the amber.
+pub fn picture_pad(frame: &EmuFrame) -> Result<(), String> {
+    picture_ok(frame)?;
+    let mut amber = 0_usize;
+    for px in &frame.rgb {
+        let (r, g, b) = (px[0], px[1], px[2]);
+        if r > 80 && g > 40 && r > g && b + 20 < g {
+            amber += 1;
+        }
+    }
+    if amber < 8 {
+        return Err(format!("amber pixels are {amber}, expected at least 8"));
+    }
+    Ok(())
+}
+
 /// Phosphor green on black. Green must show, and most of the frame must be near black.
 pub fn picture_ok(frame: &EmuFrame) -> Result<(), String> {
     if frame.width < 256 || frame.height < 224 {
@@ -278,7 +294,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
     let image = fs::read(repo.join("build/blank.sfc")).map_err(|e| format!("read blank rom: {e}"))?;
     let _ = blank;
     for (name, path) in &present {
-        let run = run_frames(Path::new(path), &image, 180)?;
+        let run = run_frames(Path::new(path), &image, 180, false)?;
         let frame = run.frame.ok_or_else(|| format!("{name} drew no frame"))?;
         picture_ok(&frame).map_err(|e| format!("{name} blank ROM: {e}"))?;
         lines.push(format!(
@@ -286,8 +302,49 @@ pub fn check(repo: &Path) -> Result<String, String> {
             frame.width, frame.height
         ));
     }
+    let pad = crate::padbench::linked_rom(repo)?;
+    let pad_host = Cpu::run(
+        &pad,
+        &RunOptions {
+            fast: false,
+            nmi_at: None,
+            bad_nmi: false,
+        },
+    )?;
+    let mut pad_ram = 0_usize;
+    for (name, path) in &present {
+        let clear = *name == "snes9x";
+        let run = run_frames(Path::new(path), &pad, 8, clear)?;
+        let frame = run.frame.ok_or_else(|| format!("{name} pad screen drew no frame"))?;
+        if run.wram.len() >= 0x1000 {
+            if run.wram[0x0800..0x1000] != pad_host.wram[0x0800..0x1000] {
+                return Err(format!(
+                    "{name} pad nametable differs from the host core after {} frames",
+                    run.frames
+                ));
+            }
+            picture_pad(&frame).map_err(|err| format!("{name} pad screen: {err}"))?;
+            pad_ram += 1;
+            lines.push(format!(
+                "{name} pad screen matches the host nametable and shows green and amber at {}x{}",
+                frame.width, frame.height
+            ));
+        } else {
+            picture_pad(&frame).map_err(|err| format!("{name} pad screen: {err}"))?;
+            lines.push(format!(
+                "{name} pad screen shows green and amber at {}x{}. It does not publish system RAM.",
+                frame.width, frame.height
+            ));
+        }
+    }
+    if pad_ram < 2 {
+        return Err(format!(
+            "need two cores that publish the pad nametable\n{}",
+            lines.join("\n")
+        ));
+    }
     Ok(format!(
-        "emu: {} cores, {matched} published the result table and matched the host integer rows. A core that returns no system RAM is not a result. The blank ROM shows phosphor green on black. H/V clocks are the latch, not a console time and not a seconds-per-token figure. Issue #22 stays open.\n{}",
+        "emu: {} cores, {matched} published the result table and matched the host integer rows. A core that returns no system RAM is not a result. The blank ROM shows phosphor green on black. The pad screen shows phosphor green and amber on black. That picture is an emulator framebuffer, not a console photo. H/V clocks are the latch, not a console time and not a seconds-per-token figure. Issue #22 stays open.\n{}",
         present.len(),
         lines.join("\n")
     ))
@@ -331,8 +388,8 @@ fn run_core(
     drive(core, rom, Some((done, value)), max_frames, clear_wram)
 }
 
-fn run_frames(core: &Path, rom: &[u8], frames: u32) -> Result<EmuRun, String> {
-    drive(core, rom, None, frames, false)
+fn run_frames(core: &Path, rom: &[u8], frames: u32, clear_wram: bool) -> Result<EmuRun, String> {
+    drive(core, rom, None, frames, clear_wram)
 }
 
 fn drive(
