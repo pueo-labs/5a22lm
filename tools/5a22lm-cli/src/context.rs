@@ -3,22 +3,31 @@
 //! The budget is 256 positions. A full story keeps the first sinks and the
 //! most recent window at their original indexes, which are the RoPE positions.
 //! A session is the ROM prefix, then the state card, then the turns that fit.
-//! The save is token ids, a scene id, and sampler state. It has a version and
-//! a checksum, and it holds no KV. Two slots mean a torn write leaves the
-//! previous record. This is not a console power cycle, and it is not the
-//! flagship budget.
+//! The save is token ids, a scene id, sampler state, the model SHA-256, and
+//! the tokenizer SHA-256. It has a version and a checksum, and it holds no KV.
+//! A load rejects a hash that does not match the files just read. Two slots
+//! mean a torn write leaves the previous record. This is not a console power
+//! cycle, and it is not the flagship budget.
 
 use crate::ref_model::crc16_ccitt;
 
 pub const LINEAGE_BUDGET: usize = 256;
 pub const SINK_COUNT: usize = 4;
-pub const SAVE_VERSION: u8 = 1;
+pub const SAVE_VERSION: u8 = 2;
+/// Magic, version, two SHA-256s, scene, LFSR, top-k, generation, an empty
+/// card, zero turns, and the CRC-16.
+const MIN_SAVE_BYTES: usize = 85;
 const MAGIC: &[u8; 4] = b"A22S";
 const MAX_CARD: usize = 32;
 const MAX_TURNS: usize = 32;
 const MAX_TURN_LEN: usize = 256;
+const CHECK_MODEL: [u8; 32] = [0x11; 32];
+const CHECK_TOK: [u8; 32] = [0x22; 32];
 
+#[derive(Clone)]
 pub struct SessionSave {
+    pub model_sha256: [u8; 32],
+    pub tok_sha256: [u8; 32],
     pub scene_id: u16,
     pub card: Vec<usize>,
     pub turns: Vec<Vec<usize>>,
@@ -109,6 +118,8 @@ pub fn encode_save(save: &SessionSave) -> Result<Vec<u8>, String> {
     let mut body = Vec::new();
     body.extend_from_slice(MAGIC);
     body.push(SAVE_VERSION);
+    body.extend_from_slice(&save.model_sha256);
+    body.extend_from_slice(&save.tok_sha256);
     body.extend_from_slice(&save.scene_id.to_le_bytes());
     body.extend_from_slice(&save.lfsr.to_le_bytes());
     body.extend_from_slice(&save.top_k.to_le_bytes());
@@ -130,7 +141,7 @@ pub fn encode_save(save: &SessionSave) -> Result<Vec<u8>, String> {
 }
 
 pub fn decode_save(bytes: &[u8]) -> Result<SessionSave, String> {
-    if bytes.len() < 17 {
+    if bytes.len() < MIN_SAVE_BYTES {
         return Err("save is shorter than the header and checksum".to_string());
     }
     let (body, crc_bytes) = bytes.split_at(bytes.len() - 2);
@@ -146,6 +157,8 @@ pub fn decode_save(bytes: &[u8]) -> Result<SessionSave, String> {
         return Err(format!("save version {} is not {SAVE_VERSION}", body[4]));
     }
     let mut i = 5;
+    let model_sha256 = read_hash(body, &mut i)?;
+    let tok_sha256 = read_hash(body, &mut i)?;
     let scene_id = read_u16(body, &mut i)?;
     let lfsr = read_u16(body, &mut i)?;
     let top_k = read_u16(body, &mut i)?;
@@ -163,6 +176,8 @@ pub fn decode_save(bytes: &[u8]) -> Result<SessionSave, String> {
         return Err("save has trailing bytes".to_string());
     }
     Ok(SessionSave {
+        model_sha256,
+        tok_sha256,
         scene_id,
         card,
         turns,
@@ -170,6 +185,23 @@ pub fn decode_save(bytes: &[u8]) -> Result<SessionSave, String> {
         top_k,
         generation,
     })
+}
+
+/// The caller supplies the hashes of the files it just read. `decode_save`
+/// does not know them, so a valid checksum with the wrong checkpoint still
+/// decodes, and this rejects it.
+pub fn accept_save(
+    save: &SessionSave,
+    model_sha256: &[u8; 32],
+    tok_sha256: &[u8; 32],
+) -> Result<(), String> {
+    if &save.model_sha256 != model_sha256 {
+        return Err("save model hash does not match the weight file".to_string());
+    }
+    if &save.tok_sha256 != tok_sha256 {
+        return Err("save tokenizer hash does not match the tokenizer file".to_string());
+    }
+    Ok(())
 }
 
 pub fn commit_save(slots: &mut [Vec<u8>; 2], mut save: SessionSave) -> Result<(), String> {
@@ -211,40 +243,45 @@ pub fn check() -> Result<String, String> {
     if kept.len() != budget || &kept[kept.len() - newest.len()..] != newest.as_slice() {
         return Err("oldest turn was not evicted".to_string());
     }
+    let sample = check_save(1, (0..16).collect(), vec![(0..4).collect()], 0xACE1, 1);
+    let bytes = encode_save(&sample)?;
+    if bytes.len() >= crate::prefix::BYTES_PER_POS {
+        return Err("token-id save is large enough to hold one KV position".to_string());
+    }
+    let loaded = decode_save(&bytes)?;
+    if loaded.model_sha256 != CHECK_MODEL || loaded.tok_sha256 != CHECK_TOK {
+        return Err("token-id save dropped a hash".to_string());
+    }
+    accept_save(&loaded, &CHECK_MODEL, &CHECK_TOK)?;
+    let mut bad_model = loaded.clone();
+    bad_model.model_sha256[0] ^= 0x01;
+    if accept_save(&bad_model, &CHECK_MODEL, &CHECK_TOK).is_ok() {
+        return Err("a different model hash was accepted".to_string());
+    }
+    let mut bad_tok = loaded.clone();
+    bad_tok.tok_sha256[0] ^= 0x01;
+    if accept_save(&bad_tok, &CHECK_MODEL, &CHECK_TOK).is_ok() {
+        return Err("a different tokenizer hash was accepted".to_string());
+    }
+    reject_version_one()?;
     let mut slots = [Vec::new(), Vec::new()];
-    commit_save(
-        &mut slots,
-        SessionSave {
-            scene_id: 1,
-            card: (0..16).collect(),
-            turns: vec![(0..4).collect()],
-            lfsr: 0xACE1,
-            top_k: 1,
-            generation: 0,
-        },
-    )?;
-    commit_save(
-        &mut slots,
-        SessionSave {
-            scene_id: 2,
-            card: (0..16).collect(),
-            turns: vec![],
-            lfsr: 1,
-            top_k: 1,
-            generation: 0,
-        },
-    )?;
+    commit_save(&mut slots, sample)?;
+    commit_save(&mut slots, check_save(2, (0..16).collect(), vec![], 1, 1))?;
     let newer = winning_slot(&slots).ok_or("missing new save")?.0;
     slots[newer].truncate(4);
     let restored = load_save(&slots)?;
-    if restored.scene_id != 1 || restored.generation != 1 {
+    if restored.scene_id != 1
+        || restored.generation != 1
+        || restored.model_sha256 != CHECK_MODEL
+        || restored.tok_sha256 != CHECK_TOK
+    {
         return Err(format!(
             "torn save restored scene {} generation {}",
             restored.scene_id, restored.generation
         ));
     }
     Ok(format!(
-        "context-check: lineage budget {LINEAGE_BUDGET}, sinks {SINK_COUNT}. A 300-token story keeps {} indexes at window 112. A torn save leaves the previous record. This is not a console resume and not the flagship budget.",
+        "context-check: lineage budget {LINEAGE_BUDGET}, sinks {SINK_COUNT}. A 300-token story keeps {} indexes at window 112. The token-id save is version {SAVE_VERSION} and stores the model SHA-256 and the tokenizer SHA-256. A mismatch is rejected. The record has no KV snapshot. A torn save leaves the previous record. This is not a console resume and not the flagship budget.",
         idx.len()
     ))
 }
@@ -272,6 +309,41 @@ fn winning_slot(slots: &[Vec<u8>; 2]) -> Option<(usize, SessionSave)> {
     best
 }
 
+fn check_save(
+    scene_id: u16,
+    card: Vec<usize>,
+    turns: Vec<Vec<usize>>,
+    lfsr: u16,
+    top_k: u16,
+) -> SessionSave {
+    SessionSave {
+        model_sha256: CHECK_MODEL,
+        tok_sha256: CHECK_TOK,
+        scene_id,
+        card,
+        turns,
+        lfsr,
+        top_k,
+        generation: 0,
+    }
+}
+
+fn reject_version_one() -> Result<(), String> {
+    let mut body = Vec::new();
+    body.extend_from_slice(MAGIC);
+    body.push(1);
+    body.resize(MIN_SAVE_BYTES - 2, 0xA5);
+    let crc = crc16_ccitt(&body, 0xFFFF);
+    body.extend_from_slice(&crc.to_le_bytes());
+    match decode_save(&body) {
+        Err(e) if e == format!("save version 1 is not {SAVE_VERSION}") => Ok(()),
+        Ok(_) => Err("save version 1 was accepted".to_string()),
+        Err(e) => Err(format!(
+            "save version 1 failed closed for the wrong reason: {e}"
+        )),
+    }
+}
+
 fn push_ids(out: &mut Vec<u8>, ids: &[usize]) -> Result<(), String> {
     if ids.len() > u16::MAX as usize {
         return Err("id list does not fit in u16".to_string());
@@ -282,6 +354,16 @@ fn push_ids(out: &mut Vec<u8>, ids: &[usize]) -> Result<(), String> {
         out.extend_from_slice(&id.to_le_bytes());
     }
     Ok(())
+}
+
+fn read_hash(bytes: &[u8], i: &mut usize) -> Result<[u8; 32], String> {
+    if *i + 32 > bytes.len() {
+        return Err("save ended inside a hash".to_string());
+    }
+    let mut hash = [0_u8; 32];
+    hash.copy_from_slice(&bytes[*i..*i + 32]);
+    *i += 32;
+    Ok(hash)
 }
 
 fn read_u16(bytes: &[u8], i: &mut usize) -> Result<u16, String> {
@@ -365,25 +447,46 @@ mod tests {
     }
 
     #[test]
+    fn a_version_one_body_and_a_mismatched_hash_are_rejected() {
+        assert!(decode_save(&[0; 84]).is_err());
+        reject_version_one().unwrap();
+        let empty = check_save(1, Vec::new(), Vec::new(), 0xACE1, 1);
+        let bytes = encode_save(&empty).unwrap();
+        assert_eq!(bytes.len(), MIN_SAVE_BYTES);
+        let loaded = decode_save(&bytes).unwrap();
+        accept_save(&loaded, &CHECK_MODEL, &CHECK_TOK).unwrap();
+        let mut bad = loaded.clone();
+        bad.tok_sha256[31] ^= 0x01;
+        let encoded = encode_save(&bad).unwrap();
+        let decoded = decode_save(&encoded).unwrap();
+        let err = accept_save(&decoded, &CHECK_MODEL, &CHECK_TOK).unwrap_err();
+        assert!(err.contains("tokenizer hash"));
+        let mut wrong_model = loaded;
+        wrong_model.model_sha256[0] ^= 0x01;
+        let err = accept_save(&wrong_model, &CHECK_MODEL, &CHECK_TOK).unwrap_err();
+        assert!(err.contains("model hash"));
+        let mut trailed = bytes[..bytes.len() - 2].to_vec();
+        trailed.push(0x5A);
+        let crc = crc16_ccitt(&trailed, 0xFFFF);
+        trailed.extend_from_slice(&crc.to_le_bytes());
+        match decode_save(&trailed) {
+            Err(err) => assert!(err.contains("trailing"), "{err}"),
+            Ok(_) => panic!("trailing bytes were accepted"),
+        }
+    }
+
+    #[test]
     fn a_torn_new_slot_leaves_the_previous_save() {
         let mut slots = [Vec::new(), Vec::new()];
-        let first = SessionSave {
-            scene_id: 7,
-            card: (0..16).collect(),
-            turns: vec![(0..8).collect(), (8..16).collect()],
-            lfsr: 0xACE1,
-            top_k: 1,
-            generation: 0,
-        };
+        let first = check_save(
+            7,
+            (0..16).collect(),
+            vec![(0..8).collect(), (8..16).collect()],
+            0xACE1,
+            1,
+        );
         commit_save(&mut slots, first).unwrap();
-        let second = SessionSave {
-            scene_id: 9,
-            card: (1..17).collect(),
-            turns: vec![(20..28).collect()],
-            lfsr: 0x1234,
-            top_k: 4,
-            generation: 0,
-        };
+        let second = check_save(9, (1..17).collect(), vec![(20..28).collect()], 0x1234, 4);
         commit_save(&mut slots, second).unwrap();
         let loaded = load_save(&slots).unwrap();
         assert_eq!(loaded.scene_id, 9);
@@ -399,6 +502,12 @@ mod tests {
         assert_eq!(restored.scene_id, 7);
         assert_eq!(restored.generation, 1);
         assert_eq!(restored.turns.len(), 2);
+        assert_eq!(restored.model_sha256, CHECK_MODEL);
+        assert_eq!(restored.tok_sha256, CHECK_TOK);
+        let detail = check().unwrap();
+        assert!(detail.contains("version 2"));
+        assert!(detail.contains("mismatch is rejected"));
+        assert!(detail.contains("no KV"));
         let mut flipped = slots[1 - newer].clone();
         let last = flipped.len() - 3;
         flipped[last] ^= 0x01;
@@ -417,6 +526,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         crate::convert::convert_stock(&model_path, &tok_path, &dir, false, false).unwrap();
+        let model_sha = crate::sfc::sha256_bytes(&std::fs::read(&model_path).unwrap());
+        let tok_sha = crate::sfc::sha256_bytes(&std::fs::read(&tok_path).unwrap());
         let tok = crate::ref_model::Tokenizer::load(&tok_path).unwrap();
         let mut model = crate::ref_model::IntTransformer::load(&dir).unwrap();
         let prefix = tok.encode("Once upon a time", true, false);
@@ -424,6 +535,8 @@ mod tests {
         let assembled = assemble(&prefix, &card, &[], LINEAGE_BUDGET).unwrap();
         let first = greedy_tokens(&mut model, &assembled, 16);
         let save = SessionSave {
+            model_sha256: model_sha,
+            tok_sha256: tok_sha,
             scene_id: 1,
             card: card.clone(),
             turns: vec![],
@@ -434,6 +547,10 @@ mod tests {
         let mut slots = [Vec::new(), Vec::new()];
         commit_save(&mut slots, save).unwrap();
         let loaded = load_save(&slots).unwrap();
+        accept_save(&loaded, &model_sha, &tok_sha).unwrap();
+        let mut bad = loaded.clone();
+        bad.model_sha256[0] ^= 0x01;
+        assert!(accept_save(&bad, &model_sha, &tok_sha).is_err());
         assert_eq!(loaded.card, card);
         assert_eq!(loaded.top_k, 1);
         let again = assemble(&prefix, &loaded.card, &[], LINEAGE_BUDGET).unwrap();

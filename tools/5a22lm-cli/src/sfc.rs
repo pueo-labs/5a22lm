@@ -66,11 +66,17 @@ pub fn read_capped(path: &Path, cap: usize) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-pub fn sha256_hex(data: &[u8]) -> String {
+pub fn sha256_bytes(data: &[u8]) -> [u8; 32] {
     use sha2::{Digest, Sha256};
     let dig = Sha256::digest(data);
+    let mut out = [0_u8; 32];
+    out.copy_from_slice(&dig);
+    out
+}
+
+pub fn sha256_hex(data: &[u8]) -> String {
     let mut out = String::with_capacity(64);
-    for b in dig {
+    for b in sha256_bytes(data) {
         write!(&mut out, "{b:02x}").unwrap();
     }
     out

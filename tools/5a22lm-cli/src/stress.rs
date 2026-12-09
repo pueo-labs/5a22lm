@@ -3,8 +3,9 @@
 //! One teacher-forced run compares the float and integer references through
 //! position 255. Cold fill, a resident prefix blob, and a token-id replay
 //! then produce the same 16 greedy tokens. The replay runs every token
-//! again. It is not a warm hit. The token-id save holds no KV. On-cart DRY
-//! is not in this check.
+//! again. It is not a warm hit. The token-id save holds no KV. It stores the
+//! model SHA-256 and the tokenizer SHA-256, and a mismatch is rejected before
+//! any forward. On-cart DRY is not in this check.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,9 +16,9 @@ use crate::context::{self, SessionSave};
 use crate::convert::convert_stock;
 use crate::prefix::{self, PrefixBlob};
 use crate::ref_model::{
-    crc16_ccitt, softmax_f64, FloatTransformer, IntTransformer, Tokenizer, Q_QK,
+    FloatTransformer, IntTransformer, Q_QK, Tokenizer, crc16_ccitt, softmax_f64,
 };
-use crate::sfc::{sha256_hex, EXPECTED_MODEL_SHA256};
+use crate::sfc::{EXPECTED_MODEL_SHA256, EXPECTED_TOK_SHA256, sha256_bytes, sha256_hex};
 
 const STEPS: usize = 256;
 const WINDOW: usize = 48;
@@ -53,7 +54,11 @@ pub fn check() -> Result<String, String> {
     if bound_hash(&[0x11; 32], &[0x22; 32]).is_ok() {
         return Err("a different model hash was accepted as an exact prefix hit".to_string());
     }
+    let model_hash = [0x11_u8; 32];
+    let tok_hash = [0x22_u8; 32];
     let save = SessionSave {
+        model_sha256: model_hash,
+        tok_sha256: tok_hash,
         scene_id: 1,
         card: (0..16).collect(),
         turns: vec![(0..4).collect()],
@@ -69,18 +74,54 @@ pub fn check() -> Result<String, String> {
     if loaded.card.len() != 16 || loaded.turns.len() != 1 {
         return Err("token-id save did not round-trip".to_string());
     }
+    if loaded.model_sha256 != model_hash || loaded.tok_sha256 != tok_hash {
+        return Err("token-id save dropped a hash".to_string());
+    }
+    context::accept_save(&loaded, &model_hash, &tok_hash)?;
+    let mut bad_model = loaded.clone();
+    bad_model.model_sha256[0] ^= 0x01;
+    if context::accept_save(&bad_model, &model_hash, &tok_hash).is_ok() {
+        return Err("token-id replay accepted a different model hash".to_string());
+    }
+    let mut bad_tok = loaded.clone();
+    bad_tok.tok_sha256[0] ^= 0x01;
+    if context::accept_save(&bad_tok, &model_hash, &tok_hash).is_ok() {
+        return Err("token-id replay accepted a different tokenizer hash".to_string());
+    }
+    let mut old = Vec::from(&b"A22S"[..]);
+    old.push(1);
+    old.resize(83, 0xA5);
+    let old_crc = crc16_ccitt(&old, 0xFFFF);
+    old.extend_from_slice(&old_crc.to_le_bytes());
+    match context::decode_save(&old) {
+        Err(e) if e.contains("save version 1 is not 2") => {}
+        Ok(_) => return Err("save version 1 was accepted".to_string()),
+        Err(e) => {
+            return Err(format!(
+                "save version 1 failed closed for the wrong reason: {e}"
+            ));
+        }
+    }
     let mut wrong_magic = b"RKV1".to_vec();
-    wrong_magic.resize(15, 0);
+    wrong_magic.resize(83, 0);
     let crc = crc16_ccitt(&wrong_magic, 0xFFFF);
     wrong_magic.extend_from_slice(&crc.to_le_bytes());
-    if context::decode_save(&wrong_magic).is_ok() {
-        return Err("a prefix blob was accepted as a token-id save".to_string());
+    match context::decode_save(&wrong_magic) {
+        Err(e) if e.contains("not A22S") => {}
+        Ok(_) => return Err("a prefix blob was accepted as a token-id save".to_string()),
+        Err(e) => {
+            return Err(format!(
+                "a prefix blob failed closed for the wrong reason: {e}"
+            ));
+        }
     }
     let mut slots = [Vec::new(), Vec::new()];
     context::commit_save(&mut slots, save)?;
     context::commit_save(
         &mut slots,
         SessionSave {
+            model_sha256: model_hash,
+            tok_sha256: tok_hash,
             scene_id: 2,
             card: (1..17).collect(),
             turns: vec![],
@@ -90,10 +131,7 @@ pub fn check() -> Result<String, String> {
         },
     )?;
     let newer = context::load_save(&slots)?.generation;
-    let newer_index = if context::decode_save(&slots[0])
-        .map(|s| s.generation)
-        == Ok(newer)
-    {
+    let newer_index = if context::decode_save(&slots[0]).map(|s| s.generation) == Ok(newer) {
         0
     } else {
         1
@@ -104,7 +142,7 @@ pub fn check() -> Result<String, String> {
         return Err("a torn save did not leave the previous record".to_string());
     }
     Ok(
-        "stress-check: 256 teacher-forced positions, windows of 48. Cold fill, a resident prefix blob, and a token-id replay are different paths. Replay is not a warm hit. A prefix blob is not a save. A torn save leaves the previous record. The token-id save holds no KV and no model hash. On-cart DRY is not in this check. This is not a console resume. #18 stays open."
+        "stress-check: 256 teacher-forced positions, windows of 48. Cold fill, a resident prefix blob, and a token-id replay are different paths. Replay is not a warm hit. A prefix blob is not a save. A torn save leaves the previous record. The token-id save holds no KV. It stores the model SHA-256 and the tokenizer SHA-256, and a mismatch is rejected. On-cart DRY is not in this check. This is not a console resume. #18 stays open."
             .to_string(),
     )
 }
@@ -118,9 +156,14 @@ pub fn measure(model_path: &Path, tok_path: &Path) -> Result<StressReceipt, Stri
         if sha256_hex(&model_bytes) != EXPECTED_MODEL_SHA256 {
             return Err("stress receipt requires the pinned stories260K hash".to_string());
         }
-        let hash = hash_bytes(&sha256_hex(&model_bytes))?;
+        let tok_bytes = fs::read(tok_path).map_err(|e| format!("read tokenizer: {e}"))?;
+        if sha256_hex(&tok_bytes) != EXPECTED_TOK_SHA256 {
+            return Err("stress receipt requires the pinned tok512 hash".to_string());
+        }
+        let model_hash = sha256_bytes(&model_bytes);
+        let tok_hash = sha256_bytes(&tok_bytes);
         convert_stock(model_path, tok_path, &dir, false, false)?;
-        score(&dir, model_path, tok_path, hash)
+        score(&dir, model_path, tok_path, model_hash, tok_hash)
     })();
     let _ = fs::remove_dir_all(&dir);
     outcome
@@ -131,7 +174,7 @@ pub fn format_receipt(r: &StressReceipt) -> String {
     let resident_ms = (r.resident_ns as f64) / 1_000_000.0;
     let replay_ms = (r.replay_ns as f64) / 1_000_000.0;
     format!(
-        "stress: teacher-forced float versus int8 for {} positions on one prompt. First {WINDOW} positions, top-1 {}/{WINDOW}, mean KL {:.6}. Last {WINDOW} positions, top-1 {}/{WINDOW}, mean KL {:.6}. Max KL {:.6}. Residual saturation {}. Cold fill ran {} forwards in {cold_ms:.3} ms. Resident prefix blob ran {} forward in {resident_ms:.3} ms. Token-id replay ran {} forwards in {replay_ms:.3} ms and rebuilt KV from token ids. Replay is not a warm hit. {} greedy tokens matched on all three paths. The token-id save holds no KV and no model hash. Host integer reference, not a console time. On-cart DRY is not in this receipt. #18 stays open.",
+        "stress: teacher-forced float versus int8 for {} positions on one prompt. First {WINDOW} positions, top-1 {}/{WINDOW}, mean KL {:.6}. Last {WINDOW} positions, top-1 {}/{WINDOW}, mean KL {:.6}. Max KL {:.6}. Residual saturation {}. Cold fill ran {} forwards in {cold_ms:.3} ms. Resident prefix blob ran {} forward in {resident_ms:.3} ms. Token-id replay ran {} forwards in {replay_ms:.3} ms and rebuilt KV from token ids. Replay is not a warm hit. {} greedy tokens matched on all three paths. The token-id save holds no KV. It stores the model SHA-256 and the tokenizer SHA-256, and a mismatch is rejected. Host integer reference, not a console time. On-cart DRY is not in this receipt. #18 stays open.",
         r.steps,
         r.early_top1,
         r.early_kl,
@@ -151,6 +194,7 @@ fn score(
     model_path: &Path,
     tok_path: &Path,
     hash: [u8; 32],
+    tok_hash: [u8; 32],
 ) -> Result<StressReceipt, String> {
     let tok = Tokenizer::load(tok_path)?;
     let mut float_model = FloatTransformer::load(model_path)?;
@@ -174,7 +218,15 @@ fn score(
         return Err("resident path accepted a different model hash".to_string());
     }
     let resident = resident_path(&mut model, &ids, &blob, hash)?;
-    let replay = replay_path(&mut model, &ids)?;
+    let mut bad_tok = tok_hash;
+    bad_tok[0] ^= 0x01;
+    if replay_path(&mut model, &ids, &hash, &tok_hash, &hash, &bad_tok).is_ok() {
+        return Err("token-id replay accepted a different tokenizer hash".to_string());
+    }
+    if replay_path(&mut model, &ids, &hash, &tok_hash, &bad_hash, &tok_hash).is_ok() {
+        return Err("token-id replay accepted a different model hash".to_string());
+    }
+    let replay = replay_path(&mut model, &ids, &hash, &tok_hash, &hash, &tok_hash)?;
     if resident.tokens != cold.tokens
         || replay.tokens != cold.tokens
         || resident.kv_pre != cold.kv_pre
@@ -357,11 +409,20 @@ fn resident_path(
     })
 }
 
-fn replay_path(model: &mut IntTransformer, ids: &[usize]) -> Result<Pass, String> {
+fn replay_path(
+    model: &mut IntTransformer,
+    ids: &[usize],
+    stored_model: &[u8; 32],
+    stored_tok: &[u8; 32],
+    expect_model: &[u8; 32],
+    expect_tok: &[u8; 32],
+) -> Result<Pass, String> {
     let mut slots = [Vec::new(), Vec::new()];
     context::commit_save(
         &mut slots,
         SessionSave {
+            model_sha256: *stored_model,
+            tok_sha256: *stored_tok,
             scene_id: 1,
             card: Vec::new(),
             turns: vec![ids.to_vec()],
@@ -370,7 +431,13 @@ fn replay_path(model: &mut IntTransformer, ids: &[usize]) -> Result<Pass, String
             generation: 0,
         },
     )?;
+    let saved_len = slots.iter().map(Vec::len).max().unwrap_or(0);
+    if saved_len == 0 || saved_len >= prefix::BYTES_PER_POS {
+        return Err("token-id replay save is large enough to hold one KV position".to_string());
+    }
     let loaded = context::load_save(&slots)?;
+    // A mismatched checkpoint is not a resume. Reject it before any forward.
+    context::accept_save(&loaded, expect_model, expect_tok)?;
     let saved = loaded
         .turns
         .first()
@@ -437,18 +504,6 @@ fn token_crc(ids: &[usize]) -> Result<u16, String> {
     Ok(crc)
 }
 
-fn hash_bytes(hex: &str) -> Result<[u8; 32], String> {
-    if hex.len() != 64 {
-        return Err("model hash is not 32 bytes".to_string());
-    }
-    let mut out = [0_u8; 32];
-    for i in 0..32 {
-        out[i] = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16)
-            .map_err(|_| "model hash is not hex".to_string())?;
-    }
-    Ok(out)
-}
-
 fn scratch_dir() -> PathBuf {
     static N: AtomicU64 = AtomicU64::new(0);
     let n = N.fetch_add(1, Ordering::Relaxed);
@@ -463,6 +518,8 @@ mod tests {
     fn a_prefix_blob_is_not_a_save_and_replay_is_not_a_warm_hit() {
         let detail = check().expect("stress rule");
         assert!(detail.contains("not a warm hit"));
+        assert!(detail.contains("holds no KV"));
+        assert!(detail.contains("mismatch is rejected"));
         assert!(detail.contains("On-cart DRY is not"));
         assert!(detail.contains("#18 stays open"));
     }
@@ -489,6 +546,8 @@ mod tests {
         assert_eq!(format!("{:.6}", receipt.max_kl), "0.060738");
         let text = format_receipt(&receipt);
         assert!(text.contains("not a warm hit"));
+        assert!(text.contains("holds no KV"));
+        assert!(text.contains("mismatch is rejected"));
         assert!(text.contains("not a console time"));
         assert!(text.contains("#18 stays open"));
     }

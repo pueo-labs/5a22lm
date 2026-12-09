@@ -32,7 +32,7 @@ Each call is made from the research in [research.md](research.md) and [math.md](
 
 ## D6. Context and state
 
-**Call:** Baseline context cap is 256 positions in WRAM (85 KiB of KV at 340 B/position). SRAM stores the story as token ids with sampler state, a format version and a checksum. No KV snapshot in the baseline.
+**Call:** Baseline context cap is 256 positions in WRAM (85 KiB of KV at 340 B/position). SRAM stores the story as token ids with sampler state, a format version and a checksum. No KV snapshot in the baseline. The host record also stores the model SHA-256 and the tokenizer SHA-256, and a load rejects a mismatch.
 **Why:** 256 fits with 27 KiB spare; the trained context of 512 does not fit WRAM and a 32 KiB SRAM holds only 96 positions of KV ([math](math.md) section 6). Reloading a story means re-running the prompt, which `ricohlm` already accepts as an honest cost. Saves are written so a power cut at any point leaves either the old or the new save valid, the property `ricohlm` tests.
 
 ## D7. Toolchain and test harness

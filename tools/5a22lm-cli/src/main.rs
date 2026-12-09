@@ -404,7 +404,8 @@ VERBS:
             the classifier. Host wall time is the integer reference, not a
             console time. It is not part of all. CI has no model file.
   context   Check the lineage context policy: 4 sinks, a recent window at the
-            original positions, and a two-slot token-id save. No model file.
+            original positions, and a two-slot token-id save. The save stores
+            the model SHA-256 and the tokenizer SHA-256. No model file.
             This is not a console resume and not the flagship budget.
   tools     [--model <path>] [--tokenizer <path>] [--json]
             Lineage receipt: 200 scripted points, first-token choice against
@@ -419,9 +420,10 @@ VERBS:
             flagship size and the hardware match are not in this receipt.
   stress    [--model <path>] [--tokenizer <path>] [--json]
             256 teacher-forced positions, then cold fill, a resident prefix
-            blob, and a token-id replay. Replay is not a warm hit. Host wall
-            time is the integer reference, not a console time. It is not part
-            of all. CI has no model file. On-cart DRY is not in this receipt.
+            blob, and a token-id replay. Replay is not a warm hit. The save
+            stores both SHA-256s and rejects a mismatch. Host wall time is
+            the integer reference, not a console time. It is not part of all.
+            CI has no model file. On-cart DRY is not in this receipt.
   all       Run audit, build build/blank.sfc, mac-check, t0, context, the
             model-free tools rule, the model-free prefix rule, the model-free
             stress rule, and hygiene. convert, t3, fixup, prefill, the tools
