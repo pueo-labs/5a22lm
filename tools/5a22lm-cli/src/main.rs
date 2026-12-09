@@ -317,7 +317,7 @@ VERBS:
             the host bus model, not a seconds-per-token figure.
   t0        Assemble the no-model kernel benches and run them on the Rust 65816
             core. CRC-16, LFSR-16, signed argmax, division, multiply, shifts,
-            softmax, SwiGLU, RoPE, and RMSNorm must match the integer reference.
+            softmax, SwiGLU, RoPE, RMSNorm, and the short-row sampler must match the integer reference.
             This does not choose a ROM bank map.
   convert   [--model <path>] [--tokenizer <path>] [--out <dir>] [--dry-run]
             [--allow-custom-hashes] [--json]

@@ -5,7 +5,7 @@
 ; reads that same byte stream.
 ;
 ; Division, the 16-by-16 product, and the round-half-up shift are software.
-; They prove softmax, SwiGLU, RoPE, and RMSNorm. They are not the production
+; They prove softmax, SwiGLU, RoPE, RMSNorm, and the sampler. They are not the production
 ; matrix product. That stays the PPU multiplier in the matrix bench.
 ;
 ; LUT bytes are produced by the host converter and included from a temp file.
@@ -1920,6 +1920,802 @@ RECIP_OFF = 13824
     rts
 .endproc
 
+; Unsigned 16-by-16. $20 and $22 are the factors. The product is the u32 at $24.
+; $22 is consumed. $20 is kept.
+.proc mul_u16
+    sep #$30
+    .a8
+    .i8
+    rep #$20
+    .a16
+    lda #0
+    sta a:$0024
+    sta a:$0026
+    lda a:$0020
+    sta a:$0028
+    lda #0
+    sta a:$002a
+    sep #$20
+    .a8
+    ldx #16
+@bit:
+    lda a:$0022
+    and #1
+    beq @noadd
+    clc
+    lda a:$0024
+    adc a:$0028
+    sta a:$0024
+    lda a:$0025
+    adc a:$0029
+    sta a:$0025
+    lda a:$0026
+    adc a:$002a
+    sta a:$0026
+    lda a:$0027
+    adc a:$002b
+    sta a:$0027
+@noadd:
+    lda a:$0028
+    asl a
+    sta a:$0028
+    lda a:$0029
+    rol a
+    sta a:$0029
+    lda a:$002a
+    rol a
+    sta a:$002a
+    lda a:$002b
+    rol a
+    sta a:$002b
+    lda a:$0023
+    lsr a
+    sta a:$0023
+    lda a:$0022
+    ror a
+    sta a:$0022
+    dex
+    bne @bit
+    rts
+.endproc
+
+; LFSR-16 at $32. A zero state is reseeded with $ACE1 before the step.
+.proc lfsr_next
+    rep #$20
+    .a16
+    lda a:$0032
+    bne @nz
+    lda #$ace1
+@nz:
+    .a16
+    lsr a
+    bcc @nos
+    eor #$b400
+@nos:
+    .a16
+    sta a:$0032
+    sep #$20
+    .a8
+    rts
+.endproc
+
+; Index byte in A, then the LFSR word. Both are result words.
+.proc store_pick
+    sep #$20
+    .a8
+    sta a:$0020
+    stz a:$0021
+    rep #$20
+    .a16
+    lda a:$0020
+    and #$00ff
+    jsr store16
+    rep #$20
+    .a16
+    lda a:$0032
+    jsr store16
+    sep #$20
+    .a8
+    rts
+.endproc
+
+; (u * m) >> 8 as an i16 in A. u is the u16 at $20. m is the u16 at $22.
+.proc mul_shift8
+    sep #$30
+    .a8
+    .i8
+    jsr mul_u16
+    rep #$20
+    .a16
+    lda a:$0025
+    sep #$20
+    .a8
+    rts
+.endproc
+
+; Repetition penalty in place on the logits at $80. Seen tokens are penalized once.
+.proc apply_rep
+    sep #$30
+    .a8
+    .i8
+    lda a:$001b
+    bne @on
+    jmp @done
+@on:
+    lda a:$0034
+    bne @has
+    jmp @done
+@has:
+    stz a:$0036
+    stz a:$0016
+    ldy a:$0034
+@tid:
+    cpy #0
+    bne @body
+    jmp @done
+@body:
+    ldx a:$0016
+    lda a:$0070, x
+    cmp a:$001e
+    bcc @use
+    jmp @next
+@use:
+    sta a:$0038
+    lda #1
+    ldx a:$0038
+    beq @mask
+@bit:
+    asl a
+    dex
+    bne @bit
+@mask:
+    and a:$0036
+    bne @next
+    lda #1
+    ldx a:$0038
+    beq @setm
+@bit2:
+    asl a
+    dex
+    bne @bit2
+@setm:
+    ora a:$0036
+    sta a:$0036
+    lda a:$0038
+    asl a
+    tax
+    rep #$20
+    .a16
+    lda a:$0080, x
+    beq @zero
+    bmi @neg
+    sta a:$0020
+    sep #$20
+    .a8
+    lda #213
+    sta a:$0022
+    stz a:$0023
+    jsr mul_shift8
+    ldx a:$0038
+    rep #$20
+    .a16
+    sta a:$0020
+    txa
+    asl a
+    tax
+    lda a:$0020
+    sta a:$0080, x
+    sep #$20
+    .a8
+    bra @next
+@neg:
+    .a16
+    eor #$ffff
+    inc a
+    sta a:$0020
+    sep #$20
+    .a8
+    rep #$20
+    .a16
+    lda #307
+    sta a:$0022
+    sep #$20
+    .a8
+    jsr mul_shift8
+    ldx a:$0038
+    rep #$20
+    .a16
+    sta a:$0020
+    txa
+    asl a
+    tax
+    lda a:$0020
+    eor #$ffff
+    inc a
+    sta a:$0080, x
+    sep #$20
+    .a8
+    bra @next
+@zero:
+    sep #$20
+    .a8
+@next:
+    inc a:$0016
+    dey
+    jmp @tid
+@done:
+    rts
+.endproc
+
+; Greedy pick. Ties keep the lower index. The LFSR is not stepped.
+.proc greedy
+    sep #$30
+    .a8
+    .i8
+    rep #$20
+    .a16
+    lda a:$0080
+    sta a:$0050
+    sep #$20
+    .a8
+    stz a:$0052
+    lda #1
+    sta a:$0016
+@scan:
+    lda a:$0016
+    cmp a:$001e
+    bcs @out
+    lda a:$0016
+    asl a
+    tax
+    rep #$20
+    .a16
+    lda a:$0080, x
+    jsr i16_gt_max
+    bcc @keep
+    sta a:$0050
+    sep #$20
+    .a8
+    lda a:$0016
+    sta a:$0052
+    bra @step
+@keep:
+    sep #$20
+    .a8
+@step:
+    inc a:$0016
+    jmp @scan
+@out:
+    lda a:$0052
+    jsr store_pick
+    rts
+.endproc
+
+; Fill up to k entries. k is at $1D. A later value replaces the current minimum.
+; On a value tie the larger id is the minimum, so the smaller id stays.
+.proc topk_fill
+    sep #$30
+    .a8
+    .i8
+    stz a:$001f
+    stz a:$0016
+@el:
+    lda a:$0016
+    cmp a:$001e
+    bcc @more
+    jmp @done
+@more:
+    lda a:$001f
+    cmp a:$001d
+    bcs @full
+    lda a:$001f
+    tax
+    lda a:$0016
+    sta a:$0090, x
+    lda a:$0016
+    asl a
+    tax
+    rep #$20
+    .a16
+    lda a:$0080, x
+    pha
+    sep #$20
+    .a8
+    lda a:$001f
+    asl a
+    tax
+    rep #$20
+    .a16
+    pla
+    sta a:$00a0, x
+    sep #$20
+    .a8
+    inc a:$001f
+    jmp @step
+@full:
+    stz a:$0038
+    lda #1
+    sta a:$003a
+@min:
+    lda a:$003a
+    cmp a:$001d
+    bcs @have
+    lda a:$003a
+    asl a
+    tax
+    rep #$20
+    .a16
+    lda a:$00a0, x
+    pha
+    lda a:$0038
+    and #$00ff
+    asl a
+    tax
+    lda a:$00a0, x
+    sta a:$0050
+    pla
+    cmp a:$0050
+    beq @idtie
+    jsr i16_gt_max
+    bcs @notmin
+    bra @takemin
+@idtie:
+    sep #$20
+    .a8
+    ldx a:$003a
+    lda a:$0090, x
+    ldx a:$0038
+    cmp a:$0090, x
+    bcc @notmin8
+    beq @notmin8
+@takemin:
+    sep #$20
+    .a8
+    lda a:$003a
+    sta a:$0038
+    bra @nextj
+@notmin:
+    sep #$20
+    .a8
+@notmin8:
+@nextj:
+    inc a:$003a
+    jmp @min
+@have:
+    lda a:$0016
+    asl a
+    tax
+    rep #$20
+    .a16
+    lda a:$0080, x
+    pha
+    lda a:$0038
+    and #$00ff
+    asl a
+    tax
+    lda a:$00a0, x
+    sta a:$0050
+    pla
+    jsr i16_gt_max
+    bcc @step16
+    pha
+    sep #$20
+    .a8
+    ldx a:$0038
+    lda a:$0016
+    sta a:$0090, x
+    lda a:$0038
+    asl a
+    tax
+    rep #$20
+    .a16
+    pla
+    sta a:$00a0, x
+    sep #$20
+    .a8
+    bra @step
+@step16:
+    sep #$20
+    .a8
+@step:
+    inc a:$0016
+    jmp @el
+@done:
+    rts
+.endproc
+
+; Bubble the top list into value order, highest first. Equal values keep the smaller id first.
+.proc sort_top
+    sep #$30
+    .a8
+    .i8
+    lda a:$001f
+    cmp #2
+    bcs @pass
+    jmp @done
+@pass:
+    stz a:$0038
+    stz a:$0016
+@pair:
+    lda a:$0016
+    inc a
+    cmp a:$001f
+    bcs @passdone
+    lda a:$0016
+    asl a
+    tax
+    rep #$20
+    .a16
+    lda a:$00a0, x
+    pha
+    lda a:$0016
+    and #$00ff
+    inc a
+    asl a
+    tax
+    lda a:$00a0, x
+    sta a:$0050
+    pla
+    cmp a:$0050
+    beq @ids
+    jsr i16_gt_max
+    bcs @noswap
+    bra @swap
+@ids:
+    sep #$20
+    .a8
+    ldx a:$0016
+    lda a:$0090, x
+    inx
+    cmp a:$0090, x
+    bcc @noswap8
+    beq @noswap8
+@swap:
+    sep #$20
+    .a8
+    ldx a:$0016
+    lda a:$0090, x
+    sta a:$003c
+    inx
+    lda a:$0090, x
+    sta a:$003b
+    lda a:$003c
+    sta a:$0090, x
+    dex
+    lda a:$003b
+    sta a:$0090, x
+    txa
+    asl a
+    tax
+    rep #$20
+    .a16
+    lda a:$00a0, x
+    pha
+    lda a:$00a2, x
+    sta a:$00a0, x
+    pla
+    sta a:$00a2, x
+    sep #$20
+    .a8
+    lda #1
+    sta a:$0038
+    bra @nextp
+@noswap:
+    sep #$20
+    .a8
+@noswap8:
+@nextp:
+    inc a:$0016
+    jmp @pair
+@passdone:
+    lda a:$0038
+    beq @done
+    jmp @pass
+@done:
+    rts
+.endproc
+
+; exp weights for the sorted top list. z, a u32, is left at $60.
+.proc sample_weights
+    sep #$30
+    .a8
+    .i8
+    stz a:$0060
+    stz a:$0061
+    stz a:$0062
+    stz a:$0063
+    stz a:$0016
+@el:
+    lda a:$0016
+    cmp a:$001f
+    bcc @body
+    jmp @done
+@body:
+    lda a:$0016
+    asl a
+    tax
+    rep #$20
+    .a16
+    lda a:$00a0
+    sec
+    sbc a:$00a0, x
+    sta a:$0020
+    lda a:$0030
+    sta a:$0022
+    sep #$20
+    .a8
+    jsr mul_u16
+    clc
+    lda a:$0024
+    adc #64
+    sta a:$0024
+    lda a:$0025
+    adc #0
+    sta a:$0025
+    lda a:$0026
+    adc #0
+    sta a:$0026
+    lda a:$0027
+    adc #0
+    sta a:$0027
+    ldx #7
+@sh:
+    lda a:$0027
+    lsr a
+    sta a:$0027
+    lda a:$0026
+    ror a
+    sta a:$0026
+    lda a:$0025
+    ror a
+    sta a:$0025
+    lda a:$0024
+    ror a
+    sta a:$0024
+    dex
+    bne @sh
+    lda a:$0026
+    ora a:$0027
+    bne @zero
+    rep #$20
+    .a16
+    lda a:$0024
+    cmp #768
+    bcs @zero16
+    asl a
+    rep #$10
+    .i16
+    tax
+    lda luts + EXP_OFF, x
+    sta a:$0054
+    sep #$30
+    .a8
+    .i8
+    bra @store
+@zero16:
+    sep #$30
+    .a8
+    .i8
+@zero:
+    stz a:$0054
+    stz a:$0055
+@store:
+    lda a:$0016
+    asl a
+    tax
+    rep #$20
+    .a16
+    lda a:$0054
+    sta a:$00b0, x
+    clc
+    adc a:$0060
+    sta a:$0060
+    lda a:$0062
+    adc #0
+    sta a:$0062
+    sep #$20
+    .a8
+    inc a:$0016
+    jmp @el
+@done:
+    rts
+.endproc
+
+; thresh = (lfsr * z) >> 16, as a u32 at $64.
+.proc sample_thresh
+    sep #$30
+    .a8
+    .i8
+    rep #$20
+    .a16
+    lda a:$0032
+    sta a:$0020
+    lda a:$0060
+    sta a:$0022
+    sep #$20
+    .a8
+    jsr mul_u16
+    rep #$20
+    .a16
+    lda a:$0026
+    sta a:$0064
+    sep #$20
+    .a8
+    rep #$20
+    .a16
+    lda a:$0032
+    sta a:$0020
+    lda a:$0062
+    sta a:$0022
+    sep #$20
+    .a8
+    jsr mul_u16
+    rep #$20
+    .a16
+    clc
+    lda a:$0064
+    adc a:$0024
+    sta a:$0064
+    lda a:$0026
+    adc #0
+    sta a:$0066
+    sep #$20
+    .a8
+    rts
+.endproc
+
+; Draw from the weights. z == 0 keeps the first sorted id. The LFSR was already stepped.
+.proc sample_draw
+    sep #$30
+    .a8
+    .i8
+    lda a:$0060
+    ora a:$0061
+    ora a:$0062
+    ora a:$0063
+    bne @nz
+    lda a:$0090
+    jsr store_pick
+    rts
+@nz:
+    jsr sample_thresh
+    stz a:$0068
+    stz a:$0069
+    stz a:$006a
+    stz a:$006b
+    stz a:$0016
+@el:
+    lda a:$0016
+    cmp a:$001f
+    bcs @last
+    lda a:$0016
+    asl a
+    tax
+    rep #$20
+    .a16
+    lda a:$00b0, x
+    clc
+    adc a:$0068
+    sta a:$0068
+    lda a:$006a
+    adc #0
+    sta a:$006a
+    sec
+    lda a:$0064
+    sbc a:$0068
+    lda a:$0066
+    sbc a:$006a
+    sep #$20
+    .a8
+    bcs @next
+    ldx a:$0016
+    lda a:$0090, x
+    jsr store_pick
+    rts
+@next:
+    inc a:$0016
+    jmp @el
+@last:
+    ldx a:$001f
+    dex
+    lda a:$0090, x
+    jsr store_pick
+    rts
+.endproc
+
+.proc sample_one
+    sep #$30
+    .a8
+    .i8
+    jsr apply_rep
+    lda a:$001d
+    cmp a:$001e
+    bcc @keepk
+    lda a:$001e
+@keepk:
+    sta a:$001d
+    cmp #2
+    bcs @stoch
+    jsr greedy
+    rts
+@stoch:
+    jsr topk_fill
+    jsr sort_top
+    jsr sample_weights
+    jsr lfsr_next
+    jsr sample_draw
+    rts
+.endproc
+
+; Directory: count, then cases of n, top_k, inv_temp, lfsr, rep, n_recent,
+; n_recent ids, and n logit words. n and n_recent are at most 8.
+; The result cursor is one byte. These cases stay inside that byte.
+.proc run_sample
+    sep #$30
+    .a8
+    .i8
+    lda ($12)
+    sta a:$001c
+    jsr advance
+@case:
+    lda a:$001c
+    beq @done
+    lda ($12)
+    sta a:$001e
+    jsr advance
+    lda ($12)
+    sta a:$001d
+    jsr advance
+    jsr read_word_a
+    .a16
+    sta a:$0030
+    sep #$20
+    .a8
+    jsr read_word_a
+    .a16
+    sta a:$0032
+    sep #$20
+    .a8
+    lda ($12)
+    sta a:$001b
+    jsr advance
+    lda ($12)
+    sta a:$0034
+    jsr advance
+    ldx #0
+    ldy a:$0034
+@recent:
+    cpy #0
+    beq @logits
+    lda ($12)
+    sta a:$0070, x
+    jsr advance
+    inx
+    dey
+    bra @recent
+@logits:
+    ldx #0
+    ldy a:$001e
+@lg:
+    cpy #0
+    beq @go
+    jsr read_word_a
+    .a16
+    sta a:$0080, x
+    sep #$20
+    .a8
+    inx
+    inx
+    dey
+    bra @lg
+@go:
+    jsr sample_one
+    dec a:$001c
+    bra @case
+@done:
+    rts
+.endproc
+
 .proc reset
     sei
     clc
@@ -1950,6 +2746,7 @@ RECIP_OFF = 13824
     jsr run_swiglu
     jsr run_rope
     jsr run_rms
+    jsr run_sample
     lda #$01
     sta a:$0010
 @forever:
@@ -2033,6 +2830,59 @@ dir:
     .byte 1
     .word 100
     .word 0
+    .byte 7
+    .byte 3
+    .byte 0
+    .word 16
+    .word $ace1
+    .byte 0
+    .byte 0
+    .word 5, 5, 3
+    .byte 3
+    .byte 1
+    .word 16
+    .word 1
+    .byte 0
+    .byte 0
+    .word 10, 30, 20
+    .byte 2
+    .byte 1
+    .word 16
+    .word $ace1
+    .byte 1
+    .byte 1
+    .byte 0
+    .word 100, 90
+    .byte 2
+    .byte 1
+    .word 16
+    .word $ace1
+    .byte 1
+    .byte 2
+    .byte 0, 0
+    .word 100, 80
+    .byte 2
+    .byte 1
+    .word 16
+    .word 1
+    .byte 1
+    .byte 1
+    .byte 0
+    .word $ff9c, $ff92
+    .byte 3
+    .byte 2
+    .word 16
+    .word 1
+    .byte 0
+    .byte 0
+    .word 10, 30, 20
+    .byte 3
+    .byte 8
+    .word 16
+    .word $ace1
+    .byte 0
+    .byte 0
+    .word 1, 2, 3
 
 .include "math_luts.inc"
 

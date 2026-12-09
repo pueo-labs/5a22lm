@@ -28,7 +28,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
     )?;
     let n = check_results(&rom, &cpu.wram, &luts)?;
     Ok(format!(
-        "math-check: {n} kernel results match the integer reference on the 65816 core (div, mul, rshift, softmax, SwiGLU, RoPE, RMSNorm)"
+        "math-check: {n} kernel results match the integer reference on the 65816 core (div, mul, rshift, softmax, SwiGLU, RoPE, RMSNorm, sampler)"
     ))
 }
 
@@ -191,6 +191,32 @@ fn check_results(rom: &[u8], wram: &[u8], luts: &[u8]) -> Result<usize, String> 
         }
         expect.push(u16::from(m));
         expect.push(u16::from(e));
+    }
+    let n_sample = take(&mut rest)?;
+    for _ in 0..n_sample {
+        let n = usize::from(take(&mut rest)?);
+        if n == 0 || n > 8 {
+            return Err("sample directory vector length is outside 1..=8".to_string());
+        }
+        let top_k = usize::from(take(&mut rest)?);
+        let inv_temp = i32::from(take16(&mut rest)?);
+        let lfsr = take16(&mut rest)?;
+        let rep = take(&mut rest)? != 0;
+        let n_recent = usize::from(take(&mut rest)?);
+        if n_recent > 8 {
+            return Err("sample directory has more than 8 recent tokens".to_string());
+        }
+        let mut recent = Vec::with_capacity(n_recent);
+        for _ in 0..n_recent {
+            recent.push(usize::from(take(&mut rest)?));
+        }
+        let mut logits = Vec::with_capacity(n);
+        for _ in 0..n {
+            logits.push(take16(&mut rest)? as i16);
+        }
+        let (id, state) = model.sample_next(&logits, top_k, inv_temp, lfsr, &recent, rep);
+        expect.push(id as u16);
+        expect.push(state);
     }
     if expect.is_empty() {
         return Err("math directory has no results".to_string());
@@ -388,5 +414,6 @@ mod tests {
         assert!(msg.contains("math-check:"), "{msg}");
         assert!(msg.contains("SwiGLU"), "{msg}");
         assert!(msg.contains("RMSNorm"), "{msg}");
+        assert!(msg.contains("sampler"), "{msg}");
     }
 }
