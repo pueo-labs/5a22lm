@@ -183,12 +183,19 @@ fn code_portion(line: &str) -> String {
     out
 }
 
-pub fn forbidden_tracked(rel: &str) -> bool {
+/// Suffix after the last dot, in lower case. A control character does not
+/// start a new suffix: `weights.bin` followed by a newline is still `bin`.
+pub(crate) fn extension_key(rel: &str) -> String {
     let ext = Path::new(rel)
         .extension()
         .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
+        .unwrap_or("");
+    let head = ext.split(|c: char| c.is_control()).next().unwrap_or("");
+    head.to_ascii_lowercase()
+}
+
+pub fn forbidden_tracked(rel: &str) -> bool {
+    let ext = extension_key(rel);
     matches!(
         ext.as_str(),
         "bin"
@@ -357,14 +364,20 @@ fn ext_of(path: &Path) -> String {
         .to_ascii_lowercase()
 }
 
-fn git_visible(repo: &Path) -> Result<Vec<String>, String> {
+/// Paths git would show, as raw names. The default listing quotes a newline
+/// or a non-UTF-8 byte, and that quoted text is not the file, so a weight or
+/// a policy hit inside it would be skipped. `-z` keeps one record per name.
+pub(crate) fn git_visible(repo: &Path) -> Result<Vec<String>, String> {
     let out = Command::new("git")
         .arg("-C")
         .arg(repo)
-        .arg("ls-files")
-        .arg("--cached")
-        .arg("--others")
-        .arg("--exclude-standard")
+        .args([
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ])
         .output()
         .map_err(|e| format!("git ls-files: {e}"))?;
     if !out.status.success() {
@@ -373,10 +386,35 @@ fn git_visible(repo: &Path) -> Result<Vec<String>, String> {
             String::from_utf8_lossy(&out.stderr)
         ));
     }
-    Ok(String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .map(|s| s.to_string())
-        .collect())
+    let mut files = Vec::new();
+    for raw in out.stdout.split(|b| *b == 0) {
+        if raw.is_empty() {
+            continue;
+        }
+        let rel = std::str::from_utf8(raw).map_err(|_| {
+            "git ls-files returned a name that is not UTF-8".to_string()
+        })?;
+        if !stays_in_repo(rel) {
+            return Err(format!(
+                "git ls-files returned a path outside the repo: {rel:?}"
+            ));
+        }
+        files.push(rel.to_string());
+    }
+    Ok(files)
+}
+
+fn stays_in_repo(rel: &str) -> bool {
+    let path = Path::new(rel);
+    if rel.is_empty() || path.is_absolute() {
+        return false;
+    }
+    path.components().all(|c| {
+        matches!(
+            c,
+            std::path::Component::Normal(_) | std::path::Component::CurDir
+        )
+    })
 }
 
 #[cfg(test)]
@@ -400,5 +438,14 @@ mod tests {
     fn planted_rules_fire() {
         let msg = planted_self_test().unwrap();
         assert!(msg.contains("planted"));
+    }
+
+    #[test]
+    fn a_parent_path_is_outside_the_repo() {
+        assert!(stays_in_repo("src/rom_blank.s"));
+        assert!(stays_in_repo("./src/rom_blank.s"));
+        assert!(!stays_in_repo("../outside.md"));
+        assert!(!stays_in_repo("/etc/passwd"));
+        assert!(!stays_in_repo(""));
     }
 }

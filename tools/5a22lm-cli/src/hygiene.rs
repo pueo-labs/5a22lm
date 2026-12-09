@@ -2,7 +2,6 @@
 //! files that git is not ignoring, so a failure shows up before the commit.
 
 use std::path::Path;
-use std::process::Command;
 
 use crate::audit::forbidden_tracked;
 
@@ -12,18 +11,14 @@ const TEXT_EXT: &[&str] = &[
 const TEXT_CAP: usize = 2 * 1024 * 1024;
 
 pub fn run_hygiene(repo: &Path) -> Result<String, String> {
-    let files = git_visible(repo)?;
+    let files = crate::audit::git_visible(repo)?;
     let mut errors = Vec::new();
     for rel in &files {
-        if forbidden_tracked(rel) || rel.ends_with(".py") {
+        let ext = crate::audit::extension_key(rel);
+        if forbidden_tracked(rel) || ext == "py" {
             errors.push(format!("forbidden tracked file: {rel}"));
             continue;
         }
-        let ext = Path::new(rel)
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
         if !TEXT_EXT.contains(&ext.as_str()) {
             continue;
         }
@@ -83,26 +78,6 @@ fn is_emoji(ch: char) -> bool {
         || (0xFE00..=0xFE0F).contains(&cp)
 }
 
-fn git_visible(repo: &Path) -> Result<Vec<String>, String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .arg("ls-files")
-        .arg("--cached")
-        .arg("--others")
-        .arg("--exclude-standard")
-        .output()
-        .map_err(|e| format!("git ls-files: {e}"))?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).to_string());
-    }
-    Ok(String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter(|l| !l.is_empty())
-        .map(|l| l.to_string())
-        .collect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,7 +98,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("a22lm-hyg-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let init = Command::new("git")
+        let init = std::process::Command::new("git")
             .arg("init")
             .current_dir(&dir)
             .output()
@@ -142,6 +117,43 @@ mod tests {
         let err = run_hygiene(&dir).unwrap_err();
         assert!(err.contains("em dash"), "{err}");
         std::fs::remove_file(dir.join("note.md")).unwrap();
+        assert!(run_hygiene(&dir).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_newline_in_the_name_cannot_hide_a_dash_or_a_weight() {
+        let dir = std::env::temp_dir().join(format!("a22lm-hyg-nl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let init = std::process::Command::new("git")
+            .arg("init")
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(init.status.success());
+        let dash_name = "part\nnote.md";
+        std::fs::write(dir.join(dash_name), "a \u{2014} b").unwrap();
+        let err = run_hygiene(&dir).unwrap_err();
+        assert!(err.contains("em dash"), "{err}");
+        std::fs::remove_file(dir.join(dash_name)).unwrap();
+        // A newline after the suffix must still count as that suffix.
+        let weight_name = "weights.bin\n";
+        std::fs::write(dir.join(weight_name), [0_u8, 1, 2]).unwrap();
+        let err = run_hygiene(&dir).unwrap_err();
+        assert!(err.contains("forbidden"), "{err}");
+        std::fs::remove_file(dir.join(weight_name)).unwrap();
+        let py_name = "script.py\n";
+        std::fs::write(dir.join(py_name), b"print(1)\n").unwrap();
+        let err = run_hygiene(&dir).unwrap_err();
+        assert!(err.contains("forbidden"), "{err}");
+        std::fs::remove_file(dir.join(py_name)).unwrap();
+        use std::os::unix::ffi::OsStrExt;
+        let odd = std::ffi::OsStr::from_bytes(b"bad\xff.md");
+        std::fs::write(dir.join(odd), b"x").unwrap();
+        let err = run_hygiene(&dir).unwrap_err();
+        assert!(err.contains("not UTF-8"), "{err}");
+        std::fs::remove_file(dir.join(odd)).unwrap();
         assert!(run_hygiene(&dir).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
     }

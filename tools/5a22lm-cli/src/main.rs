@@ -361,7 +361,8 @@ VERBS:
   audit     Assemble tools/audit/auditor.s and scan src/ for rules R1-R6,
             including the planted self-test.
   hygiene   Reject tracked weights, ROM images, Python, em dashes, en dashes,
-            emoji, cancel-in-progress, and self-hosted runners.
+            emoji, cancel-in-progress, and self-hosted runners. Names are raw
+            git paths, so a newline in a name cannot hide a file.
   build     --target blank [--out <file.sfc>] [--force] [--dry-run] [--json]
             Assemble the phosphor blank SlowROM LoROM and patch its checksum.
   rom-check <file.sfc> [--json]
