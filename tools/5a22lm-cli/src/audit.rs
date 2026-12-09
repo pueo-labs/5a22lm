@@ -263,7 +263,9 @@ fn directive_path(code: &str, directive: &str) -> Option<PathArg> {
 /// when the slice is one constant. `.definedmacro` is 1 after `.endmacro`
 /// or `.endmac`, and 0 after `.delmacro`. A `.macro` line in a body is
 /// text. `.if`, `.else`, `.elseif`, and `.repeat` decide whether the
-/// macro is defined. `vmadd = $2116` /
+/// macro is defined. `.match` compares token types. `.xmatch` also
+/// compares values, after `.concat`, `.ident`, or `.left` splices.
+/// `vmadd = $2116` /
 /// `stz vmadd+1` is `$2117`. `$7E3000` is a different bank.
 #[cfg(test)]
 fn coprocessor_operand(lower_code: &str) -> bool {
@@ -359,7 +361,9 @@ fn starts_expr(bytes: &[u8], i: usize) -> bool {
             || dot_word_at(bytes, i, b"strat")
             || dot_word_at(bytes, i, b"left")
             || dot_word_at(bytes, i, b"right")
-            || dot_word_at(bytes, i, b"mid"))
+            || dot_word_at(bytes, i, b"mid")
+            || dot_word_at(bytes, i, b"xmatch")
+            || dot_word_at(bytes, i, b"match"))
 }
 
 fn starts_ident(bytes: &[u8], i: usize) -> bool {
@@ -766,6 +770,12 @@ fn ident_symbol(parser: &mut Parser<'_>, depth: u32) -> Fold {
 }
 
 fn named_call(parser: &mut Parser<'_>, depth: u32) -> Option<Fold> {
+    if parser.eat_dot("xmatch") {
+        return Some(match_value(parser, depth, true));
+    }
+    if parser.eat_dot("match") {
+        return Some(match_value(parser, depth, false));
+    }
     if parser.eat_dot("definedmacro") {
         return Some(defined_macro(parser));
     }
@@ -1139,35 +1149,42 @@ enum Slice {
 /// `.left`, `.right`, and `.mid` splice tokens, then the splice is an expression.
 /// An empty splice is a syntax error on this ca65.
 fn slice_value(parser: &mut Parser<'_>, depth: u32, kind: Slice) -> Fold {
+    match slice_source(parser, depth, kind) {
+        Ok(text) => eval_piece(parser, &text, depth + 1),
+        Err(fold) => fold,
+    }
+}
+
+fn slice_source(parser: &mut Parser<'_>, depth: u32, kind: Slice) -> Result<String, Fold> {
     let Some(parts) = call_parts(parser) else {
-        return Fold::Flag;
+        return Err(Fold::Flag);
     };
     let (start_text, count_text, list) = match kind {
         Slice::Mid => {
             if parts.len() != 3 {
-                return Fold::Flag;
+                return Err(Fold::Flag);
             }
             (Some(parts[0].trim().to_string()), parts[1].trim().to_string(), parts[2].clone())
         }
         Slice::Left | Slice::Right => {
             if parts.len() != 2 {
-                return Fold::Flag;
+                return Err(Fold::Flag);
             }
             (None, parts[0].trim().to_string(), parts[1].clone())
         }
     };
     let list = unwrap_braces(&list).to_string();
     let Some(tokens) = tokens_of(&list) else {
-        return Fold::Flag;
+        return Err(Fold::Flag);
     };
     let count = match eval_piece(parser, &count_text, depth + 1) {
         Fold::Value(n) => n,
-        other => return other,
+        other => return Err(other),
     };
     let start = if let Some(text) = start_text {
         match eval_piece(parser, &text, depth + 1) {
             Fold::Value(n) => n,
-            other => return other,
+            other => return Err(other),
         }
     } else if matches!(kind, Slice::Right) {
         let len = tokens.len() as i64;
@@ -1176,9 +1193,9 @@ fn slice_value(parser: &mut Parser<'_>, depth: u32, kind: Slice) -> Fold {
         0
     };
     let Some(text) = slice_tokens(&tokens, start, count) else {
-        return Fold::Flag;
+        return Err(Fold::Flag);
     };
-    eval_piece(parser, &text, depth + 1)
+    Ok(text)
 }
 
 fn call_parts(parser: &mut Parser<'_>) -> Option<Vec<String>> {
@@ -1366,6 +1383,275 @@ fn eval_piece(parser: &Parser<'_>, text: &str, depth: u32) -> Fold {
         return Fold::Flag;
     }
     value
+}
+
+/// `.match` compares token types. `.xmatch` also compares token values.
+/// A number matches any number for `.match`. `$10` and `16` match for `.xmatch`.
+/// `.concat`, `.sprintf`, `.ident`, `.left`, `.right`, and `.mid` splice first.
+/// `.strlen` and `.hiword` stay as written.
+fn match_value(parser: &mut Parser<'_>, depth: u32, exact: bool) -> Fold {
+    let Some(parts) = call_parts(parser) else {
+        return Fold::Flag;
+    };
+    if parts.len() < 2 {
+        return Fold::Flag;
+    }
+    if parts.len() > 2 {
+        return Fold::Value(0);
+    }
+    let Ok(left) = tok_stream(parser, unwrap_braces(parts[0].trim()), depth + 1) else {
+        return Fold::Flag;
+    };
+    let Ok(right) = tok_stream(parser, unwrap_braces(parts[1].trim()), depth + 1) else {
+        return Fold::Flag;
+    };
+    Fold::Value(i64::from(toks_eq(&left, &right, exact)))
+}
+
+#[derive(Clone)]
+enum Tok {
+    Num(i64),
+    Str(String),
+    Char(u8),
+    Ident(String),
+    Mark(String),
+}
+
+fn toks_eq(left: &[Tok], right: &[Tok], exact: bool) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    left.iter().zip(right.iter()).all(|(a, b)| tok_eq(a, b, exact))
+}
+
+fn tok_eq(left: &Tok, right: &Tok, exact: bool) -> bool {
+    match (left, right) {
+        (Tok::Num(a), Tok::Num(b)) => !exact || a == b,
+        (Tok::Str(a), Tok::Str(b)) => !exact || a == b,
+        (Tok::Char(a), Tok::Char(b)) => !exact || a == b,
+        (Tok::Ident(a), Tok::Ident(b)) => !exact || a == b,
+        (Tok::Mark(a), Tok::Mark(b)) => a == b,
+        _ => false,
+    }
+}
+
+fn tok_stream(parser: &Parser<'_>, text: &str, depth: u32) -> Result<Vec<Tok>, ()> {
+    if depth > 32 {
+        return Err(());
+    }
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c == b' ' || c == b'\t' || c == b'{' || c == b'}' {
+            i += 1;
+            continue;
+        }
+        if c == b'.' {
+            let word_end = dot_word_end(bytes, i);
+            let word = &text[i + 1..word_end];
+            let mut j = word_end;
+            while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
+                j += 1;
+            }
+            if is_spliced(word) && bytes.get(j) == Some(&b'(') {
+                let Some(end) = close_paren(bytes, j) else {
+                    return Err(());
+                };
+                let call = &text[i..=end];
+                out.extend(splice_call(parser, call, depth + 1)?);
+                i = end + 1;
+                continue;
+            }
+            if word_end == i + 1 && word.is_empty() {
+                out.push(Tok::Mark(".".to_string()));
+            } else {
+                out.push(Tok::Mark(format!(".{word}")));
+            }
+            i = word_end;
+            continue;
+        }
+        if c == b'"' {
+            let mut j = i + 1;
+            while j < bytes.len() && bytes[j] != b'"' {
+                j += 1;
+            }
+            if j >= bytes.len() {
+                return Err(());
+            }
+            out.push(Tok::Str(text[i + 1..j].to_string()));
+            i = j + 1;
+            continue;
+        }
+        if c == b'\'' {
+            if i + 2 < bytes.len() && bytes[i + 1] != b'\'' && bytes[i + 2] == b'\'' {
+                out.push(Tok::Char(bytes[i + 1]));
+                i += 3;
+                continue;
+            }
+            return Err(());
+        }
+        if c == b'$' || c == b'%' || c.is_ascii_digit() {
+            let Some((value, next)) = take_token_number(bytes, i) else {
+                return Err(());
+            };
+            out.push(Tok::Num(value));
+            i = next;
+            continue;
+        }
+        if c.is_ascii_alphabetic() || c == b'_' {
+            let mut j = i + 1;
+            while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+                j += 1;
+            }
+            out.push(Tok::Ident(text[i..j].to_ascii_lowercase()));
+            i = j;
+            continue;
+        }
+        if i + 1 < bytes.len() {
+            let two = &text[i..i + 2];
+            if two == "<<" || two == ">>" || two == "<=" || two == ">=" || two == "<>" || two == "&&" || two == "||" {
+                out.push(Tok::Mark(two.to_string()));
+                i += 2;
+                continue;
+            }
+        }
+        if c.is_ascii() {
+            out.push(Tok::Mark(text[i..i + 1].to_string()));
+            i += 1;
+            continue;
+        }
+        return Err(());
+    }
+    Ok(out)
+}
+
+fn is_spliced(word: &str) -> bool {
+    matches!(
+        word,
+        "concat" | "sprintf" | "ident" | "left" | "right" | "mid"
+    )
+}
+
+fn dot_word_end(bytes: &[u8], i: usize) -> usize {
+    let mut j = i + 1;
+    if j < bytes.len() && (bytes[j].is_ascii_alphabetic() || bytes[j] == b'_') {
+        j += 1;
+        while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+            j += 1;
+        }
+    }
+    j
+}
+
+fn close_paren(bytes: &[u8], open: usize) -> Option<usize> {
+    let mut depth = 0i32;
+    let mut in_string = false;
+    let mut i = open;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c == b'"' {
+            in_string = !in_string;
+        } else if !in_string && c == b'(' {
+            depth += 1;
+        } else if !in_string && c == b')' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(i);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn take_token_number(bytes: &[u8], i: usize) -> Option<(i64, usize)> {
+    let c = bytes[i];
+    let (radix, mut j) = if c == b'$' {
+        (16i64, i + 1)
+    } else if c == b'%' {
+        (2, i + 1)
+    } else if c.is_ascii_digit() {
+        (10, i)
+    } else {
+        return None;
+    };
+    let mut acc = 0i64;
+    let mut any = false;
+    while j < bytes.len() {
+        let Some(digit) = digit_value(bytes[j], radix) else {
+            break;
+        };
+        any = true;
+        acc = acc.checked_mul(radix)?.checked_add(digit)?;
+        j += 1;
+    }
+    if !any {
+        return None;
+    }
+    Some((acc, j))
+}
+
+fn splice_call(parser: &Parser<'_>, call: &str, depth: u32) -> Result<Vec<Tok>, ()> {
+    let mut child = child_parser(parser, call);
+    if child.eat_dot("concat") || child.eat_dot("sprintf") {
+        let TextFold::Value(text) = text_arg(parser, call, depth) else {
+            return Err(());
+        };
+        return Ok(vec![Tok::Str(text)]);
+    }
+    if child.eat_dot("ident") {
+        if !child.eat_ascii("(") {
+            return Err(());
+        }
+        let TextFold::Value(name) = parse_text(&mut child, depth) else {
+            return Err(());
+        };
+        child.skip_ws();
+        if !child.eat_ascii(")") || !child.rest().trim().is_empty() {
+            return Err(());
+        }
+        if !valid_ident(&name) {
+            return Err(());
+        }
+        return Ok(vec![Tok::Ident(name.to_ascii_lowercase())]);
+    }
+    let kind = if child.eat_dot("left") {
+        Slice::Left
+    } else if child.eat_dot("right") {
+        Slice::Right
+    } else if child.eat_dot("mid") {
+        Slice::Mid
+    } else {
+        return Err(());
+    };
+    let Ok(text) = slice_source(&mut child, depth, kind) else {
+        return Err(());
+    };
+    tok_stream(parser, &text, depth)
+}
+
+fn valid_ident(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    if bytes.is_empty() || !(bytes[0].is_ascii_alphabetic() || bytes[0] == b'_') {
+        return false;
+    }
+    bytes[1..]
+        .iter()
+        .all(|c| c.is_ascii_alphanumeric() || *c == b'_')
+}
+
+fn child_parser<'a>(parser: &'a Parser<'a>, text: &'a str) -> Parser<'a> {
+    Parser {
+        text,
+        at: 0,
+        known: parser.known,
+        poison: parser.poison,
+        charmap: parser.charmap,
+        charmap_opaque: parser.charmap_opaque,
+        facts: parser.facts,
+    }
 }
 
 fn lookup_name(parser: &Parser<'_>, name: &str) -> Fold {
@@ -4067,6 +4353,32 @@ mod tests {
         assert!(coprocessor_operand("lda $2ffe+.left(4, {.strlen(\"ab\")})"));
         assert!(coprocessor_operand("lda $2ffd+.strlen(.concat(\"ab\",\"c\"))"));
         assert!(!coprocessor_operand("lda $10+.strlen(.concat(\"ab\",\"c\"))"));
+        assert!(coprocessor_operand("lda $2fff+.match(1, 2)"));
+        assert!(coprocessor_operand("lda $2fff+.xmatch($10, 16)"));
+        assert!(coprocessor_operand(
+            "lda $2fff+.xmatch(.concat(\"a\",\"b\"), \"ab\")"
+        ));
+        assert!(coprocessor_operand("lda $2fff+.xmatch(.left(1,{1}), 1)"));
+        assert!(coprocessor_operand(
+            "lda $2fff+.xmatch(1+.left(1,{0}), {1+0})"
+        ));
+        assert!(coprocessor_operand(
+            "lda $2fff+.xmatch(.ident(\"foo\"), foo)"
+        ));
+        assert!(coprocessor_operand("lda $10+.match(1)"));
+        assert!(!coprocessor_operand("lda $2fff+.xmatch($10, $11)"));
+        assert!(!coprocessor_operand("lda $2ffe+.xmatch($10, 16)"));
+        assert!(!coprocessor_operand(
+            "lda $2fff+.xmatch(.concat(\"a\",\"b\"), \"zz\")"
+        ));
+        assert!(!coprocessor_operand("lda $2fff+.match(1, 2, 3)"));
+        assert!(!coprocessor_operand("lda .match(1, \"a\")"));
+        assert!(!coprocessor_operand(
+            "lda $2fff+.xmatch(.strlen(\"ab\"), 2)"
+        ));
+        assert!(!coprocessor_operand(
+            "lda $2fff+.xmatch(.hiword($10000), 1)"
+        ));
         assert!(!coprocessor_operand("lda .hiword($02200000)"));
         assert!(!coprocessor_operand("lda $2ffc+.strlen(\"ab\")"));
         assert!(!coprocessor_operand("lda .strat(\"ab\", 0)"));

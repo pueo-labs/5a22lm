@@ -26,7 +26,9 @@
 ;       .mid fold when the slice is one constant. .definedmacro is 1
 ;       after .endmacro or .endmac, and 0 after .delmacro. A .macro line
 ;       in a body is text. .if, .else, .elseif, and .repeat decide
-;       whether the macro is defined.
+;       whether the macro is defined. .match compares token types.
+;       .xmatch also compares values, after .concat, .ident, or .left
+;       splices.
 ;       $7E3000 is a different bank and is not this window.
 ;   R5  No tracked weight or ROM image (.bin .pt .gguf .sfc .smc .nes .rom).
 ;   R6  Every cart .s file selects the 65816 (.p816 or .setcpu "65816").
