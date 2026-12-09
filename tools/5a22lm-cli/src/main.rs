@@ -388,7 +388,9 @@ VERBS:
             in a body is text. .if, .else, .elseif, and .repeat decide
             whether the macro is defined. .match compares token types.
             .xmatch also compares values, after .concat, .ident, or .left
-            splices.
+            splices. .max and .min fold two constants. .string is the decimal
+            of a constant, or the spelling of one name. A name with a letter
+            is rejected inside .xmatch and .strat.
             $7E3000 is a different bank.
   hygiene   Reject tracked weights, ROM images, Python, em dashes, en dashes,
             emoji, cancel-in-progress, and self-hosted runners. Names are raw

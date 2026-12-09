@@ -265,6 +265,9 @@ fn directive_path(code: &str, directive: &str) -> Option<PathArg> {
 /// text. `.if`, `.else`, `.elseif`, and `.repeat` decide whether the
 /// macro is defined. `.match` compares token types. `.xmatch` also
 /// compares values, after `.concat`, `.ident`, or `.left` splices.
+/// `.max` and `.min` fold two constants. `.string` is the decimal of a
+/// constant, or the spelling of one name. A name with a letter is rejected
+/// inside `.xmatch` and `.strat`.
 /// `vmadd = $2116` /
 /// `stz vmadd+1` is `$2117`. `$7E3000` is a different bank.
 #[cfg(test)]
@@ -363,7 +366,9 @@ fn starts_expr(bytes: &[u8], i: usize) -> bool {
             || dot_word_at(bytes, i, b"right")
             || dot_word_at(bytes, i, b"mid")
             || dot_word_at(bytes, i, b"xmatch")
-            || dot_word_at(bytes, i, b"match"))
+            || dot_word_at(bytes, i, b"match")
+            || dot_word_at(bytes, i, b"max")
+            || dot_word_at(bytes, i, b"min"))
 }
 
 fn starts_ident(bytes: &[u8], i: usize) -> bool {
@@ -748,7 +753,10 @@ fn parse_primary(parser: &mut Parser<'_>, depth: u32) -> Fold {
 }
 
 enum TextFold {
+    /// Exact bytes. A number's decimal form, a quote, or a name with no letter.
     Value(String),
+    /// A name the scan has already lowercased. A letter may have been upper.
+    Unsure(String),
     Flag,
 }
 
@@ -765,7 +773,7 @@ fn ident_symbol(parser: &mut Parser<'_>, depth: u32) -> Fold {
     }
     match text {
         TextFold::Flag => Fold::Flag,
-        TextFold::Value(name) => lookup_name(parser, &name),
+        TextFold::Value(name) | TextFold::Unsure(name) => lookup_name(parser, &name),
     }
 }
 
@@ -815,7 +823,33 @@ fn named_call(parser: &mut Parser<'_>, depth: u32) -> Option<Fold> {
     if parser.eat_dot("tcount") {
         return Some(count_call(parser, false));
     }
+    if parser.eat_dot("max") {
+        return Some(extremum(parser, depth, true));
+    }
+    if parser.eat_dot("min") {
+        return Some(extremum(parser, depth, false));
+    }
     None
+}
+
+/// `.max` and `.min` take exactly two constants. One side or three arguments
+/// does not assemble. An unknown side is not a value.
+fn extremum(parser: &mut Parser<'_>, depth: u32, pick_max: bool) -> Fold {
+    let Some(parts) = call_parts(parser) else {
+        return Fold::Flag;
+    };
+    if parts.len() != 2 {
+        return Fold::Flag;
+    }
+    let left = eval_piece(parser, parts[0].trim(), depth + 1);
+    let right = eval_piece(parser, parts[1].trim(), depth + 1);
+    match (left, right) {
+        (Fold::Flag, _) | (_, Fold::Flag) => Fold::Flag,
+        (Fold::Value(a), Fold::Value(b)) => {
+            Fold::Value(if pick_max { a.max(b) } else { a.min(b) })
+        }
+        _ => Fold::None,
+    }
 }
 
 fn paren_expr(parser: &mut Parser<'_>, depth: u32) -> Fold {
@@ -1087,8 +1121,9 @@ fn strlen_value(parser: &mut Parser<'_>, depth: u32) -> Fold {
         return Fold::Flag;
     };
     let inner = inner.to_string();
-    let TextFold::Value(body) = text_arg(parser, inner.trim(), depth + 1) else {
-        return Fold::Flag;
+    let body = match text_arg(parser, inner.trim(), depth + 1) {
+        TextFold::Value(body) | TextFold::Unsure(body) => body,
+        TextFold::Flag => return Fold::Flag,
     };
     i64::try_from(body.len()).map(Fold::Value).unwrap_or(Fold::Flag)
 }
@@ -1102,8 +1137,10 @@ fn strat_value(parser: &mut Parser<'_>, depth: u32) -> Fold {
     if parts.len() != 2 {
         return Fold::Flag;
     }
-    let TextFold::Value(body) = text_arg(parser, parts[0].trim(), depth + 1) else {
-        return Fold::Flag;
+    let (body, unsure) = match text_arg(parser, parts[0].trim(), depth + 1) {
+        TextFold::Value(body) => (body, false),
+        TextFold::Unsure(body) => (body, true),
+        TextFold::Flag => return Fold::Flag,
     };
     let index = eval_piece(parser, parts[1].trim(), depth + 1);
     let Fold::Value(index) = index else {
@@ -1115,13 +1152,18 @@ fn strat_value(parser: &mut Parser<'_>, depth: u32) -> Fold {
     let Some(byte) = body.as_bytes().get(index).copied() else {
         return Fold::None;
     };
+    // The stored name is lowercase. An upper letter is 32 below and can
+    // leave the window while the lower letter stays in, or the reverse.
+    if unsure && byte.is_ascii_alphabetic() {
+        return Fold::Flag;
+    }
     if parser.charmap_opaque {
         return Fold::Flag;
     }
     Fold::Value(i64::from(parser.charmap[byte as usize]))
 }
 
-/// One string expression: a quote, `.concat`, or `.sprintf`.
+/// One string expression: a quote, `.concat`, `.sprintf`, or `.string`.
 fn text_arg(parser: &Parser<'_>, text: &str, depth: u32) -> TextFold {
     let mut child = Parser {
         text,
@@ -1530,7 +1572,7 @@ fn tok_stream(parser: &Parser<'_>, text: &str, depth: u32) -> Result<Vec<Tok>, (
 fn is_spliced(word: &str) -> bool {
     matches!(
         word,
-        "concat" | "sprintf" | "ident" | "left" | "right" | "mid"
+        "concat" | "sprintf" | "string" | "ident" | "left" | "right" | "mid"
     )
 }
 
@@ -1595,7 +1637,7 @@ fn take_token_number(bytes: &[u8], i: usize) -> Option<(i64, usize)> {
 
 fn splice_call(parser: &Parser<'_>, call: &str, depth: u32) -> Result<Vec<Tok>, ()> {
     let mut child = child_parser(parser, call);
-    if child.eat_dot("concat") || child.eat_dot("sprintf") {
+    if child.eat_dot("concat") || child.eat_dot("sprintf") || child.eat_dot("string") {
         let TextFold::Value(text) = text_arg(parser, call, depth) else {
             return Err(());
         };
@@ -1605,8 +1647,9 @@ fn splice_call(parser: &Parser<'_>, call: &str, depth: u32) -> Result<Vec<Tok>, 
         if !child.eat_ascii("(") {
             return Err(());
         }
-        let TextFold::Value(name) = parse_text(&mut child, depth) else {
-            return Err(());
+        let name = match parse_text(&mut child, depth) {
+            TextFold::Value(name) | TextFold::Unsure(name) => name,
+            TextFold::Flag => return Err(()),
         };
         child.skip_ws();
         if !child.eat_ascii(")") || !child.rest().trim().is_empty() {
@@ -1679,7 +1722,65 @@ fn parse_text(parser: &mut Parser<'_>, depth: u32) -> TextFold {
     if parser.eat_dot("sprintf") {
         return parse_sprintf(parser, depth);
     }
+    if parser.eat_dot("string") {
+        return parse_string_fn(parser, depth);
+    }
     TextFold::Flag
+}
+
+/// `.string` of a bare name is that spelling, even when the name has a value.
+/// Anything else that is a constant is its decimal digits. `.string(foo+0)`
+/// does not assemble: a leading name is not an expression.
+fn parse_string_fn(parser: &mut Parser<'_>, depth: u32) -> TextFold {
+    if depth > 32 {
+        return TextFold::Flag;
+    }
+    parser.skip_ws();
+    if !parser.eat_ascii("(") {
+        return TextFold::Flag;
+    }
+    parser.skip_ws();
+    let save = parser.at;
+    if let Some(name) = take_plain_ident(parser) {
+        parser.skip_ws();
+        if parser.eat_ascii(")") {
+            return ident_text(&name);
+        }
+        parser.at = save;
+        return TextFold::Flag;
+    }
+    let value = parse_expr(parser, depth + 1);
+    parser.skip_ws();
+    if !parser.eat_ascii(")") {
+        return TextFold::Flag;
+    }
+    match value {
+        Fold::Value(n) => TextFold::Value(n.to_string()),
+        Fold::Flag | Fold::None => TextFold::Flag,
+    }
+}
+
+fn take_plain_ident(parser: &mut Parser<'_>) -> Option<String> {
+    let rest = parser.rest();
+    let bytes = rest.as_bytes();
+    if bytes.is_empty() || !(bytes[0].is_ascii_alphabetic() || bytes[0] == b'_') {
+        return None;
+    }
+    let mut n = 1;
+    while n < bytes.len() && (bytes[n].is_ascii_alphanumeric() || bytes[n] == b'_') {
+        n += 1;
+    }
+    let name = rest[..n].to_string();
+    parser.at += n;
+    Some(name)
+}
+
+fn ident_text(name: &str) -> TextFold {
+    if name.bytes().any(|c| c.is_ascii_alphabetic()) {
+        TextFold::Unsure(name.to_string())
+    } else {
+        TextFold::Value(name.to_string())
+    }
 }
 
 fn parse_quoted(parser: &mut Parser<'_>) -> TextFold {
@@ -1707,9 +1808,14 @@ fn parse_concat(parser: &mut Parser<'_>, depth: u32) -> TextFold {
         return TextFold::Flag;
     }
     let mut joined = String::new();
+    let mut unsure = false;
     loop {
         match parse_text(parser, depth + 1) {
             TextFold::Value(part) => joined.push_str(&part),
+            TextFold::Unsure(part) => {
+                unsure = true;
+                joined.push_str(&part);
+            }
             TextFold::Flag => return TextFold::Flag,
         }
         parser.skip_ws();
@@ -1722,7 +1828,11 @@ fn parse_concat(parser: &mut Parser<'_>, depth: u32) -> TextFold {
     if !parser.eat_ascii(")") {
         return TextFold::Flag;
     }
-    TextFold::Value(joined)
+    if unsure {
+        TextFold::Unsure(joined)
+    } else {
+        TextFold::Value(joined)
+    }
 }
 
 struct NumSpec {
@@ -1754,6 +1864,7 @@ fn parse_sprintf(parser: &mut Parser<'_>, depth: u32) -> TextFold {
         return TextFold::Flag;
     };
     let mut out = String::new();
+    let mut unsure = false;
     for piece in pieces {
         match piece {
             Piece::Lit(text) => out.push_str(&text),
@@ -1762,10 +1873,14 @@ fn parse_sprintf(parser: &mut Parser<'_>, depth: u32) -> TextFold {
                 if !parser.eat_ascii(",") {
                     return TextFold::Flag;
                 }
-                let Some(rendered) = sprintf_arg(parser, depth, &spec) else {
-                    return TextFold::Flag;
-                };
-                out.push_str(&rendered);
+                match sprintf_arg(parser, depth, &spec) {
+                    TextFold::Value(rendered) => out.push_str(&rendered),
+                    TextFold::Unsure(rendered) => {
+                        unsure = true;
+                        out.push_str(&rendered);
+                    }
+                    TextFold::Flag => return TextFold::Flag,
+                }
             }
         }
     }
@@ -1773,26 +1888,30 @@ fn parse_sprintf(parser: &mut Parser<'_>, depth: u32) -> TextFold {
     if parser.rest().starts_with(',') || !parser.eat_ascii(")") {
         return TextFold::Flag;
     }
-    TextFold::Value(out)
+    if unsure {
+        TextFold::Unsure(out)
+    } else {
+        TextFold::Value(out)
+    }
 }
 
-fn sprintf_arg(parser: &mut Parser<'_>, depth: u32, spec: &NumSpec) -> Option<String> {
+fn sprintf_arg(parser: &mut Parser<'_>, depth: u32, spec: &NumSpec) -> TextFold {
     if spec.conv == b's' {
-        return match parse_text(parser, depth + 1) {
-            TextFold::Value(text) => Some(text),
-            TextFold::Flag => None,
-        };
+        return parse_text(parser, depth + 1);
     }
     let value = parse_expr(parser, depth + 1);
     parser.skip_ws();
     let rest = parser.rest();
     if !rest.is_empty() && !rest.starts_with(',') && !rest.starts_with(')') {
-        return None;
+        return TextFold::Flag;
     }
     let Fold::Value(value) = value else {
-        return None;
+        return TextFold::Flag;
     };
-    render_int(value, spec)
+    match render_int(value, spec) {
+        Some(text) => TextFold::Value(text),
+        None => TextFold::Flag,
+    }
 }
 
 fn sprintf_pieces(fmt: &str) -> Option<Vec<Piece>> {
@@ -4379,6 +4498,58 @@ mod tests {
         assert!(!coprocessor_operand(
             "lda $2fff+.xmatch(.hiword($10000), 1)"
         ));
+        assert!(coprocessor_operand("lda $2fff+.max(1, 1)"));
+        assert!(coprocessor_operand("lda $2fff+.min(1, 2)"));
+        assert!(coprocessor_operand("lda $3003+.max(-1, -3)"));
+        assert!(coprocessor_operand("lda $3010+.min(-1, -8)"));
+        assert!(coprocessor_operand("lda $2fff+.max(.min(4, 9), 2)"));
+        assert!(coprocessor_operand("lda $2fff+.max ( 1 , 1 )"));
+        assert!(coprocessor_operand("lda $10+.max(1)"));
+        assert!(coprocessor_operand("lda $2fff+.max(1, later)"));
+        assert!(coprocessor_operand("lda $2ffe+.strlen(.string(16))"));
+        assert!(coprocessor_operand("lda $2ffe+.strlen(.string(-1))"));
+        assert!(coprocessor_operand("lda $2ffb+.strlen(.string(10000))"));
+        assert!(coprocessor_operand("lda $2fff+.strlen(.string(1+1))"));
+        assert!(coprocessor_operand("lda $2ff6+.strlen(.string($ffffffff))"));
+        assert!(coprocessor_operand(
+            "lda $2fff+.xmatch(.string(16), \"16\")"
+        ));
+        assert!(coprocessor_operand(
+            "lda $2fff+.xmatch(.string($10), \"16\")"
+        ));
+        assert!(coprocessor_operand(
+            "lda $2fff+.xmatch(.string(007), \"7\")"
+        ));
+        assert!(coprocessor_operand(
+            "lda $2fff+.xmatch(.string(-1), \"-1\")"
+        ));
+        assert!(coprocessor_operand(
+            "lda $2fff+.xmatch(.concat(.string(1), .string(6)), \"16\")"
+        ));
+        assert!(coprocessor_operand(
+            "lda $2fff+.xmatch(.left(1,{.string(16)}), \"16\")"
+        ));
+        assert!(coprocessor_operand(
+            "lda $2fff+.xmatch(.string(.hiword($10000)), \"1\")"
+        ));
+        assert!(!coprocessor_operand("lda $2ffe+.max(1, 1)"));
+        assert!(!coprocessor_operand("lda $2fff+.max(0, 0)"));
+        assert!(!coprocessor_operand("lda $10+.max(1, 2)"));
+        assert!(!coprocessor_operand("lda $10+.strlen(.string(16))"));
+        assert!(!coprocessor_operand(
+            "lda $2ff5+.strlen(.string($ffffffff))"
+        ));
+        assert!(!coprocessor_operand(
+            "lda $2fff+.xmatch(.string(16), \"10\")"
+        ));
+        assert!(!coprocessor_operand(
+            "lda $2ffe+.xmatch(.string($10), \"16\")"
+        ));
+        assert!(!coprocessor_operand(
+            "lda $2fff+.xmatch(.string(007), \"007\")"
+        ));
+        assert!(!coprocessor_operand("lda .max($10, 15)"));
+        assert!(!coprocessor_operand("lda .min($10, 15)"));
         assert!(!coprocessor_operand("lda .hiword($02200000)"));
         assert!(!coprocessor_operand("lda $2ffc+.strlen(\"ab\")"));
         assert!(!coprocessor_operand("lda .strat(\"ab\", 0)"));
@@ -4549,6 +4720,28 @@ mod tests {
         assert!(!hit(
             ".macro hide\n.endmacro\n.delmacro hide\nlda $2fff+.definedmacro(hide)"
         ));
+        assert!(hit(
+            ".charmap $31, $61\nlda $2f9f+.strat(.string(1), 0)"
+        ));
+        assert!(!hit(
+            ".charmap $31, $01\nlda $2ffe+.strat(.string(1), 0)"
+        ));
+        assert!(hit("base = $2fff\nlda .ident(.string(base))+1"));
+        assert!(!hit("vmadd = $2116\nlda .ident(.string(vmadd))"));
+        assert!(!hit("foo = 10000\nlda $2ffb+.strlen(.string(foo))"));
+        assert!(hit("foo = 10000\nlda $2ffb+.strlen(.string((foo)))"));
+        assert!(hit(
+            "foo = 10000\nlda $2ffb+.strlen(.string(.max(foo, 1)))"
+        ));
+        assert!(hit("lda $2fff+.xmatch(.string(Foo), \"Foo\")"));
+        assert!(hit("lda $2fff+.xmatch(.string(Foo), \"foo\")"));
+        assert!(hit("lda $34b0+.strat(.string(Ab), 0)"));
+        assert!(hit("lda $10+.strat(.string(Ab), 0)"));
+        assert!(hit(
+            "lda $2ffd+.strlen(.sprintf(\"%s\", .string(foo)))"
+        ));
+        assert!(!hit("lda $10+.strlen(.sprintf(\"%s\", .string(foo)))"));
+        assert!(hit("lda $2ffe+.strlen(.left(1,{.string(16)}))"));
         assert!(hit(
             ".charmap $41, $61\nlda $2f9f+.strat(\"A\", 0)"
         ));

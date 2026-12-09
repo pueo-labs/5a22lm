@@ -28,7 +28,9 @@
 ;       in a body is text. .if, .else, .elseif, and .repeat decide
 ;       whether the macro is defined. .match compares token types.
 ;       .xmatch also compares values, after .concat, .ident, or .left
-;       splices.
+;       splices. .max and .min fold two constants. .string is the decimal
+;       of a constant, or the spelling of one name. A name with a letter
+;       is rejected inside .xmatch and .strat.
 ;       $7E3000 is a different bank and is not this window.
 ;   R5  No tracked weight or ROM image (.bin .pt .gguf .sfc .smc .nes .rom).
 ;   R6  Every cart .s file selects the 65816 (.p816 or .setcpu "65816").
