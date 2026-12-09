@@ -285,7 +285,12 @@ fn directive_path(code: &str, directive: &str) -> Option<PathArg> {
 /// and keeps the 65816 width. An uncertain arm rejects a width it could
 /// change.
 /// `vmadd = $2116` /
-/// `stz vmadd+1` is `$2117`. `$7E3000` is a different bank.
+/// `stz vmadd+1` is `$2117`. A `.byte`, `.byt`, `.word`, `.addr`,
+/// `.dbyt`, `.faraddr`, or `.dword` is read as 65816 code from its first
+/// byte. An absolute or long operand of that instruction is rejected when
+/// the address is in the window. A later byte in the same directive is not
+/// read as an instruction. A long address uses all 24 bits. `$7E3000` is a
+/// different bank.
 #[cfg(test)]
 fn coprocessor_operand(lower_code: &str) -> bool {
     let known = HashMap::new();
@@ -3225,6 +3230,199 @@ fn flag_coprocessor(path: &Path, text: &str, rel: &str, out: &mut Vec<Violation>
     }
 }
 
+/// Byte length and address class for each 65816 opcode.
+/// Class 1 is a 16-bit absolute operand. Class 2 is a 24-bit operand.
+/// Class 0 is everything else, including immediates, branches, and block moves.
+const OP_SHAPE: [(u8, u8); 256] = [
+    (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0),
+    (1, 0), (2, 0), (1, 0), (1, 0), (3, 1), (3, 1), (3, 1), (4, 2),
+    (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0),
+    (1, 0), (3, 1), (1, 0), (1, 0), (3, 1), (3, 1), (3, 1), (4, 2),
+    (3, 1), (2, 0), (4, 2), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0),
+    (1, 0), (2, 0), (1, 0), (1, 0), (3, 1), (3, 1), (3, 1), (4, 2),
+    (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0),
+    (1, 0), (3, 1), (1, 0), (1, 0), (3, 1), (3, 1), (3, 1), (4, 2),
+    (1, 0), (2, 0), (2, 0), (2, 0), (3, 0), (2, 0), (2, 0), (2, 0),
+    (1, 0), (2, 0), (1, 0), (1, 0), (3, 1), (3, 1), (3, 1), (4, 2),
+    (2, 0), (2, 0), (2, 0), (2, 0), (3, 0), (2, 0), (2, 0), (2, 0),
+    (1, 0), (3, 1), (1, 0), (1, 0), (4, 2), (3, 1), (3, 1), (4, 2),
+    (1, 0), (2, 0), (3, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0),
+    (1, 0), (2, 0), (1, 0), (1, 0), (3, 1), (3, 1), (3, 1), (4, 2),
+    (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0),
+    (1, 0), (3, 1), (1, 0), (1, 0), (3, 1), (3, 1), (3, 1), (4, 2),
+    (2, 0), (2, 0), (3, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0),
+    (1, 0), (2, 0), (1, 0), (1, 0), (3, 1), (3, 1), (3, 1), (4, 2),
+    (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0),
+    (1, 0), (3, 1), (1, 0), (1, 0), (3, 1), (3, 1), (3, 1), (4, 2),
+    (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0),
+    (1, 0), (2, 0), (1, 0), (1, 0), (3, 1), (3, 1), (3, 1), (4, 2),
+    (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0),
+    (1, 0), (3, 1), (1, 0), (1, 0), (3, 1), (3, 1), (3, 1), (4, 2),
+    (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0),
+    (1, 0), (2, 0), (1, 0), (1, 0), (3, 1), (3, 1), (3, 1), (4, 2),
+    (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0),
+    (1, 0), (3, 1), (1, 0), (1, 0), (3, 1), (3, 1), (3, 1), (4, 2),
+    (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0), (2, 0),
+    (1, 0), (2, 0), (1, 0), (1, 0), (3, 1), (3, 1), (3, 1), (4, 2),
+    (2, 0), (2, 0), (2, 0), (2, 0), (3, 1), (2, 0), (2, 0), (2, 0),
+    (1, 0), (3, 1), (1, 0), (1, 0), (3, 1), (3, 1), (3, 1), (4, 2),
+];
+
+struct Emit<'a> {
+    known: &'a HashMap<String, i64>,
+    poison: &'a HashSet<String>,
+    charmap: &'a [u8; 256],
+    opaque: bool,
+    facts: &'a Facts<'a>,
+}
+
+/// One data directive whose first instruction addresses the coprocessor window.
+/// A later byte in that directive is not decoded. A name, a relocatable byte,
+/// or a string under an unknown charmap is not concrete. An out-of-range item
+/// does not assemble, and it is not a hit by itself.
+fn emitted_operand(
+    line: &str,
+    known: &HashMap<String, i64>,
+    poison: &HashSet<String>,
+    charmap: &[u8; 256],
+    opaque: bool,
+    facts: &Facts<'_>,
+) -> bool {
+    let (_, rest) = split_labels(line);
+    let Some((width, big, args)) = emit_head(rest) else {
+        return false;
+    };
+    let emit = Emit {
+        known,
+        poison,
+        charmap,
+        opaque,
+        facts,
+    };
+    let Some(bytes) = emit_bytes(args, width, big, &emit) else {
+        return false;
+    };
+    first_window(&bytes)
+}
+
+fn emit_head(line: &str) -> Option<(i64, bool, &str)> {
+    let line = line.trim_start();
+    if let Some(args) = strip_word(line, ".byte").or_else(|| strip_word(line, ".byt")) {
+        return Some((1, false, args));
+    }
+    if let Some(args) = strip_word(line, ".word").or_else(|| strip_word(line, ".addr")) {
+        return Some((2, false, args));
+    }
+    if let Some(args) = strip_word(line, ".dbyt") {
+        return Some((2, true, args));
+    }
+    if let Some(args) = strip_word(line, ".faraddr") {
+        return Some((3, false, args));
+    }
+    if let Some(args) = strip_word(line, ".dword") {
+        return Some((4, false, args));
+    }
+    None
+}
+
+fn emit_bytes(args: &str, width: i64, big: bool, emit: &Emit<'_>) -> Option<Vec<u8>> {
+    let args = args.trim();
+    if args.is_empty() {
+        return None;
+    }
+    let items = split_items(args)?;
+    if items.is_empty() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    for item in items {
+        bytes.extend(emit_item(item, width, big, emit)?);
+    }
+    Some(bytes)
+}
+
+fn emit_item(item: &str, width: i64, big: bool, emit: &Emit<'_>) -> Option<Vec<u8>> {
+    let item = item.trim();
+    if item.is_empty() {
+        return None;
+    }
+    if item.as_bytes().first() == Some(&b'"') {
+        return emit_string(item, width, emit);
+    }
+    let (value, rest) = eval_rest(
+        item,
+        emit.known,
+        emit.poison,
+        emit.charmap,
+        emit.opaque,
+        emit.facts,
+    );
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    let Fold::Value(n) = value else {
+        return None;
+    };
+    let shift = u32::try_from(width.checked_mul(8)?).ok()?;
+    let limit = 1i64.checked_shl(shift)?;
+    if n < 0 || n >= limit {
+        return None;
+    }
+    Some(pack_item(n, width, big))
+}
+
+fn emit_string(item: &str, width: i64, emit: &Emit<'_>) -> Option<Vec<u8>> {
+    if width != 1 || emit.opaque {
+        return None;
+    }
+    let rest = item.strip_prefix('"')?;
+    let end = rest.find('"')?;
+    if !rest[end + 1..].trim().is_empty() {
+        return None;
+    }
+    let mut out = Vec::new();
+    for byte in rest[..end].bytes() {
+        if !byte.is_ascii() {
+            return None;
+        }
+        out.push(emit.charmap[usize::from(byte)]);
+    }
+    Some(out)
+}
+
+fn pack_item(value: i64, width: i64, big: bool) -> Vec<u8> {
+    let count = width as usize;
+    (0..count)
+        .map(|index| {
+            let shift = if big {
+                (count - 1 - index) * 8
+            } else {
+                index * 8
+            };
+            ((value >> shift) & 0xff) as u8
+        })
+        .collect()
+}
+
+fn first_window(bytes: &[u8]) -> bool {
+    let Some(&opcode) = bytes.first() else {
+        return false;
+    };
+    let (len, class) = OP_SHAPE[usize::from(opcode)];
+    let len = usize::from(len);
+    if bytes.len() < len {
+        return false;
+    }
+    let addr = match class {
+        1 if len >= 3 => i64::from(u16::from_le_bytes([bytes[1], bytes[2]])),
+        2 if len >= 4 => {
+            i64::from(bytes[1]) | (i64::from(bytes[2]) << 8) | (i64::from(bytes[3]) << 16)
+        }
+        _ => return false,
+    };
+    in_coprocessor_window(addr)
+}
+
 fn judge_line(
     line: &str,
     env: &ConstEnv,
@@ -3232,7 +3430,8 @@ fn judge_line(
     opaque: bool,
     facts: &Facts<'_>,
 ) -> (bool, Charmap) {
-    let hit = coprocessor_parts(line, &env.known, &env.poison, charmap, opaque, facts);
+    let hit = coprocessor_parts(line, &env.known, &env.poison, charmap, opaque, facts)
+        || emitted_operand(line, &env.known, &env.poison, charmap, opaque, facts);
     let update = charmap_update(line, &env.known, &env.poison, charmap, opaque, facts);
     (hit, update)
 }
@@ -7087,6 +7286,58 @@ mod tests {
         assert!(hit(".p816\n.smart +\nrep #$20\n.smart -\nlda $2ff0+.asize"));
         assert!(!hit(".p816\n.smart off\nrep #$20\nlda $2ff0+.asize"));
         assert!(hit(".smart\n.p816\nrep #$20\nlda $2ff0+.asize"));
+        assert_eq!(OP_SHAPE.iter().filter(|shape| shape.1 == 1).count(), 57);
+        assert_eq!(OP_SHAPE.iter().filter(|shape| shape.1 == 2).count(), 18);
+        assert_eq!(OP_SHAPE[0xAD], (3, 1));
+        assert_eq!(OP_SHAPE[0xAF], (4, 2));
+        assert_eq!(OP_SHAPE[0xF4], (3, 1));
+        assert_eq!(OP_SHAPE[0x64], (2, 0));
+        assert_eq!(OP_SHAPE[0x9C], (3, 1));
+        assert!(hit(".byte $ad,$00,$30"));
+        assert!(hit(".byt $ad,$00,$30"));
+        assert!(hit(".BYTE $AD, $00, $30"));
+        assert!(hit(".word $00ad,$0030"));
+        assert!(hit(".addr $00ad,$0030"));
+        assert!(hit(".dword $003000ad"));
+        assert!(!hit(".dbyt $ad00,$0030"));
+        assert!(hit(".byte $af,$00,$30,$00"));
+        assert!(!hit(".byte $af,$00,$30,$01"));
+        assert!(!hit(".byte $af,$00,$30,$7e"));
+        assert!(!hit(".byte $af,$00,$30"));
+        assert!(!hit(".byte $a9,$00,$30"));
+        assert!(hit(".byte $f4,$00,$30"));
+        assert!(hit(".byte $6c,$00,$30"));
+        assert!(hit(".byte $5c,$00,$30,$00"));
+        assert!(!hit(".byte $5c,$00,$30,$7e"));
+        assert!(!hit(".byte $a5,$00"));
+        assert!(!hit(".word 100, $ff9c, 50, 0"));
+        assert!(!hit(".byte $ea,$ad,$00,$30"));
+        assert!(hit(".byte $ac+1,$00,$30"));
+        assert!(hit(".byte $ad,$00,$2f+1"));
+        assert!(!hit(".byte 256"));
+        assert!(!hit(".faraddr $013000"));
+        assert!(!hit(".byte $20,$00,$05,$00,$01,$00,$00"));
+        assert!(!hit(".dword $3f000000"));
+        assert!(!hit(".byte $54,$00,$30"));
+        assert!(!hit(".byte $82,$00,$30"));
+        assert!(!hit(".byte $c2,$30"));
+        assert!(!hit(".byte \"<unk>\""));
+        assert!(!hit(".byte \"</s>\""));
+        assert!(!hit(".byte \"AD\",$00"));
+        assert!(hit("op = $ad\n.byte op,$00,$30"));
+        assert!(hit(".byte $ad,$00,$30, name\nname = 0"));
+        assert!(hit(".byte name,$00,$30\nname = $ad"));
+        assert!(!hit(".byte $ad,$00,$30, <name\nname:"));
+        assert!(!hit(".byte $ad,$00,name"));
+        assert!(hit(".charmap 'A', $ad\n.byte \"A\",$00,$30"));
+        assert!(!hit(".charmap later, $ad\n.byte \"A\",$00,$30"));
+        assert!(hit(".if 0\n.byte $ad,$00,$30\n.endif"));
+        assert!(hit("row: .byte $ad,$00,$30"));
+        assert!(!hit(".a16\n.byte $a9,$00,$80,$ad,$00,$30"));
+        assert!(!hit(".byte $ad,$00\n.byte $30"));
+        assert!(hit(".repeat 2, i\n.byte $ad,$00,$2f+i\n.endrepeat"));
+        assert!(!hit(".repeat 1, i\n.byte $ad,$00,$2f+i\n.endrepeat"));
+        assert!(hit(".macro row\n.byte $ad,$00,$30\n.endmacro"));
 
         let dir = std::env::temp_dir().join(format!("a22lm-const-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

@@ -407,7 +407,12 @@ VERBS:
             them in 65816 mode. .smart makes rep and sep do the same.
             Bit 5 is the accumulator and bit 4 is the index. A 6502 line
             reads 8 and keeps the 65816 width. An uncertain arm rejects a
-            width it could change.
+            width it could change. A .byte, .byt, .word, .addr, .dbyt,
+            .faraddr, or .dword is read as 65816 code from its first byte.
+            An absolute or long operand of that instruction is rejected
+            when the address is in the window. A later byte in the same
+            directive is not read as an instruction. A long address uses
+            all 24 bits.
             $7E3000 is a different bank.
   hygiene   Reject tracked weights, ROM images, Python, em dashes, en dashes,
             emoji, cancel-in-progress, and self-hosted runners. Names are raw
