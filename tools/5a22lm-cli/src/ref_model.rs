@@ -8,7 +8,6 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::fs;
 use std::path::Path;
 
 use crate::convert::{self, DIM, HIDDEN, MatrixShape, N_LAYERS, VOCAB};
@@ -1484,18 +1483,7 @@ impl QMatrix {
 }
 
 fn read_capped(path: &Path, cap: usize) -> Result<Vec<u8>, String> {
-    let meta = fs::metadata(path).map_err(|e| format!("read {}: {e}", path.display()))?;
-    if !meta.is_file() {
-        return Err(format!("{} is not a regular file", path.display()));
-    }
-    if meta.len() > cap as u64 {
-        return Err(format!(
-            "{} is {} bytes, over the {cap} byte cap",
-            path.display(),
-            meta.len()
-        ));
-    }
-    fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))
+    crate::sfc::read_capped(path, cap)
 }
 
 fn read_exact(dir: &Path, name: &str, len: usize) -> Result<Vec<u8>, String> {

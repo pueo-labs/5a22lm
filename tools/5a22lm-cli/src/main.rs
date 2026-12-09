@@ -24,7 +24,6 @@ mod t0;
 mod tokbench;
 mod tools;
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -314,6 +313,10 @@ fn json_escape(s: &str) -> String {
             '"' => out.push_str("\\\""),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
             c => out.push(c),
         }
     }
@@ -342,16 +345,7 @@ fn repo_flag(args: &[String]) -> Result<PathBuf, String> {
 }
 
 fn read_capped(path: &Path, cap: usize) -> Result<Vec<u8>, String> {
-    let meta = fs::metadata(path).map_err(|e| format!("read {}: {e}", path.display()))?;
-    if meta.len() as usize > cap {
-        return Err(format!(
-            "{} is {} bytes, over the {} byte cap",
-            path.display(),
-            meta.len(),
-            cap
-        ));
-    }
-    fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))
+    sfc::read_capped(path, cap)
 }
 
 fn print_help() {
@@ -375,8 +369,8 @@ VERBS:
             Also reject a FastROM bit with no MEMSEL store and no high-bank
             call, a RAM chipset whose size byte is 0, and an NMI absolute store
             to the multiplier latch. A direct-page store in that NMI is read as
-            if D is $2100. HDMA, bank-crossing weights, and the save layout are
-            not checked.
+            if D is $2100. The read stops at 8 MiB, and a non-file is rejected.
+            HDMA, bank-crossing weights, and the save layout are not checked.
   mac-check Assemble the no-model matrix bench and run it on the Rust 65816
             core. Rows must match the integer dot product. Clock totals are
             the host bus model, not a seconds-per-token figure.
@@ -438,4 +432,18 @@ Later waves add t1t2, the Super cartridges, and the rest of the ricohlm
 verb list. Pass --repo-root <dir> when the checkout is not the default.
 --json prints one object and still uses the exit code."
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_escape_keeps_the_object_on_one_line() {
+        assert_eq!(json_escape("a\"b\\c"), "a\\\"b\\\\c");
+        assert_eq!(json_escape("x\ny\tz"), "x\\ny\\tz");
+        let escaped = json_escape("\u{0001}");
+        assert_eq!(escaped, "\\u0001");
+        assert!(!escaped.chars().any(|c| (c as u32) < 0x20));
+    }
 }

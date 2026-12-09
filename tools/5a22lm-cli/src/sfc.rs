@@ -6,6 +6,9 @@
 //! adding `$01FE` produces the value that makes the rule hold.
 
 use std::fmt::Write as _;
+use std::fs;
+use std::io::Read;
+use std::path::Path;
 
 pub const LOROM_HEADER: usize = 0x7FC0;
 pub const MIN_ROM: usize = 32 * 1024;
@@ -29,6 +32,38 @@ pub struct SfcReport {
     pub reset: u16,
     pub fastrom: bool,
     pub bytes: usize,
+}
+
+/// Read a regular file, and never more than `cap` bytes.
+///
+/// The size check uses the opened file, and the read itself stops at `cap`.
+/// A directory, a device, or a pipe is rejected before the read.
+pub fn read_capped(path: &Path, cap: usize) -> Result<Vec<u8>, String> {
+    let file = fs::File::open(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("read {}: {e}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!("{} is not a regular file", path.display()));
+    }
+    if meta.len() > cap as u64 {
+        return Err(format!(
+            "{} is {} bytes, over the {cap} byte cap",
+            path.display(),
+            meta.len()
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.take((cap as u64).saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("read {}: {e}", path.display()))?;
+    if bytes.len() > cap {
+        return Err(format!(
+            "{} grew past the {cap} byte cap while it was read",
+            path.display()
+        ));
+    }
+    Ok(bytes)
 }
 
 pub fn sha256_hex(data: &[u8]) -> String {
@@ -289,6 +324,21 @@ mod tests {
 
     fn byte_sum(rom: &[u8]) -> u16 {
         rom.iter().fold(0u32, |acc, b| acc + u32::from(*b)) as u16
+    }
+
+    #[test]
+    fn capped_read_rejects_a_directory_and_stops_at_the_cap() {
+        let dir = std::env::temp_dir().join(format!("a22lm-cap-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let err = read_capped(&dir, 16).unwrap_err();
+        assert!(err.contains("not a regular file"), "{err}");
+        let file = dir.join("ok.bin");
+        fs::write(&file, [1, 2, 3, 4]).unwrap();
+        assert_eq!(read_capped(&file, 4).unwrap(), vec![1, 2, 3, 4]);
+        let err = read_capped(&file, 3).unwrap_err();
+        assert!(err.contains("byte cap"), "{err}");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
