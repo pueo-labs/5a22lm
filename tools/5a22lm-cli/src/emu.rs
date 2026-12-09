@@ -171,6 +171,19 @@ pub fn hv_span(start: &[u8], end: &[u8]) -> Option<u64> {
     Some(if b >= a { b - a } else { frame - a + b })
 }
 
+/// Span of two latches when the bytes are a counter this core actually returned.
+/// Eight zero bytes are the host core's unread registers. A zero span is not a duration.
+pub fn hv_measure(start: &[u8], end: &[u8]) -> Option<u64> {
+    if start.len() < 4 || end.len() < 4 {
+        return None;
+    }
+    if start[..4].iter().chain(end[..4].iter()).all(|byte| *byte == 0) {
+        return None;
+    }
+    let span = hv_span(start, end)?;
+    (span != 0).then_some(span)
+}
+
 /// Phosphor green and amber on black. The cursor glyph is the amber.
 pub fn picture_pad(frame: &EmuFrame) -> Result<(), String> {
     picture_ok(frame)?;
@@ -312,6 +325,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
         },
     )?;
     let mut pad_ram = 0_usize;
+    let mut pad_spans = Vec::new();
     for (name, path) in &present {
         let clear = *name == "snes9x";
         let run = run_frames(Path::new(path), &pad, 8, clear)?;
@@ -324,10 +338,23 @@ pub fn check(repo: &Path) -> Result<String, String> {
                 ));
             }
             picture_pad(&frame).map_err(|err| format!("{name} pad screen: {err}"))?;
+            let start = &run.wram[0x0600..0x0604];
+            let end = &run.wram[0x0604..0x0608];
+            let clocks = hv_measure(start, end).ok_or_else(|| {
+                format!(
+                    "{name} pad H/V latch is not a counter (start {} end {}). A zero read is not a latch and not a console time.",
+                    hex_bytes(start),
+                    hex_bytes(end)
+                )
+            })?;
             pad_ram += 1;
+            pad_spans.push(clocks);
             lines.push(format!(
-                "{name} pad screen matches the host nametable and shows green and amber at {}x{}",
-                frame.width, frame.height
+                "{name} pad screen matches the host nametable and shows green and amber at {}x{}. The VRAM upload is {clocks} master clocks from the H/V latch (start {} end {}). That is a latch, not a console time and not a seconds-per-token figure.",
+                frame.width,
+                frame.height,
+                hex_bytes(start),
+                hex_bytes(end)
             ));
         } else {
             picture_pad(&frame).map_err(|err| format!("{name} pad screen: {err}"))?;
@@ -343,8 +370,16 @@ pub fn check(repo: &Path) -> Result<String, String> {
             lines.join("\n")
         ));
     }
+    let upload = if pad_spans.windows(2).all(|pair| pair[0] == pair[1]) {
+        format!(
+            "The pad VRAM upload is {} master clocks from the H/V latch on every core that published it.",
+            pad_spans[0]
+        )
+    } else {
+        "The pad VRAM upload spans differ by core, so this run does not publish one number.".to_string()
+    };
     Ok(format!(
-        "emu: {} cores, {matched} published the result table and matched the host integer rows. A core that returns no system RAM is not a result. The blank ROM shows phosphor green on black. The pad screen shows phosphor green and amber on black. That picture is an emulator framebuffer, not a console photo. H/V clocks are the latch, not a console time and not a seconds-per-token figure. Issue #22 stays open.\n{}",
+        "emu: {} cores, {matched} published the result table and matched the host integer rows. A core that returns no system RAM is not a result. The blank ROM shows phosphor green on black. The pad screen shows phosphor green and amber on black. That picture is an emulator framebuffer, not a console photo. H/V clocks are the latch, not a console time and not a seconds-per-token figure. {upload} It is not the matrix bench. Issue #22 stays open.\n{}",
         present.len(),
         lines.join("\n")
     ))
@@ -840,6 +875,9 @@ mod tests {
         let wrapped = hv_span(&[0, 0, 10, 0], &[0, 0, 0, 0]);
         assert_eq!(wrapped, Some((262 - 10) * 1364));
         assert_eq!(hv_clocks(&[0x54, 1, 0, 0]), None);
+        assert_eq!(hv_measure(&[0, 0, 0, 0], &[0, 0, 0, 0]), None);
+        assert_eq!(hv_measure(&start, &end), Some(4));
+        assert_eq!(hv_measure(&[4, 0, 0, 0], &[4, 0, 0, 0]), None);
     }
 
     #[test]

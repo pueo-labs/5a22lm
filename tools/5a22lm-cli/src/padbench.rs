@@ -18,6 +18,18 @@ const TILES: usize = 0x1000;
 const PALETTE: usize = 0x0480;
 const REC: usize = 0x0400;
 const GUARD: usize = 0x1300;
+const HV_OPEN: usize = 0x0600;
+const HV_CLOSE: usize = 0x0604;
+
+/// `lda $2137` / two `lda $213C` / two `lda $213D`, each stored absolute.
+const LATCH_OPEN: &[u8] = &[
+    0xAD, 0x37, 0x21, 0xAD, 0x3C, 0x21, 0x8D, 0x00, 0x06, 0xAD, 0x3C, 0x21, 0x8D, 0x01, 0x06, 0xAD,
+    0x3D, 0x21, 0x8D, 0x02, 0x06, 0xAD, 0x3D, 0x21, 0x8D, 0x03, 0x06,
+];
+const LATCH_CLOSE: &[u8] = &[
+    0xAD, 0x37, 0x21, 0xAD, 0x3C, 0x21, 0x8D, 0x04, 0x06, 0xAD, 0x3C, 0x21, 0x8D, 0x05, 0x06, 0xAD,
+    0x3D, 0x21, 0x8D, 0x06, 0x06, 0xAD, 0x3D, 0x21, 0x8D, 0x07, 0x06,
+];
 
 const KEYS: [u8; KEYS_N] = [
     17, 23, 5, 18, 20, 25, 21, 9, 15, 16, 1, 19, 4, 6, 7, 8, 10, 11, 12, 26, 24, 3, 22, 2, 14,
@@ -49,6 +61,13 @@ pub fn check(repo: &Path) -> Result<String, String> {
     if cpu.wram[GUARD] != 0 || cpu.wram[GUARD + 1] != 0 {
         return Err("pad screen wrote past the work RAM picture".to_string());
     }
+    expect_latch_program(&rom)?;
+    if cpu.wram[HV_OPEN..HV_CLOSE + 4] != [0; 8] {
+        return Err(format!(
+            "pad H/V bytes at $0600 are {:02X?}. This core reads $2137, $213C, and $213D as 0.",
+            &cpu.wram[HV_OPEN..HV_CLOSE + 4]
+        ));
+    }
     let script = parse_script(&rom)?;
     expect_script(&script)?;
     let frame = compose(&script)?;
@@ -56,7 +75,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
     compare_machine(&cpu.wram, &script, &frame)?;
     let crc = frame.crc;
     Ok(format!(
-        "pad-screen: {GLYPHS} glyphs, {KEYS_N} keys, {} scripted buttons. The cursor clamps. The prompt is PAD. Token CRC-16 is {crc:04X}. The cursor rests on M in amber $0A5F. The other keys are phosphor green $1743 on black. The multiplier product is 0. This is a cartridge trace of a scripted pad. It is not a live controller. It is not a model trace. It is not a console time. The core does not draw the picture. The H/V latch is not in this run.",
+        "pad-screen: {GLYPHS} glyphs, {KEYS_N} keys, {} scripted buttons. The cursor clamps. The prompt is PAD. Token CRC-16 is {crc:04X}. The cursor rests on M in amber $0A5F. The other keys are phosphor green $1743 on black. The multiplier product is 0. This is a cartridge trace of a scripted pad. It is not a live controller. It is not a model trace. It is not a console time. The core does not draw the picture. The cartridge strobes $2137 and stores $213C and $213D around the VRAM upload. This core reads those registers as 0, so the stored bytes are not a latch and not a console time.",
         EVENTS.len()
     ))
 }
@@ -385,6 +404,16 @@ fn take_blob(rest: &mut &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+fn expect_latch_program(rom: &[u8]) -> Result<(), String> {
+    if !rom.windows(LATCH_OPEN.len()).any(|window| window == LATCH_OPEN) {
+        return Err("pad ROM is missing the $2137 bookend at $0600".to_string());
+    }
+    if !rom.windows(LATCH_CLOSE.len()).any(|window| window == LATCH_CLOSE) {
+        return Err("pad ROM is missing the $2137 bookend at $0604".to_string());
+    }
+    Ok(())
+}
+
 fn take(rest: &mut &[u8]) -> Result<u8, String> {
     if rest.is_empty() {
         return Err("pad screen script truncated".to_string());
@@ -453,6 +482,8 @@ mod tests {
         assert!(msg.contains("not a model trace"));
         assert!(msg.contains("not a console time"));
         assert!(msg.contains("does not draw the picture"));
-        assert!(msg.contains("H/V latch is not in this run"));
+        assert!(msg.contains("stores $213C and $213D around the VRAM upload"));
+        assert!(msg.contains("stored bytes are not a latch"));
+        assert!(!msg.contains("master clocks"));
     }
 }

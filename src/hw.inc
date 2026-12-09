@@ -56,6 +56,10 @@ SETINI   = $2133
 MPYL     = $2134
 MPYM     = $2135
 MPYH     = $2136
+; A read of SLHV latches OPHCT and OPVCT. Read each counter twice.
+SLHV     = $2137
+OPHCT    = $213C
+OPVCT    = $213D
 NMITIMEN = $4200
 WRIO     = $4201
 HDMAEN   = $420C

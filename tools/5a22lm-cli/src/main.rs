@@ -519,8 +519,12 @@ VERBS:
             must match the host core. The blank ROM must show phosphor green
             on black. The pad screen must show phosphor green and amber on
             black, and its nametable must match the host on cores that
-            publish system RAM. That picture is an emulator framebuffer, not
-            a console photo. H/V clocks are the latch, not a console time.
+            publish system RAM. The pad ROM stores an H/V latch around the
+            VRAM upload. A core that publishes RAM must return a counter.
+            A zero read is not a latch and not a console time. That span is
+            the upload, not the matrix bench, and not a seconds-per-token
+            figure. That picture is an emulator framebuffer, not a console
+            photo. H/V clocks are the latch, not a console time.
             It is not part of all. The GitHub runner has no cores. Issue #22
             stays open.
   all       Run audit, build build/blank.sfc, mac-check, t0, context, the

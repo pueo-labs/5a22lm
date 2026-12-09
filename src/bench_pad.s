@@ -1,4 +1,4 @@
-; Scripted pad screen. No weights, no H/V latch, no live joypad read.
+; Scripted pad screen. No weights and no live joypad read.
 ;
 ; Direct page stays at $0000. That is not a decision on optimization rule 8
 ; and not a decision on the ROM bank map. The bytes after the marker are the
@@ -9,8 +9,10 @@
 ; work RAM copy is the picture this run checks. The cartridge still writes
 ; the VRAM ports while the screen is blank. BG mode is 0, 2bpp, the same
 ; arrangement as the blank title. It writes the BG1 scroll pair once. It
-; does not write $211B-$2120. It does not read or write $2137.
-; $000E and $000F stay untouched. $0010 = 1 means done.
+; does not write $211B-$2120. Around that upload it reads $2137, then
+; $213C and $213D twice each, and stores the eight bytes at WRAM $0600.
+; The host core returns 0 for those registers. Those zeros are not a latch
+; and not a console time. $000E and $000F stay untouched. $0010 = 1 means done.
 ;
 ; Buttons are the script: 0 right, 1 left, 2 down, 3 up, 4 commit. The core's
 ; joypad read is not the controller. A commit past three letters is ignored.
@@ -47,6 +49,8 @@ KEYS     = $1200
 WIDTHS   = $1220
 STARTS   = $1230
 EVENTS   = $1240
+HV_OPEN  = $0600
+HV_CLOSE = $0604
 CAP      = 3
 GLYPHS   = 27
 KEY_N    = 26
@@ -698,6 +702,38 @@ ROW_N    = 3
     rts
 .endproc
 
+; Forced blank does not stop the counters. Direct page is $0000, so the
+; registers are absolute. The first read strobes the latch and is discarded.
+.proc latch_open
+    sep #$20
+    .a8
+    lda a:SLHV
+    lda a:OPHCT
+    sta a:HV_OPEN
+    lda a:OPHCT
+    sta a:HV_OPEN+1
+    lda a:OPVCT
+    sta a:HV_OPEN+2
+    lda a:OPVCT
+    sta a:HV_OPEN+3
+    rts
+.endproc
+
+.proc latch_close
+    sep #$20
+    .a8
+    lda a:SLHV
+    lda a:OPHCT
+    sta a:HV_CLOSE
+    lda a:OPHCT
+    sta a:HV_CLOSE+1
+    lda a:OPVCT
+    sta a:HV_CLOSE+2
+    lda a:OPVCT
+    sta a:HV_CLOSE+3
+    rts
+.endproc
+
 .proc upload_map
     rep #$10
     .i16
@@ -793,6 +829,7 @@ ROW_N    = 3
     sta a:$0416
     stz VMADD
     stz VMADD+1
+    jsr latch_open
     jsr upload_map
     sep #$30
     .a8
@@ -807,6 +844,7 @@ ROW_N    = 3
     .i8
     stz CGADD
     jsr upload_palette
+    jsr latch_close
     sep #$30
     .a8
     .i8
