@@ -193,9 +193,11 @@ pub fn inspect(rom: &[u8]) -> Result<SfcReport, String> {
 /// disassembler. A `$40` ends that path only when it is the opcode. A branch
 /// in the window is followed. An unconditional branch skips the bytes it
 /// jumps over. A conditional branch is read both ways. A call or an indirect
-/// jump is rejected, because that body is not in the window. M and X start
-/// 8-bit, and `REP` and `SEP` update them along each path. An indexed write is judged by
-/// its base address. The FastROM claim is the first 96 bytes at the reset
+/// jump is rejected, because that body is not in the window. A one-byte
+/// opcode at the last byte of the image is still classified, and the scan
+/// does not read past the file. M and X start 8-bit, and `REP` and `SEP`
+/// update them along each path. An indexed write is judged by its base
+/// address. The FastROM claim is the first 96 bytes at the reset
 /// vector, read as instructions. `STA $420D` is opcode `$8D` only, and it
 /// counts when the previous instruction is `LDA #` with bit 0 set. The
 /// accumulator is not tracked through any other instruction. The last
@@ -439,16 +441,16 @@ enum NmiXfer {
 }
 
 fn nmi_transfer(rom: &[u8], i: usize, op: u8) -> NmiXfer {
-    let rel8 = i as isize + 2 + rom[i + 1] as i8 as isize;
+    // The caller kept this instruction inside the window, so an operand that
+    // the length accounts for is in the image. A one-byte opcode has none.
     match op {
-        0x80 => NmiXfer::Go {
-            target: rel8,
-            also_fall: false,
-        },
-        0x10 | 0x30 | 0x50 | 0x70 | 0x90 | 0xB0 | 0xD0 | 0xF0 => NmiXfer::Go {
-            target: rel8,
-            also_fall: true,
-        },
+        0x80 | 0x10 | 0x30 | 0x50 | 0x70 | 0x90 | 0xB0 | 0xD0 | 0xF0 => {
+            let rel8 = i as isize + 2 + rom[i + 1] as i8 as isize;
+            NmiXfer::Go {
+                target: rel8,
+                also_fall: op != 0x80,
+            }
+        }
         0x82 => {
             let rel = i16::from_le_bytes([rom[i + 1], rom[i + 2]]) as isize;
             NmiXfer::Go {
@@ -945,6 +947,31 @@ mod tests {
         let err = preflight(&rom).unwrap_err();
         assert!(err.contains("not followed"), "{err}");
         assert!(err.contains("$00:8100"), "{err}");
+    }
+
+    #[test]
+    fn preflight_rejects_an_nmi_return_at_the_last_byte() {
+        // RTS is one byte. The old walk read the next file byte before it
+        // classified the opcode, and that byte is not in the image.
+        let mut rom = base_rom();
+        rom[0x7FFF] = 0x60;
+        rom[0x7FEA] = 0xFF;
+        rom[0x7FEB] = 0xFF;
+        fix_lorom_checksum(&mut rom).unwrap();
+        let err = preflight(&rom).unwrap_err();
+        assert!(err.contains("not followed"), "{err}");
+        assert!(err.contains("$00:FFFF"), "{err}");
+    }
+
+    #[test]
+    fn preflight_accepts_an_nmi_nop_at_the_last_byte() {
+        let mut rom = base_rom();
+        rom[0x7FFF] = 0xEA;
+        rom[0x7FEA] = 0xFF;
+        rom[0x7FEB] = 0xFF;
+        fix_lorom_checksum(&mut rom).unwrap();
+        let notes = preflight(&rom).unwrap();
+        assert_eq!(notes.len(), 3);
     }
 
     #[test]

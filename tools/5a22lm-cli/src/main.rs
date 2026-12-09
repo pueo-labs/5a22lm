@@ -465,6 +465,7 @@ VERBS:
             when it is the opcode. A branch in the window is followed. An
             unconditional branch skips the bytes it jumps over. A conditional
             branch is read both ways. A call or an indirect jump is rejected.
+            A one-byte opcode at the last byte of the image is still classified.
             The read stops at 8 MiB. A directory or fifo is rejected and not opened.
             HDMA, bank-crossing weights, and the save layout are not checked.
   mac-check Assemble the no-model matrix bench and run it on the Rust 65816
