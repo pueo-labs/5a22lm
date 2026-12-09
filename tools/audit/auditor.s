@@ -3,8 +3,8 @@
 ; The rules enforced on this tree:
 ;   R1  Cart source ends in .s or .inc.
 ;   R2  No .import, .importzp, .autoimport, .forceimport, or .macpack.
-;   R3  .incbin only from tables/, and the path contains no "..".
-;       .include has no ".." and is not absolute, so it stays in the tree.
+;   R3  .incbin is a quoted tables/ path with no ".." and no backslash.
+;       .include is a quoted path with no "..", no backslash, and not absolute.
 ;   R4  No SA-1 ($2200-$23FF) or Super FX ($3000-$34FF) operands.
 ;   R5  No tracked weight or ROM image (.bin .pt .gguf .sfc .smc .nes .rom).
 ;   R6  Every cart .s file selects the 65816 (.p816 or .setcpu "65816").

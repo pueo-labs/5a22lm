@@ -112,10 +112,15 @@ fn scan_file(path: &Path, out: &mut Vec<Violation>) -> Result<(), String> {
                 detail: detail.to_string(),
             });
         }
-        if let Some(inc) = incbin_path(&code) {
-            let ok =
-                (inc.starts_with("tables/") || inc.contains("/tables/")) && !inc.contains("..");
-            if !ok {
+        // A backslash is an escape once `.feature string_escapes` is on, so
+        // `\x2e\x2e` is `..`. An unquoted argument can be a `.define` that
+        // expands to a path outside the tree. ca65 accepts both forms.
+        match directive_path(&code, ".incbin") {
+            Some(PathArg::Quoted(inc))
+                if (inc.starts_with("tables/") || inc.contains("/tables/"))
+                    && !inc.contains("..")
+                    && !inc.contains('\\') => {}
+            Some(PathArg::Quoted(inc)) => {
                 out.push(Violation {
                     rule: "R3",
                     path: rel.clone(),
@@ -123,19 +128,39 @@ fn scan_file(path: &Path, out: &mut Vec<Violation>) -> Result<(), String> {
                     detail: format!(".incbin \"{inc}\" is outside tables/"),
                 });
             }
+            Some(PathArg::Unquoted) => {
+                out.push(Violation {
+                    rule: "R3",
+                    path: rel.clone(),
+                    line: idx + 1,
+                    detail: ".incbin argument is not a string".to_string(),
+                });
+            }
+            None => {}
         }
         // ca65 joins an include name onto the source directory. "../" leaves
         // that directory. A leading "/" is rejected so an empty include-path
         // entry cannot open an absolute file.
-        if let Some(inc) = include_path(&code)
-            && (inc.contains("..") || inc.starts_with('/'))
-        {
-            out.push(Violation {
-                rule: "R3",
-                path: rel.clone(),
-                line: idx + 1,
-                detail: format!(".include \"{inc}\" leaves the source tree"),
-            });
+        match directive_path(&code, ".include") {
+            Some(PathArg::Quoted(inc))
+                if inc.contains("..") || inc.starts_with('/') || inc.contains('\\') =>
+            {
+                out.push(Violation {
+                    rule: "R3",
+                    path: rel.clone(),
+                    line: idx + 1,
+                    detail: format!(".include \"{inc}\" leaves the source tree"),
+                });
+            }
+            Some(PathArg::Unquoted) => {
+                out.push(Violation {
+                    rule: "R3",
+                    path: rel.clone(),
+                    line: idx + 1,
+                    detail: ".include argument is not a string".to_string(),
+                });
+            }
+            _ => {}
         }
         if coprocessor_operand(&lower) {
             out.push(Violation {
@@ -190,15 +215,12 @@ fn directive_word(lower_code: &str, directive: &str) -> bool {
     false
 }
 
-fn incbin_path(code: &str) -> Option<String> {
-    directive_path(code, ".incbin")
+enum PathArg {
+    Quoted(String),
+    Unquoted,
 }
 
-fn include_path(code: &str) -> Option<String> {
-    directive_path(code, ".include")
-}
-
-fn directive_path(code: &str, directive: &str) -> Option<String> {
+fn directive_path(code: &str, directive: &str) -> Option<PathArg> {
     let lower = code.to_ascii_lowercase();
     let idx = lower.find(directive)?;
     let after = idx + directive.len();
@@ -206,14 +228,18 @@ fn directive_path(code: &str, directive: &str) -> Option<String> {
         return None;
     }
     let rest = code[after..].trim();
-    let quote = rest.chars().next()?;
+    let Some(quote) = rest.chars().next() else {
+        return Some(PathArg::Unquoted);
+    };
     if quote != '"' && quote != '<' {
-        return None;
+        return Some(PathArg::Unquoted);
     }
     let end = if quote == '"' { '"' } else { '>' };
     let body = &rest[1..];
-    let stop = body.find(end)?;
-    Some(body[..stop].to_string())
+    let Some(stop) = body.find(end) else {
+        return Some(PathArg::Unquoted);
+    };
+    Some(PathArg::Quoted(body[..stop].to_string()))
 }
 
 fn coprocessor_operand(lower_code: &str) -> bool {
@@ -501,10 +527,10 @@ mod tests {
         assert!(coprocessor_operand("lda $3000"));
         assert!(coprocessor_operand("lda $2200"));
         assert!(!coprocessor_operand("lda $7e3000"));
-        assert_eq!(
-            incbin_path(".incbin \"tables/w.bin\"").as_deref(),
-            Some("tables/w.bin")
-        );
+        assert!(matches!(
+            directive_path(".incbin \"tables/w.bin\"", ".incbin"),
+            Some(PathArg::Quoted(path)) if path == "tables/w.bin"
+        ));
     }
 
     #[test]
@@ -600,6 +626,53 @@ mod tests {
             !violations
                 .iter()
                 .any(|v| v.path.ends_with("stay.s") && v.rule == "R3"),
+            "{violations:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_escaped_or_defined_path_is_rejected() {
+        let dir = std::env::temp_dir().join(format!("a22lm-audit-esc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("esc.s"),
+            ".p816\n.feature string_escapes\n.include \"\\x2e\\x2e/outside.s\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("def.s"),
+            ".p816\n.define P \"../outside.s\"\n.include P\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("bin.s"),
+            ".p816\n.feature string_escapes\n.incbin \"\\x2e\\x2e/secret.bin\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("defbin.s"),
+            ".p816\n.define F \"../secret.bin\"\n.incbin F\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("stay.s"),
+            ".p816\n.include \"hw.inc\"\n.incbin \"tables/w.bin\"\n",
+        )
+        .unwrap();
+        let mut violations = Vec::new();
+        audit_tree(&dir, &mut violations).unwrap();
+        for name in ["esc.s", "def.s", "bin.s", "defbin.s"] {
+            assert!(
+                violations
+                    .iter()
+                    .any(|v| v.rule == "R3" && v.path.ends_with(name)),
+                "{name} {violations:?}"
+            );
+        }
+        assert!(
+            !violations.iter().any(|v| v.path.ends_with("stay.s")),
             "{violations:?}"
         );
         let _ = std::fs::remove_dir_all(&dir);
