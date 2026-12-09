@@ -280,11 +280,15 @@ fn code_portion(line: &str) -> String {
 
 /// Suffix after the last dot, in lower case. A control character does not
 /// start a new suffix: `weights.bin` followed by a newline is still `bin`.
+/// Trailing spaces and dots are removed first, so `weights.bin ` and
+/// `weights.bin.` are still `bin`.
 pub(crate) fn extension_key(rel: &str) -> String {
-    let ext = Path::new(rel)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("");
+    let name = Path::new(rel)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(rel);
+    let name = name.trim_end_matches(|c: char| c.is_whitespace() || c == '.');
+    let ext = name.rsplit_once('.').map(|(_, ext)| ext).unwrap_or("");
     let head = ext.split(|c: char| c.is_control()).next().unwrap_or("");
     head.to_ascii_lowercase()
 }
@@ -705,6 +709,47 @@ mod tests {
         }
         assert!(
             !violations.iter().any(|v| v.path.ends_with("note.s")),
+            "{violations:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_trailing_space_or_dot_does_not_hide_the_suffix() {
+        assert_eq!(extension_key("weights.bin "), "bin");
+        assert_eq!(extension_key("weights.bin."), "bin");
+        assert_eq!(extension_key("weights.bin.\n"), "bin");
+        assert_eq!(extension_key("script.py "), "py");
+        assert_eq!(extension_key("note.md "), "md");
+        assert_eq!(extension_key("weights.bin\n"), "bin");
+        assert_eq!(extension_key("part\nnote.md"), "md");
+        assert!(forbidden_tracked("weights.bin "));
+        assert!(forbidden_tracked("weights.bin."));
+    }
+
+    #[test]
+    fn a_define_alias_of_a_directive_is_rejected() {
+        let dir = std::env::temp_dir().join(format!("a22lm-audit-alias-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("bin.s"),
+            ".p816\n.define bin .incbin\nbin \"../outside/secret.bin\"\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("imp.s"), ".p816\n.define imp .import\nimp _printf\n").unwrap();
+        let mut violations = Vec::new();
+        audit_tree(&dir, &mut violations).unwrap();
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.rule == "R3" && v.path.ends_with("bin.s")),
+            "{violations:?}"
+        );
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.rule == "R2" && v.path.ends_with("imp.s")),
             "{violations:?}"
         );
         let _ = std::fs::remove_dir_all(&dir);

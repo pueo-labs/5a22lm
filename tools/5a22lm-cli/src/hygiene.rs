@@ -194,6 +194,29 @@ mod tests {
     }
 
     #[test]
+    fn a_trailing_space_cannot_hide_a_weight_or_a_dash() {
+        let dir = std::env::temp_dir().join(format!("a22lm-hyg-sp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let init = std::process::Command::new("git")
+            .arg("init")
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(init.status.success());
+        std::fs::write(dir.join("weights.bin "), [0_u8, 1, 2]).unwrap();
+        let err = run_hygiene(&dir).unwrap_err();
+        assert!(err.contains("forbidden"), "{err}");
+        std::fs::remove_file(dir.join("weights.bin ")).unwrap();
+        std::fs::write(dir.join("note.md "), "a \u{2014} b").unwrap();
+        let err = run_hygiene(&dir).unwrap_err();
+        assert!(err.contains("em dash"), "{err}");
+        std::fs::remove_file(dir.join("note.md ")).unwrap();
+        assert!(run_hygiene(&dir).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_newline_in_the_name_cannot_hide_a_dash_or_a_weight() {
         let dir = std::env::temp_dir().join(format!("a22lm-hyg-nl-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

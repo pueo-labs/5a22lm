@@ -368,7 +368,8 @@ VERBS:
             .importzp.
   hygiene   Reject tracked weights, ROM images, Python, em dashes, en dashes,
             emoji, cancel-in-progress, and self-hosted runners. Names are raw
-            git paths, so a newline in a name cannot hide a file. A text file
+            git paths, so a newline in a name cannot hide a file. A trailing
+            space or dot cannot hide the suffix either. A text file
             past 2 MiB is rejected. A text symlink is rejected and not followed.
             A text fifo is rejected and not opened.
   build     --target blank [--out <file.sfc>] [--force] [--dry-run] [--json]
