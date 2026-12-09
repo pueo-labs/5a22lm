@@ -434,7 +434,9 @@ VERBS:
             non-zero value is outside the window.
             $7E3000 is a different bank.
   hygiene   Reject tracked weights, ROM images, Python, em dashes, en dashes,
-            emoji, cancel-in-progress, and self-hosted runners. Names are raw
+            emoji, cancel-in-progress, and self-hosted runners. YAML true
+            values count, including yes, on, and y, with or without a space.
+            Names are raw
             git paths, so a newline in a name cannot hide a file. A trailing
             space or dot cannot hide the suffix either. A text file
             past 2 MiB is rejected. A text symlink is rejected and not followed.

@@ -64,7 +64,7 @@ pub fn policy_hits(rel: &str, content: &str) -> Vec<String> {
         errors.push(format!("emoji in {rel}"));
     }
     if rel.starts_with(".github/workflows/") {
-        if content.contains("cancel-in-progress: true") {
+        if workflow_cancels(content) {
             errors.push(format!("cancel-in-progress in {rel}"));
         }
         if content.contains("self-hosted") {
@@ -91,6 +91,31 @@ fn text_file_reason(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// YAML 1.1 reads yes, on, y, and true as booleans. Any of those turns
+/// `cancel-in-progress` on, with or without a space after the colon.
+fn workflow_cancels(content: &str) -> bool {
+    content.lines().any(line_cancels)
+}
+
+fn line_cancels(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    let Some(idx) = lower.find("cancel-in-progress") else {
+        return false;
+    };
+    let after = lower[idx + "cancel-in-progress".len()..].trim_start();
+    let Some(rest) = after.strip_prefix(':') else {
+        return false;
+    };
+    let token = rest
+        .trim()
+        .trim_start_matches(['"', '\''])
+        .split_whitespace()
+        .next()
+        .unwrap_or("");
+    let token = token.trim_end_matches([',', '"', '\'']);
+    matches!(token, "y" | "yes" | "true" | "on")
+}
+
 fn is_emoji(ch: char) -> bool {
     let cp = ch as u32;
     (0x1F300..=0x1FAFF).contains(&cp)
@@ -111,6 +136,27 @@ mod tests {
         assert!(!policy_hits(".github/workflows/ci.yml", "cancel-in-progress: true").is_empty());
         assert!(!policy_hits(".github/workflows/ci.yml", "runs-on: self-hosted").is_empty());
         assert!(policy_hits("docs/a.md", "self-hosted is a word here").is_empty());
+    }
+
+    #[test]
+    fn a_yaml_true_cannot_hide_cancel_in_progress() {
+        let wf = ".github/workflows/ci.yml";
+        for line in [
+            "cancel-in-progress: true",
+            "cancel-in-progress:true",
+            "cancel-in-progress: True",
+            "cancel-in-progress: yes",
+            "cancel-in-progress: YES",
+            "cancel-in-progress: on",
+            "cancel-in-progress: y",
+            "cancel-in-progress: \"true\"",
+            "  cancel-in-progress: true",
+        ] {
+            assert!(!policy_hits(wf, line).is_empty(), "{line}");
+        }
+        assert!(policy_hits(wf, "cancel-in-progress: false").is_empty());
+        assert!(policy_hits(wf, "cancel-in-progress: off").is_empty());
+        assert!(policy_hits("docs/a.md", "cancel-in-progress: yes").is_empty());
     }
 
     #[test]
