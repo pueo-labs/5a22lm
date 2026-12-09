@@ -187,8 +187,11 @@ pub fn inspect(rom: &[u8]) -> Result<SfcReport, String> {
 /// A direct-page write in the NMI window is read as if D is `$2100`, the page
 /// the matrix loop uses. Read-modify-write counts as a write: INC, DEC, ASL,
 /// LSR, ROL, ROR, TSB, and TRB, absolute or direct page. The scan is not a
-/// disassembler. A `$40` ends the NMI scan only when it is the opcode. M and X
-/// start 8-bit, and `REP` and `SEP` update them. An indexed write is judged by
+/// disassembler. A `$40` ends that path only when it is the opcode. A branch
+/// in the window is followed. An unconditional branch skips the bytes it
+/// jumps over. A conditional branch is read both ways. A call or an indirect
+/// jump is rejected, because that body is not in the window. M and X start
+/// 8-bit, and `REP` and `SEP` update them along each path. An indexed write is judged by
 /// its base address. The FastROM claim is the first 96 bytes at the reset
 /// vector, read as instructions. `STA $420D` is opcode `$8D` only, and it
 /// counts when the previous instruction is `LDA #` with bit 0 set. The
@@ -370,26 +373,100 @@ fn check_nmi_latch(rom: &[u8]) -> Result<(), String> {
         ));
     }
     let end = (start + VECTOR_WINDOW).min(rom.len());
-    let mut i = start;
-    let mut m16 = false;
-    let mut x16 = false;
-    while i < end {
-        if rom[i] == 0x40 {
-            return Ok(());
+    // File offset, M width, X width. The FastROM walk stops at a branch
+    // because a proof past it may not run. This walk follows, because a
+    // store past it may.
+    let mut work = vec![(start, false, false)];
+    let mut seen = vec![0u8; end - start];
+    while let Some((i, m16, x16)) = work.pop() {
+        if i >= end {
+            continue;
         }
-        let len = op_len(rom[i], m16, x16);
+        let bit = 1u8 << (u8::from(m16) + 2 * u8::from(x16));
+        if seen[i - start] & bit != 0 {
+            continue;
+        }
+        seen[i - start] |= bit;
+        let op = rom[i];
+        // RTI leaves the handler. STP fetches nothing further.
+        if matches!(op, 0x40 | 0xDB) {
+            continue;
+        }
+        let len = op_len(op, m16, x16);
         if i + len > end {
-            break;
+            continue;
         }
         if let Some(err) = nmi_store(rom, i, vec) {
             return Err(err);
         }
-        if matches!(rom[i], 0xC2 | 0xE2) {
-            apply_width(rom[i], rom[i + 1], &mut m16, &mut x16);
+        let mut next_m = m16;
+        let mut next_x = x16;
+        if matches!(op, 0xC2 | 0xE2) {
+            apply_width(op, rom[i + 1], &mut next_m, &mut next_x);
         }
-        i += len;
+        match nmi_transfer(rom, i, op) {
+            NmiXfer::Fall => work.push((i + len, next_m, next_x)),
+            NmiXfer::Go { target, also_fall } => {
+                if target < start as isize || target >= end as isize {
+                    return Err(format!(
+                        "NMI ${vec:04X} at $00:FFEA branches outside the 96-byte window at {}",
+                        bus_of_file(i)
+                    ));
+                }
+                work.push((target as usize, next_m, next_x));
+                if also_fall {
+                    work.push((i + len, next_m, next_x));
+                }
+            }
+            NmiXfer::Opaque => {
+                return Err(format!(
+                    "NMI ${vec:04X} at $00:FFEA leaves the scan at {}; a call or indirect jump is not followed",
+                    bus_of_file(i)
+                ));
+            }
+        }
     }
     Ok(())
+}
+
+enum NmiXfer {
+    Fall,
+    Go { target: isize, also_fall: bool },
+    Opaque,
+}
+
+fn nmi_transfer(rom: &[u8], i: usize, op: u8) -> NmiXfer {
+    let rel8 = i as isize + 2 + rom[i + 1] as i8 as isize;
+    match op {
+        0x80 => NmiXfer::Go {
+            target: rel8,
+            also_fall: false,
+        },
+        0x10 | 0x30 | 0x50 | 0x70 | 0x90 | 0xB0 | 0xD0 | 0xF0 => NmiXfer::Go {
+            target: rel8,
+            also_fall: true,
+        },
+        0x82 => {
+            let rel = i16::from_le_bytes([rom[i + 1], rom[i + 2]]) as isize;
+            NmiXfer::Go {
+                target: i as isize + 3 + rel,
+                also_fall: false,
+            }
+        }
+        0x4C => {
+            let addr = u16::from_le_bytes([rom[i + 1], rom[i + 2]]);
+            NmiXfer::Go {
+                target: if addr < 0x8000 {
+                    -1
+                } else {
+                    (addr - 0x8000) as isize
+                },
+                also_fall: false,
+            }
+        }
+        0x00 | 0x02 | 0x20 | 0x22 | 0x5C | 0x60 | 0x6B | 0x6C | 0x7C | 0xDC | 0xFC => NmiXfer::Opaque,
+        _ => NmiXfer::Fall,
+    }
 }
 
 fn nmi_store(rom: &[u8], i: usize, vec: u16) -> Option<String> {
@@ -800,6 +877,46 @@ mod tests {
         fix_lorom_checksum(&mut rom).unwrap();
         let notes = preflight(&rom).unwrap();
         assert_eq!(notes.len(), 3);
+    }
+
+    fn rom_with_nmi(bytes: &[u8]) -> Vec<u8> {
+        let mut rom = base_rom();
+        rom[0x100..0x100 + bytes.len()].copy_from_slice(bytes);
+        rom[0x7FEA] = 0x00;
+        rom[0x7FEB] = 0x81;
+        fix_lorom_checksum(&mut rom).unwrap();
+        rom
+    }
+
+    #[test]
+    fn preflight_rejects_an_nmi_store_reached_by_a_branch() {
+        // BRA over the early RTI. BEQ's other path is that store. A straight
+        // scan stops at the first RTI and misses it.
+        let plants: &[&[u8]] = &[
+            &[0x80, 0x01, 0x40, 0x8D, 0x1B, 0x21, 0x40],
+            &[0xF0, 0x01, 0x40, 0x8D, 0x1B, 0x21, 0x40],
+        ];
+        for plant in plants {
+            let err = preflight(&rom_with_nmi(plant)).unwrap_err();
+            assert!(err.contains("$211B"), "{err}");
+            assert!(err.contains("$00:8103"), "{err}");
+        }
+    }
+
+    #[test]
+    fn preflight_accepts_an_nmi_store_an_unconditional_branch_skips() {
+        // BRA over STA $211B to RTI. That store is not fetched.
+        let rom = rom_with_nmi(&[0x80, 0x03, 0x8D, 0x1B, 0x21, 0x40]);
+        let notes = preflight(&rom).unwrap();
+        assert_eq!(notes.len(), 3);
+    }
+
+    #[test]
+    fn preflight_rejects_an_nmi_that_calls() {
+        let rom = rom_with_nmi(&[0x20, 0x00, 0x80, 0x40]);
+        let err = preflight(&rom).unwrap_err();
+        assert!(err.contains("not followed"), "{err}");
+        assert!(err.contains("$00:8100"), "{err}");
     }
 
     #[test]
