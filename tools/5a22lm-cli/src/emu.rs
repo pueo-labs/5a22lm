@@ -390,6 +390,9 @@ pub fn check(repo: &Path) -> Result<String, String> {
     if agent_host.wram[0x0010] != 1 {
         return Err("host agent loop did not set the done flag".to_string());
     }
+    let mut tails = Vec::new();
+    let mut fills = Vec::new();
+    let mut inits = Vec::new();
     let mut clears = Vec::new();
     let mut loads = Vec::new();
     let mut choices = Vec::new();
@@ -418,6 +421,8 @@ pub fn check(repo: &Path) -> Result<String, String> {
         if run.wram[0x0700] != 0 || run.wram[0x0701] != 0 {
             return Err(format!("{name} agent loop wrote past the records"));
         }
+        let tail_b = &run.wram[0x07B8..0x07BC];
+        let fill_b = &run.wram[0x07BC..0x07C0];
         let zero_b = &run.wram[0x07C0..0x07C4];
         let load_b = &run.wram[0x07C4..0x07C8];
         let pre_b = &run.wram[0x07D0..0x07D4];
@@ -429,6 +434,9 @@ pub fn check(repo: &Path) -> Result<String, String> {
         let close = &run.wram[0x07EC..0x07F0];
         let outer_open = &run.wram[0x07F0..0x07F4];
         let outer_close = &run.wram[0x07F4..0x07F8];
+        let tail = require_span(name, "opening latch", open, tail_b)?;
+        let fill = require_span(name, "word clear", tail_b, fill_b)?;
+        let init = require_span(name, "init", fill_b, zero_b)?;
         let clear = require_span(name, "clear", open, zero_b)?;
         let load = require_span(name, "load", zero_b, load_b)?;
         let choice = require_span(name, "choice", load_b, pre_b)?;
@@ -441,9 +449,13 @@ pub fn check(repo: &Path) -> Result<String, String> {
         let rest = require_span(name, "rest of the procedure", mark1, close)?;
         let body = require_span(name, "round procedure", open, close)?;
         let outer = require_span(name, "outer pair", outer_open, outer_close)?;
+        expect_sum(name, "clear", &[tail, fill, init], clear)?;
         expect_sum(name, "preamble", &[clear, load, choice], preamble)?;
         expect_sum(name, "first step", &[preamble, append, assemble, note], step0)?;
         expect_sum(name, "round procedure", &[step0, step1, rest], body)?;
+        tails.push(tail);
+        fills.push(fill);
+        inits.push(init);
         clears.push(clear);
         loads.push(load);
         choices.push(choice);
@@ -457,8 +469,14 @@ pub fn check(repo: &Path) -> Result<String, String> {
         bodies.push(body);
         outers.push(outer);
         lines.push(format!(
-            "{name} agent loop records match the host after {} frames. The clear is {clear} master clocks (start {} end {}). The load is {load} (start {} end {}). The choice is {choice} (start {} end {}). The preamble is {preamble} (start {} end {}). The append is {append} (start {} end {}). The assemble is {assemble} (start {} end {}). The note is {note} (start {} end {}). Step 1 is {step0} (start {} end {}). Step 2 is {step1} (start {} end {}). The rest of the procedure is {rest} (start {} end {}). The round procedure is {body} (start {} end {}). The outer pair is {outer} (start {} end {}). That is a latch of the script, not a model trace, not a console time, and not a seconds-per-token figure.",
+            "{name} agent loop records match the host after {} frames. The opening latch is {tail} master clocks (start {} end {}). The 48-word zero is {fill} (start {} end {}). The init is {init} (start {} end {}). The clear is {clear} (start {} end {}). The load is {load} (start {} end {}). The choice is {choice} (start {} end {}). The preamble is {preamble} (start {} end {}). The append is {append} (start {} end {}). The assemble is {assemble} (start {} end {}). The note is {note} (start {} end {}). Step 1 is {step0} (start {} end {}). Step 2 is {step1} (start {} end {}). The rest of the procedure is {rest} (start {} end {}). The round procedure is {body} (start {} end {}). The outer pair is {outer} (start {} end {}). That is a latch of the script, not a model trace, not a console time, and not a seconds-per-token figure.",
             run.frames,
+            hex_bytes(open),
+            hex_bytes(tail_b),
+            hex_bytes(tail_b),
+            hex_bytes(fill_b),
+            hex_bytes(fill_b),
+            hex_bytes(zero_b),
             hex_bytes(open),
             hex_bytes(zero_b),
             hex_bytes(zero_b),
@@ -492,6 +510,9 @@ pub fn check(repo: &Path) -> Result<String, String> {
         ));
     }
     let round = round_sentence(&[
+        ("the opening latch", &tails),
+        ("the 48-word zero", &fills),
+        ("the init", &inits),
         ("the clear", &clears),
         ("the load", &loads),
         ("the choice", &choices),

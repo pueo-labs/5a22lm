@@ -10,6 +10,8 @@
 ; The first step is split at $07D0, $07D4, and $07D8 into the preamble, the
 ; append, the assemble, and the note. The preamble is split at $07C0 and
 ; $07C4 into the BUILD clear, the proposal load, and the tool choice.
+; The clear is split at $07B8 and $07BC into the opening latch, the
+; 48-word zero, and the init stores.
 ; Step marks at $07E0 and $07E4 are the ends of its first two steps. The
 ; outer pair is at WRAM $07F0 and includes
 ; the calls around the procedure.
@@ -55,6 +57,8 @@ KEPT     = $0A40
 BUILD    = $0C00
 IMAGE    = $0E00
 REC0     = $0400
+HV_TAIL  = $07B8
+HV_FILL  = $07BC
 HV_ZERO  = $07C0
 HV_LOAD  = $07C4
 HV_PRE   = $07D0
@@ -745,8 +749,7 @@ DONE_T   = 4
     rts
 .endproc
 
-.proc run_round
-    jsr latch_body_open
+.proc clear_build
     rep #$20
     .a16
     lda #BUILD
@@ -754,6 +757,13 @@ DONE_T   = 4
     lda #48
     sta a:COUNT
     jsr zero_words
+    jsr latch_fill
+    rts
+.endproc
+
+.proc run_round
+    jsr latch_body_open
+    jsr clear_build
     rep #$20
     .a16
     lda #0
@@ -935,6 +945,32 @@ DONE_T   = 4
     rts
 .endproc
 
+; Called after the 48-word BUILD clear, before NSTEPS is stored.
+; Only case 0 round 0 stores. Later rounds skip the store.
+.proc latch_fill
+    rep #$20
+    .a16
+    lda a:CASE_I
+    bne @skip
+    lda a:ROUND
+    bne @skip
+    sep #$20
+    .a8
+    lda a:SLHV
+    lda a:OPHCT
+    sta a:HV_FILL
+    lda a:OPHCT
+    sta a:HV_FILL+1
+    lda a:OPVCT
+    sta a:HV_FILL+2
+    lda a:OPVCT
+    sta a:HV_FILL+3
+@skip:
+    rep #$20
+    .a16
+    rts
+.endproc
+
 ; Direct page is $0000, so the counter registers are absolute. The first
 ; read strobes the latch and is discarded. Only case 0 round 0 step 0 stores.
 .proc latch_zero
@@ -1098,6 +1134,15 @@ DONE_T   = 4
     sta a:HV_BODY+2
     lda a:OPVCT
     sta a:HV_BODY+3
+    lda a:SLHV
+    lda a:OPHCT
+    sta a:HV_TAIL
+    lda a:OPHCT
+    sta a:HV_TAIL+1
+    lda a:OPVCT
+    sta a:HV_TAIL+2
+    lda a:OPVCT
+    sta a:HV_TAIL+3
 @skip:
     rts
 .endproc
