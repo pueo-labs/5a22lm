@@ -271,6 +271,11 @@ fn directive_path(code: &str, directive: &str) -> Option<PathArg> {
 /// the name is a mnemonic for the CPU selected so far. This ca65 reports
 /// `.ismnemonic(adc)` as 0. `.p816` and `.setcpu "65816"` select the 65816
 /// set. A macro that changes the CPU is applied as the body is scanned.
+/// `.referenced` and `.ref` are 1 after a use of that symbol. A label, the
+/// left side of an equate, `.defined`, `.sizeof`, `.ifdef`, and the check
+/// itself are not uses. `.ifconst`, `.ifnconst`, `.export`, `.constructor`,
+/// `.destructor`, and `.interruptor` are uses. A macro body counts when it
+/// is scanned. A dead `.if` or `.repeat` does not.
 /// `vmadd = $2116` /
 /// `stz vmadd+1` is `$2117`. `$7E3000` is a different bank.
 #[cfg(test)]
@@ -285,6 +290,9 @@ fn coprocessor_operand(lower_code: &str) -> bool {
         sizes: &sizes,
         macros: &macros,
         cpu: Cpu::M6502,
+        uses: None,
+        record: false,
+        maybe: false,
     };
     let charmap = identity_map();
     coprocessor_parts(lower_code, &known, &poison, &charmap, false, &facts)
@@ -300,22 +308,71 @@ fn coprocessor_parts(
 ) -> bool {
     let b = lower_code.as_bytes();
     let mut i = 0;
+    let mut covered = 0usize;
+    let mut in_string = false;
+    let mut hit = false;
+    // Inner starts, such as the `$3000` inside `>$3000`, keep the uses from
+    // before the outer expression. They must not see a name that expression
+    // records after `.referenced`.
+    let mut freeze = facts.uses.map(UseSets::snapshot);
+    let suppress = macro_call_line(lower_code, facts.macros);
     while i < b.len() {
-        if starts_expr(b, i)
-            && expr_in_window(
+        if b[i] == b'"' {
+            in_string = !in_string;
+            i += 1;
+            continue;
+        }
+        if !starts_expr(b, i) {
+            i += 1;
+            continue;
+        }
+        if in_string || i < covered {
+            let frozen_facts = frozen_facts(facts, freeze.as_ref());
+            if expr_span(
                 &lower_code[i..],
                 known,
                 poison,
                 charmap,
                 charmap_opaque,
-                facts,
+                &frozen_facts,
+                Notes::quiet(),
             )
-        {
-            return true;
+            .0
+            {
+                hit = true;
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(uses) = facts.uses {
+            freeze = Some(uses.snapshot());
+        }
+        let (note_names, note_unknown) = if suppress {
+            (false, false)
+        } else {
+            ident_note_flags(lower_code, i)
+        };
+        let (window, consumed) = expr_span(
+            &lower_code[i..],
+            known,
+            poison,
+            charmap,
+            charmap_opaque,
+            facts,
+            Notes {
+                names: note_names,
+                unknown: note_unknown,
+            },
+        );
+        if window {
+            hit = true;
+        }
+        if consumed > 0 {
+            covered = i + consumed;
         }
         i += 1;
     }
-    false
+    hit
 }
 
 fn starts_literal(bytes: &[u8], i: usize) -> bool {
@@ -374,7 +431,9 @@ fn starts_expr(bytes: &[u8], i: usize) -> bool {
             || dot_word_at(bytes, i, b"max")
             || dot_word_at(bytes, i, b"min")
             || dot_word_at(bytes, i, b"ismnemonic")
-            || dot_word_at(bytes, i, b"ismnem"))
+            || dot_word_at(bytes, i, b"ismnem")
+            || dot_word_at(bytes, i, b"referenced")
+            || dot_word_at(bytes, i, b"ref"))
 }
 
 fn starts_ident(bytes: &[u8], i: usize) -> bool {
@@ -414,14 +473,29 @@ fn in_coprocessor_window(addr: i64) -> bool {
     (0x2200..=0x23FF).contains(&addr) || (0x3000..=0x34FF).contains(&addr)
 }
 
-fn expr_in_window(
+struct Notes {
+    names: bool,
+    unknown: bool,
+}
+
+impl Notes {
+    const fn quiet() -> Self {
+        Self {
+            names: false,
+            unknown: false,
+        }
+    }
+}
+
+fn expr_span(
     text: &str,
     known: &HashMap<String, i64>,
     poison: &HashSet<String>,
     charmap: &[u8; 256],
     charmap_opaque: bool,
     facts: &Facts<'_>,
-) -> bool {
+    notes: Notes,
+) -> (bool, usize) {
     let mut parser = Parser {
         text,
         at: 0,
@@ -430,11 +504,217 @@ fn expr_in_window(
         charmap,
         charmap_opaque,
         facts,
+        note_names: notes.names,
+        note_unknown: notes.unknown,
     };
-    match parse_expr(&mut parser, 0) {
+    let folded = parse_expr(&mut parser, 0);
+    let hit = match folded {
         Fold::Flag => true,
         Fold::Value(value) => in_coprocessor_window(value),
         Fold::None => false,
+    };
+    (hit, parser.at)
+}
+
+fn line_mode(in_macro: bool, regions: &Regions) -> (bool, bool) {
+    if in_macro || !region_maybe(regions) {
+        (false, false)
+    } else if region_sure(regions) {
+        (true, false)
+    } else {
+        (true, true)
+    }
+}
+
+/// `.if`, `.elseif`, and `.repeat` parse the condition again when the region
+/// updates. `.ifconst` and `.ifdef` do not. The second parse is the one that
+/// records, so the arm matches the left-to-right value.
+fn reparsed_condition(line: &str) -> bool {
+    let (_, rest) = split_labels(line);
+    let line = rest.trim();
+    if strip_word(line, ".ifconst").is_some()
+        || strip_word(line, ".ifnconst").is_some()
+        || strip_word(line, ".ifdef").is_some()
+        || strip_word(line, ".ifndef").is_some()
+        || strip_word(line, ".ifref").is_some()
+        || strip_word(line, ".ifnref").is_some()
+        || strip_word(line, ".ifblank").is_some()
+        || strip_word(line, ".ifnblank").is_some()
+    {
+        return false;
+    }
+    strip_word(line, ".elseif").is_some()
+        || strip_word(line, ".if").is_some()
+        || strip_word(line, ".repeat").is_some()
+}
+
+fn has_ref_func(line: &str) -> bool {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    let mut in_string = false;
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            in_string = !in_string;
+            i += 1;
+            continue;
+        }
+        if !in_string && (dot_word_at(bytes, i, b"referenced") || dot_word_at(bytes, i, b"ref")) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// A macro argument is not a use. The expanded body is.
+fn macro_call_line(line: &str, macros: &HashSet<String>) -> bool {
+    if macros.is_empty() {
+        return false;
+    }
+    let (_, rest) = split_labels(line);
+    let rest = rest.trim();
+    if rest.is_empty() || rest.starts_with('.') || introduced_equate(line).is_some() {
+        return false;
+    }
+    let Some((name, _)) = take_name(rest) else {
+        return false;
+    };
+    macros.contains(&name.to_ascii_lowercase())
+}
+
+fn ident_note_flags(line: &str, i: usize) -> (bool, bool) {
+    if !starts_ident(line.as_bytes(), i) {
+        return (true, false);
+    }
+    if is_label_at(line, i) || is_lhs_at(line, i) || is_mnemonic_at(line, i) || is_hidden_arg(line, i)
+    {
+        return (false, false);
+    }
+    (true, true)
+}
+
+fn is_label_at(line: &str, i: usize) -> bool {
+    let Some((_, at)) = ident_end(line, i) else {
+        return false;
+    };
+    let bytes = line.as_bytes();
+    bytes.get(at) == Some(&b':') && bytes.get(at + 1) != Some(&b':')
+}
+
+fn is_lhs_at(line: &str, i: usize) -> bool {
+    let Some((_, at)) = ident_end(line, i) else {
+        return false;
+    };
+    let rest = line[at..].trim_start();
+    rest.starts_with(":=") || rest.starts_with('=') || strip_word(rest, ".set").is_some()
+}
+
+fn is_mnemonic_at(line: &str, i: usize) -> bool {
+    mnemonic_index(line) == Some(i)
+}
+
+fn mnemonic_index(line: &str) -> Option<usize> {
+    let (_, rest) = split_labels(line);
+    if rest.is_empty() || rest.starts_with('.') || introduced_equate(line).is_some() {
+        return None;
+    }
+    let offset = line.len().checked_sub(rest.len())?;
+    take_name(rest)?;
+    Some(offset)
+}
+
+fn ident_end(line: &str, i: usize) -> Option<(usize, usize)> {
+    let bytes = line.as_bytes();
+    if i >= bytes.len() || !(bytes[i].is_ascii_alphabetic() || bytes[i] == b'_') {
+        return None;
+    }
+    let mut n = i + 1;
+    while n < bytes.len() && (bytes[n].is_ascii_alphanumeric() || bytes[n] == b'_') {
+        n += 1;
+    }
+    Some((n, skip_ws_at(line, n)))
+}
+
+fn skip_ws_at(line: &str, mut i: usize) -> usize {
+    let bytes = line.as_bytes();
+    while i < bytes.len() && (bytes[i] == b' ' || bytes[i] == b'\t') {
+        i += 1;
+    }
+    i
+}
+
+fn is_hidden_arg(line: &str, i: usize) -> bool {
+    let prev = previous_word(line, i);
+    const HIDE: &[&str] = &[
+        ".ifdef", ".ifndef", ".ifref", ".ifnref", ".global", ".macro", ".mac", ".proc", ".scope",
+        ".enum", ".struct", ".union", ".delmacro", ".delmac", ".undef",
+    ];
+    HIDE.contains(&prev)
+}
+
+fn previous_word(line: &str, i: usize) -> &str {
+    let bytes = line.as_bytes();
+    let mut j = i;
+    while j > 0 && (bytes[j - 1] == b' ' || bytes[j - 1] == b'\t') {
+        j -= 1;
+    }
+    let end = j;
+    while j > 0 && (bytes[j - 1].is_ascii_alphanumeric() || bytes[j - 1] == b'_' || bytes[j - 1] == b'.')
+    {
+        j -= 1;
+    }
+    &line[j..end]
+}
+
+fn literal_in_window(
+    line: &str,
+    known: &HashMap<String, i64>,
+    poison: &HashSet<String>,
+    charmap: &[u8; 256],
+    charmap_opaque: bool,
+    facts: &Facts<'_>,
+) -> bool {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    let mut in_string = false;
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            in_string = !in_string;
+            i += 1;
+            continue;
+        }
+        if !in_string && starts_literal(bytes, i) {
+            let mut parser = Parser {
+                text: &line[i..],
+                at: 0,
+                known,
+                poison,
+                charmap,
+                charmap_opaque,
+                facts,
+                note_names: false,
+                note_unknown: false,
+            };
+            match parser.literal() {
+                Fold::Flag => return true,
+                Fold::Value(value) if in_coprocessor_window(value) => return true,
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+fn frozen_facts<'a>(facts: &Facts<'a>, freeze: Option<&'a UseSets>) -> Facts<'a> {
+    Facts {
+        defined: facts.defined,
+        sizes: facts.sizes,
+        macros: facts.macros,
+        cpu: facts.cpu,
+        uses: freeze.or(facts.uses),
+        record: false,
+        maybe: false,
     }
 }
 
@@ -485,6 +765,39 @@ struct Facts<'a> {
     macros: &'a HashSet<String>,
     /// CPU selected by `.p816`, `.p02`, or `.setcpu` on an earlier line.
     cpu: Cpu,
+    /// Uses so far. None on a fold that does not track `.referenced`.
+    uses: Option<&'a UseSets>,
+    /// Record identifiers this parse consumes.
+    record: bool,
+    /// A use in an arm that might not run.
+    maybe: bool,
+}
+
+/// Symbols used by an earlier operand. `.referenced` reads both sets.
+struct UseSets {
+    used: RefCell<HashSet<String>>,
+    unsure: RefCell<HashSet<String>>,
+}
+
+impl UseSets {
+    fn new() -> Self {
+        Self {
+            used: RefCell::new(HashSet::new()),
+            unsure: RefCell::new(HashSet::new()),
+        }
+    }
+
+    fn snapshot(&self) -> Self {
+        Self {
+            used: RefCell::new(self.used.borrow().clone()),
+            unsure: RefCell::new(self.unsure.borrow().clone()),
+        }
+    }
+
+    fn restore(&self, saved: &UseSets) {
+        *self.used.borrow_mut() = saved.used.borrow().clone();
+        *self.unsure.borrow_mut() = saved.unsure.borrow().clone();
+    }
 }
 
 /// ca65 starts in 6502 mode. `.ismnemonic(adc)` is 0 on this build even then.
@@ -504,6 +817,11 @@ struct Parser<'a> {
     charmap: &'a [u8; 256],
     charmap_opaque: bool,
     facts: &'a Facts<'a>,
+    /// A known name consumed here is a use. False for a mnemonic, a label,
+    /// an equate's left side, or a directive that does not reference.
+    note_names: bool,
+    /// An unknown operand name is still a use. Forward `lda foo` counts.
+    note_unknown: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -615,15 +933,40 @@ impl<'a> Parser<'a> {
             n += 1;
         }
         let name = &rest[..n];
+        let record_this = self.note_names && self.facts.record;
         if self.poison.contains(name) {
+            if record_this {
+                note_symbol(self.facts, name);
+            }
             self.at += n;
             return Fold::Flag;
         }
-        let Some(value) = self.known.get(name) else {
-            return Fold::None;
-        };
-        self.at += n;
-        Fold::Value(*value)
+        if let Some(value) = self.known.get(name) {
+            if record_this {
+                note_symbol(self.facts, name);
+            }
+            self.at += n;
+            return Fold::Value(*value);
+        }
+        if record_this && self.note_unknown {
+            note_symbol(self.facts, name);
+        }
+        Fold::None
+    }
+}
+
+fn note_symbol(facts: &Facts<'_>, name: &str) {
+    let Some(uses) = facts.uses else {
+        return;
+    };
+    if !facts.record {
+        return;
+    }
+    let key = name.to_ascii_lowercase();
+    if facts.maybe {
+        uses.unsure.borrow_mut().insert(key);
+    } else {
+        uses.used.borrow_mut().insert(key);
     }
 }
 
@@ -849,7 +1192,31 @@ fn named_call(parser: &mut Parser<'_>, depth: u32) -> Option<Fold> {
     if parser.eat_dot("ismnemonic") || parser.eat_dot("ismnem") {
         return Some(mnemonic_value(parser));
     }
+    // `.referenced` is not `.ref` plus a tail. `eat_dot` keeps that boundary,
+    // and the longer name is tried first.
+    if parser.eat_dot("referenced") || parser.eat_dot("ref") {
+        return Some(referenced_value(parser));
+    }
     None
+}
+
+/// `.referenced` and `.ref` are 1 when that symbol has already been used.
+/// The argument itself is not a use. An unknown arm is rejected.
+fn referenced_value(parser: &mut Parser<'_>) -> Fold {
+    let Some(name) = paren_ident(parser) else {
+        return Fold::Flag;
+    };
+    let key = name.to_ascii_lowercase();
+    let Some(uses) = parser.facts.uses else {
+        return Fold::Value(0);
+    };
+    if uses.used.borrow().contains(&key) {
+        return Fold::Value(1);
+    }
+    if uses.unsure.borrow().contains(&key) {
+        return Fold::Flag;
+    }
+    Fold::Value(0)
 }
 
 /// `.ismnemonic` and `.ismnem` are 1 when the name is in the current CPU's
@@ -947,17 +1314,23 @@ struct LiveEq<'a> {
     opaque: bool,
     known: &'a RefCell<HashMap<String, i64>>,
     poison: &'a RefCell<HashSet<String>>,
+    uses: &'a UseSets,
+    record: bool,
+    maybe: bool,
 }
 
-fn apply_line_equate(line: &str, live: &LiveEq<'_>) {
+fn apply_line_equate(line: &str, live: &LiveEq<'_>) -> bool {
     if live.in_macro || !region_sure(live.regions) {
-        return;
+        return false;
     }
     let facts = Facts {
         defined: live.defined,
         sizes: live.sizes,
         macros: live.macros,
         cpu: live.cpu,
+        uses: Some(live.uses),
+        record: live.record,
+        maybe: live.maybe,
     };
     let found = {
         let known = live.known.borrow();
@@ -971,11 +1344,17 @@ fn apply_line_equate(line: &str, live: &LiveEq<'_>) {
             &facts,
         )
     };
+    let hit = match &found {
+        Equate::Bad(_) => true,
+        Equate::Set(_, value) => in_coprocessor_window(*value),
+        _ => false,
+    };
     publish_equate(
         found,
         &mut live.known.borrow_mut(),
         &mut live.poison.borrow_mut(),
     );
+    hit
 }
 
 fn publish_equate(
@@ -1338,6 +1717,8 @@ fn text_arg(parser: &Parser<'_>, text: &str, depth: u32) -> TextFold {
         charmap: parser.charmap,
         charmap_opaque: parser.charmap_opaque,
         facts: parser.facts,
+        note_names: parser.note_names,
+        note_unknown: parser.note_unknown,
     };
     let value = parse_text(&mut child, depth);
     child.skip_ws();
@@ -1583,6 +1964,8 @@ fn eval_piece(parser: &Parser<'_>, text: &str, depth: u32) -> Fold {
         charmap: parser.charmap,
         charmap_opaque: parser.charmap_opaque,
         facts: parser.facts,
+        note_names: parser.note_names,
+        note_unknown: parser.note_unknown,
     };
     let value = parse_expr(&mut child, depth);
     child.skip_ws();
@@ -1859,18 +2242,31 @@ fn child_parser<'a>(parser: &'a Parser<'a>, text: &'a str) -> Parser<'a> {
         charmap: parser.charmap,
         charmap_opaque: parser.charmap_opaque,
         facts: parser.facts,
+        note_names: parser.note_names,
+        note_unknown: parser.note_unknown,
     }
 }
 
 fn lookup_name(parser: &Parser<'_>, name: &str) -> Fold {
     let key = name.to_ascii_lowercase();
+    let record_this = parser.note_names && parser.facts.record;
     if parser.poison.contains(&key) {
+        if record_this {
+            note_symbol(parser.facts, &key);
+        }
         return Fold::Flag;
     }
-    match parser.known.get(&key) {
-        Some(value) => Fold::Value(*value),
-        None => Fold::None,
+    if let Some(value) = parser.known.get(&key) {
+        if record_this {
+            note_symbol(parser.facts, &key);
+        }
+        return Fold::Value(*value);
     }
+    // `.ident("foo")` is a use of `foo`, including before the label.
+    if record_this {
+        note_symbol(parser.facts, &key);
+    }
+    Fold::None
 }
 
 fn parse_text(parser: &mut Parser<'_>, depth: u32) -> TextFold {
@@ -2557,6 +2953,11 @@ struct Check<'a> {
     /// File equates, corrected when a macro selects a new CPU.
     live_known: &'a RefCell<HashMap<String, i64>>,
     live_poison: &'a RefCell<HashSet<String>>,
+    uses: &'a UseSets,
+    /// Record uses on this line. An equate's right-hand side is recorded
+    /// by `apply_line_equate`, so the hit scan leaves this false there.
+    record: bool,
+    maybe: bool,
 }
 
 fn r4_hits(steps: &[Step]) -> Vec<bool> {
@@ -2577,13 +2978,16 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
     let cpu = Cell::new(Cpu::M6502);
     let live_known = RefCell::new(env.known.clone());
     let live_poison = RefCell::new(env.poison.clone());
+    let uses = UseSets::new();
     for step in steps {
         // The directive on this line selects the CPU for this line's fold
         // and for every later line. A `.p816` inside a macro definition
         // stays text until the call.
         sync_cpu(&step.lower, &cpu, !open.is_empty(), &regions);
         bind_labels(&step.lower, &mut defined);
-        apply_line_equate(
+        let (record, maybe) = line_mode(!open.is_empty(), &regions);
+        let before = uses.snapshot();
+        let equate_hit = apply_line_equate(
             &step.lower,
             &LiveEq {
                 cpu: cpu.get(),
@@ -2596,25 +3000,64 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
                 opaque,
                 known: &live_known,
                 poison: &live_poison,
+                uses: &uses,
+                record,
+                maybe,
             },
         );
         let snap = ConstEnv {
             known: live_known.borrow().clone(),
             poison: live_poison.borrow().clone(),
         };
-        let repeated = {
-            let facts = Facts {
-                defined: &defined,
-                sizes: &sizes,
-                macros: &macros,
-                cpu: cpu.get(),
-            };
-            repeat_header(&step.lower, &snap, &charmap, opaque, &facts).map(|frame| {
-                let (hit, update) = judge_line(&step.lower, &snap, &charmap, opaque, &facts);
-                (frame, hit, update)
-            })
+        let sure_equate =
+            introduced_equate(&step.lower).is_some() && region_sure(&regions) && open.is_empty();
+        // The equate parse already recorded the right-hand side, left to
+        // right. A second parse would see those uses too early.
+        // A `.define` is the same kind of line when it contains `.referenced`.
+        let ref_equate = has_ref_func(&step.lower)
+            && (sure_equate
+                || (define_line(&step.lower) && region_sure(&regions) && open.is_empty()));
+        let scan_uses = if sure_equate || ref_equate { &before } else { &uses };
+        let scan_record = record && !sure_equate && !ref_equate;
+        let scan_maybe = maybe && !sure_equate && !ref_equate;
+        let line_facts = Facts {
+            defined: &defined,
+            sizes: &sizes,
+            macros: &macros,
+            cpu: cpu.get(),
+            uses: Some(scan_uses),
+            record: scan_record,
+            maybe: scan_maybe,
         };
+        let repeated = repeat_header(&step.lower, &snap, &charmap, opaque, &line_facts).map(|frame| {
+            let hit = if ref_equate {
+                equate_hit
+                    || literal_in_window(
+                        &step.lower,
+                        &snap.known,
+                        &snap.poison,
+                        &charmap,
+                        opaque,
+                        &line_facts,
+                    )
+            } else {
+                judge_line(&step.lower, &snap, &charmap, opaque, &line_facts).0
+                    || (sure_equate && equate_hit)
+            };
+            let update = charmap_update(
+                &step.lower,
+                &snap.known,
+                &snap.poison,
+                &charmap,
+                opaque,
+                &line_facts,
+            );
+            (frame, hit, update)
+        });
         if let Some((frame, hit, update)) = repeated {
+            if reparsed_condition(&step.lower) && record {
+                uses.restore(&before);
+            }
             hits.push(hit);
             apply_charmap(update, &mut charmap, &mut opaque);
             record_line(
@@ -2631,13 +3074,7 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
                 &mut open,
                 &mut macros,
                 &mut regions,
-                FoldCtx {
-                    known: &snap.known,
-                    poison: &snap.poison,
-                    charmap: &charmap,
-                    opaque,
-                    cpu: cpu.get(),
-                },
+                fold_ctx(&snap, &charmap, opaque, cpu.get(), Some(&uses), record, maybe),
                 &defined,
                 &sizes,
             );
@@ -2648,13 +3085,23 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
             stack.pop();
         }
         // A call in a dead region can still hide `$3000` in its body, so the
-        // body is scanned. The CPU and equates from that body do not leak,
-        // because the call itself does not assemble.
+        // body is scanned. The CPU, equates, and references from that body
+        // do not leak, because the call itself does not assemble.
         let saved_cpu = cpu.get();
         let saved_known = live_known.borrow().clone();
         let saved_poison = live_poison.borrow().clone();
         let budget = Cell::new(MACRO_BUDGET);
-        let hit = {
+        let hit = if ref_equate {
+            equate_hit
+                || literal_in_window(
+                    &step.lower,
+                    &snap.known,
+                    &snap.poison,
+                    &charmap,
+                    opaque,
+                    &line_facts,
+                )
+        } else {
             let check = Check {
                 env: &snap,
                 defs: &defs,
@@ -2668,28 +3115,42 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
                 cpu: &cpu,
                 live_known: &live_known,
                 live_poison: &live_poison,
+                uses: scan_uses,
+                record: scan_record,
+                maybe: scan_maybe,
             };
-            stacked_hits(&step.lower, &stack, &check)
+            stacked_hits(&step.lower, &stack, &check) || (sure_equate && equate_hit)
         };
         if !region_maybe(&regions) {
             cpu.set(saved_cpu);
             *live_known.borrow_mut() = saved_known;
             *live_poison.borrow_mut() = saved_poison;
+            uses.restore(&before);
+        } else if reparsed_condition(&step.lower) && record {
+            uses.restore(&before);
         }
         hits.push(hit);
         let after = ConstEnv {
             known: live_known.borrow().clone(),
             poison: live_poison.borrow().clone(),
         };
-        let update = {
-            let facts = Facts {
-                defined: &defined,
-                sizes: &sizes,
-                macros: &macros,
-                cpu: cpu.get(),
-            };
-            judge_line(&step.lower, &after, &charmap, opaque, &facts).1
+        let charm = Facts {
+            defined: &defined,
+            sizes: &sizes,
+            macros: &macros,
+            cpu: cpu.get(),
+            uses: Some(&uses),
+            record: false,
+            maybe: false,
         };
+        let update = charmap_update(
+            &step.lower,
+            &after.known,
+            &after.poison,
+            &charmap,
+            opaque,
+            &charm,
+        );
         apply_charmap(update, &mut charmap, &mut opaque);
         record_line(
             &step.lower,
@@ -2705,18 +3166,33 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
             &mut open,
             &mut macros,
             &mut regions,
-            FoldCtx {
-                known: &after.known,
-                poison: &after.poison,
-                charmap: &charmap,
-                opaque,
-                cpu: cpu.get(),
-            },
+            fold_ctx(&after, &charmap, opaque, cpu.get(), Some(&uses), record, maybe),
             &defined,
             &sizes,
         );
     }
     hits
+}
+
+fn fold_ctx<'a>(
+    env: &'a ConstEnv,
+    charmap: &'a [u8; 256],
+    opaque: bool,
+    cpu: Cpu,
+    uses: Option<&'a UseSets>,
+    record: bool,
+    maybe: bool,
+) -> FoldCtx<'a> {
+    FoldCtx {
+        known: &env.known,
+        poison: &env.poison,
+        charmap,
+        opaque,
+        cpu,
+        uses,
+        record,
+        maybe,
+    }
 }
 
 fn is_endrepeat(line: &str) -> bool {
@@ -2851,6 +3327,9 @@ fn check_facts<'a>(check: &'a Check<'_>) -> Facts<'a> {
         sizes: check.sizes,
         macros: check.macros,
         cpu: check.cpu.get(),
+        uses: Some(check.uses),
+        record: check.record,
+        maybe: check.maybe,
     }
 }
 
@@ -3244,6 +3723,9 @@ fn expand_call(line: &str, check: &Check<'_>) -> bool {
         cpu: check.cpu,
         live_known: check.live_known,
         live_poison: check.live_poison,
+        uses: check.uses,
+        record: check.record,
+        maybe: check.maybe,
     };
     region_hits(&body, &nested)
 }
@@ -3267,9 +3749,14 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
         check.budget.set(check.budget.get() - 1);
         // Body lines run in order. `.p816` on this line is visible to the
         // next line, and it remains selected after the call returns.
+        // The caller's arm still applies: a use inside `.if later` stays unsure.
         sync_cpu(line, check.cpu, !open.is_empty(), &regions);
         bind_labels(line, &mut defined);
-        apply_line_equate(
+        let (body_record, body_maybe) = line_mode(!open.is_empty(), &regions);
+        let record = check.record && body_record;
+        let maybe = record && (check.maybe || body_maybe);
+        let before = check.uses.snapshot();
+        let equate_hit = apply_line_equate(
             line,
             &LiveEq {
                 cpu: check.cpu.get(),
@@ -3282,21 +3769,73 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
                 opaque,
                 known: check.live_known,
                 poison: check.live_poison,
+                uses: check.uses,
+                record,
+                maybe,
             },
         );
+        // Hit folding stays on the whole-body constant set. A later equate
+        // in this body is already there. The use set is the live one.
+        let sure_equate =
+            introduced_equate(line).is_some() && region_sure(&regions) && open.is_empty();
+        let ref_equate = has_ref_func(line)
+            && (sure_equate || (define_line(line) && region_sure(&regions) && open.is_empty()));
+        let scan_uses: &UseSets = if sure_equate || ref_equate {
+            &before
+        } else {
+            check.uses
+        };
+        let scan_record = record && !sure_equate && !ref_equate;
+        let scan_maybe = maybe && !sure_equate && !ref_equate;
         let repeated = {
             let facts = Facts {
                 defined: &defined,
                 sizes: &sizes,
                 macros: &macros,
                 cpu: check.cpu.get(),
+                uses: Some(scan_uses),
+                record: scan_record,
+                maybe: scan_maybe,
             };
             repeat_header(line, check.env, &charmap, opaque, &facts).map(|frame| {
-                let (hit, update) = judge_line(line, check.env, &charmap, opaque, &facts);
+                let hit = if ref_equate {
+                    equate_hit
+                        || literal_in_window(
+                            line,
+                            &check.env.known,
+                            &check.env.poison,
+                            &charmap,
+                            opaque,
+                            &facts,
+                        )
+                } else {
+                    judge_line(line, check.env, &charmap, opaque, &facts).0
+                        || (sure_equate && equate_hit)
+                };
+                let quiet = Facts {
+                    defined: &defined,
+                    sizes: &sizes,
+                    macros: &macros,
+                    cpu: check.cpu.get(),
+                    uses: Some(check.uses),
+                    record: false,
+                    maybe: false,
+                };
+                let update = charmap_update(
+                    line,
+                    &check.env.known,
+                    &check.env.poison,
+                    &charmap,
+                    opaque,
+                    &quiet,
+                );
                 (frame, hit, update)
             })
         };
         if let Some((frame, hit, update)) = repeated {
+            if reparsed_condition(line) && record {
+                check.uses.restore(&before);
+            }
             apply_charmap(update, &mut charmap, &mut opaque);
             record_line(
                 line,
@@ -3312,13 +3851,15 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
                 &mut open,
                 &mut macros,
                 &mut regions,
-                FoldCtx {
-                    known: &check.env.known,
-                    poison: &check.env.poison,
-                    charmap: &charmap,
+                fold_ctx(
+                    check.env,
+                    &charmap,
                     opaque,
-                    cpu: check.cpu.get(),
-                },
+                    check.cpu.get(),
+                    Some(check.uses),
+                    record,
+                    maybe,
+                ),
                 &defined,
                 &sizes,
             );
@@ -3335,26 +3876,53 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
         let saved_known = check.live_known.borrow().clone();
         let saved_poison = check.live_poison.borrow().clone();
         let hit = {
-            let here = Check {
-                env: check.env,
-                defs: check.defs,
-                charmap: &charmap,
-                opaque,
-                depth: check.depth,
-                budget: check.budget,
+            let facts = Facts {
                 defined: &defined,
                 sizes: &sizes,
                 macros: &macros,
-                cpu: check.cpu,
-                live_known: check.live_known,
-                live_poison: check.live_poison,
+                cpu: check.cpu.get(),
+                uses: Some(scan_uses),
+                record: scan_record,
+                maybe: scan_maybe,
             };
-            stacked_hits(line, &stack, &here)
+            if ref_equate {
+                equate_hit
+                    || literal_in_window(
+                        line,
+                        &check.env.known,
+                        &check.env.poison,
+                        &charmap,
+                        opaque,
+                        &facts,
+                    )
+            } else {
+                let here = Check {
+                    env: check.env,
+                    defs: check.defs,
+                    charmap: &charmap,
+                    opaque,
+                    depth: check.depth,
+                    budget: check.budget,
+                    defined: &defined,
+                    sizes: &sizes,
+                    macros: &macros,
+                    cpu: check.cpu,
+                    live_known: check.live_known,
+                    live_poison: check.live_poison,
+                    uses: scan_uses,
+                    record: scan_record,
+                    maybe: scan_maybe,
+                };
+                stacked_hits(line, &stack, &here) || (sure_equate && equate_hit)
+            }
         };
         if !region_maybe(&regions) {
             check.cpu.set(saved_cpu);
             *check.live_known.borrow_mut() = saved_known;
             *check.live_poison.borrow_mut() = saved_poison;
+            check.uses.restore(&before);
+        } else if reparsed_condition(line) && record {
+            check.uses.restore(&before);
         }
         if hit {
             return true;
@@ -3365,8 +3933,18 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
                 sizes: &sizes,
                 macros: &macros,
                 cpu: check.cpu.get(),
+                uses: Some(check.uses),
+                record: false,
+                maybe: false,
             };
-            judge_line(line, check.env, &charmap, opaque, &facts).1
+            charmap_update(
+                line,
+                &check.env.known,
+                &check.env.poison,
+                &charmap,
+                opaque,
+                &facts,
+            )
         };
         apply_charmap(update, &mut charmap, &mut opaque);
         record_line(
@@ -3383,13 +3961,15 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
             &mut open,
             &mut macros,
             &mut regions,
-            FoldCtx {
-                known: &check.env.known,
-                poison: &check.env.poison,
-                charmap: &charmap,
+            fold_ctx(
+                check.env,
+                &charmap,
                 opaque,
-                cpu: check.cpu.get(),
-            },
+                check.cpu.get(),
+                Some(check.uses),
+                record,
+                maybe,
+            ),
             &defined,
             &sizes,
         );
@@ -3526,6 +4106,11 @@ fn bind_labels(line: &str, defined: &mut HashSet<String>) {
 }
 
 /// A `=` / `:=` / `.set` name becomes defined on the next line. A macro does not.
+fn define_line(line: &str) -> bool {
+    let (_, rest) = split_labels(line);
+    strip_word(rest.trim(), ".define").is_some()
+}
+
 fn introduced_equate(line: &str) -> Option<String> {
     let (_, rest) = split_labels(line);
     let line = rest.trim();
@@ -3560,6 +4145,9 @@ fn record_line(
             sizes,
             macros,
             cpu,
+            uses: None,
+            record: false,
+            maybe: false,
         };
         storage_of(rest, known, poison, charmap, opaque, &facts)
     };
@@ -3709,6 +4297,9 @@ fn note_line(
             sizes,
             macros,
             cpu: ctx.cpu,
+            uses: ctx.uses,
+            record: ctx.record,
+            maybe: ctx.maybe,
         };
         update_region(line, regions, ctx, &facts);
     }
@@ -3792,6 +4383,9 @@ struct FoldCtx<'a> {
     charmap: &'a [u8; 256],
     opaque: bool,
     cpu: Cpu,
+    uses: Option<&'a UseSets>,
+    record: bool,
+    maybe: bool,
 }
 
 fn region_maybe(regions: &Regions) -> bool {
@@ -3933,9 +4527,17 @@ fn update_region(line: &str, regions: &mut Regions, ctx: FoldCtx<'_>, facts: &Fa
         push_if(regions, blank_decision(rest));
         return;
     }
-    if strip_word(line, ".ifnref").is_some() || strip_word(line, ".ifref").is_some() {
-        // A reference is not tracked. Either arm might run.
-        push_if(regions, Decision::Unknown);
+    if let Some(rest) = strip_word(line, ".ifnref") {
+        push_if(regions, ref_decision(rest, facts, false));
+        return;
+    }
+    if let Some(rest) = strip_word(line, ".ifref") {
+        // The check does not mark the name.
+        push_if(regions, ref_decision(rest, facts, true));
+        return;
+    }
+    if let Some(rest) = strip_word(line, ".ifnconst") {
+        push_if(regions, invert(const_decision(rest, ctx, facts)));
         return;
     }
     if let Some(rest) = strip_word(line, ".if") {
@@ -3985,6 +4587,26 @@ fn name_decision(rest: &str, facts: &Facts<'_>, want: bool) -> Decision {
     } else {
         Decision::No
     }
+}
+
+fn ref_decision(rest: &str, facts: &Facts<'_>, want: bool) -> Decision {
+    let Some((name, tail)) = take_name(rest.trim()) else {
+        return Decision::Unknown;
+    };
+    if !tail.trim().is_empty() {
+        return Decision::Unknown;
+    }
+    let key = name.to_ascii_lowercase();
+    let Some(uses) = facts.uses else {
+        return Decision::Unknown;
+    };
+    if uses.used.borrow().contains(&key) {
+        return if want { Decision::Yes } else { Decision::No };
+    }
+    if uses.unsure.borrow().contains(&key) {
+        return Decision::Unknown;
+    }
+    if want { Decision::No } else { Decision::Yes }
 }
 
 fn const_decision(rest: &str, ctx: FoldCtx<'_>, facts: &Facts<'_>) -> Decision {
@@ -4085,17 +4707,25 @@ fn const_env_from(
         // Each pass replays the file from the CPU active at the start.
         // A macro body starts at the caller's CPU, not always at 6502.
         let cpu = Cell::new(cpu_at_start);
+        // Uses replay from the top of each pass. An equate folded on this
+        // pass sees only the operands above it.
+        let use_sets = UseSets::new();
         for (i, line) in lines.iter().enumerate() {
             // A label on this line is defined for the rest of the line.
             // Its size, and an equate on this line, wait until the next line.
             bind_labels(line, &mut defined);
             sync_cpu(line, &cpu, !open.is_empty(), &regions);
+            let (record, maybe) = line_mode(!open.is_empty(), &regions);
+            let before = use_sets.snapshot();
             let update = {
                 let facts = Facts {
                     defined: &defined,
                     sizes: &sizes,
                     macros: &macros,
                     cpu: cpu.get(),
+                    uses: Some(&use_sets),
+                    record,
+                    maybe,
                 };
                 if !done[i] {
                     let found = equate_line(line, &resolved, &poison, &charmap, opaque, &facts);
@@ -4103,6 +4733,9 @@ fn const_env_from(
                     {
                         changed = true;
                     }
+                    // The second parse must see the same uses as the first.
+                    // Keeping both would turn `.referenced(foo)+foo` into 2.
+                    use_sets.restore(&before);
                 }
                 // Charmap indexes see only names defined earlier in the file.
                 // ca65 rejects a forward constant in `.charmap`.
@@ -4113,7 +4746,27 @@ fn const_env_from(
                 {
                     sequential.insert(name, value);
                 }
-                charmap_update(line, &sequential, &poison, &charmap, opaque, &facts)
+                let folds_rhs = introduced_equate(line).is_some() || define_line(line);
+                if record && !folds_rhs && !reparsed_condition(line) {
+                    let _ = coprocessor_parts(
+                        line,
+                        &sequential,
+                        &poison,
+                        &charmap,
+                        opaque,
+                        &facts,
+                    );
+                }
+                let charm = Facts {
+                    defined: &defined,
+                    sizes: &sizes,
+                    macros: &macros,
+                    cpu: cpu.get(),
+                    uses: Some(&use_sets),
+                    record: false,
+                    maybe: false,
+                };
+                charmap_update(line, &sequential, &poison, &charmap, opaque, &charm)
             };
             apply_charmap(update, &mut charmap, &mut opaque);
             record_line(
@@ -4125,6 +4778,10 @@ fn const_env_from(
                 &poison,
                 (&charmap, opaque, cpu.get()),
             );
+            // `.if` and `.repeat` record once, in the region update.
+            if reparsed_condition(line) && record {
+                use_sets.restore(&before);
+            }
             note_line(
                 line,
                 &mut open,
@@ -4136,6 +4793,9 @@ fn const_env_from(
                     charmap: &charmap,
                     opaque,
                     cpu: cpu.get(),
+                    uses: Some(&use_sets),
+                    record,
+                    maybe,
                 },
                 &defined,
                 &sizes,
@@ -4262,6 +4922,8 @@ fn eval_rest<'a>(
         charmap,
         charmap_opaque,
         facts,
+        note_names: true,
+        note_unknown: true,
     };
     let value = parse_expr(&mut parser, 0);
     parser.skip_ws();
@@ -4841,6 +5503,9 @@ mod tests {
         assert!(!coprocessor_operand("lda $2fff+.ismnemonic(adc)"));
         assert!(!coprocessor_operand("lda $2fff+.ismnemonic(nope)"));
         assert!(!coprocessor_operand("lda $2fff+.ismnemonic(tas)"));
+        assert!(!coprocessor_operand("lda $2fff+.referenced(foo)"));
+        assert!(!coprocessor_operand("lda $2fff+.ref(foo)"));
+        assert!(coprocessor_operand("lda $10+.referenced(1)"));
         assert!(!coprocessor_operand("lda .hiword($02200000)"));
         assert!(!coprocessor_operand("lda $2ffc+.strlen(\"ab\")"));
         assert!(!coprocessor_operand("lda .strat(\"ab\", 0)"));
@@ -5160,6 +5825,84 @@ mod tests {
             ".if .ismnemonic(stz)\n.p816\n.endif\nlda $2fff+.ismnemonic(stz)"
         ));
         assert!(hit("lda ($2fff+.ismnemonic(lda))"));
+        assert!(!hit("foo = 1\nlda $2fff+.referenced(foo)"));
+        assert!(!hit("foo = 1\nlda $2fff+.ref(foo)"));
+        assert!(hit("foo = 1\nlda #foo\nlda $2fff+.referenced(foo)"));
+        assert!(hit("foo = 1\nlda #foo\nlda $2fff+.ref(foo)"));
+        assert!(!hit("foo:\nlda $2fff+.referenced(foo)"));
+        assert!(!hit("foo = 1\n.byte .defined(foo)\nlda $2fff+.referenced(foo)"));
+        assert!(!hit("w: .word 1\n.byte .sizeof(w)\nlda $2fff+.referenced(w)"));
+        assert!(hit("foo:\n.ifconst foo\n.endif\nlda $2fff+.referenced(foo)"));
+        assert!(!hit("foo:\n.ifdef foo\n.endif\nlda $2fff+.referenced(foo)"));
+        assert!(hit("foo = 1\n.ifnconst foo\n.endif\nlda $2fff+.referenced(foo)"));
+        assert!(!hit("foo = 1\n.if 0\nlda #foo\n.endif\nlda $2fff+.referenced(foo)"));
+        assert!(hit("foo = 1\n.if 1\nlda #foo\n.endif\nlda $2fff+.referenced(foo)"));
+        assert!(hit(
+            "foo = 1\n.if later\nlda #foo\n.endif\nlda $10+.referenced(foo)"
+        ));
+        assert!(!hit(
+            ".macro m\nlda #foo\n.endmacro\nlda $2fff+.referenced(foo)"
+        ));
+        assert!(hit(
+            ".macro m\nlda #foo\n.endmacro\nm\nn = .referenced(foo)\nlda $2fff+n"
+        ));
+        assert!(!hit(
+            ".macro m\nlda #foo\n.endmacro\nn = .referenced(foo)\nm\nlda $2fff+n"
+        ));
+        assert!(hit(
+            ".macro m\nlda #foo\nn = .referenced(foo)\nlda $2fff+n\n.endmacro\nm"
+        ));
+        assert!(hit("foo = 1\nlda $2ffe+foo+.referenced(foo)"));
+        assert!(hit("foo = 1\nlda $2fff+.referenced(foo)+foo"));
+        assert!(!hit("foo = 1\nlda $2ffe+.referenced(foo)+foo"));
+        assert!(!hit(
+            "foo = 1\nlda $2fff+.referenced(foo)\nlda $2ffe+.referenced(foo)"
+        ));
+        assert!(!hit("lda #1\nlda $2fff+.referenced(lda)"));
+        assert!(!hit(".byte \"lda #foo\"\nlda $2fff+.referenced(foo)"));
+        assert!(hit(".export foo\nlda $2fff+.referenced(foo)"));
+        assert!(!hit(".global foo\nlda $2fff+.referenced(foo)"));
+        assert!(hit("foo = 1\nbar = foo\nlda $2fff+.referenced(foo)"));
+        assert!(!hit(
+            ".ifref foo\n.p816\n.endif\nlda $2fff+.ismnemonic(stz)"
+        ));
+        assert!(hit(
+            "lda #foo\n.ifref foo\n.p816\n.endif\nlda $2fff+.ismnemonic(stz)"
+        ));
+        assert!(hit(
+            ".ifnref foo\n.p816\n.endif\nlda $2fff+.ismnemonic(stz)"
+        ));
+        assert!(hit(
+            "lda #foo\n.if .referenced(foo)\n.p816\n.endif\nlda $2fff+.ismnemonic(stz)"
+        ));
+        assert!(!hit(
+            ".if .referenced(foo)\n.p816\n.endif\nlda $2fff+.ismnemonic(stz)"
+        ));
+        assert!(hit("lda $10+.referenced(1)"));
+        assert!(hit("lda #foo\nlda ($2fff+.referenced(foo))"));
+        assert!(hit("lda later\nlater:\nlda $2fff+.referenced(later)"));
+        assert!(!hit(
+            ".macro m arg\n.byte 1\n.endmacro\nm foo\nlda $2fff+.referenced(foo)"
+        ));
+        assert!(hit(
+            "foo = 1\nlda .ident(\"foo\")\nlda $2fff+.referenced(foo)"
+        ));
+        assert!(!hit("foo = 1\nn = $2fff+foo-.referenced(foo)\nlda n"));
+        assert!(!hit(
+            "foo = 1\n.define n $2fff+foo-.referenced(foo)\nlda n"
+        ));
+        assert!(hit("foo:\n.word foo\nlda $2fff+.referenced(foo)"));
+        assert!(!hit(
+            "foo = 1\n.repeat 0\nlda #foo\n.endrepeat\nlda $2fff+.referenced(foo)"
+        ));
+        assert!(hit(
+            "foo = 1\n.repeat 1\nlda #foo\n.endrepeat\nlda $2fff+.referenced(foo)"
+        ));
+        assert!(hit(".constructor foo\nlda $2fff+.referenced(foo)"));
+        // A .proc scope is not separated, so a use inside it still counts.
+        assert!(hit(
+            ".proc bar\nlda #foo\n.endproc\nlda $2fff+.referenced(foo)"
+        ));
 
         let dir = std::env::temp_dir().join(format!("a22lm-const-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

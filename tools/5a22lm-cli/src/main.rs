@@ -395,6 +395,11 @@ VERBS:
             CPU selected so far. This ca65 reports .ismnemonic(adc) as 0.
             .p816 and .setcpu \"65816\" select the 65816 set. A macro that
             changes the CPU is applied as the body is scanned.
+            .referenced and .ref are 1 after a use of that symbol. A label,
+            the left side of an equate, .defined, .sizeof, .ifdef, and the
+            check itself are not uses. .ifconst, .ifnconst, .export,
+            .constructor, .destructor, and .interruptor are uses. A macro
+            body counts when it is scanned. A dead .if or .repeat does not.
             $7E3000 is a different bank.
   hygiene   Reject tracked weights, ROM images, Python, em dashes, en dashes,
             emoji, cancel-in-progress, and self-hosted runners. Names are raw
