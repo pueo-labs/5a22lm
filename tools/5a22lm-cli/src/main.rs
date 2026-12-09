@@ -403,6 +403,11 @@ VERBS:
             check itself are not uses. .ifconst, .ifnconst, .export,
             .constructor, .destructor, and .interruptor are uses. A macro
             body counts when it is scanned. A dead .if or .repeat does not.
+            .asize and .isize are 8 or 16. .a8, .a16, .i8, and .i16 set
+            them in 65816 mode. .smart makes rep and sep do the same.
+            Bit 5 is the accumulator and bit 4 is the index. A 6502 line
+            reads 8 and keeps the 65816 width. An uncertain arm rejects a
+            width it could change.
             $7E3000 is a different bank.
   hygiene   Reject tracked weights, ROM images, Python, em dashes, en dashes,
             emoji, cancel-in-progress, and self-hosted runners. Names are raw

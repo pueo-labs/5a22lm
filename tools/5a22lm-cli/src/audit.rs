@@ -279,6 +279,11 @@ fn directive_path(code: &str, directive: &str) -> Option<PathArg> {
 /// itself are not uses. `.ifconst`, `.ifnconst`, `.export`, `.constructor`,
 /// `.destructor`, and `.interruptor` are uses. A macro body counts when it
 /// is scanned. A dead `.if` or `.repeat` does not.
+/// `.asize` and `.isize` are 8 or 16. `.a8`, `.a16`, `.i8`, and `.i16`
+/// set them in 65816 mode. `.smart` makes `rep` and `sep` do the same.
+/// Bit 5 is the accumulator and bit 4 is the index. A 6502 line reads 8
+/// and keeps the 65816 width. An uncertain arm rejects a width it could
+/// change.
 /// `vmadd = $2116` /
 /// `stz vmadd+1` is `$2117`. `$7E3000` is a different bank.
 #[cfg(test)]
@@ -293,6 +298,8 @@ fn coprocessor_operand(lower_code: &str) -> bool {
         sym: &sym,
         macros: &macros,
         cpu: Cpu::M6502,
+        acc: 8,
+        idx: 8,
         uses: None,
         record: false,
         maybe: false,
@@ -436,7 +443,9 @@ fn starts_expr(bytes: &[u8], i: usize) -> bool {
             || dot_word_at(bytes, i, b"ismnemonic")
             || dot_word_at(bytes, i, b"ismnem")
             || dot_word_at(bytes, i, b"referenced")
-            || dot_word_at(bytes, i, b"ref"))
+            || dot_word_at(bytes, i, b"ref")
+            || dot_word_at(bytes, i, b"asize")
+            || dot_word_at(bytes, i, b"isize"))
 }
 
 fn starts_ident(bytes: &[u8], i: usize) -> bool {
@@ -715,6 +724,8 @@ fn frozen_facts<'a>(facts: &Facts<'a>, freeze: Option<&'a UseSets>) -> Facts<'a>
         sym: facts.sym,
         macros: facts.macros,
         cpu: facts.cpu,
+        acc: facts.acc,
+        idx: facts.idx,
         uses: freeze.or(facts.uses),
         record: false,
         maybe: false,
@@ -769,6 +780,10 @@ struct Facts<'a> {
     macros: &'a HashSet<String>,
     /// CPU selected by `.p816`, `.p02`, or `.setcpu` on an earlier line.
     cpu: Cpu,
+    /// Saved 65816 accumulator and index widths: 8, 16, or -1 when unknown.
+    acc: i64,
+    /// A 6502 `.asize` or `.isize` still reads 8. These fields hold the return.
+    idx: i64,
     /// Uses so far. None on a fold that does not track `.referenced`.
     uses: Option<&'a UseSets>,
     /// Record identifiers this parse consumes.
@@ -811,6 +826,78 @@ enum Cpu {
     M65816,
     /// A CPU directive outside the two tabulated sets. Later checks are rejected.
     Other,
+}
+
+/// `.smart` is off until a sure directive turns it on. An uncertain arm
+/// makes a later `rep` or `sep` reject the widths it could change.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Smart {
+    Off,
+    On,
+    Unsure,
+}
+
+/// Widths saved for the 65816. The active CPU decides what `.asize` reads.
+#[derive(Clone, Copy)]
+struct Mode {
+    cpu: Cpu,
+    acc: i64,
+    idx: i64,
+}
+
+/// Assembler state at the start of a constant pass. A macro body starts
+/// at the caller's CPU and widths, then each pass replays from there.
+#[derive(Clone, Copy)]
+struct Start {
+    cpu: Cpu,
+    acc: i64,
+    idx: i64,
+    smart: Smart,
+}
+
+impl Start {
+    fn stock() -> Self {
+        Self {
+            cpu: Cpu::M6502,
+            acc: 8,
+            idx: 8,
+            smart: Smart::Off,
+        }
+    }
+}
+
+struct Width {
+    acc: Cell<i64>,
+    idx: Cell<i64>,
+    smart: Cell<Smart>,
+}
+
+impl Width {
+    fn from_start(start: Start) -> Self {
+        Self {
+            acc: Cell::new(start.acc),
+            idx: Cell::new(start.idx),
+            smart: Cell::new(start.smart),
+        }
+    }
+
+    fn snapshot(&self) -> (i64, i64, Smart) {
+        (self.acc.get(), self.idx.get(), self.smart.get())
+    }
+
+    fn restore(&self, saved: (i64, i64, Smart)) {
+        self.acc.set(saved.0);
+        self.idx.set(saved.1);
+        self.smart.set(saved.2);
+    }
+}
+
+fn mode_now(cpu: &Cell<Cpu>, width: &Width) -> Mode {
+    Mode {
+        cpu: cpu.get(),
+        acc: width.acc.get(),
+        idx: width.idx.get(),
+    }
 }
 
 struct Parser<'a> {
@@ -1236,6 +1323,12 @@ fn named_call(parser: &mut Parser<'_>, depth: u32) -> Option<Fold> {
     if parser.eat_dot("min") {
         return Some(extremum(parser, depth, false));
     }
+    if parser.eat_dot("asize") {
+        return Some(width_value(parser, true));
+    }
+    if parser.eat_dot("isize") {
+        return Some(width_value(parser, false));
+    }
     if parser.eat_dot("ismnemonic") || parser.eat_dot("ismnem") {
         return Some(mnemonic_value(parser));
     }
@@ -1347,11 +1440,194 @@ fn sync_cpu(line: &str, cpu: &Cell<Cpu>, in_macro: bool, regions: &Regions) {
     }
 }
 
+/// `.asize` and `.isize` follow the directive, not the size of an immediate
+/// operand. Parentheses are not a call.
+fn width_value(parser: &mut Parser<'_>, acc: bool) -> Fold {
+    parser.skip_ws();
+    if parser.rest().starts_with('(') {
+        return Fold::Flag;
+    }
+    match parser.facts.cpu {
+        Cpu::Other => Fold::Flag,
+        Cpu::M6502 => Fold::Value(8),
+        Cpu::M65816 => {
+            let n = if acc { parser.facts.acc } else { parser.facts.idx };
+            if n < 0 { Fold::Flag } else { Fold::Value(n) }
+        }
+    }
+}
+
+/// Apply `.a8`, `.a16`, `.i8`, `.i16`, `.smart`, `rep`, and `sep`.
+/// `sync_cpu` has already run, so a CPU change on this line is visible.
+/// Leaving 65816 mode does not erase the width stored for the return.
+fn sync_width(line: &str, cpu: &Cell<Cpu>, width: &Width, in_macro: bool, regions: &Regions) {
+    if in_macro || !region_maybe(regions) {
+        return;
+    }
+    let (_, rest) = split_labels(line);
+    let line = rest.trim();
+    let sure = region_sure(regions);
+    if apply_direct_width(line, cpu, width, sure) {
+        return;
+    }
+    if apply_smart(line, width, sure) {
+        return;
+    }
+    apply_status(line, cpu, width, sure);
+}
+
+fn apply_direct_width(line: &str, cpu: &Cell<Cpu>, width: &Width, sure: bool) -> bool {
+    let direct: &[(&str, bool, i64)] = &[
+        (".a16", true, 16),
+        (".a8", true, 8),
+        (".i16", false, 16),
+        (".i8", false, 8),
+    ];
+    for (word, acc, value) in direct {
+        let Some(rest) = strip_word(line, word) else {
+            continue;
+        };
+        if cpu.get() == Cpu::M65816 {
+            let cell = if *acc { &width.acc } else { &width.idx };
+            if rest.is_empty() && sure {
+                cell.set(*value);
+            } else {
+                cell.set(-1);
+            }
+        }
+        return true;
+    }
+    false
+}
+
+fn apply_smart(line: &str, width: &Width, sure: bool) -> bool {
+    let Some(rest) = strip_word(line, ".smart") else {
+        return false;
+    };
+    let next = match rest {
+        "" | "on" | "+" => Some(Smart::On),
+        "off" | "-" => Some(Smart::Off),
+        _ => None,
+    };
+    if let Some(bit) = next {
+        width.smart.set(if sure { bit } else { Smart::Unsure });
+    } else if cpu_is_tracking(width) {
+        width.smart.set(Smart::Unsure);
+    }
+    true
+}
+
+fn cpu_is_tracking(width: &Width) -> bool {
+    width.smart.get() != Smart::Off
+}
+
+fn apply_status(line: &str, cpu: &Cell<Cpu>, width: &Width, sure: bool) {
+    if width.smart.get() == Smart::Off || cpu.get() != Cpu::M65816 {
+        return;
+    }
+    let Some((sep, imm)) = status_imm(line) else {
+        return;
+    };
+    let parsed = imm_value(imm);
+    let track = sure && width.smart.get() == Smart::On;
+    match parsed {
+        Some(value) if (0..=255).contains(&value) && track => set_status_bits(width, value, sep),
+        Some(value) if (0..=255).contains(&value) => poison_status_bits(width, value),
+        _ => {
+            width.acc.set(-1);
+            width.idx.set(-1);
+        }
+    }
+}
+
+fn status_imm(line: &str) -> Option<(bool, &str)> {
+    let (sep, rest) = if let Some(rest) = strip_word(line, "sep") {
+        (true, rest)
+    } else {
+        (false, strip_word(line, "rep")?)
+    };
+    rest.trim_start().strip_prefix('#').map(|imm| (sep, imm))
+}
+
+fn set_status_bits(width: &Width, value: i64, sep: bool) {
+    let bits = value as u8;
+    if bits & 0x20 != 0 {
+        width.acc.set(if sep { 8 } else { 16 });
+    }
+    if bits & 0x10 != 0 {
+        width.idx.set(if sep { 8 } else { 16 });
+    }
+}
+
+fn poison_status_bits(width: &Width, value: i64) {
+    let bits = value as u8;
+    if bits & 0x20 != 0 {
+        width.acc.set(-1);
+    }
+    if bits & 0x10 != 0 {
+        width.idx.set(-1);
+    }
+}
+
+fn imm_value(text: &str) -> Option<i64> {
+    let text = text.trim();
+    if text.is_empty() || text.chars().any(|c| c.is_ascii_alphabetic() || c == '"') {
+        return None;
+    }
+    if let Some(n) = plain_int(text) {
+        return Some(n);
+    }
+    if text.contains(['+', '-', '<', '>', '~', '(', '*', '/', '|', '&', '^']) {
+        return pure_expr(text);
+    }
+    None
+}
+
+fn plain_int(text: &str) -> Option<i64> {
+    if let Some(hex) = text.strip_prefix('$') {
+        if !hex.is_empty() && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            return i64::from_str_radix(hex, 16).ok();
+        }
+        return None;
+    }
+    if !text.is_empty() && text.chars().all(|c| c.is_ascii_digit()) {
+        return text.parse().ok();
+    }
+    None
+}
+
+fn pure_expr(text: &str) -> Option<i64> {
+    let known = HashMap::new();
+    let poison = HashSet::new();
+    let defined = HashSet::new();
+    let sym = Sym::new();
+    let macros = HashSet::new();
+    let facts = Facts {
+        defined: &defined,
+        sym: &sym,
+        macros: &macros,
+        cpu: Cpu::M6502,
+        acc: 8,
+        idx: 8,
+        uses: None,
+        record: false,
+        maybe: false,
+    };
+    let charmap = identity_map();
+    let (value, rest) = eval_rest(text, &known, &poison, &charmap, false, &facts);
+    match value {
+        Fold::Value(n) if rest.trim().is_empty() => Some(n),
+        _ => None,
+    }
+}
+
 /// Equates corrected after a macro changes the CPU. The file pass already
 /// folded straight-line constants. This publishes a sure line again when
 /// expansion has selected a different CPU.
 struct LiveEq<'a> {
     cpu: Cpu,
+    acc: i64,
+    idx: i64,
     regions: &'a Regions,
     in_macro: bool,
     defined: &'a HashSet<String>,
@@ -1375,6 +1651,8 @@ fn apply_line_equate(line: &str, live: &LiveEq<'_>) -> bool {
         sym: live.sym,
         macros: live.macros,
         cpu: live.cpu,
+        acc: live.acc,
+        idx: live.idx,
         uses: Some(live.uses),
         record: live.record,
         maybe: live.maybe,
@@ -3006,6 +3284,7 @@ struct Check<'a> {
     /// Macro names closed by `.endmacro` or `.endmac` on an earlier line.
     macros: &'a HashSet<String>,
     cpu: &'a Cell<Cpu>,
+    width: &'a Width,
     /// File equates, corrected when a macro selects a new CPU.
     live_known: &'a RefCell<HashMap<String, i64>>,
     live_poison: &'a RefCell<HashSet<String>>,
@@ -3032,6 +3311,7 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
     let mut hits = Vec::with_capacity(steps.len());
     let mut stack: Vec<Frame> = Vec::new();
     let cpu = Cell::new(Cpu::M6502);
+    let width = Width::from_start(Start::stock());
     let live_known = RefCell::new(env.known.clone());
     let live_poison = RefCell::new(env.poison.clone());
     let uses = UseSets::new();
@@ -3040,6 +3320,7 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
         // and for every later line. A `.p816` inside a macro definition
         // stays text until the call.
         sync_cpu(&step.lower, &cpu, !open.is_empty(), &regions);
+        sync_width(&step.lower, &cpu, &width, !open.is_empty(), &regions);
         bind_labels(&step.lower, &mut defined);
         let (record, maybe) = line_mode(!open.is_empty(), &regions);
         let before = uses.snapshot();
@@ -3053,6 +3334,8 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
             &step.lower,
             &LiveEq {
                 cpu: cpu.get(),
+                acc: width.acc.get(),
+                idx: width.idx.get(),
                 regions: &regions,
                 in_macro: !open.is_empty(),
                 defined: &defined,
@@ -3087,6 +3370,8 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
             sym: &sym,
             macros: &macros,
             cpu: cpu.get(),
+            acc: width.acc.get(),
+            idx: width.idx.get(),
             uses: Some(scan_uses),
             record: scan_record,
             maybe: scan_maybe,
@@ -3135,14 +3420,14 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
                 &macros,
                 &snap.known,
                 &snap.poison,
-                (&charmap, opaque, cpu.get()),
+                (&charmap, opaque, mode_now(&cpu, &width)),
             );
             note_line(
                 &step.lower,
                 &mut open,
                 &mut macros,
                 &mut regions,
-                fold_ctx(&snap, &charmap, opaque, cpu.get(), Some(&uses), record, maybe),
+                fold_ctx(&snap, &charmap, opaque, mode_now(&cpu, &width), Some(&uses), record, maybe),
                 &defined,
                 &sym,
             );
@@ -3156,6 +3441,7 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
         // body is scanned. The CPU, equates, and references from that body
         // do not leak, because the call itself does not assemble.
         let saved_cpu = cpu.get();
+        let saved_width = width.snapshot();
         let saved_known = live_known.borrow().clone();
         let saved_poison = live_poison.borrow().clone();
         let budget = Cell::new(MACRO_BUDGET);
@@ -3181,6 +3467,7 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
                 sym: &sym,
                 macros: &macros,
                 cpu: &cpu,
+                width: &width,
                 live_known: &live_known,
                 live_poison: &live_poison,
                 uses: scan_uses,
@@ -3191,6 +3478,7 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
         };
         if !region_maybe(&regions) {
             cpu.set(saved_cpu);
+            width.restore(saved_width);
             *live_known.borrow_mut() = saved_known;
             *live_poison.borrow_mut() = saved_poison;
             uses.restore(&before);
@@ -3210,6 +3498,8 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
             sym: &sym,
             macros: &macros,
             cpu: cpu.get(),
+            acc: width.acc.get(),
+            idx: width.idx.get(),
             uses: Some(&uses),
             record: false,
             maybe: false,
@@ -3233,14 +3523,14 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
             &macros,
             &after.known,
             &after.poison,
-            (&charmap, opaque, cpu.get()),
+            (&charmap, opaque, mode_now(&cpu, &width)),
         );
         note_line(
             &step.lower,
             &mut open,
             &mut macros,
             &mut regions,
-            fold_ctx(&after, &charmap, opaque, cpu.get(), Some(&uses), record, maybe),
+            fold_ctx(&after, &charmap, opaque, mode_now(&cpu, &width), Some(&uses), record, maybe),
             &defined,
             &sym,
         );
@@ -3252,7 +3542,7 @@ fn fold_ctx<'a>(
     env: &'a ConstEnv,
     charmap: &'a [u8; 256],
     opaque: bool,
-    cpu: Cpu,
+    mode: Mode,
     uses: Option<&'a UseSets>,
     record: bool,
     maybe: bool,
@@ -3262,7 +3552,9 @@ fn fold_ctx<'a>(
         poison: &env.poison,
         charmap,
         opaque,
-        cpu,
+        cpu: mode.cpu,
+        acc: mode.acc,
+        idx: mode.idx,
         uses,
         record,
         maybe,
@@ -3401,6 +3693,8 @@ fn check_facts<'a>(check: &'a Check<'_>) -> Facts<'a> {
         sym: check.sym,
         macros: check.macros,
         cpu: check.cpu.get(),
+        acc: check.width.acc.get(),
+        idx: check.width.idx.get(),
         uses: Some(check.uses),
         record: check.record,
         maybe: check.maybe,
@@ -3782,7 +4076,12 @@ fn expand_call(line: &str, check: &Check<'_>) -> bool {
         check.defined,
         check.sym,
         check.macros,
-        check.cpu.get(),
+        Start {
+            cpu: check.cpu.get(),
+            acc: check.width.acc.get(),
+            idx: check.width.idx.get(),
+            smart: check.width.smart.get(),
+        },
     );
     let nested = Check {
         env: &local,
@@ -3795,6 +4094,7 @@ fn expand_call(line: &str, check: &Check<'_>) -> bool {
         sym: check.sym,
         macros: check.macros,
         cpu: check.cpu,
+        width: check.width,
         live_known: check.live_known,
         live_poison: check.live_poison,
         uses: check.uses,
@@ -3824,6 +4124,7 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
         // next line, and it remains selected after the call returns.
         // The caller's arm still applies: a use inside `.if later` stays unsure.
         sync_cpu(line, check.cpu, !open.is_empty(), &regions);
+        sync_width(line, check.cpu, check.width, !open.is_empty(), &regions);
         bind_labels(line, &mut defined);
         let (body_record, body_maybe) = line_mode(!open.is_empty(), &regions);
         let record = check.record && body_record;
@@ -3838,6 +4139,8 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
             line,
             &LiveEq {
                 cpu: check.cpu.get(),
+                acc: check.width.acc.get(),
+                idx: check.width.idx.get(),
                 regions: &regions,
                 in_macro: !open.is_empty(),
                 defined: &defined,
@@ -3871,6 +4174,8 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
                 sym: check.sym,
                 macros: &macros,
                 cpu: check.cpu.get(),
+                acc: check.width.acc.get(),
+                idx: check.width.idx.get(),
                 uses: Some(scan_uses),
                 record: scan_record,
                 maybe: scan_maybe,
@@ -3895,6 +4200,8 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
                     sym: check.sym,
                     macros: &macros,
                     cpu: check.cpu.get(),
+                    acc: check.width.acc.get(),
+                    idx: check.width.idx.get(),
                     uses: Some(check.uses),
                     record: false,
                     maybe: false,
@@ -3928,7 +4235,7 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
                 &macros,
                 &check.env.known,
                 &check.env.poison,
-                (&charmap, opaque, check.cpu.get()),
+                (&charmap, opaque, mode_now(check.cpu, check.width)),
             );
             note_line(
                 line,
@@ -3939,7 +4246,7 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
                     check.env,
                     &charmap,
                     opaque,
-                    check.cpu.get(),
+                    mode_now(check.cpu, check.width),
                     Some(check.uses),
                     record,
                     maybe,
@@ -3957,6 +4264,7 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
             stack.pop();
         }
         let saved_cpu = check.cpu.get();
+        let saved_width = check.width.snapshot();
         let saved_known = check.live_known.borrow().clone();
         let saved_poison = check.live_poison.borrow().clone();
         let hit = {
@@ -3965,6 +4273,8 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
                 sym: check.sym,
                 macros: &macros,
                 cpu: check.cpu.get(),
+                acc: check.width.acc.get(),
+                idx: check.width.idx.get(),
                 uses: Some(scan_uses),
                 record: scan_record,
                 maybe: scan_maybe,
@@ -3991,6 +4301,7 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
                     sym: check.sym,
                     macros: &macros,
                     cpu: check.cpu,
+                    width: check.width,
                     live_known: check.live_known,
                     live_poison: check.live_poison,
                     uses: scan_uses,
@@ -4002,6 +4313,7 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
         };
         if !region_maybe(&regions) {
             check.cpu.set(saved_cpu);
+            check.width.restore(saved_width);
             *check.live_known.borrow_mut() = saved_known;
             *check.live_poison.borrow_mut() = saved_poison;
             check.uses.restore(&before);
@@ -4020,6 +4332,8 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
                 sym: check.sym,
                 macros: &macros,
                 cpu: check.cpu.get(),
+                acc: check.width.acc.get(),
+                idx: check.width.idx.get(),
                 uses: Some(check.uses),
                 record: false,
                 maybe: false,
@@ -4044,7 +4358,7 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
             &macros,
             &check.env.known,
             &check.env.poison,
-            (&charmap, opaque, check.cpu.get()),
+            (&charmap, opaque, mode_now(check.cpu, check.width)),
         );
         note_line(
             line,
@@ -4055,7 +4369,7 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
                 check.env,
                 &charmap,
                 opaque,
-                check.cpu.get(),
+                mode_now(check.cpu, check.width),
                 Some(check.uses),
                 record,
                 maybe,
@@ -4075,7 +4389,7 @@ fn env_with_body(
     defined: &HashSet<String>,
     sym: &Sym,
     macros: &HashSet<String>,
-    cpu: Cpu,
+    start: Start,
 ) -> ConstEnv {
     let steps: Vec<Step> = body
         .iter()
@@ -4091,7 +4405,7 @@ fn env_with_body(
         defined,
         sym,
         macros,
-        cpu,
+        start,
     )
 }
 
@@ -4835,15 +5149,17 @@ fn record_line(
     macros: &HashSet<String>,
     known: &HashMap<String, i64>,
     poison: &HashSet<String>,
-    map: (&[u8; 256], bool, Cpu),
+    map: (&[u8; 256], bool, Mode),
 ) {
-    let (charmap, opaque, cpu) = map;
+    let (charmap, opaque, mode) = map;
     if sizes.publish {
         let facts = Facts {
             defined,
             sym: sizes.sym,
             macros,
-            cpu,
+            cpu: mode.cpu,
+            acc: mode.acc,
+            idx: mode.idx,
             uses: None,
             record: false,
             maybe: false,
@@ -5012,6 +5328,8 @@ fn note_line(
             sym,
             macros,
             cpu: ctx.cpu,
+            acc: ctx.acc,
+            idx: ctx.idx,
             uses: ctx.uses,
             record: ctx.record,
             maybe: ctx.maybe,
@@ -5098,6 +5416,8 @@ struct FoldCtx<'a> {
     charmap: &'a [u8; 256],
     opaque: bool,
     cpu: Cpu,
+    acc: i64,
+    idx: i64,
     uses: Option<&'a UseSets>,
     record: bool,
     maybe: bool,
@@ -5389,7 +5709,7 @@ fn const_env(steps: &[Step]) -> ConstEnv {
         &HashSet::new(),
         &sym,
         &HashSet::new(),
-        Cpu::M6502,
+        Start::stock(),
     )
 }
 
@@ -5400,7 +5720,7 @@ fn const_env_from(
     seed_defined: &HashSet<String>,
     seed_sym: &Sym,
     seed_macros: &HashSet<String>,
-    cpu_at_start: Cpu,
+    start: Start,
 ) -> ConstEnv {
     let lines: Vec<&str> = steps.iter().map(|step| step.lower.as_str()).collect();
     let mut resolved = seed.clone();
@@ -5423,7 +5743,8 @@ fn const_env_from(
         let mut opaque = false;
         // Each pass replays the file from the CPU active at the start.
         // A macro body starts at the caller's CPU, not always at 6502.
-        let cpu = Cell::new(cpu_at_start);
+        let cpu = Cell::new(start.cpu);
+        let width = Width::from_start(start);
         // Uses replay from the top of each pass. An equate folded on this
         // pass sees only the operands above it.
         let use_sets = UseSets::new();
@@ -5432,6 +5753,7 @@ fn const_env_from(
             // Its size, and an equate on this line, wait until the next line.
             bind_labels(line, &mut defined);
             sync_cpu(line, &cpu, !open.is_empty(), &regions);
+            sync_width(line, &cpu, &width, !open.is_empty(), &regions);
             let (record, maybe) = line_mode(!open.is_empty(), &regions);
             let before = use_sets.snapshot();
             let update = {
@@ -5440,6 +5762,8 @@ fn const_env_from(
                     sym: &sym,
                     macros: &macros,
                     cpu: cpu.get(),
+                    acc: width.acc.get(),
+                    idx: width.idx.get(),
                     uses: Some(&use_sets),
                     record,
                     maybe,
@@ -5479,6 +5803,8 @@ fn const_env_from(
                     sym: &sym,
                     macros: &macros,
                     cpu: cpu.get(),
+                    acc: width.acc.get(),
+                    idx: width.idx.get(),
                     uses: Some(&use_sets),
                     record: false,
                     maybe: false,
@@ -5496,7 +5822,7 @@ fn const_env_from(
                 &macros,
                 &sequential,
                 &poison,
-                (&charmap, opaque, cpu.get()),
+                (&charmap, opaque, mode_now(&cpu, &width)),
             );
             // `.if` and `.repeat` record once, in the region update.
             if reparsed_condition(line) && record {
@@ -5513,6 +5839,8 @@ fn const_env_from(
                     charmap: &charmap,
                     opaque,
                     cpu: cpu.get(),
+                    acc: width.acc.get(),
+                    idx: width.idx.get(),
                     uses: Some(&use_sets),
                     record,
                     maybe,
@@ -6703,6 +7031,62 @@ mod tests {
         assert!(hit(
             ".proc bar\nlda #foo\n.endproc\nlda $2fff+.referenced(foo)"
         ));
+        // `.asize` and `.isize` are 8 until a 65816 directive or a tracked
+        // status bit changes them. `$2FF8+8` and `$2FF0+16` are the window.
+        assert!(hit("lda $2ff8+.asize"));
+        assert!(hit("lda $2ff8+.isize"));
+        assert!(!hit("lda $2ff7+.asize"));
+        assert!(hit("lda $2ff0+.asize+.isize"));
+        assert!(!hit("lda $2fef+.asize+.isize"));
+        assert!(hit("lda $10+.asize()"));
+        assert!(hit(".p816\n.a16\nlda $2ff0+.asize"));
+        assert!(!hit(".p816\n.a16\nlda $2fef+.asize"));
+        assert!(hit(".p816\n.A16\nlda $2ff0+.ASIZE"));
+        assert!(hit(".p816\nwide: .a16\nlda $2ff0+.asize"));
+        assert!(hit(".p816\n.a16\n.a8\nlda $2ff8+.asize"));
+        assert!(!hit(".p816\n.a16\n.a8\nlda $2ff7+.asize"));
+        assert!(hit(".p816\n.i16\nlda $2ff0+.isize"));
+        assert!(!hit(".p816\n.i16\nlda $2ff0+.asize"));
+        assert!(hit(".p816\n.a16\nn = .asize\nlda $2ff0+n"));
+        assert!(!hit("n = .asize\nlda $2ff0+n"));
+        assert!(hit(".p816\n.a16\n.p02\nlda $2ff8+.asize"));
+        assert!(!hit(".p816\n.a16\n.p02\nlda $2ff7+.asize"));
+        assert!(hit(".p816\n.a16\n.p02\n.p816\nlda $2ff0+.asize"));
+        assert!(hit(
+            ".setcpu \"65816\"\n.a16\n.setcpu \"6502\"\n.setcpu \"65816\"\nlda $2ff0+.asize"
+        ));
+        assert!(!hit(".if 0\n.p816\n.a16\n.endif\nlda $2ff0+.asize"));
+        assert!(hit(".if 1\n.p816\n.a16\n.endif\nlda $2ff0+.asize"));
+        assert!(!hit(".repeat 0\n.p816\n.a16\n.endrepeat\nlda $2ff0+.asize"));
+        assert!(hit(".repeat 1\n.p816\n.a16\n.endrepeat\nlda $2ff0+.asize"));
+        assert!(hit(".if later\n.p816\n.a16\n.endif\nlda $10+.asize"));
+        assert!(!hit(".if later\n.a16\n.endif\nlda $10+.asize"));
+        assert!(hit(".p816\n.a16\n.if later\n.a8\n.endif\nlda $10+.asize"));
+        assert!(!hit(
+            ".p816\n.macro wide\n.a16\n.endmacro\nlda $2ff0+.asize\nwide"
+        ));
+        assert!(hit(
+            ".p816\n.macro wide\n.a16\n.endmacro\nwide\nlda $2ff0+.asize"
+        ));
+        assert!(hit(
+            ".p816\n.macro wide\n.a16\nlda $2ff0+.asize\n.endmacro\nwide"
+        ));
+        assert!(hit(
+            ".p816\n.macro wide\n.a16\nn = .asize\n.endmacro\nwide\nlda $2ff0+n"
+        ));
+        assert!(hit(".p816\n.smart\nrep #$20\nlda $2ff0+.asize"));
+        assert!(!hit(".p816\nrep #$20\nlda $2ff0+.asize"));
+        assert!(hit(".p816\n.smart on\nrep #32\nlda $2ff0+.asize"));
+        assert!(hit(".p816\n.smart\nrep #$20+1\nlda $2ff0+.asize"));
+        assert!(!hit(".p816\n.smart\nrep #$20+1\nlda $2ff0+.isize"));
+        assert!(hit(".p816\n.smart\nrep #$10\nlda $2ff0+.isize"));
+        assert!(!hit(".p816\n.smart\nrep #$10\nlda $2ff0+.asize"));
+        assert!(hit(".p816\n.smart\nrep #$01\n.a16\nlda $2ff0+.asize"));
+        assert!(!hit(".p816\n.smart\nrep #$30\nsep #$20\nlda $2ff0+.asize"));
+        assert!(hit(".p816\n.smart\nrep #$30\nsep #$20\nlda $2ff0+.isize"));
+        assert!(hit(".p816\n.smart +\nrep #$20\n.smart -\nlda $2ff0+.asize"));
+        assert!(!hit(".p816\n.smart off\nrep #$20\nlda $2ff0+.asize"));
+        assert!(hit(".smart\n.p816\nrep #$20\nlda $2ff0+.asize"));
 
         let dir = std::env::temp_dir().join(format!("a22lm-const-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
