@@ -121,6 +121,16 @@ impl Cpu {
         }
     }
 
+    /// Write P. Setting the index flag drops the hidden high byte of X and Y.
+    /// A later 16-bit index does not bring that byte back.
+    fn write_p(&mut self, p: u8) {
+        self.p = p;
+        if self.x8() {
+            self.x &= 0x00FF;
+            self.y &= 0x00FF;
+        }
+    }
+
     fn set_nz_width(&mut self, value: u16, eight: bool) {
         let zero = if eight { value as u8 == 0 } else { value == 0 };
         let neg = if eight {
@@ -283,8 +293,8 @@ impl Cpu {
 
     fn load_a(&mut self, value: u16) {
         // 8-bit accumulator ops change the low byte only. The high byte (B)
-        // stays put. Index registers do the opposite and force their high
-        // byte to zero; that is handled in load_x and load_y.
+        // stays put. An 8-bit index load zeros the high byte, and so does
+        // setting the index flag.
         if self.m8() {
             self.a = (self.a & 0xFF00) | u16::from(value as u8);
             self.set_nz_width(self.a, true);
@@ -561,11 +571,11 @@ impl Cpu {
             0xD8 => self.set_flag(FLAG_D, false),
             0xC2 => {
                 let mask = self.fetch()?;
-                self.p &= !mask;
+                self.write_p(self.p & !mask);
             }
             0xE2 => {
                 let mask = self.fetch()?;
-                self.p |= mask;
+                self.write_p(self.p | mask);
             }
             0xFB => {
                 let c = self.flag(FLAG_C);
@@ -577,6 +587,7 @@ impl Cpu {
                     self.set_flag(FLAG_X, true);
                     self.sp = 0x0100 | (self.sp & 0xFF);
                 }
+                self.write_p(self.p);
             }
             0xEA => {}
             0xEB => {
@@ -691,7 +702,10 @@ impl Cpu {
                 self.load_a(value);
             }
             0x08 => self.push8(self.p)?,
-            0x28 => self.p = self.pull8()?,
+            0x28 => {
+                let p = self.pull8()?;
+                self.write_p(p);
+            }
             0x8B => self.push8(self.dbr)?,
             0xAB => {
                 self.dbr = self.pull8()?;
@@ -708,7 +722,9 @@ impl Cpu {
                 self.set_nz_width(self.d, false);
             }
             0x9A => {
-                if self.x8() {
+                // Native TXS copies X. An 8-bit index has a zero high byte,
+                // so the stack lands in page 0. Emulation keeps page 1.
+                if self.e {
                     self.sp = (self.sp & 0xFF00) | (self.x & 0xFF);
                 } else {
                     self.sp = self.x;
@@ -724,7 +740,8 @@ impl Cpu {
                 self.pc = self.pull16()?.wrapping_add(1);
             }
             0x40 => {
-                self.p = self.pull8()?;
+                let p = self.pull8()?;
+                self.write_p(p);
                 self.pc = self.pull16()?;
                 if !self.e {
                     self.pbr = self.pull8()?;
@@ -869,5 +886,80 @@ impl Cpu {
             other => return fail(self, &format!("unimplemented opcode ${other:02X}")),
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn setting_the_index_flag_drops_the_high_byte() {
+        let mut rom = vec![0u8; 32 * 1024];
+        let prog = [
+            0x78, 0x18, 0xFB, // SEI CLC XCE
+            0xC2, 0x30, // REP #$30
+            0xA2, 0x34, 0x12, // LDX #$1234
+            0xA0, 0xCD, 0xAB, // LDY #$ABCD
+            0xE2, 0x10, // SEP #$10
+            0xC2, 0x20, // REP #$20
+            0x8A, // TXA
+            0x8D, 0x00, 0x04, // STA $0400
+            0x98, // TYA
+            0x8D, 0x02, 0x04, // STA $0402
+            0xC2, 0x10, // REP #$10
+            0x8A, // TXA
+            0x8D, 0x04, 0x04, // STA $0404
+            0xC2, 0x30, // REP #$30
+            0xA2, 0xFF, 0x01, // LDX #$01FF
+            0x9A, // TXS
+            0xA2, 0xAA, 0x12, // LDX #$12AA
+            0xE2, 0x10, // SEP #$10
+            0x9A, // TXS
+            0xC2, 0x20, // REP #$20
+            0xA9, 0xEF, 0xBE, // LDA #$BEEF
+            0x48, // PHA
+            0xC2, 0x30, // REP #$30
+            0xA2, 0x34, 0x12, // LDX #$1234
+            0x38, // SEC
+            0xFB, // XCE
+            0x18, // CLC
+            0xFB, // XCE
+            0xC2, 0x30, // REP #$30
+            0x8A, // TXA
+            0x8D, 0x06, 0x04, // STA $0406
+            0xA2, 0x34, 0x12, // LDX #$1234
+            0xA9, 0x30, 0x00, // LDA #$0030
+            0x48, // PHA
+            0x28, // PLP
+            0xC2, 0x20, // REP #$20
+            0x8A, // TXA
+            0x8D, 0x08, 0x04, // STA $0408
+            0xE2, 0x20, // SEP #$20
+            0xA9, 0x01, // LDA #$01
+            0x8D, 0x10, 0x00, // STA $0010
+            0x80, 0xFE, // BRA *
+        ];
+        rom[..prog.len()].copy_from_slice(&prog);
+        rom[0x7FFC] = 0x00;
+        rom[0x7FFD] = 0x80;
+        let cpu = Cpu::run(
+            &rom,
+            &RunOptions {
+                fast: false,
+                nmi_at: None,
+                bad_nmi: false,
+            },
+        )
+        .unwrap();
+        let word = |off: usize| u16::from_le_bytes([cpu.wram[off], cpu.wram[off + 1]]);
+        assert_eq!(word(0x0400), 0x0034);
+        assert_eq!(word(0x0402), 0x00CD);
+        assert_eq!(word(0x0404), 0x0034);
+        assert_eq!(cpu.wram[0x00AA], 0xBE);
+        assert_eq!(cpu.wram[0x00A9], 0xEF);
+        assert_eq!(cpu.wram[0x01AA], 0x00);
+        assert_eq!(word(0x0406), 0x0034);
+        assert_eq!(word(0x0408), 0x0034);
     }
 }
