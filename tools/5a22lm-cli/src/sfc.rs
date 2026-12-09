@@ -75,7 +75,7 @@ pub fn inspect(rom: &[u8]) -> Result<SfcReport, String> {
     let map_mode = rom[hdr + 0x15];
     if map_mode & 0x0F != 0 {
         return Err(format!(
-            "map mode ${map_mode:02X} is not LoROM; HiROM and ExHiROM are later lanes"
+            "map mode ${map_mode:02X} at $00:FFD5 (file 0x7FD5) is not LoROM; HiROM and ExHiROM are later lanes"
         ));
     }
     let rom_size_byte = rom[hdr + 0x17];
@@ -133,6 +133,124 @@ pub fn inspect(rom: &[u8]) -> Result<SfcReport, String> {
         fastrom: map_mode & 0x10 != 0,
         bytes: rom.len(),
     })
+}
+
+/// Static checks beyond the header contract. `inspect` stays the checksum
+/// and reset gate so the kernel benches keep passing. The matrix bench NMI
+/// stores to `$211B` on purpose, and this function rejects that image.
+///
+/// HDMA, direct-page NMI stores, bank-crossing weights, and the save layout
+/// are reported as not checked. An execution trace is issue #17.
+pub fn preflight(rom: &[u8]) -> Result<Vec<String>, String> {
+    let report = inspect(rom)?;
+    check_fastrom_claim(rom, report.fastrom)?;
+    check_sram_header(rom)?;
+    check_nmi_latch(rom)?;
+    Ok(vec![
+        "HDMA tables are not checked".to_string(),
+        "direct-page stores in NMI are not checked".to_string(),
+        "weight columns crossing a bank are not checked; there are no packed weights".to_string(),
+        "save-layout size against the RAM byte is not checked; there is no packed save".to_string(),
+    ])
+}
+
+fn check_fastrom_claim(rom: &[u8], fastrom: bool) -> Result<(), String> {
+    if !fastrom {
+        return Ok(());
+    }
+    let memsel = rom.windows(3).any(|w| w == [0x8D, 0x0D, 0x42]);
+    let high = long_call_to_high_bank(rom);
+    if memsel && high {
+        return Ok(());
+    }
+    let missing = if !memsel && !high {
+        "no STA $420D (8D 0D 42) and no JML or JSL to bank $80-$FF"
+    } else if !memsel {
+        "no STA $420D (8D 0D 42)"
+    } else {
+        "no JML or JSL to bank $80-$FF"
+    };
+    Err(format!(
+        "FastROM bit set at $00:FFD5 (file 0x7FD5) but the image has {missing}"
+    ))
+}
+
+fn long_call_to_high_bank(rom: &[u8]) -> bool {
+    rom.windows(4)
+        .any(|w| (w[0] == 0x5C || w[0] == 0x22) && w[3] >= 0x80)
+}
+
+fn check_sram_header(rom: &[u8]) -> Result<(), String> {
+    let chip = rom[LOROM_HEADER + 0x16];
+    let ram = rom[LOROM_HEADER + 0x18];
+    if chip > 0x02 {
+        return Ok(());
+    }
+    if ram > 7 {
+        return Err(format!(
+            "RAM size byte {ram} at $00:FFD8 (file 0x7FD8) is outside 0..=7"
+        ));
+    }
+    if (chip == 0x01 || chip == 0x02) && ram == 0 {
+        return Err(format!(
+            "chipset ${chip:02X} at $00:FFD6 claims RAM but RAM size at $00:FFD8 is 0"
+        ));
+    }
+    if chip == 0x00 && ram != 0 {
+        return Err(format!(
+            "chipset $00 at $00:FFD6 is ROM only but RAM size at $00:FFD8 is {ram}"
+        ));
+    }
+    Ok(())
+}
+
+fn check_nmi_latch(rom: &[u8]) -> Result<(), String> {
+    let vec = u16::from_le_bytes([rom[0x7FEA], rom[0x7FEB]]);
+    if vec < 0x8000 {
+        return Err(format!(
+            "NMI vector ${vec:04X} at $00:FFEA (file 0x7FEA) is outside the ROM window"
+        ));
+    }
+    let start = (vec - 0x8000) as usize;
+    if start >= rom.len() {
+        return Err(format!(
+            "NMI vector ${vec:04X} at $00:FFEA points past the image"
+        ));
+    }
+    let end = (start + 96).min(rom.len());
+    let mut i = start;
+    while i + 2 < end {
+        if rom[i] == 0x40 {
+            return Ok(());
+        }
+        let op = rom[i];
+        let addr = u16::from_le_bytes([rom[i + 1], rom[i + 2]]);
+        let store = matches!(op, 0x8C | 0x8D | 0x8E | 0x99 | 0x9D | 0x9E);
+        if store && latch_addr(addr) {
+            return Err(format!(
+                "NMI ${vec:04X} at $00:FFEA stores ${addr:04X} at {}",
+                bus_of_file(i)
+            ));
+        }
+        if op == 0x8F && i + 3 < end && rom[i + 3] == 0 && latch_addr(addr) {
+            return Err(format!(
+                "NMI ${vec:04X} at $00:FFEA stores ${addr:04X} at {}",
+                bus_of_file(i)
+            ));
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
+fn latch_addr(addr: u16) -> bool {
+    matches!(addr, 0x210D | 0x210E | 0x211B..=0x2120)
+}
+
+fn bus_of_file(off: usize) -> String {
+    let bank = off / 0x8000;
+    let addr = 0x8000 + (off % 0x8000);
+    format!("${bank:02X}:{addr:04X} (file 0x{off:X})")
 }
 
 fn check_geometry(rom: &[u8]) -> Result<(), String> {
@@ -202,5 +320,161 @@ mod tests {
     fn rejects_a_copier_header_and_a_non_power_of_two() {
         assert!(inspect(&vec![0u8; 32 * 1024 + 512]).is_err());
         assert!(inspect(&vec![0u8; 40 * 1024]).is_err());
+    }
+
+    fn base_rom() -> Vec<u8> {
+        let mut rom = vec![0u8; 32 * 1024];
+        // Reset at $8000 is SEI CLC XCE. Native NMI at $8003 is a lone RTI.
+        rom[0] = 0x78;
+        rom[1] = 0x18;
+        rom[2] = 0xFB;
+        rom[3] = 0x40;
+        rom[0x7FFC] = 0x00;
+        rom[0x7FFD] = 0x80;
+        rom[0x7FEA] = 0x03;
+        rom[0x7FEB] = 0x80;
+        let title = b"5A22LM";
+        rom[LOROM_HEADER..LOROM_HEADER + title.len()].copy_from_slice(title);
+        for b in &mut rom[LOROM_HEADER + title.len()..LOROM_HEADER + 21] {
+            *b = b' ';
+        }
+        rom[LOROM_HEADER + 0x15] = 0x20;
+        rom[LOROM_HEADER + 0x16] = 0x00;
+        rom[LOROM_HEADER + 0x17] = 5;
+        rom[LOROM_HEADER + 0x18] = 0;
+        fix_lorom_checksum(&mut rom).unwrap();
+        rom
+    }
+
+    #[test]
+    fn preflight_accepts_a_slowrom_with_an_empty_nmi() {
+        let rom = base_rom();
+        let notes = preflight(&rom).unwrap();
+        assert!(notes.iter().any(|n| n.contains("not checked")));
+    }
+
+    #[test]
+    fn preflight_rejects_a_fastrom_bit_without_memsel_or_a_high_bank() {
+        let mut rom = base_rom();
+        rom[LOROM_HEADER + 0x15] = 0x30;
+        fix_lorom_checksum(&mut rom).unwrap();
+        let err = preflight(&rom).unwrap_err();
+        assert!(err.contains("$00:FFD5"), "{err}");
+        assert!(err.contains("8D 0D 42"), "{err}");
+    }
+
+    #[test]
+    fn preflight_rejects_battery_ram_with_a_zero_size() {
+        let mut rom = base_rom();
+        rom[LOROM_HEADER + 0x16] = 0x02;
+        fix_lorom_checksum(&mut rom).unwrap();
+        let err = preflight(&rom).unwrap_err();
+        assert!(err.contains("$00:FFD6"), "{err}");
+        assert!(err.contains("$00:FFD8"), "{err}");
+    }
+
+    #[test]
+    fn preflight_rejects_an_nmi_store_to_the_multiplier() {
+        let mut rom = base_rom();
+        rom[0x100] = 0x8D;
+        rom[0x101] = 0x1B;
+        rom[0x102] = 0x21;
+        rom[0x103] = 0x40;
+        rom[0x7FEA] = 0x00;
+        rom[0x7FEB] = 0x81;
+        fix_lorom_checksum(&mut rom).unwrap();
+        let err = preflight(&rom).unwrap_err();
+        assert!(err.contains("$211B"), "{err}");
+        assert!(err.contains("$00:FFEA"), "{err}");
+    }
+
+    #[test]
+    fn preflight_accepts_fastrom_when_memsel_and_a_high_bank_call_are_present() {
+        let mut rom = base_rom();
+        rom[LOROM_HEADER + 0x15] = 0x30;
+        rom[0x20] = 0x8D;
+        rom[0x21] = 0x0D;
+        rom[0x22] = 0x42;
+        rom[0x24] = 0x5C;
+        rom[0x25] = 0x00;
+        rom[0x26] = 0x80;
+        rom[0x27] = 0x80;
+        fix_lorom_checksum(&mut rom).unwrap();
+        let notes = preflight(&rom).unwrap();
+        assert_eq!(notes.len(), 4);
+    }
+
+    #[test]
+    fn preflight_rejects_fastrom_that_stores_memsel_but_never_leaves_the_low_banks() {
+        let mut rom = base_rom();
+        rom[LOROM_HEADER + 0x15] = 0x30;
+        rom[0x20] = 0x8D;
+        rom[0x21] = 0x0D;
+        rom[0x22] = 0x42;
+        rom[0x24] = 0x5C;
+        rom[0x25] = 0x00;
+        rom[0x26] = 0x80;
+        rom[0x27] = 0x7F;
+        fix_lorom_checksum(&mut rom).unwrap();
+        let err = preflight(&rom).unwrap_err();
+        assert!(err.contains("no JML or JSL"), "{err}");
+    }
+
+    #[test]
+    fn preflight_rejects_rom_only_chipset_with_a_ram_size() {
+        let mut rom = base_rom();
+        rom[LOROM_HEADER + 0x18] = 1;
+        fix_lorom_checksum(&mut rom).unwrap();
+        let err = preflight(&rom).unwrap_err();
+        assert!(err.contains("chipset $00"), "{err}");
+        assert!(err.contains("$00:FFD8"), "{err}");
+    }
+
+    #[test]
+    fn preflight_rejects_a_ram_size_past_seven() {
+        let mut rom = base_rom();
+        rom[LOROM_HEADER + 0x18] = 8;
+        fix_lorom_checksum(&mut rom).unwrap();
+        let err = preflight(&rom).unwrap_err();
+        assert!(err.contains("outside 0..=7"), "{err}");
+    }
+
+    #[test]
+    fn preflight_rejects_a_long_nmi_store_into_bank_zero() {
+        let mut rom = base_rom();
+        rom[0x100] = 0x8F;
+        rom[0x101] = 0x1B;
+        rom[0x102] = 0x21;
+        rom[0x103] = 0x00;
+        rom[0x104] = 0x40;
+        rom[0x7FEA] = 0x00;
+        rom[0x7FEB] = 0x81;
+        fix_lorom_checksum(&mut rom).unwrap();
+        let err = preflight(&rom).unwrap_err();
+        assert!(err.contains("$211B"), "{err}");
+    }
+
+    #[test]
+    fn preflight_ignores_a_long_store_whose_bank_is_not_zero() {
+        let mut rom = base_rom();
+        rom[0x100] = 0x8F;
+        rom[0x101] = 0x1B;
+        rom[0x102] = 0x21;
+        rom[0x103] = 0x01;
+        rom[0x104] = 0x40;
+        rom[0x7FEA] = 0x00;
+        rom[0x7FEB] = 0x81;
+        fix_lorom_checksum(&mut rom).unwrap();
+        assert!(preflight(&rom).is_ok());
+    }
+
+    #[test]
+    fn preflight_rejects_an_nmi_vector_outside_the_rom_window() {
+        let mut rom = base_rom();
+        rom[0x7FEA] = 0x00;
+        rom[0x7FEB] = 0x00;
+        fix_lorom_checksum(&mut rom).unwrap();
+        let err = preflight(&rom).unwrap_err();
+        assert!(err.contains("outside the ROM window"), "{err}");
     }
 }

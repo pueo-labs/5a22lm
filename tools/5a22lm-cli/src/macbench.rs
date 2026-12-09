@@ -31,6 +31,12 @@ struct Pass {
 pub fn check(repo: &Path) -> Result<String, String> {
     let rom = link_bench(repo)?;
     sfc::inspect(&rom)?;
+    let nmi = sfc::preflight(&rom).err().unwrap_or_default();
+    if !nmi.contains("$211B") {
+        return Err(format!(
+            "mac bench NMI stores to $211B and preflight did not report it: {nmi}"
+        ));
+    }
     let cases = directory(&rom)?;
     let slow = run(&rom, false)?;
     let fast = run(&rom, true)?;

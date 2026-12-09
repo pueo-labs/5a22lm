@@ -89,6 +89,7 @@ pub fn build_blank(
     }
     sfc::fix_lorom_checksum(&mut rom)?;
     let report = sfc::inspect(&rom)?;
+    sfc::preflight(&rom)?;
     if report.title != "5A22LM" || report.fastrom || report.country != 1 {
         return Err(format!(
             "blank header drifted: title {} fastrom {} country {}",
@@ -151,6 +152,9 @@ mod tests {
         let bytes = fs::read(&out).unwrap();
         let again = sfc::inspect(&bytes).unwrap();
         assert_eq!(again, report);
+        let notes = sfc::preflight(&bytes).unwrap();
+        assert_eq!(notes.len(), 4);
+        assert!(notes.iter().all(|n| n.contains("not checked")));
         assert_eq!(bytes.len(), 32 * 1024);
         assert!(
             bytes
