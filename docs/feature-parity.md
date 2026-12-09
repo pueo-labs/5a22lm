@@ -12,7 +12,7 @@ This document lists every feature `ricohlm` has and the SNES counterpart planned
 
 | # | ricohlm feature | SNES counterpart | Wave | Status | Difference or upgrade |
 | --- | --- | --- | --- | --- | --- |
-| 1 | [`README.md`](https://github.com/pueo-labs/ricohlm/blob/main/README.md): tagline, intro, homebrew notice, capture table, Highlights, Quickstart, Core Constraints, Documentation, License | `README.md` with the same sections in the same order | 1 | planned (docs) | Capture table arrives with the first emulator captures. |
+| 1 | [`README.md`](https://github.com/pueo-labs/ricohlm/blob/main/README.md): tagline, intro, homebrew notice, capture table, Highlights, Quickstart, Core Constraints, Documentation, License | `README.md` with the same sections, plus a four-frame picture of the blank title | 1 | partial | The picture is rendered from the tile bytes in `src/rom_blank.s`. It is not an emulator capture. The capture table arrives with the first emulator captures. |
 | 2 | [`PRINCIPLES.md`](https://github.com/pueo-labs/ricohlm/blob/main/PRINCIPLES.md): 6 goals, non-goals | `PRINCIPLES.md`, same goals renumbered for the 5A22 | 1 | planned (docs) | Adds Rust-only host tooling and commercial-capacity goals. |
 | 3 | [`ROADMAP.md`](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md): waves 1 to 25, optional lanes, parity ladder, CI note | `ROADMAP.md` with the same waves | 1 | planned (docs) | Adds the starting-point rule at the top and a Super games table. |
 | 4 | [`AGENTS.md`](https://github.com/pueo-labs/ricohlm/blob/main/AGENTS.md) and [`CLAUDE.md`](https://github.com/pueo-labs/ricohlm/blob/main/CLAUDE.md) (`@AGENTS.md`) | `AGENTS.md` and `CLAUDE.md`, same baseline block | 1 | planned (docs) | 65816 in place of 6502. |

@@ -4,9 +4,18 @@
 
 The stock Ricoh 5A22 (a 65C816 core) is planned to run the unmodified TinyStories `stories260K` checkpoint in int8 on a plain LoROM cartridge (SlowROM or FastROM), with no cloud API, no MCU, and no FPGA coprocessor. `5a22lm` is the SNES sibling of [`ricohlm`](https://github.com/pueo-labs/ricohlm), which runs the same checkpoint on a NES, and starts from it: same checkpoint, same quantization rule, same parity ladder, same structure. The SNES adds a signed hardware multiplier in the PPU, 128 KiB of work RAM, DMA and HDMA, and plain cartridge ROM mapping with no bank-switching hardware.
 
-> **Status: Wave 2 logical tables, Wave 3 kernels in progress.** A blank SlowROM LoROM, the Rust CLI, canonical int8 tables, the integer-versus-float gate, and the first 65816 kernels are in the tree. The cartridge has no packed weights. A 512-logit sampler scan matches the integer reference, and its kept top-k list is at most 8. A short-row textbook rescale matches the integer reference and does not choose the packed-ROM multiply form. The 512-piece cartridge encoder and the games are not built. The tokenizer bench matches a 12-piece vocabulary. Every speed figure below is an estimate with its arithmetic shown in [docs/math.md](docs/math.md). Nothing has run on a real console.
+> **Status: Wave 2 logical tables, Wave 3 kernels in progress.** A blank SlowROM LoROM, the Rust CLI, canonical int8 tables, and the first 65816 kernels are in the tree. The cartridge has no packed weights, and the games are not built. What is next is [the roadmap](ROADMAP.md). Every speed figure below is an estimate in [docs/math.md](docs/math.md). Nothing has run on a real console.
 
 > **Independent homebrew, made with love for the SNES.** SNES and Super Famicom describe compatibility only; 5a22lm is not affiliated with or endorsed by Nintendo. Build locally from source and verified inputs; no Nintendo ROMs, firmware, logos, or assets are needed.
+
+## Picture
+
+The blank cartridge draws one title. These four frames are that title, rendered from the tiles in [src/rom_blank.s](src/rom_blank.s).
+
+| ![Blank LoROM boot frame, 5A22LM in phosphor green on black](docs/screens/boot.png) | ![The same title, larger](docs/screens/title.png) |
+| ![The six glyphs, spaced](docs/screens/glyphs.png) | ![The title with wide SNES pixels](docs/screens/wide.png) |
+
+Square pixels, a close view, the glyph sheet, and wide pixels (8 by 7). Phosphor green is BGR555 `$1743` on black. This is not an emulator capture and not a console photo.
 
 ## Highlights
 
@@ -25,7 +34,7 @@ cargo test --manifest-path tools/5a22lm-cli/Cargo.toml
 cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- all
 ```
 
-`all` audits the tree, builds `build/blank.sfc`, runs `mac-check`, runs `t0`, runs the lineage context check, runs the model-free tools rule, runs the model-free prefix rule, runs the model-free stress rule, and runs hygiene. It does not need the model. `tools` is the 200-point lineage receipt and is not part of `all`. `prefix` is the lineage KV blob receipt: three prefixes, 32 greedy tokens, and the KV CRC match a cold prefill. Resume is a copy plus the last prefix token. The blob is not a ROM bank. It is not part of `all`. `stress` is one teacher-forced prompt through position 255, then cold fill, a resident prefix blob, and a token-id replay. Replay is not a warm hit. The token-id save stores the model SHA-256 and the tokenizer SHA-256 and rejects a mismatch. It is not part of `all`. `t0` matches CRC-16, the LFSR, signed argmax, softmax, SwiGLU, RoPE, RMSNorm, the short-row sampler, a synthetic BPE tokenizer, and a 512-logit sampler scan to the integer reference. The scan walks every logit. The kept top-k list is at most 8. A short-row rescale after the textbook PPU dot matches the integer reference. Rows are at most 4, and that bench does not choose the packed-ROM multiply form. `mac-check` assembles one matrix bench and matches three PPU multiply forms to the integer dot product. Its clock totals are the host bus model, not a seconds-per-token figure. `stories260K.bin` and `tok512.bin` (MIT, [karpathy/tinyllamas](https://huggingface.co/karpathy/tinyllamas/tree/main/stories260K)) are the inputs to `convert` and `t3`. Those verbs write and check canonical-v1 tables ([docs/math.md](docs/math.md) section 2.1). They are not part of `all`, and their pinned-checkpoint tests skip when the files are absent. `prefill` checks that skipping final RMSNorm and the classifier during prompt prefill keeps the KV CRC and the greedy token ids. Its host wall time is not a console time. It is not part of `all`. `doctor --model` and `--tokenizer` check their pinned SHA-256. The tables are not a ROM bank map.
+`all` audits the tree, builds the blank ROM, and runs the host checks that do not need the model. The verb list, what each check covers, and what is still open are in [docs/feature-parity.md](docs/feature-parity.md). `stories260K.bin` and `tok512.bin` (MIT, [karpathy/tinyllamas](https://huggingface.co/karpathy/tinyllamas/tree/main/stories260K)) are the inputs to `convert` and `t3`. They are not part of `all`.
 
 ## Core Constraints
 
