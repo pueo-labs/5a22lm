@@ -38,6 +38,7 @@ cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- all
 
 - [Feature Parity with ricohlm](docs/feature-parity.md) - every ricohlm feature, the Super picture, and the agent harness
 - [Optimization](docs/optimization.md) - kernel rules for the 5A22 and the PPU multiplier
+- [65816 Optimization Research](docs/65816-optimization.md) - cycle math, kernel designs and a ranked list for the hot loops
 - [Architecture](docs/architecture.md) | [Math](docs/math.md) | [Research](docs/research.md) | [Prior Art](docs/prior-art.md) | [Roadmap](ROADMAP.md) | [Principles](PRINCIPLES.md)
 - [Decisions](docs/decisions.md) | [ricohlm review](docs/ricohlm-review.md)
 

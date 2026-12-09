@@ -1,0 +1,218 @@
+# 65816 optimization research
+
+Deep research for the hot loops of `stories260K` int8 on the stock 5A22: matrix-vector products, attention dot products, softmax, RMSNorm, argmax and sampling. It extends the rule list in [optimization.md](optimization.md) with cycle math and a ranking. It changes no rule by itself. Anything here that should become a rule goes through [decisions.md](decisions.md) first.
+
+**Status: research, Dec 8, 2026. Nothing here is measured on this repository's kernels.** Tags are the ones in [research.md](research.md): [source] is a primary or expert document, [derived] is arithmetic or a host simulation of a documented rule, [reported] is a third party's number, [estimate] is a model, [unverified] means no source confirmed it. Seconds-per-token figures use the formula in [math.md](math.md) section 4 and are all [estimate].
+
+Sources used throughout, with short names:
+
+- **WDC**: [W65C816S datasheet](https://www.westerndesigncenter.com/wdc/documentation/w65c816s.pdf), March 13, 2024 revision, the opcode cycle table and its notes 1 to 17.
+- **SNESdev Timing** and **SNESdev Multiplication**: [snes.nesdev.org/wiki/Timing](https://snes.nesdev.org/wiki/Timing), [snes.nesdev.org/wiki/Multiplication](https://snes.nesdev.org/wiki/Multiplication).
+- **fullsnes**: [problemkaputt.de/fullsnes.htm](https://problemkaputt.de/fullsnes.htm) (text version `fullsnes.txt`), sections "SNES Memory Control", "SNES Maths Multiply/Divide", "M7xx - Write-twice mechanism for Mode 7", "SNES Timings", "SNES DMA Transfers", "SNES Cart SA-1".
+- **elya-snes**: [github.com/Scottcjn/elya-snes](https://github.com/Scottcjn/elya-snes) README, measured in the `ares` emulator by its author.
+- **ricohlm**: [`docs/math.md`](https://github.com/pueo-labs/ricohlm/blob/main/docs/math.md) section 3, [`src/kernels/`](https://github.com/pueo-labs/ricohlm/tree/main/src/kernels), [`docs/harness-and-evals.md`](https://github.com/pueo-labs/ricohlm/blob/main/docs/harness-and-evals.md).
+- **ca65**: [ca65 Users Guide](https://cc65.github.io/doc/ca65.html).
+
+## 1. The bus model every number below uses
+
+One CPU cycle costs 6, 8 or 12 master clocks depending on what it touches ([source] SNESdev Timing; fullsnes "SNES Memory Control"):
+
+| Cycle touches | Master clocks |
+| --- | ---: |
+| ROM at `$80:8000` and up with `MEMSEL` (`$420D`) bit 0 set (FastROM) | 6 |
+| ROM otherwise (SlowROM, and all of banks `$00-$7F`) | 8 |
+| WRAM, any bank, any `MEMSEL` | 8 |
+| Most I/O, including `$21xx` PPU ports and `$42xx` CPU ports | 6 |
+| Internal cycles (no bus access) | 6 |
+| `$4016/$4017` joypad serial ports | 12 |
+
+The CPU also stops for 40 of every 1,364 master clocks for DRAM refresh, about 2.9% ([source] SNESdev Timing), and for every DMA and HDMA byte ([source] fullsnes "CPU Clock Notes"). Rendering a picture does not stop the CPU. elya-snes measured the same PPU-multiplier MAC at 220.5 clocks with the screen on in BG mode 1 and in forced blank ([reported]).
+
+A cycle count is therefore not enough. Each kernel below is counted byte by byte: every opcode and operand fetch is a ROM cycle, every data access is charged at its own region, and internal cycles are 6. That is the method elya-snes reports agreeing with its emulator to within 0.06% ([reported]). Our counts are bus-only. To compare them with elya-snes wall figures, multiply by 1364 / 1324 = 1.030 for refresh.
+
+### 1.1 What the width flags and direct page cost
+
+From the WDC opcode table notes ([source] WDC, notes 1, 2, 4 and 8):
+
+- **16-bit data (M=0 or X=0) adds 1 cycle** to every instruction that moves data through that register, and 1 byte to immediates.
+- **`REP` and `SEP` are 3 cycles** each (one opcode, one operand, one internal). A width flip and flop inside a loop is 6 cycles, 36 master clocks.
+- **The direct-page penalty is 1 cycle whenever the low byte of D (DL) is not zero.** It applies to every direct-page mode. A page-aligned D costs nothing.
+- **Indexed absolute and `(dp),Y` reads add 1 cycle when X=0** (16-bit index), or when the index crosses a page, or on any write (note 4). With 8-bit index registers, `abs,X` and `abs,Y` reads cost the same as plain `abs` unless a page is crossed. `dp,X` has no such cycle. elya-snes measured this as a 20% cut from narrowing the index registers on a gather kernel ([reported]).
+- **A and the index registers have separate width flags.** The best inner loops below run M=0 (16-bit A) and X=1 (8-bit X and Y) for a whole matrix, with zero width changes inside it ([derived] from the notes above; [reported] elya-snes reached the same split).
+- **`XBA` is 3 cycles.** **Taken branches add 1 cycle.** In native mode a taken branch across a page adds nothing (note 6 applies only to emulation mode).
+
+## 2. The multiplier facts that decide the kernel
+
+1. **PPU multiplier.** `$211B` (M7A) is a signed 16-bit factor written as two bytes, `$211C` (M7B) is a signed 8-bit factor, and `$2134-$2136` holds the signed 24-bit product. **Writing either M7A or M7B recomputes the product, and it is readable on the very next access** ([source] SNESdev Multiplication; fullsnes: "the PPU maths start on any M7A/M7B write"). fullsnes notes it also works with D = `$2100`, reading `$2134` as direct-page `$34`.
+2. **The write-twice latch.** Each write of a byte `new` to `$211B` does `M7A = new * 256 + old; old = new`, and **a write to `$211C` also sets `old`** ([source] fullsnes "M7xx - Write-twice mechanism", "211Ch: also affects M7_old"). `old` is shared by `$210D-$210E` and `$211B-$2120` only. `$210F-$2114` use a different latch ([source] fullsnes, same section).
+3. **Mode 7 conflict.** In BG mode 7 the multiplier is only usable in vblank or forced blank. In modes 0 to 6 it is free at all times ([source] fullsnes "M7A/M7B Port Notes"; SNESdev Multiplication).
+4. **5A22 multiplier.** `$4202 x $4203` unsigned 8 x 8 to `$4216-$4217`, started by the `$4203` write, ready 8 CPU cycles later regardless of clock speed. The read instruction's own fetch cycles count toward the wait (3 for `abs`, 4 for `long`). If the top N bits of `$4202` are zero the result is ready N cycles earlier. Writing `$4203` again before it finishes corrupts the result ([source] SNESdev Multiplication; fullsnes "SNES Maths Multiply/Divide").
+5. **A 16-bit store writes the low byte first, at the lower address.** `STA abs` with M=0 drives `DBR,AA` with the data low byte and then `DBR,AA+1` with the data high byte ([source] WDC table entry 1a). So a 16-bit store to `$211A` writes `$211A` then `$211B`, and one to `$211C` writes `$211C` then `$211D`.
+
+elya-snes's headline finding frames everything else: **"The multiply was never the variable."** With the PPU unit, all of its 214-clock MAC is data movement ([reported] elya-snes). Every technique below is about moving fewer bytes, through cheaper regions, with fewer fetched instruction bytes.
+
+## 3. The matvec kernel: two exact designs
+
+The repo's current estimate uses elya-snes's tuned PPU figure, 179.2 clocks per MAC FastROM and 220.5 SlowROM ([math.md](math.md) section 4). Both designs below are exact int8 dot products, bit for bit, with no change to the quantization rule.
+
+### 3.1 Shared setup
+
+- **Direct page at `$2100`.** Every multiplier port becomes a 2-byte direct-page instruction instead of a 3-byte absolute one, which saves one fetched byte (6 or 8 clocks) per port access. DL is `$00`, so there is no penalty ([derived] WDC note 2; fullsnes confirms direct-page access to `$21xx` works).
+- **Data bank = the weight bank, in `$80-$BF`.** Those banks map FastROM at `$8000-$FFFF`, the I/O ports at `$2000-$5FFF`, and the low 8 KiB WRAM mirror at `$0000-$1FFF` ([source] fullsnes memory map). One DBR value reaches weights, ports and the activation vector with plain `abs` addressing. Banks `$C0-$FF` have no I/O window and are unsuitable.
+- **A=16, X=8 for the whole matrix**, set once with `REP #$20` / `SEP #$10`.
+- **Activations `x_q[0..n-1]` live at a fixed address in `$0000-$1FFF`.**
+- **24-bit row sum: 16 bits in A plus a high byte fixed up on signed overflow.** Each summand fits in signed 16 bits, so after `CLC` / `ADC` the V flag says the 16-bit sum wrapped. A `BVS` to an out-of-line fix-up (increment the high byte if the wrapped result is negative, decrement it if positive, then branch back) keeps the full sum exact. Not taken, `BVS` is 2 cycles. A host simulation on random int8 data took the fix-up on 1.8% of MACs, and on every second MAC for the all-127 edge vector ([derived] simulation, `check` method in section 9). This replaces ricohlm's biased-unsigned `bcc / inc` ([source] ricohlm math.md 3.1), because the signed product needs no bias.
+
+### 3.2 Design A: zero-latch, 16-bit operands
+
+Weights stored as 16-bit words `(junk, W)` in ROM, activations as words `(x, 0)` in WRAM, X=0:
+
+```
+    ldx a:W_ROW+2*j    ; (lo = any, hi = W[i][j])
+    stx z:$1A          ; $211A <- junk (M7SEL, harmless outside Mode 7), $211B <- W: M7A = W*256 + old
+    ldy a:XW+2*j       ; (lo = x[j], hi = 0)
+    sty z:$1C          ; $211C <- x[j] (product ready), $211D <- 0, so old = 0 for the next MAC
+    clc
+    adc z:$35          ; 16-bit read of $2135-$2136 = (256*W*x) / 256 = W*x exactly
+    bvs fix_j
+```
+
+Because the previous `$211D` write left `old = 0`, `M7A = 256 * W` exactly and the middle and high product bytes are `W * x` ([derived] from section 2, items 2 and 5). Cost per MAC, FastROM: `ldx` 3 fetches + 2 ROM bytes = 30, `stx` 2 + 2 I/O = 24, `ldy` 3 fetches + 2 WRAM = 34, `sty` 24, `clc` 12, `adc` 2 fetches + 2 I/O = 24, `bvs` 12: **160 bus clocks**. SlowROM: **196**. ROM cost: the weights double to 518,656 bytes ([derived] 2 x 259,328). The 16-bit index penalty is irrelevant here because the operands are absolute; see section 3.4.
+
+### 3.3 Design B: latch chain, 8-bit operands (fastest found)
+
+Weights as plain bytes, activations as plain bytes, X=1:
+
+```
+.a16
+.i8
+    ldx a:W_ROW+j      ; W[i][j], DBR = this row's bank
+    stx z:$1B          ; M7A = W*256 + u(x[j-1])   (old was left by the previous STY)
+    ldy a:XQ+j         ; x[j]
+    sty z:$1C          ; product P = (256*W + u(x[j-1])) * x[j]; old = x[j]
+    clc
+    adc z:$35          ; A += floor(P / 256) = W*x[j] + floor(u(x[j-1]) * x[j] / 256)
+    bvs fix_j
+```
+
+**The trick.** A single write to `$211B` leaves the previous byte in M7A's low half. Here that byte is always `x[j-1]`, because the only latch writes are this loop's own. The error term `floor(u(x[j-1]) * x[j] / 256)` depends **only on the activation vector, never on the weights**, so it is the same for every row. Call its sum over a row `E`. Running the same row code once on an all-zero weight row yields exactly `E`. Each row's true dot product is its sum minus `E`. Prime the latch before the first row with `sty z:$1C` of `x[n-1]`, so every row, including the first, starts from the same `old` ([derived]).
+
+A host simulation of the documented latch rule matched the plain integer dot product on 4,800 rows (lengths 64 and 172, random, all 127, all -127 with random signs, one nonzero) with zero mismatches ([derived] simulation, not hardware; section 9).
+
+Cost per MAC, FastROM: `ldx` 4 fetch-or-ROM cycles = 24, `stx` 2 fetches + 1 I/O = 18, `ldy` 3 fetches + 1 WRAM = 26, `sty` 18, `clc` 12, `adc` 2 fetches + 2 I/O = 24, `bvs` 12: **134 bus clocks, 15 code bytes**. SlowROM: **166**. ca65 V2.19 assembles this sequence to 15 bytes (`AE ll hh 86 1B AC ll hh 84 1C 18 65 35 70 rr`) ([derived] assembled on the host).
+
+Extra costs, all [estimate]: refresh x1.030, about 3 clocks per MAC of per-row overhead (save the sum, switch DBR, call and return) on 64-wide rows, about 2 clocks per MAC of overflow fix-ups, and one zero row per distinct input vector (21 per token, about 0.6% of MACs). Total about **143 wall clocks per MAC FastROM, 176 SlowROM**, against the 179.2 and 220.5 the repo assumes.
+
+Parity risk: the result is only exact if nothing else writes `$210D-$210E` or `$211B-$2120` during the whole matrix, not only between two `$211B` writes. That makes the NMI rule stricter (section 6).
+
+### 3.4 Layout that makes absolute operands possible
+
+Both designs use X and Y as data registers, so no index register is left for the weight pointer. The weight row is reached by **DBR plus a fixed absolute address**: rows that share a code path sit at the same address in different banks.
+
+- **Bank-sliced layout.** Row `r` of a matrix goes to bank `$80 + (r mod 64)` at address `base + (r div 64) * n`. The 64 rows of one slot run the same unrolled code, one per DBR value. Changing DBR between rows is `ldx #bank`, `phx`, `plb`, 9 cycles ([source] WDC cycle counts), which is negligible per row.
+- **ROM cost.** 64 banks of 32 KiB is a 2 MiB LoROM ([derived]). That is a common commercial size and below the 6 MB maximum in [research.md](research.md) section 2.2. The 3,192 rows of width 64 need about 50 slots, and the 320 rows of width 172 need 5. At 15 code bytes per MAC plus an out-of-line fix-up of about 10 bytes, that is about 50 x 1.6 KiB + 5 x 4.2 KiB = about 101 KiB of unrolled code ([estimate]). ROM is not the constraint ([source] optimization.md rule 7).
+- **Readability.** The unrolled code is one `.repeat` block per row width, a ca65 directive in hand-written source ([source] ca65 `.REPEAT`). The weights stay a data table. This is not rule 22's weights-as-immediates, which put the weights in the instruction stream.
+- **Loop alternative.** Without the layout, a counted loop needs an index register, which forces Design A's 16-bit index or a width flip. The loop then pays about 2 cycles per MAC for `dex` / `bne` at 2x unroll, plus the index cost: about 12 more clocks per MAC ([estimate]).
+
+### 3.5 Attention dot products
+
+`q . k_t` and `sum_t a_t v_t` read the KV cache in WRAM banks `$7E-$7F`, which have no I/O window, and at runtime addresses, so neither the bank-sliced layout nor Design B applies directly. With D at `$2100` the ports stay reachable from any DBR. Storing K and V as `(junk, value)` words lets Design A's zero-latch store pair work with a 16-bit index. That is about 170 to 180 clocks per MAC ([estimate]). At position 50 attention is 32,640 of 291,968 MACs (11%). At position 255 it is 163,840 of 423,168 (39%), so the attention kernel matters more as the story grows ([derived] from [math.md](math.md) section 1 shapes).
+
+## 4. Memory placement
+
+- **FastROM** needs three things: header byte `$FFD5` bit 4 set, `MEMSEL` bit 0 set, and code and weights linked at `$80:8000` and up ([source] fullsnes "420Dh - MEMSEL"). It needs 120 ns ROM, against 200 ns for SlowROM ([source] fullsnes). For Design B it cuts the bus count from 166 to 134 (19%) ([derived]). elya-snes measured only 14% on its engine "because the engine's operands live in WRAM and WRAM is 8 master clocks whatever MEMSEL says" ([reported]). Design B reads one WRAM byte per MAC, so it keeps most of the gain.
+- **Hot code in FastROM, never copied to WRAM.** A WRAM copy of Design B fetches its 15 code bytes at 8 clocks instead of 6, adding 30 clocks per MAC ([derived]). Self-modifying code (ricohlm's RAM stub, which wins on the NES because its RAM is as fast as anything else) loses here. This confirms [optimization.md](optimization.md) rule 14.
+- **Tables** (exp, rsqrt, SiLU, RoPE) belong in FastROM too: a table byte read from ROM is 6 clocks, against 8 from WRAM.
+- **SRAM** at `$70:0000` is SlowROM-region timing, 8 clocks, so nothing hot goes there ([source] fullsnes speed areas: only banks `$80-$FF` follow `MEMSEL`).
+
+## 5. Other techniques, with their cycle math
+
+| Technique | Cycle math | Verdict |
+| --- | --- | --- |
+| Quarter-square tables (ricohlm's NES kernel) | 570.9 SlowROM, 467.6 FastROM ([reported] elya-snes) | Out. The PPU multiplier is signed and has no wait. |
+| 5A22 `$4202/$4203` alone | 8-cycle wait; unsigned, so needs ricohlm's bias and row-sum correction; 317.3 / 261.8 ([reported]) | Out as the main path. |
+| Both multipliers interleaved | Hiding the 8-cycle wait does not remove the operand loads, stores and accumulate, which are the cost (section 2) | No gain expected ([estimate]). Not worth the complexity. |
+| Two weights packed into one M7A | 16-bit factor x int8 gives overlapping partial products; not separable exactly | Out on parity. |
+| Pre-packed `(x, W)` words, one 16-bit store per MAC | 136.0 FastROM lower bound, but building the pairs at runtime costs more than it saves ([reported] elya-snes footnote 2) | Out. |
+| Weights as immediates (`ldx #W`) | Saves 12 clocks per MAC on Design B (2-byte `ldx #` instead of 3-byte `ldx abs` plus a ROM byte) ([derived]) | Out under the language rule ([optimization.md](optimization.md) rule 22). |
+| Zero-activation skip | ricohlm measured 3.3% exact zeros ([source] ricohlm harness-and-evals). A per-MAC `beq` costs more than 3.3% of 134 clocks. | Out for row-major kernels. |
+| Classifier skip during prompt prefill | ricohlm skips the 512 x 64 classifier for prompt tokens with bit-identical KV state ([source] ricohlm math.md 3.1). That is 32,768 MACs, 11.2% of a position-50 token. | **In.** A pure port. |
+| `MVN` / `MVP` | 7 cycles per byte (WDC table): 3 fetches + read + write + 2 internal, about 46 clocks per byte for WRAM to WRAM from FastROM code ([derived]) | Only for WRAM to WRAM, which DMA cannot do ([source] fullsnes). |
+| General DMA | 8 clocks per byte plus channel setup; stops the CPU ([source] fullsnes) | For VRAM, CGRAM, OAM and SRAM copies, between tokens. |
+| HDMA | Runs every scanline, even in forced blank ([source] fullsnes), and steals cycles mid-line. elya-snes measured an HDMA sky at 2.33% of the model's time ([reported]). | Off during inference, as rule 17 says. Writes to `$210D-$210E` or `$211B-$2120` would also break Design B. |
+| `JMP (abs,X)` / `JSR (abs,X)` dispatch | 6 and 8 cycles ([source] WDC table) | Fine for picking a slot routine once per row. Never per MAC. |
+| `PHB` / `PLB` | 3 and 4 cycles ([source] WDC table) | Fine per row, as in section 3.4. |
+| Stack as a pointer (`PLA`/`PLX` walking a vector) | Fast reads, but any NMI pushes over the data | Out while NMI is enabled. |
+
+## 6. Interrupts and the screen during compute
+
+- **NMI cost is the second-largest lever after the kernel.** elya-snes measured 61,302 clocks per frame inside its NMI handler with its game layer running, 17.2% of the frame ([reported]). ricohlm budgets at most 2,200 CPU cycles per frame for its NMI, about 7.4% ([source] ricohlm math.md). An NMI that only acknowledges `$4210`, reads the auto-joypad result at `$4218` and sets a flag costs about 50 to 100 cycles, under 0.2% of a 357,368-clock frame ([estimate]).
+- **Auto-joypad** runs in hardware for 4,224 master clocks after vblank starts ([source] fullsnes, auto-joypad section). Read `$4218` only after `$4212` bit 0 clears. Never bit-bang `$4016`, which is 12-clock I/O ([source] SNESdev Timing).
+- **The NMI must save and restore D and DBR** (`phd`, `phb` ... `plb`, `pld`), because the kernel runs with D at `$2100` and DBR on a weight bank. It must not write `$210D-$210E` or `$211B-$2120` at all while a matrix is in flight. Scroll updates wait until the matrix ends.
+- **Forced blank does not speed up the CPU** ([reported] elya-snes, section 1). Keep the display on for the terminal. Turn off HDMA and Mode 7 during inference.
+- **IRQ.** No H/V IRQ during inference. The only other per-line tax is refresh.
+
+## 7. Non-MAC kernels
+
+These must stay bit-identical to the host integer reference that ricohlm and this repo share ([decisions.md](decisions.md) D1). So the formats stay ricohlm's: Q6 attention scores with a 768-entry uint16 exp table, a Q4.11 residual, the `LUT_RSQRT` and `LUT_SQ256` tables for RMSNorm, and the 8 x 256 SiLU table ([source] ricohlm math.md and `src/kernels/*.inc` headers). Changing a format means new receipts on both repos. The SNES gains are in how fast the same values are computed:
+
+- **Squares for RMSNorm** can come from the PPU multiplier: two `$211B` writes, one `$211C` write and one 16-bit read, under 100 clocks with D at `$2100`. The table result and the multiplier result are the same integer, so either matches the reference ([derived]). With 64 squares per norm this is noise either way. Pick whichever reads more clearly.
+- **16-bit table reads.** With A=16, one `lda abs,X` (X=1, no page cross) returns a uint16 exp or rsqrt entry in 5 cycles, against two 8-bit reads and a combine on the 6502 ([source] WDC). Page-align each table so no read crosses a page ([derived] WDC note 4).
+- **Argmax over 512 logits.** Greedy decoding, which every T2 receipt uses, needs only argmax, never softmax over the vocabulary. ricohlm's `argmax_512` already works this way ([source] ricohlm `sampler.inc`). On a 16-bit compare it is about 512 x 15 cycles, about 2 ms ([estimate]).
+- **Division.** The 5A22 divider is unsigned 16 / 8 in 16 cycles ([source] fullsnes). Use it only where its truncation matches the reference exactly. ricohlm's reciprocal tables avoid division entirely, so they stay the default.
+- **The overhead factor.** [math.md](math.md) assumes 5% for all non-MAC work. ricohlm's own model uses about 15% ([source] ricohlm math.md, "Non-MAC overhead ... ~15%"). On the SNES the MACs get cheaper, so the non-MAC share should rise, not fall. Section 8 shows both.
+
+## 8. Ranking for this model
+
+Each gain is that technique's own effect on the repo's formula at position 50, FastROM unless noted, holding the rest of Design B fixed. Baseline is the repo's current 2.56 s ([math.md](math.md) section 4). All of it is [estimate].
+
+| Rank | Technique | Effect per MAC | Estimated s/token effect | Main source |
+| ---: | --- | --- | --- | --- |
+| 1 | **Latch-chain kernel (Design B)** with bank-sliced layout and unrolled per-slot code | 179.2 to about 143 wall clocks | **2.56 to 2.10 s (-18%)**, 3.15 to 2.60 s SlowROM | fullsnes latch rule, WDC table, section 3.3 |
+| 2 | **Lean NMI, no HDMA, no Mode 7** during inference | avoids up to 17.2% of each frame | avoids up to +0.4 s per token against a game-style NMI | elya-snes measured NMI and HDMA share |
+| 3 | **FastROM** (`MEMSEL`, header bit, `$80+` link) | 176 to 143 wall | 2.52 to 2.10 s (-17%) | SNESdev Timing, fullsnes MEMSEL |
+| 4 | **No width changes in the hot loop**, A=16 with X=8 | avoids +36 per MAC | avoids 2.10 to 2.57 s | WDC notes 1 and 8 |
+| 5 | **Latch chain over zero-latch** (Design B over A) | 170 to 143 wall | 2.44 to 2.10 s (-14%) | section 3.2 and 3.3 |
+| 6 | **Classifier skip during prefill** | 32,768 fewer MACs per prompt token | -11% per prompt token, none while generating | ricohlm math.md 3.1 |
+| 7 | **Page-aligned D at `$2100`** for the ports | -12 per MAC; a misaligned D would cost +18 | 2.26 to 2.10 s (-7%) | WDC note 2, fullsnes `D=2100h` note |
+| 8 | **Signed-overflow fix-up** instead of a per-MAC 24-bit add | about 2 per MAC on average, against about 30 for adding a high byte on every MAC | about -0.4 s against the naive 24-bit form | section 3.1, host simulation |
+
+Combined estimate for Design B, position 50: **2.10 s per token FastROM, 2.60 s SlowROM** with the repo's 5% overhead, or 2.30 s and 2.84 s with ricohlm's 15%. At position 255: 3.25 s FastROM and 4.01 s SlowROM. For comparison, the repo's current figures are 2.56, 3.15 and 3.71 ([derived] same formula, attention at 179.2 and 220.5).
+
+## 9. How these were checked, and what is not verified
+
+- **Checked on the host.** The latch-chain identity was simulated in a short script that applies fullsnes's write-twice rule literally (`M7A = new * 256 + old`, `$211C` also sets `old`, the product read as bits 8 to 23). Result: 4,800 rows exact, 1.8% fix-up rate on random data. Design B's instruction sequence was assembled with ca65 to confirm its 15-byte encoding. Neither check ran on a console or an emulator. **[unverified] on hardware.**
+- **[unverified]** That real consoles and accurate emulators implement `old` exactly as fullsnes describes for single writes to `$211B`. The SNESdev page documents the same rule ("M7A = (value << 8) | mode7_latch"), but it has not been tested here. The first Wave 1 bench should be a test ROM that runs Design B against a host-computed sum on the edge vectors.
+- **[unverified]** The overflow fix-up rate on real `stories260K` activations. Random data gave 1.8%.
+- **[unverified]** The per-row overhead (3 clocks per MAC) and the unrolled code size (about 101 KiB).
+- **[unverified]** Whether the 16-bit `$211A` store in Design A is harmless on hardware outside Mode 7. fullsnes describes M7SEL as a Mode 7 display setting only.
+- **Not consulted.** The Eyes and Lichty programming manual (no copy was available, so every cycle fact here is from the WDC datasheet), Anomie's register docs, the SNESdev forums and the Super Famicom wiki pages on timing. A follow-up pass should cross-check sections 1 and 2 against them.
+
+## 10. SA-1 track (optional, mostly unverified)
+
+From fullsnes "SNES Cart SA-1" ([source]):
+
+- A 65C816 at 10.74 MHz (half the master clock) that reaches memory at that rate "or less, if the SNES does simultaneously access cartridge memory".
+- **The SNES CPU's 3.58 MHz FastROM mode "may not be used in combination with the SA-1".** The SNES side of an SA-1 build is SlowROM. This is missing from [decisions.md](decisions.md) D5.
+- 2 KiB I-RAM at 10.74 MHz. SA-1 DMA rates are 10.74 MHz ROM to I-RAM and 5.37 MHz for anything involving BW-RAM, which suggests BW-RAM is half speed **[unverified]** for CPU access.
+- Arithmetic unit: `$2250` mode (0 multiply, 1 divide, 2 multiply-sum, and writing mode 2 clears the sum). MA (`$2251-$2252`) is signed 16-bit and kept after a multiply. MB (`$2253-$2254`) is signed 16-bit, destroyed after use, and the write to `$2254` starts the operation. Multiply-sum takes 6 SA-1 cycles. The 40-bit sum is at `$2306-$230A`. The overflow flag only trips on 40-bit overflow.
+
+A row-major multiply-sum loop: x as sign-extended words in I-RAM and W as sign-extended words in ROM, one 16-bit store to MA and one to MB per MAC. That is about 18 to 20 SA-1 cycles per MAC if I/O and ROM run without waits **[unverified]**, or 0.51 to 0.57 s per token at position 50 ([estimate], inside the repo's 0.33 to 0.65 s range). The multiply-sum keeps the sum in hardware, so there is no software 24-bit accumulator. It is **[unverified]** whether the next MAC's MA write may land during the 6-cycle operation, and how much the SNES CPU slows the SA-1 when it fetches from the cartridge. The SNES side should run from WRAM while the SA-1 computes.
+
+## 11. ca65 practice and measurement
+
+- `.p816` plus `.smart` tracks `REP` / `SEP` and sets immediate operand sizes. The manual warns that smart mode "cannot trace the execution flow", so every label reached by a branch or a call starts with explicit `.a8`/`.a16`/`.i8`/`.i16` ([source] ca65 `.SMART`, `.A16`, `.I16`). These directives emit no code.
+- **Width macros.** One macro per state change (for example `A16` expanding to `rep #$20` then `.a16`) keeps the assembler and the CPU in step. A wrong width is a silent bug that shifts every later operand byte.
+- **Address-size prefixes.** `z:` forces direct page, `a:` absolute, `f:` far. With D at `$2100`, write `stx z:$1B`, never `stx $211B`, which would assemble as absolute and cost one more fetch.
+- **`.assert`** at assembly time for every layout invariant: tables page-aligned, no weight row crossing a bank, slot code fitting its bank.
+- **Measuring.** The repo's rule 20 (latch the H/V counters, `$2137` then `$213C/$213D`) stays the reference method. Mesen's debugger has a performance profiler that reports cycles per function ([source] [Mesen docs](https://www.mesen.ca/docs/debugging/performanceprofiler.html)), plus an event viewer and a trace logger, and Mesen 2 covers the SNES ([source] [Mesen2 README](https://github.com/SourMesen/Mesen2)). bsnes-plus adds SA-1 debugging ([source] [bsnes-plus README](https://github.com/devinacker/bsnes-plus)). Whether MesenCE runs SNES ROMs headless is still open ([research.md](research.md) section 7).
+
+## 12. Corrections and gaps in the current docs
+
+1. [optimization.md](optimization.md) rule 17 names `$210D-$2114` as sharing the Mode 7 latch. fullsnes says the shared `old` latch covers `$210D-$210E` and `$211B-$2120`, while `$210F-$2114` use a separate BG latch. The rule is safe, just broader than needed. For Design B it is too weak: no write to those registers may happen anywhere in a matrix, not only between two `$211B` writes.
+2. Rule 11 says a 16-bit index "adds a cycle to indexed addressing". Per WDC note 4 that cycle applies to `abs,X`, `abs,Y` and `(dp),Y`, and to writes, but not to `dp,X`. The rule's conclusion still holds.
+3. Rules 1 and 2 describe the textbook two-write form. They are correct, but they miss both the zero-latch and the latch-chain forms (section 3), which drop a write per MAC.
+4. Rule 8 keeps the hot vectors on the direct page. Design B wants D at `$2100` and the vectors at absolute low-WRAM addresses. That is a rule change for decisions.md, not a fix.
+5. [math.md](math.md) section 4's 5% non-MAC overhead is lower than ricohlm's own 15%, with no source for the difference. It should show both until measured.
+6. [architecture.md](architecture.md) section 2 plans a 512 KiB, 16-bank LoROM. The bank-sliced layout wants 64 banks (2 MiB). That is a decision to make, not an error.
+7. D5 and the SA-1 rows miss fullsnes's note that the SNES side cannot use FastROM alongside an SA-1.
