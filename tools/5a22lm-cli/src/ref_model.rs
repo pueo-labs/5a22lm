@@ -457,28 +457,7 @@ impl IntTransformer {
                 scales.len() - so
             ));
         }
-        let mut cursor = 0_usize;
-        let sq256 = read_u16s(&luts, &mut cursor, 256)?;
-        let rsqrt = read_u16s(&luts, &mut cursor, 768)?;
-        let exp_lut = read_u16s(&luts, &mut cursor, 768)?;
-        if cursor + 2048 > luts.len() {
-            return Err("sig lut truncated".to_string());
-        }
-        let sig_lut = luts[cursor..cursor + 2048].to_vec();
-        cursor += 2048;
-        let rope_n = convert::ROPE_POSITIONS * convert::ROPE_PAIRS;
-        let rope_cos = read_i16s(&luts, &mut cursor, rope_n)?;
-        let rope_sin = read_i16s(&luts, &mut cursor, rope_n)?;
-        if cursor + 256 != luts.len() {
-            return Err(format!("lut size {}: cursor {cursor}", luts.len()));
-        }
-        let mut recip128 = [0_i32; 128];
-        let mut scale_m128 = [0_u8; 128];
-        for i in 0..128 {
-            recip128[i] = i32::from(luts[cursor]);
-            scale_m128[i] = luts[cursor + 1];
-            cursor += 2;
-        }
+        let parsed = parse_luts(&luts)?;
         let norm_i16 = read_i16s(&norms, &mut 0, norms.len() / 2)?;
         let mut no = 0_usize;
         let mut layers = Vec::with_capacity(N_LAYERS);
@@ -505,17 +484,47 @@ impl IntTransformer {
         }
         let slots = N_LAYERS * MAX_POS;
         Ok(Self {
-            sq256,
-            rsqrt,
-            exp_lut,
-            sig_lut,
-            rope_cos,
-            rope_sin,
-            recip128,
-            scale_m128,
+            sq256: parsed.sq256,
+            rsqrt: parsed.rsqrt,
+            exp_lut: parsed.exp_lut,
+            sig_lut: parsed.sig_lut,
+            rope_cos: parsed.rope_cos,
+            rope_sin: parsed.rope_sin,
+            recip128: parsed.recip128,
+            scale_m128: parsed.scale_m128,
             emb: mats[0].clone_matrix(),
             layers,
             rms_final,
+            k_cache_q: vec![0; slots * 32],
+            k_cache_m: vec![0; slots],
+            k_cache_e: vec![0; slots],
+            v_cache_q: vec![0; slots * 32],
+            v_cache_m: vec![0; slots],
+            v_cache_e: vec![0; slots],
+            residual_sat: 0,
+            other_sat: 0,
+            max_abs_res_q11: 0,
+            max_abs_qk_q9: 0,
+        })
+    }
+
+    /// LUTs only. The matrices and caches are empty so a kernel bench can call
+    /// softmax, SwiGLU, RoPE, and RMSNorm without a weight file.
+    pub fn from_luts(luts: &[u8]) -> Result<Self, String> {
+        let parsed = parse_luts(luts)?;
+        let slots = N_LAYERS * MAX_POS;
+        Ok(Self {
+            sq256: parsed.sq256,
+            rsqrt: parsed.rsqrt,
+            exp_lut: parsed.exp_lut,
+            sig_lut: parsed.sig_lut,
+            rope_cos: parsed.rope_cos,
+            rope_sin: parsed.rope_sin,
+            recip128: parsed.recip128,
+            scale_m128: parsed.scale_m128,
+            emb: empty_qmatrix(),
+            layers: (0..N_LAYERS).map(|_| empty_layer()).collect(),
+            rms_final: [0; DIM],
             k_cache_q: vec![0; slots * 32],
             k_cache_m: vec![0; slots],
             k_cache_e: vec![0; slots],
@@ -1024,6 +1033,76 @@ fn read_matrix(
     })
 }
 
+struct ParsedLuts {
+    sq256: Vec<u16>,
+    rsqrt: Vec<u16>,
+    exp_lut: Vec<u16>,
+    sig_lut: Vec<u8>,
+    rope_cos: Vec<i16>,
+    rope_sin: Vec<i16>,
+    recip128: [i32; 128],
+    scale_m128: [u8; 128],
+}
+
+fn parse_luts(luts: &[u8]) -> Result<ParsedLuts, String> {
+    let mut cursor = 0_usize;
+    let sq256 = read_u16s(luts, &mut cursor, 256)?;
+    let rsqrt = read_u16s(luts, &mut cursor, 768)?;
+    let exp_lut = read_u16s(luts, &mut cursor, 768)?;
+    if cursor + 2048 > luts.len() {
+        return Err("sig lut truncated".to_string());
+    }
+    let sig_lut = luts[cursor..cursor + 2048].to_vec();
+    cursor += 2048;
+    let rope_n = convert::ROPE_POSITIONS * convert::ROPE_PAIRS;
+    let rope_cos = read_i16s(luts, &mut cursor, rope_n)?;
+    let rope_sin = read_i16s(luts, &mut cursor, rope_n)?;
+    if cursor + 256 != luts.len() {
+        return Err(format!("lut size {}: cursor {cursor}", luts.len()));
+    }
+    let mut recip128 = [0_i32; 128];
+    let mut scale_m128 = [0_u8; 128];
+    for i in 0..128 {
+        recip128[i] = i32::from(luts[cursor]);
+        scale_m128[i] = luts[cursor + 1];
+        cursor += 2;
+    }
+    Ok(ParsedLuts {
+        sq256,
+        rsqrt,
+        exp_lut,
+        sig_lut,
+        rope_cos,
+        rope_sin,
+        recip128,
+        scale_m128,
+    })
+}
+
+fn empty_qmatrix() -> QMatrix {
+    QMatrix {
+        n_in: 0,
+        n_out: 0,
+        w: Vec::new(),
+        sm: Vec::new(),
+        se: Vec::new(),
+    }
+}
+
+fn empty_layer() -> IntLayer {
+    IntLayer {
+        wq: empty_qmatrix(),
+        wk: empty_qmatrix(),
+        wv: empty_qmatrix(),
+        wo: empty_qmatrix(),
+        w1: empty_qmatrix(),
+        w3: empty_qmatrix(),
+        w2: empty_qmatrix(),
+        rms_att: [0; DIM],
+        rms_ffn: [0; DIM],
+    }
+}
+
 fn read_u16s(buf: &[u8], at: &mut usize, n: usize) -> Result<Vec<u16>, String> {
     if *at + n * 2 > buf.len() {
         return Err("u16 table truncated".to_string());
@@ -1246,6 +1325,13 @@ mod tests {
             max_abs_res_q11: 0,
             max_abs_qk_q9: 0,
         }
+    }
+
+    #[test]
+    fn two_equal_scores_softmax_to_one_half() {
+        let model = IntTransformer::from_luts(&crate::convert::build_luts()).unwrap();
+        assert_eq!(model.softmax_u8(&[0, 0]), vec![128, 128]);
+        assert_eq!(model.softmax_u8(&[0]), vec![255]);
     }
 
     #[test]

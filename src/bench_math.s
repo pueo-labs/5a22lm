@@ -1,0 +1,1393 @@
+; Scalar math bench. No model and no ROM bank map.
+;
+; Direct page stays at $0000. Results are little-endian words at WRAM $0400.
+; The directory after the marker is the only copy of the inputs. The host
+; reads that same byte stream.
+;
+; Division, the 16-by-16 product, and the round-half-up shift are software.
+; They prove softmax, SwiGLU, and RoPE. They are not the production matrix
+; product. That stays the PPU multiplier in the matrix bench.
+;
+; LUT bytes are produced by the host converter and included from a temp file.
+; Offsets match luts.bin: exp at 2048, sigmoid at 3584, RoPE cos at 5632,
+; RoPE sin at 9728.
+
+.p816
+.smart
+.include "hw.inc"
+
+EXP_OFF = 2048
+SIG_OFF = 3584
+COS_OFF = 5632
+SIN_OFF = 9728
+
+.segment "CODE"
+
+.proc rti_stub
+    rti
+.endproc
+
+; Enter with A 16-bit and X 8-bit. The word in A is stored and the cursor moves.
+.proc store16
+    sep #$10
+    .a16
+    .i8
+    ldx a:$0018
+    sta a:$0400, x
+    inx
+    inx
+    txa
+    sep #$20
+    .a8
+    sta a:$0018
+    rts
+.endproc
+
+.proc advance
+    rep #$20
+    .a16
+    inc a:$0012
+    sep #$20
+    .a8
+    rts
+.endproc
+
+; Returns the next directory word in A, with A 16-bit.
+.proc read_word_a
+    rep #$20
+    .a16
+    lda ($12)
+    inc a:$0012
+    inc a:$0012
+    rts
+.endproc
+
+; X is the destination. Four bytes, pointer advances.
+.proc load4
+    sep #$30
+    .a8
+    .i8
+    ldy #4
+@loop:
+    lda ($12)
+    sta a:$0000, x
+    jsr advance
+    inx
+    dey
+    bne @loop
+    rts
+.endproc
+
+.proc move30_to_24
+    sep #$30
+    .a8
+    .i8
+    ldx #0
+@copy:
+    lda a:$0030, x
+    sta a:$0024, x
+    inx
+    cpx #4
+    bne @copy
+    rts
+.endproc
+
+.proc move24_to_a0
+    sep #$30
+    .a8
+    .i8
+    ldx #0
+@copy:
+    lda a:$0024, x
+    sta a:$00a0, x
+    inx
+    cpx #4
+    bne @copy
+    rts
+.endproc
+
+.proc store32
+    rep #$20
+    .a16
+    lda a:$0024
+    jsr store16
+    rep #$20
+    .a16
+    lda a:$0026
+    jsr store16
+    sep #$20
+    .a8
+    rts
+.endproc
+
+; Two's complement of the 16-bit word at X.
+.proc neg16_x
+    sep #$30
+    .a8
+    .i8
+    lda a:$0000, x
+    eor #$ff
+    clc
+    adc #1
+    sta a:$0000, x
+    inx
+    lda a:$0000, x
+    eor #$ff
+    adc #0
+    sta a:$0000, x
+    rts
+.endproc
+
+.proc neg32_24
+    sep #$30
+    .a8
+    .i8
+    ldx #0
+@inv:
+    lda a:$0024, x
+    eor #$ff
+    sta a:$0024, x
+    inx
+    cpx #4
+    bne @inv
+    clc
+    lda a:$0024
+    adc #1
+    sta a:$0024
+    lda a:$0025
+    adc #0
+    sta a:$0025
+    lda a:$0026
+    adc #0
+    sta a:$0026
+    lda a:$0027
+    adc #0
+    sta a:$0027
+    rts
+.endproc
+
+.proc abs32_24
+    sep #$30
+    .a8
+    .i8
+    lda a:$0027
+    bpl @pos
+    jsr neg32_24
+@pos:
+    rts
+.endproc
+
+; Unsigned 32/32 restoring division. Numerator at $30 becomes the quotient.
+; Denominator at $34. Remainder at $38. Denominator 0 is not called.
+.proc div32
+    sep #$30
+    .a8
+    .i8
+    rep #$20
+    .a16
+    lda #0
+    sta a:$0038
+    sta a:$003a
+    sep #$20
+    .a8
+    ldx #32
+@bit:
+    lda a:$0030
+    asl a
+    sta a:$0030
+    lda a:$0031
+    rol a
+    sta a:$0031
+    lda a:$0032
+    rol a
+    sta a:$0032
+    lda a:$0033
+    rol a
+    sta a:$0033
+    lda a:$0038
+    rol a
+    sta a:$0038
+    lda a:$0039
+    rol a
+    sta a:$0039
+    lda a:$003a
+    rol a
+    sta a:$003a
+    lda a:$003b
+    rol a
+    sta a:$003b
+    lda a:$003b
+    cmp a:$0037
+    bcc @nosub
+    bne @dosub
+    lda a:$003a
+    cmp a:$0036
+    bcc @nosub
+    bne @dosub
+    lda a:$0039
+    cmp a:$0035
+    bcc @nosub
+    bne @dosub
+    lda a:$0038
+    cmp a:$0034
+    bcc @nosub
+@dosub:
+    sec
+    lda a:$0038
+    sbc a:$0034
+    sta a:$0038
+    lda a:$0039
+    sbc a:$0035
+    sta a:$0039
+    lda a:$003a
+    sbc a:$0036
+    sta a:$003a
+    lda a:$003b
+    sbc a:$0037
+    sta a:$003b
+    lda a:$0030
+    ora #1
+    sta a:$0030
+@nosub:
+    dex
+    beq @divdone
+    jmp @bit
+@divdone:
+    rts
+.endproc
+
+; Signed 16-by-16. $20 and $22 are the factors. The product is the i32 at $24.
+.proc mul_i16
+    sep #$30
+    .a8
+    .i8
+    lda a:$0021
+    eor a:$0023
+    and #$80
+    sta a:$002e
+    lda a:$0021
+    bpl @apos
+    ldx #$20
+    jsr neg16_x
+@apos:
+    lda a:$0023
+    bpl @bpos
+    ldx #$22
+    jsr neg16_x
+@bpos:
+    rep #$20
+    .a16
+    lda #0
+    sta a:$0024
+    sta a:$0026
+    lda a:$0020
+    sta a:$0028
+    lda #0
+    sta a:$002a
+    sep #$20
+    .a8
+    ldx #16
+@bit:
+    lda a:$0022
+    and #1
+    beq @noadd
+    clc
+    lda a:$0024
+    adc a:$0028
+    sta a:$0024
+    lda a:$0025
+    adc a:$0029
+    sta a:$0025
+    lda a:$0026
+    adc a:$002a
+    sta a:$0026
+    lda a:$0027
+    adc a:$002b
+    sta a:$0027
+@noadd:
+    lda a:$0028
+    asl a
+    sta a:$0028
+    lda a:$0029
+    rol a
+    sta a:$0029
+    lda a:$002a
+    rol a
+    sta a:$002a
+    lda a:$002b
+    rol a
+    sta a:$002b
+    lda a:$0023
+    lsr a
+    sta a:$0023
+    lda a:$0022
+    ror a
+    sta a:$0022
+    dex
+    bne @bit
+    lda a:$002e
+    beq @done
+    jsr neg32_24
+@done:
+    rts
+.endproc
+
+; Round-half-up shift of the i32 at $24. The shift is the signed byte at $1A.
+; A negative shift is a left shift. Zero leaves the value alone.
+.proc rshift_round
+    sep #$30
+    .a8
+    .i8
+    lda a:$001A
+    bne @nonzero
+    rts
+@nonzero:
+    bpl @positive
+    jmp @left
+@positive:
+    lda a:$0027
+    and #$80
+    sta a:$002e
+    jsr abs32_24
+    lda #1
+    sta a:$0028
+    stz a:$0029
+    stz a:$002a
+    stz a:$002b
+    lda a:$001A
+    sec
+    sbc #1
+    beq @added
+    tax
+@build:
+    lda a:$0028
+    asl a
+    sta a:$0028
+    lda a:$0029
+    rol a
+    sta a:$0029
+    lda a:$002a
+    rol a
+    sta a:$002a
+    lda a:$002b
+    rol a
+    sta a:$002b
+    dex
+    bne @build
+@added:
+    clc
+    lda a:$0024
+    adc a:$0028
+    sta a:$0024
+    lda a:$0025
+    adc a:$0029
+    sta a:$0025
+    lda a:$0026
+    adc a:$002a
+    sta a:$0026
+    lda a:$0027
+    adc a:$002b
+    sta a:$0027
+    ldx a:$001A
+@right:
+    lda a:$0027
+    lsr a
+    sta a:$0027
+    lda a:$0026
+    ror a
+    sta a:$0026
+    lda a:$0025
+    ror a
+    sta a:$0025
+    lda a:$0024
+    ror a
+    sta a:$0024
+    dex
+    bne @right
+    lda a:$002e
+    beq @done
+    jsr neg32_24
+@done:
+    rts
+@left:
+    lda a:$001A
+    eor #$ff
+    clc
+    adc #1
+    tax
+@lshift:
+    lda a:$0024
+    asl a
+    sta a:$0024
+    lda a:$0025
+    rol a
+    sta a:$0025
+    lda a:$0026
+    rol a
+    sta a:$0026
+    lda a:$0027
+    rol a
+    sta a:$0027
+    dex
+    bne @lshift
+    rts
+.endproc
+
+; A 16-bit, candidate in A, max at $50. Carry set means the candidate is greater.
+.proc i16_gt_max
+    .a16
+    .i8
+    pha
+    sec
+    sbc a:$0050
+    beq @no
+    bvs @flip
+    bra @sign
+@flip:
+    eor #$8000
+@sign:
+    bmi @no
+    pla
+    sec
+    rts
+@no:
+    pla
+    clc
+    rts
+.endproc
+
+.proc run_divs
+    sep #$30
+    .a8
+    .i8
+    lda ($12)
+    sta a:$001c
+    jsr advance
+@case:
+    lda a:$001c
+    beq @done
+    ldx #$30
+    jsr load4
+    ldx #$34
+    jsr load4
+    jsr div32
+    jsr move30_to_24
+    jsr store32
+    dec a:$001c
+    bra @case
+@done:
+    rts
+.endproc
+
+.proc run_muls
+    sep #$30
+    .a8
+    .i8
+    lda ($12)
+    sta a:$001c
+    jsr advance
+@case:
+    lda a:$001c
+    beq @done
+    jsr read_word_a
+    .a16
+    sta a:$0020
+    sep #$20
+    .a8
+    jsr read_word_a
+    .a16
+    sta a:$0022
+    sep #$20
+    .a8
+    jsr mul_i16
+    jsr store32
+    dec a:$001c
+    bra @case
+@done:
+    rts
+.endproc
+
+.proc run_rshifts
+    sep #$30
+    .a8
+    .i8
+    lda ($12)
+    sta a:$001c
+    jsr advance
+@case:
+    lda a:$001c
+    beq @done
+    ldx #$24
+    jsr load4
+    lda ($12)
+    sta a:$001a
+    jsr advance
+    jsr rshift_round
+    jsr store32
+    dec a:$001c
+    bra @case
+@done:
+    rts
+.endproc
+
+.proc softmax_max
+    sep #$30
+    .a8
+    .i8
+    rep #$20
+    .a16
+    lda a:$0080
+    sta a:$0050
+    sep #$20
+    .a8
+    lda a:$001e
+    cmp #1
+    beq @done
+    tay
+    dey
+    ldx #2
+@scan:
+    cpy #0
+    beq @done
+    rep #$20
+    .a16
+    lda a:$0080, x
+    jsr i16_gt_max
+    bcc @keep
+    sta a:$0050
+@keep:
+    sep #$20
+    .a8
+    inx
+    inx
+    dey
+    bra @scan
+@done:
+    rts
+.endproc
+
+.proc softmax_zero_z
+    sep #$30
+    .a8
+    .i8
+    ldy a:$001e
+    ldx #0
+@out:
+    cpy #0
+    beq @done
+    rep #$20
+    .a16
+    lda #0
+    cpx #0
+    bne @store
+    lda #255
+@store:
+    jsr store16
+    sep #$20
+    .a8
+    inx
+    dey
+    bra @out
+@done:
+    rts
+.endproc
+
+.proc half_z
+    sep #$30
+    .a8
+    .i8
+    lda a:$0063
+    lsr a
+    sta a:$002b
+    lda a:$0062
+    ror a
+    sta a:$002a
+    lda a:$0061
+    ror a
+    sta a:$0029
+    lda a:$0060
+    ror a
+    sta a:$0028
+    rts
+.endproc
+
+.proc copy_z_to_den
+    sep #$30
+    .a8
+    .i8
+    ldx #0
+@copy:
+    lda a:$0060, x
+    sta a:$0034, x
+    inx
+    cpx #4
+    bne @copy
+    rts
+.endproc
+
+.proc div_one_weight
+    sep #$30
+    .a8
+    .i8
+    ldx a:$0016
+    lda #0
+    sta a:$0030
+    sta a:$0033
+    lda a:$0070, x
+    sta a:$0031
+    lda a:$0071, x
+    sta a:$0032
+    sec
+    lda a:$0030
+    sbc a:$0070, x
+    sta a:$0030
+    lda a:$0031
+    sbc a:$0071, x
+    sta a:$0031
+    lda a:$0032
+    sbc #0
+    sta a:$0032
+    lda a:$0033
+    sbc #0
+    sta a:$0033
+    clc
+    lda a:$0030
+    adc a:$0028
+    sta a:$0030
+    lda a:$0031
+    adc a:$0029
+    sta a:$0031
+    lda a:$0032
+    adc a:$002a
+    sta a:$0032
+    lda a:$0033
+    adc a:$002b
+    sta a:$0033
+    jsr div32
+    lda a:$0031
+    ora a:$0032
+    ora a:$0033
+    bne @sat
+    lda a:$0030
+    cmp #255
+    bcc @byte
+    beq @byte
+@sat:
+    lda #255
+@byte:
+    rep #$20
+    .a16
+    and #$00ff
+    jsr store16
+    sep #$20
+    .a8
+    rts
+.endproc
+
+.proc softmax_one
+    sep #$30
+    .a8
+    .i8
+    jsr softmax_max
+    rep #$20
+    .a16
+    lda #0
+    sta a:$0060
+    sta a:$0062
+    sep #$20
+    .a8
+    stz a:$0016
+    ldy a:$001e
+@weight:
+    cpy #0
+    beq @weightdone
+    ldx a:$0016
+    rep #$20
+    .a16
+    lda a:$0050
+    sec
+    sbc a:$0080, x
+    sta a:$0052
+    cmp #768
+    bcs @zerow
+    asl a
+    rep #$10
+    .i16
+    tax
+    lda luts + EXP_OFF, x
+    sta a:$0054
+    sep #$10
+    .i8
+    bra @acc
+@zerow:
+    lda #0
+    sta a:$0054
+@acc:
+    clc
+    lda a:$0060
+    adc a:$0054
+    sta a:$0060
+    lda a:$0062
+    adc #0
+    sta a:$0062
+    ldx a:$0016
+    lda a:$0054
+    sta a:$0070, x
+    sep #$20
+    .a8
+    inc a:$0016
+    inc a:$0016
+    dey
+    bra @weight
+@weightdone:
+    lda a:$0060
+    ora a:$0061
+    ora a:$0062
+    ora a:$0063
+    bne @divide
+    jmp softmax_zero_z
+@divide:
+    jsr half_z
+    jsr copy_z_to_den
+    stz a:$0016
+    ldy a:$001e
+@divw:
+    cpy #0
+    beq @done
+    jsr div_one_weight
+    inc a:$0016
+    inc a:$0016
+    dey
+    bra @divw
+@done:
+    rts
+.endproc
+
+.proc run_softmax
+    sep #$30
+    .a8
+    .i8
+    lda ($12)
+    sta a:$001c
+    jsr advance
+@case:
+    lda a:$001c
+    beq @done
+    lda ($12)
+    sta a:$001e
+    jsr advance
+    ldy a:$001e
+    ldx #0
+@copy:
+    cpy #0
+    beq @go
+    rep #$20
+    .a16
+    lda ($12)
+    sta a:$0080, x
+    inc a:$0012
+    inc a:$0012
+    sep #$20
+    .a8
+    inx
+    inx
+    dey
+    bra @copy
+@go:
+    jsr softmax_one
+    dec a:$001c
+    bra @case
+@done:
+    rts
+.endproc
+
+.proc max_abs_hb
+    sep #$30
+    .a8
+    .i8
+    stz a:$0050
+    stz a:$0051
+    ldy a:$001e
+    ldx #0
+@loop:
+    cpy #0
+    beq @done
+    rep #$20
+    .a16
+    lda a:$0090, x
+    bpl @pos
+    eor #$ffff
+    inc a
+@pos:
+    cmp a:$0050
+    bcc @keep
+    sta a:$0050
+@keep:
+    sep #$20
+    .a8
+    inx
+    inx
+    dey
+    bra @loop
+@done:
+    rts
+.endproc
+
+; e at $1D. Shift max_abs until it fits, at most 7 steps, matching swiglu_q11.
+.proc find_e
+    sep #$30
+    .a8
+    .i8
+    stz a:$001d
+@again:
+    lda a:$001d
+    cmp #7
+    bcs @done
+    rep #$20
+    .a16
+    lda a:$0050
+    ldx a:$001d
+    inx
+    inx
+    inx
+    inx
+@sh:
+    lsr a
+    dex
+    bne @sh
+    cmp #128
+    sep #$20
+    .a8
+    bcs @bump
+    rts
+@bump:
+    inc a:$001d
+    bra @again
+@done:
+    rts
+.endproc
+
+; i32 at $24 clamped to an i8 bit pattern in A.
+.proc clamp_i8
+    sep #$30
+    .a8
+    .i8
+    lda a:$0027
+    bmi @neg
+    lda a:$0025
+    ora a:$0026
+    ora a:$0027
+    bne @satpos
+    lda a:$0024
+    cmp #128
+    bcs @satpos
+    rts
+@satpos:
+    lda #127
+    rts
+@neg:
+    lda a:$0025
+    and a:$0026
+    and a:$0027
+    cmp #$ff
+    bne @satneg
+    lda a:$0024
+    cmp #$80
+    bcc @satneg
+    rts
+@satneg:
+    lda #$80
+    rts
+.endproc
+
+.proc load_sig
+    rep #$20
+    .a16
+    lda a:$001d
+    and #$00ff
+    xba
+    sta a:$0022
+    lda a:$001f
+    and #$00ff
+    ora a:$0022
+    rep #$10
+    .i16
+    tax
+    sep #$20
+    .a8
+    lda luts + SIG_OFF, x
+    sta a:$0022
+    stz a:$0023
+    sep #$10
+    .i8
+    rts
+.endproc
+
+.proc clamp_i16_store
+    rep #$20
+    .a16
+    lda a:$0026
+    beq @pos
+    cmp #$ffff
+    beq @negfit
+    lda a:$0026
+    bmi @satneg
+    bra @satpos
+@pos:
+    lda a:$0024
+    cmp #$8000
+    bcs @satpos
+    jsr store16
+    sep #$20
+    .a8
+    rts
+@negfit:
+    .a16
+    lda a:$0024
+    cmp #$8000
+    bcc @satneg
+    jsr store16
+    sep #$20
+    .a8
+    rts
+@satpos:
+    .a16
+    lda #32767
+    jsr store16
+    sep #$20
+    .a8
+    rts
+@satneg:
+    .a16
+    lda #$8000
+    jsr store16
+    sep #$20
+    .a8
+    rts
+.endproc
+
+.proc swiglu_one
+    sep #$30
+    .a8
+    .i8
+    jsr max_abs_hb
+    jsr find_e
+    stz a:$0016
+    ldy a:$001e
+@el:
+    cpy #0
+    beq @done
+    ldx a:$0016
+    rep #$20
+    .a16
+    lda a:$0090, x
+    sta a:$0024
+    sep #$20
+    .a8
+    lda a:$0025
+    bpl @pos
+    lda #$ff
+    sta a:$0026
+    sta a:$0027
+    bra @shift
+@pos:
+    stz a:$0026
+    stz a:$0027
+@shift:
+    lda a:$001d
+    clc
+    adc #4
+    sta a:$001a
+    jsr rshift_round
+    jsr clamp_i8
+    sta a:$001f
+    jsr load_sig
+    ldx a:$0016
+    rep #$20
+    .a16
+    lda a:$0090, x
+    sta a:$0020
+    sep #$20
+    .a8
+    jsr mul_i16
+    lda #8
+    sta a:$001a
+    jsr rshift_round
+    rep #$20
+    .a16
+    lda a:$0024
+    sta a:$0020
+    ldx a:$0016
+    lda a:$00a0, x
+    sta a:$0022
+    sep #$20
+    .a8
+    jsr mul_i16
+    lda #11
+    sta a:$001a
+    jsr rshift_round
+    jsr clamp_i16_store
+    inc a:$0016
+    inc a:$0016
+    dey
+    bra @el
+@done:
+    rts
+.endproc
+
+.proc run_swiglu
+    sep #$30
+    .a8
+    .i8
+    lda ($12)
+    sta a:$001c
+    jsr advance
+@case:
+    lda a:$001c
+    beq @done
+    lda ($12)
+    sta a:$001e
+    jsr advance
+    ldx #0
+    ldy a:$001e
+@hb:
+    cpy #0
+    beq @hb2
+    rep #$20
+    .a16
+    lda ($12)
+    sta a:$0090, x
+    inc a:$0012
+    inc a:$0012
+    sep #$20
+    .a8
+    inx
+    inx
+    dey
+    bra @hb
+@hb2:
+    ldx #0
+    ldy a:$001e
+@h2:
+    cpy #0
+    beq @go
+    rep #$20
+    .a16
+    lda ($12)
+    sta a:$00a0, x
+    inc a:$0012
+    inc a:$0012
+    sep #$20
+    .a8
+    inx
+    inx
+    dey
+    bra @h2
+@go:
+    jsr swiglu_one
+    dec a:$001c
+    bra @case
+@done:
+    rts
+.endproc
+
+.proc sub_saved_minus_24
+    sep #$30
+    .a8
+    .i8
+    sec
+    lda a:$00a0
+    sbc a:$0024
+    sta a:$0024
+    lda a:$00a1
+    sbc a:$0025
+    sta a:$0025
+    lda a:$00a2
+    sbc a:$0026
+    sta a:$0026
+    lda a:$00a3
+    sbc a:$0027
+    sta a:$0027
+    rts
+.endproc
+
+.proc add_saved_plus_24
+    sep #$30
+    .a8
+    .i8
+    clc
+    lda a:$00a0
+    adc a:$0024
+    sta a:$0024
+    lda a:$00a1
+    adc a:$0025
+    sta a:$0025
+    lda a:$00a2
+    adc a:$0026
+    sta a:$0026
+    lda a:$00a3
+    adc a:$0027
+    sta a:$0027
+    rts
+.endproc
+
+; One head. The eight i16 values are at $B0. Position is at $50.
+.proc rope_head
+    sep #$30
+    .a8
+    .i8
+    stz a:$001f
+@pair:
+    lda a:$001f
+    cmp #4
+    bcc @body
+    jmp @done
+@body:
+    rep #$20
+    .a16
+    lda a:$001f
+    and #$00ff
+    sta a:$0020
+    lda a:$0050
+    asl a
+    asl a
+    clc
+    adc a:$0020
+    asl a
+    rep #$10
+    .i16
+    tax
+    lda luts + COS_OFF, x
+    sta a:$0094
+    lda luts + SIN_OFF, x
+    sta a:$0096
+    sep #$30
+    .a8
+    .i8
+    lda a:$001f
+    asl a
+    asl a
+    tax
+    rep #$20
+    .a16
+    lda a:$00b0, x
+    sta a:$0090
+    lda a:$00b2, x
+    sta a:$0092
+    lda a:$0090
+    sta a:$0020
+    lda a:$0094
+    sta a:$0022
+    sep #$20
+    .a8
+    jsr mul_i16
+    jsr move24_to_a0
+    rep #$20
+    .a16
+    lda a:$0092
+    sta a:$0020
+    lda a:$0096
+    sta a:$0022
+    sep #$20
+    .a8
+    jsr mul_i16
+    jsr sub_saved_minus_24
+    lda #14
+    sta a:$001a
+    jsr rshift_round
+    jsr clamp_i16_store
+    rep #$20
+    .a16
+    lda a:$0090
+    sta a:$0020
+    lda a:$0096
+    sta a:$0022
+    sep #$20
+    .a8
+    jsr mul_i16
+    jsr move24_to_a0
+    rep #$20
+    .a16
+    lda a:$0092
+    sta a:$0020
+    lda a:$0094
+    sta a:$0022
+    sep #$20
+    .a8
+    jsr mul_i16
+    jsr add_saved_plus_24
+    lda #14
+    sta a:$001a
+    jsr rshift_round
+    jsr clamp_i16_store
+    inc a:$001f
+    jmp @pair
+@done:
+    rts
+.endproc
+
+.proc run_rope
+    sep #$30
+    .a8
+    .i8
+    lda ($12)
+    sta a:$001c
+    jsr advance
+@case:
+    lda a:$001c
+    beq @done
+    jsr read_word_a
+    .a16
+    sta a:$0050
+    sep #$20
+    .a8
+    lda ($12)
+    sta a:$001e
+    jsr advance
+@head:
+    lda a:$001e
+    beq @next
+    ldy #8
+    ldx #0
+@copy:
+    cpy #0
+    beq @go
+    rep #$20
+    .a16
+    lda ($12)
+    sta a:$00b0, x
+    inc a:$0012
+    inc a:$0012
+    sep #$20
+    .a8
+    inx
+    inx
+    dey
+    bra @copy
+@go:
+    jsr rope_head
+    dec a:$001e
+    bra @head
+@next:
+    dec a:$001c
+    bra @case
+@done:
+    rts
+.endproc
+
+.proc reset
+    sei
+    clc
+    xce
+    rep #$20
+    .a16
+    lda #0
+    tcd
+    sep #$30
+    .a8
+    .i8
+    ldx #$ff
+    txs
+    phk
+    plb
+    stz a:$0010
+    stz a:$0018
+    rep #$20
+    .a16
+    lda #dir
+    sta a:$0012
+    sep #$20
+    .a8
+    jsr run_divs
+    jsr run_muls
+    jsr run_rshifts
+    jsr run_softmax
+    jsr run_swiglu
+    jsr run_rope
+    lda #$01
+    sta a:$0010
+@forever:
+    bra @forever
+.endproc
+
+marker:
+    .byte "5A22LM-MATHBENCH", 0
+
+dir:
+    .byte 6
+    .dword 100, 4
+    .dword 0, 5
+    .dword 1000, 7
+    .dword $00ffffff, 3
+    .dword 100000, 1
+    .dword 10, 3
+    .byte 7
+    .word 7, 6
+    .word $fffb, 3
+    .word 5, $fffd
+    .word $fffc, $fffa
+    .word 100, 100
+    .word 300, 200
+    .word $8000, 2
+    .byte 7
+    .dword 100
+    .byte 1
+    .dword 5
+    .byte 1
+    .dword $fffffffb
+    .byte 1
+    .dword 42
+    .byte 0
+    .dword 5
+    .byte $ff
+    .dword 16384
+    .byte 14
+    .dword $fffffffb
+    .byte $ff
+    .byte 4
+    .byte 2
+    .word 0, 0
+    .byte 1
+    .word 0
+    .byte 3
+    .word 0, 100, $ffce
+    .byte 2
+    .word 0, 800
+    .byte 3
+    .byte 2
+    .word 0, 100
+    .word 1, 1
+    .byte 2
+    .word 2000, $ff9c
+    .word 500, 100
+    .byte 2
+    .word 3000, 0
+    .word 100, 0
+    .byte 2
+    .word 0
+    .byte 1
+    .word 100, 50, $ffec, 30, 0, 1, $ffff, 7
+    .word 1
+    .byte 2
+    .word 1, 2, 3, 4, 5, 6, 7, 8
+    .word 8, 7, 6, 5, 4, 3, 2, 1
+
+.include "math_luts.inc"
+
+.assert * < $ffc0, error, "math bench overflowed the header"
+
+.segment "HEADER"
+title:
+    .byte "MATH BENCH"
+    .res 21 - (* - title), $20
+    .byte $20, $00, $05, $00, $01, $00, $00
+    .word $0000
+    .word $0000
+
+.segment "VECTORS"
+    .word $0000, $0000
+    .word rti_stub, rti_stub, rti_stub, rti_stub
+    .word $0000, rti_stub
+    .word $0000, $0000
+    .word rti_stub, $0000, rti_stub, rti_stub
+    .word reset, rti_stub

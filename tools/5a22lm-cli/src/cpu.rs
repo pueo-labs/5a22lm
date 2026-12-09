@@ -1,4 +1,4 @@
-//! Enough of a 65816 to run the matrix bench and the T0 kernel bench.
+//! Enough of a 65816 to run the matrix bench and the kernel benches.
 //!
 //! Native mode, the width flags, a LoROM window, the low WRAM mirror, and the
 //! PPU multiply latch. Unimplemented opcodes fail the run. This is the T0
@@ -409,9 +409,50 @@ impl Cpu {
         }
     }
 
+    /// Rotate through carry. An 8-bit rotate keeps the high byte of A.
+    fn rotate_a(&mut self, left: bool) {
+        let eight = self.m8();
+        let cin = u16::from(self.flag(FLAG_C));
+        if eight {
+            let b = self.a as u8;
+            let (new, carry) = if left {
+                let wide = (u16::from(b) << 1) | cin;
+                (wide as u8, wide > 0xFF)
+            } else {
+                ((b >> 1) | ((cin as u8) << 7), b & 0x01 != 0)
+            };
+            self.a = (self.a & 0xFF00) | u16::from(new);
+            self.set_flag(FLAG_C, carry);
+            self.set_nz_width(u16::from(new), true);
+        } else {
+            let (new, carry) = if left {
+                let wide = (u32::from(self.a) << 1) | u32::from(cin);
+                ((wide as u16), wide > 0xFFFF)
+            } else {
+                ((self.a >> 1) | (cin << 15), self.a & 0x0001 != 0)
+            };
+            self.a = new;
+            self.set_flag(FLAG_C, carry);
+            self.set_nz_width(new, false);
+        }
+    }
+
     fn sbc(&mut self, value: u16) -> Result<(), String> {
         let mask = if self.m8() { 0x00FFu16 } else { 0xFFFF };
         self.adc(value ^ mask)
+    }
+
+    /// Compare A with `value`. C is set when A is above or equal. V is left alone.
+    fn cmp_a(&mut self, value: u16) {
+        let eight = self.m8();
+        let mask = if eight { 0x00FFu16 } else { 0xFFFF };
+        let a = self.a & mask;
+        let m = value & mask;
+        let diff = a.wrapping_sub(m);
+        self.set_flag(FLAG_C, a >= m);
+        self.set_flag(FLAG_Z, diff & mask == 0);
+        let sign = if eight { 0x0080u16 } else { 0x8000 };
+        self.set_flag(FLAG_N, diff & sign != 0);
     }
 
     fn cmp_index(&mut self, reg: u16, imm: u16) {
@@ -495,8 +536,19 @@ impl Cpu {
         let op_bank = self.pbr;
         let op = self.fetch()?;
         let fail = |this: &Self, detail: &str| {
+            let at = if op_pc >= 0x8000 {
+                usize::from(op_pc - 0x8000)
+            } else {
+                0
+            };
+            let end = (at + 8).min(this.rom.len());
+            let bytes: String = this.rom[at..end]
+                .iter()
+                .map(|b| format!("{b:02X}"))
+                .collect::<Vec<_>>()
+                .join(" ");
             Err(format!(
-                "{detail} at ${:02X}:{:04X} opcode ${op:02X} after {} steps",
+                "{detail} at ${:02X}:{:04X} opcode ${op:02X} after {} steps, bytes {bytes}",
                 op_bank, op_pc, this.steps
             ))
         };
@@ -699,6 +751,16 @@ impl Cpu {
                 let value = self.fetch_m()?;
                 self.logic(value, 2);
             }
+            0x0D => {
+                let addr = self.fetch16()?;
+                let value = self.read_m(self.dbr, addr)?;
+                self.logic(value, 1);
+            }
+            0x2D => {
+                let addr = self.fetch16()?;
+                let value = self.read_m(self.dbr, addr)?;
+                self.logic(value, 0);
+            }
             0x4D => {
                 let addr = self.fetch16()?;
                 let value = self.read_m(self.dbr, addr)?;
@@ -717,6 +779,12 @@ impl Cpu {
                 let off = self.fetch()?;
                 let addr = self.dp(off);
                 let value = self.read_m(0, addr)?;
+                self.sbc(value)?;
+            }
+            0xFD => {
+                let base = self.fetch16()?;
+                let addr = self.indexed(base, self.x);
+                let value = self.read_m(self.dbr, addr)?;
                 self.sbc(value)?;
             }
             0xBD => {
@@ -758,6 +826,35 @@ impl Cpu {
             }
             0x1A => self.bump_a(false),
             0x3A => self.bump_a(true),
+            0x2A => self.rotate_a(true),
+            0x6A => self.rotate_a(false),
+            0x69 => {
+                let value = self.fetch_m()?;
+                self.adc(value)?;
+            }
+            0x6D => {
+                let addr = self.fetch16()?;
+                let value = self.read_m(self.dbr, addr)?;
+                self.adc(value)?;
+            }
+            0xC9 => {
+                let value = self.fetch_m()?;
+                self.cmp_a(value);
+            }
+            0xCD => {
+                let addr = self.fetch16()?;
+                let value = self.read_m(self.dbr, addr)?;
+                self.cmp_a(value);
+            }
+            0xB2 => {
+                let off = self.fetch()?;
+                let ptr = self.dp(off);
+                let lo = self.read(0, ptr)?;
+                let hi = self.read(0, ptr.wrapping_add(1))?;
+                let addr = u16::from_le_bytes([lo, hi]);
+                let value = self.read_m(self.dbr, addr)?;
+                self.load_a(value);
+            }
             0x80 => self.branch(true)?,
             0x90 => self.branch(!self.flag(FLAG_C))?,
             0xB0 => self.branch(self.flag(FLAG_C))?,

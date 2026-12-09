@@ -7,6 +7,7 @@ mod cpu;
 mod hygiene;
 mod mac;
 mod macbench;
+mod mathbench;
 mod ref_model;
 mod rombuild;
 mod sfc;
@@ -314,9 +315,10 @@ VERBS:
   mac-check Assemble the no-model matrix bench and run it on the Rust 65816
             core. Rows must match the integer dot product. Clock totals are
             the host bus model, not a seconds-per-token figure.
-  t0        Assemble the no-model kernel bench and run it on the Rust 65816
-            core. CRC-16, LFSR-16, and signed argmax must match the integer
-            reference. This does not choose a ROM bank map.
+  t0        Assemble the no-model kernel benches and run them on the Rust 65816
+            core. CRC-16, LFSR-16, signed argmax, division, multiply, shifts,
+            softmax, SwiGLU, and RoPE must match the integer reference.
+            This does not choose a ROM bank map.
   convert   [--model <path>] [--tokenizer <path>] [--out <dir>] [--dry-run]
             [--allow-custom-hashes] [--json]
             Write canonical-v1 signed int8 tables. This does not choose a ROM
@@ -330,7 +332,7 @@ VERBS:
   all       Run audit, build build/blank.sfc, mac-check, t0, and hygiene.
             convert and t3 stay separate. CI has no model file.
 
-Later waves add t0, t1t2, the Super cartridges, and the rest of the ricohlm
+Later waves add t1t2, the Super cartridges, and the rest of the ricohlm
 verb list. Pass --repo-root <dir> when the checkout is not the default.
 --json prints one object and still uses the exit code."
     );
