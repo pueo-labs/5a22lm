@@ -36,6 +36,10 @@ pub struct Cpu {
     pub steps: u32,
 }
 
+fn system_bank(bank: u8) -> bool {
+    bank <= 0x3F || (0x80..=0xBF).contains(&bank)
+}
+
 enum Region {
     Wram(usize),
     Rom(usize),
@@ -143,7 +147,7 @@ impl Cpu {
     }
 
     fn region(&self, bank: u8, addr: u16) -> Result<Region, String> {
-        let lorom = bank <= 0x3F || (0x80..=0xBF).contains(&bank);
+        let lorom = system_bank(bank);
         if lorom && addr <= 0x1FFF {
             return Ok(Region::Wram(addr as usize));
         }
@@ -166,7 +170,10 @@ impl Cpu {
     }
 
     fn charge(&mut self, bank: u8, addr: u16) {
-        let io = (0x2100..=0x21FF).contains(&addr) || (0x4200..=0x421F).contains(&addr);
+        // The register file exists only in the system banks. $7E:2100 is
+        // Work RAM, and so is $7E:4200.
+        let io = system_bank(bank)
+            && ((0x2100..=0x21FF).contains(&addr) || (0x4200..=0x421F).contains(&addr));
         let fast_rom = self.memsel && bank >= 0x80 && addr >= 0x8000;
         // I/O and FastROM are 6 master clocks. WRAM and SlowROM are 8.
         self.clocks += if io || fast_rom { 6 } else { 8 };
@@ -961,5 +968,49 @@ mod tests {
         assert_eq!(cpu.wram[0x01AA], 0x00);
         assert_eq!(word(0x0406), 0x0034);
         assert_eq!(word(0x0408), 0x0034);
+    }
+
+    fn run_dbr_store(bank: u8) -> Cpu {
+        let mut rom = vec![0u8; 32 * 1024];
+        let prog = [
+            0x78, 0x18, 0xFB, // SEI CLC XCE
+            0xA9, bank, // LDA #bank
+            0x48, 0xAB, // PHA PLB
+            0xA9, 0x11, // LDA #$11
+            0x8D, 0x00, 0x21, // STA $2100
+            0xA9, 0x22, // LDA #$22
+            0x8D, 0x00, 0x42, // STA $4200
+            0xA9, 0x01, // LDA #$01
+            0x8D, 0x10, 0x00, // STA $0010
+            0x80, 0xFE, // BRA *
+        ];
+        rom[..prog.len()].copy_from_slice(&prog);
+        rom[0x7FFC] = 0x00;
+        rom[0x7FFD] = 0x80;
+        Cpu::run(
+            &rom,
+            &RunOptions {
+                fast: false,
+                nmi_at: None,
+                bad_nmi: false,
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn work_ram_at_an_io_address_is_not_charged_as_io() {
+        let io = run_dbr_store(0x00);
+        let mirror = run_dbr_store(0x80);
+        let wram = run_dbr_store(0x7E);
+        assert_eq!(io.wram[0x0010], 1);
+        assert_eq!(wram.wram[0x0010], 1);
+        assert_eq!(io.wram[0x2100], 0);
+        assert_eq!(io.wram[0x4200], 0);
+        assert_eq!(mirror.wram[0x2100], 0);
+        assert_eq!(wram.wram[0x2100], 0x11);
+        assert_eq!(wram.wram[0x4200], 0x22);
+        assert_eq!(mirror.clocks, io.clocks);
+        assert_eq!(wram.clocks, io.clocks + 4);
     }
 }
