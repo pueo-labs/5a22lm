@@ -257,7 +257,10 @@ fn directive_path(code: &str, directive: &str) -> Option<PathArg> {
 /// fold. `.defined` and `.def` are 1 after the symbol's line, and a label
 /// on that line counts. `.const` is 1 when the operand is a constant.
 /// `.sizeof` of an earlier `.byte`, `.byt`, `.word`, `.dbyt`, or `.res`
-/// is that many bytes. `.blank` and `.tcount` fold. `.strlen` is the
+/// is that many bytes. A struct's size is the sum of its fields. A union's
+/// size is the widest field. `.org` changes the offset and not the size.
+/// `.tag` uses that size. A field's `.sizeof` is the field's width.
+/// `.blank` and `.tcount` fold. `.strlen` is the
 /// byte count of one string. `.strat` is the byte at an index, read
 /// through the current `.charmap`. `.left`, `.right`, and `.mid` fold
 /// when the slice is one constant. `.definedmacro` is 1 after `.endmacro`
@@ -283,11 +286,11 @@ fn coprocessor_operand(lower_code: &str) -> bool {
     let known = HashMap::new();
     let poison = HashSet::new();
     let defined = HashSet::new();
-    let sizes = HashMap::new();
+    let sym = Sym::new();
     let macros = HashSet::new();
     let facts = Facts {
         defined: &defined,
-        sizes: &sizes,
+        sym: &sym,
         macros: &macros,
         cpu: Cpu::M6502,
         uses: None,
@@ -709,7 +712,7 @@ fn literal_in_window(
 fn frozen_facts<'a>(facts: &Facts<'a>, freeze: Option<&'a UseSets>) -> Facts<'a> {
     Facts {
         defined: facts.defined,
-        sizes: facts.sizes,
+        sym: facts.sym,
         macros: facts.macros,
         cpu: facts.cpu,
         uses: freeze.or(facts.uses),
@@ -761,7 +764,8 @@ enum CmpOp {
 /// at `.endmacro`, not on the header line.
 struct Facts<'a> {
     defined: &'a HashSet<String>,
-    sizes: &'a HashMap<String, i64>,
+    /// Label widths, struct sizes, and field offsets seen on earlier lines.
+    sym: &'a Sym,
     macros: &'a HashSet<String>,
     /// CPU selected by `.p816`, `.p02`, or `.setcpu` on an earlier line.
     cpu: Cpu,
@@ -923,35 +927,78 @@ impl<'a> Parser<'a> {
 
     fn known_ident(&mut self) -> Fold {
         self.skip_ws();
-        let rest = self.rest();
-        let bytes = rest.as_bytes();
-        if bytes.is_empty() || !(bytes[0].is_ascii_alphabetic() || bytes[0] == b'_') {
-            return Fold::None;
-        }
-        let mut n = 1;
-        while n < bytes.len() && (bytes[n].is_ascii_alphanumeric() || bytes[n] == b'_') {
-            n += 1;
-        }
-        let name = &rest[..n];
-        let record_this = self.note_names && self.facts.record;
-        if self.poison.contains(name) {
-            if record_this {
-                note_symbol(self.facts, name);
+        let (name, len, path) = {
+            let rest = self.rest();
+            let bytes = rest.as_bytes();
+            if bytes.is_empty() || !(bytes[0].is_ascii_alphabetic() || bytes[0] == b'_') {
+                return Fold::None;
             }
-            self.at += n;
+            let mut n = 1;
+            while n < bytes.len() && (bytes[n].is_ascii_alphanumeric() || bytes[n] == b'_') {
+                n += 1;
+            }
+            let path = rest[n..].trim_start().starts_with("::");
+            (rest[..n].to_string(), n, path)
+        };
+        // `S::bb` is the field's offset. An equate of the same spelling is not.
+        if path {
+            self.at += len;
+            return self.scoped_offset(&name);
+        }
+        let record_this = self.note_names && self.facts.record;
+        if self.poison.contains(&name) {
+            if record_this {
+                note_symbol(self.facts, &name);
+            }
+            self.at += len;
             return Fold::Flag;
         }
-        if let Some(value) = self.known.get(name) {
+        if let Some(value) = self.known.get(&name) {
             if record_this {
-                note_symbol(self.facts, name);
+                note_symbol(self.facts, &name);
             }
-            self.at += n;
+            self.at += len;
             return Fold::Value(*value);
         }
+        if let Some(value) = lookup_offset(self.facts.sym, &[name.to_ascii_lowercase()]) {
+            self.at += len;
+            return if value < 0 {
+                Fold::Flag
+            } else {
+                Fold::Value(value)
+            };
+        }
         if record_this && self.note_unknown {
-            note_symbol(self.facts, name);
+            note_symbol(self.facts, &name);
         }
         Fold::None
+    }
+
+    /// `Type::field` is that field's offset. The path is absolute.
+    /// A missing field is not a value yet. A trailing `::` does not assemble.
+    fn scoped_offset(&mut self, first: &str) -> Fold {
+        let mut parts = vec![first.to_ascii_lowercase()];
+        loop {
+            self.skip_ws();
+            if !self.rest().starts_with("::") {
+                break;
+            }
+            self.at += 2;
+            self.skip_ws();
+            let Some((name, _)) = take_name(self.rest()) else {
+                return Fold::Flag;
+            };
+            self.at += name.len();
+            parts.push(name.to_ascii_lowercase());
+        }
+        if parts.len() < 2 {
+            return Fold::Flag;
+        }
+        match lookup_offset(self.facts.sym, &parts) {
+            Some(value) if value < 0 => Fold::Flag,
+            Some(value) => Fold::Value(value),
+            None => Fold::None,
+        }
     }
 }
 
@@ -1308,7 +1355,7 @@ struct LiveEq<'a> {
     regions: &'a Regions,
     in_macro: bool,
     defined: &'a HashSet<String>,
-    sizes: &'a HashMap<String, i64>,
+    sym: &'a Sym,
     macros: &'a HashSet<String>,
     charmap: &'a [u8; 256],
     opaque: bool,
@@ -1325,7 +1372,7 @@ fn apply_line_equate(line: &str, live: &LiveEq<'_>) -> bool {
     }
     let facts = Facts {
         defined: live.defined,
-        sizes: live.sizes,
+        sym: live.sym,
         macros: live.macros,
         cpu: live.cpu,
         uses: Some(live.uses),
@@ -1430,11 +1477,19 @@ fn defined_value(parser: &mut Parser<'_>) -> Fold {
 }
 
 fn sizeof_value(parser: &mut Parser<'_>) -> Fold {
-    let Some(name) = paren_ident(parser) else {
+    let Some(inner) = paren_raw(parser) else {
         return Fold::Flag;
     };
-    match parser.facts.sizes.get(&name.to_ascii_lowercase()) {
-        Some(size) => Fold::Value(*size),
+    let Some((parts, rest)) = split_path(inner) else {
+        return Fold::Flag;
+    };
+    if !rest.trim().is_empty() {
+        return Fold::Flag;
+    }
+    // A poisoned layout is -1. Publishing 0 would hide a `.tag` of that type.
+    match lookup_size(parser.facts.sym, &parts) {
+        Some(size) if size < 0 => Fold::Flag,
+        Some(size) => Fold::Value(size),
         None => Fold::None,
     }
 }
@@ -2945,8 +3000,9 @@ struct Check<'a> {
     budget: &'a Cell<i32>,
     /// Symbols whose definition ca65 has already passed.
     defined: &'a HashSet<String>,
-    /// Byte size of a label on an earlier line.
-    sizes: &'a HashMap<String, i64>,
+    /// Label widths and struct layout shared with the caller. A macro body
+    /// writes into this same map, so a size defined by the call stays visible.
+    sym: &'a Sym,
     /// Macro names closed by `.endmacro` or `.endmac` on an earlier line.
     macros: &'a HashSet<String>,
     cpu: &'a Cell<Cpu>,
@@ -2966,7 +3022,7 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
     let mut charmap = identity_map();
     let mut opaque = false;
     let mut defined = HashSet::new();
-    let mut sizes = HashMap::new();
+    let sym = Sym::new();
     let mut macros = HashSet::new();
     let mut open = Vec::new();
     let mut regions = Regions {
@@ -2987,6 +3043,12 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
         bind_labels(&step.lower, &mut defined);
         let (record, maybe) = line_mode(!open.is_empty(), &regions);
         let before = uses.snapshot();
+        // A dead line can still expand a call. That call must not keep a size.
+        let saved_sym = if region_maybe(&regions) {
+            None
+        } else {
+            Some(sym.snapshot())
+        };
         let equate_hit = apply_line_equate(
             &step.lower,
             &LiveEq {
@@ -2994,7 +3056,7 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
                 regions: &regions,
                 in_macro: !open.is_empty(),
                 defined: &defined,
-                sizes: &sizes,
+                sym: &sym,
                 macros: &macros,
                 charmap: &charmap,
                 opaque,
@@ -3022,7 +3084,7 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
         let scan_maybe = maybe && !sure_equate && !ref_equate;
         let line_facts = Facts {
             defined: &defined,
-            sizes: &sizes,
+            sym: &sym,
             macros: &macros,
             cpu: cpu.get(),
             uses: Some(scan_uses),
@@ -3060,10 +3122,16 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
             }
             hits.push(hit);
             apply_charmap(update, &mut charmap, &mut opaque);
+            if let Some(saved) = &saved_sym {
+                sym.restore(saved);
+            }
             record_line(
                 &step.lower,
                 &mut defined,
-                &mut sizes,
+                Sizes {
+                    sym: &sym,
+                    publish: layout_publish(open.is_empty(), &regions),
+                },
                 &macros,
                 &snap.known,
                 &snap.poison,
@@ -3076,7 +3144,7 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
                 &mut regions,
                 fold_ctx(&snap, &charmap, opaque, cpu.get(), Some(&uses), record, maybe),
                 &defined,
-                &sizes,
+                &sym,
             );
             stack.push(frame);
             continue;
@@ -3110,7 +3178,7 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
                 depth: 0,
                 budget: &budget,
                 defined: &defined,
-                sizes: &sizes,
+                sym: &sym,
                 macros: &macros,
                 cpu: &cpu,
                 live_known: &live_known,
@@ -3126,6 +3194,9 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
             *live_known.borrow_mut() = saved_known;
             *live_poison.borrow_mut() = saved_poison;
             uses.restore(&before);
+            if let Some(saved) = &saved_sym {
+                sym.restore(saved);
+            }
         } else if reparsed_condition(&step.lower) && record {
             uses.restore(&before);
         }
@@ -3136,7 +3207,7 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
         };
         let charm = Facts {
             defined: &defined,
-            sizes: &sizes,
+            sym: &sym,
             macros: &macros,
             cpu: cpu.get(),
             uses: Some(&uses),
@@ -3155,7 +3226,10 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
         record_line(
             &step.lower,
             &mut defined,
-            &mut sizes,
+            Sizes {
+                sym: &sym,
+                publish: layout_publish(open.is_empty(), &regions),
+            },
             &macros,
             &after.known,
             &after.poison,
@@ -3168,7 +3242,7 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
             &mut regions,
             fold_ctx(&after, &charmap, opaque, cpu.get(), Some(&uses), record, maybe),
             &defined,
-            &sizes,
+            &sym,
         );
     }
     hits
@@ -3324,7 +3398,7 @@ fn content_hits(line: &str, check: &Check<'_>) -> bool {
 fn check_facts<'a>(check: &'a Check<'_>) -> Facts<'a> {
     Facts {
         defined: check.defined,
-        sizes: check.sizes,
+        sym: check.sym,
         macros: check.macros,
         cpu: check.cpu.get(),
         uses: Some(check.uses),
@@ -3706,7 +3780,7 @@ fn expand_call(line: &str, check: &Check<'_>) -> bool {
         check.env,
         &body,
         check.defined,
-        check.sizes,
+        check.sym,
         check.macros,
         check.cpu.get(),
     );
@@ -3718,7 +3792,7 @@ fn expand_call(line: &str, check: &Check<'_>) -> bool {
         depth: check.depth + 1,
         budget: check.budget,
         defined: check.defined,
-        sizes: check.sizes,
+        sym: check.sym,
         macros: check.macros,
         cpu: check.cpu,
         live_known: check.live_known,
@@ -3734,7 +3808,6 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
     let mut charmap = *check.charmap;
     let mut opaque = check.opaque;
     let mut defined = check.defined.clone();
-    let mut sizes = check.sizes.clone();
     let mut macros = check.macros.clone();
     let mut open = Vec::new();
     let mut regions = Regions {
@@ -3756,6 +3829,11 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
         let record = check.record && body_record;
         let maybe = record && (check.maybe || body_maybe);
         let before = check.uses.snapshot();
+        let saved_sym = if region_maybe(&regions) {
+            None
+        } else {
+            Some(check.sym.snapshot())
+        };
         let equate_hit = apply_line_equate(
             line,
             &LiveEq {
@@ -3763,7 +3841,7 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
                 regions: &regions,
                 in_macro: !open.is_empty(),
                 defined: &defined,
-                sizes: &sizes,
+                sym: check.sym,
                 macros: &macros,
                 charmap: &charmap,
                 opaque,
@@ -3790,7 +3868,7 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
         let repeated = {
             let facts = Facts {
                 defined: &defined,
-                sizes: &sizes,
+                sym: check.sym,
                 macros: &macros,
                 cpu: check.cpu.get(),
                 uses: Some(scan_uses),
@@ -3814,7 +3892,7 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
                 };
                 let quiet = Facts {
                     defined: &defined,
-                    sizes: &sizes,
+                    sym: check.sym,
                     macros: &macros,
                     cpu: check.cpu.get(),
                     uses: Some(check.uses),
@@ -3837,10 +3915,16 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
                 check.uses.restore(&before);
             }
             apply_charmap(update, &mut charmap, &mut opaque);
+            if let Some(saved) = &saved_sym {
+                check.sym.restore(saved);
+            }
             record_line(
                 line,
                 &mut defined,
-                &mut sizes,
+                Sizes {
+                    sym: check.sym,
+                    publish: layout_publish(open.is_empty(), &regions),
+                },
                 &macros,
                 &check.env.known,
                 &check.env.poison,
@@ -3861,7 +3945,7 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
                     maybe,
                 ),
                 &defined,
-                &sizes,
+                check.sym,
             );
             stack.push(frame);
             if hit {
@@ -3878,7 +3962,7 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
         let hit = {
             let facts = Facts {
                 defined: &defined,
-                sizes: &sizes,
+                sym: check.sym,
                 macros: &macros,
                 cpu: check.cpu.get(),
                 uses: Some(scan_uses),
@@ -3904,7 +3988,7 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
                     depth: check.depth,
                     budget: check.budget,
                     defined: &defined,
-                    sizes: &sizes,
+                    sym: check.sym,
                     macros: &macros,
                     cpu: check.cpu,
                     live_known: check.live_known,
@@ -3921,6 +4005,9 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
             *check.live_known.borrow_mut() = saved_known;
             *check.live_poison.borrow_mut() = saved_poison;
             check.uses.restore(&before);
+            if let Some(saved) = &saved_sym {
+                check.sym.restore(saved);
+            }
         } else if reparsed_condition(line) && record {
             check.uses.restore(&before);
         }
@@ -3930,7 +4017,7 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
         let update = {
             let facts = Facts {
                 defined: &defined,
-                sizes: &sizes,
+                sym: check.sym,
                 macros: &macros,
                 cpu: check.cpu.get(),
                 uses: Some(check.uses),
@@ -3950,7 +4037,10 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
         record_line(
             line,
             &mut defined,
-            &mut sizes,
+            Sizes {
+                sym: check.sym,
+                publish: layout_publish(open.is_empty(), &regions),
+            },
             &macros,
             &check.env.known,
             &check.env.poison,
@@ -3971,7 +4061,7 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
                 maybe,
             ),
             &defined,
-            &sizes,
+            check.sym,
         );
     }
     false
@@ -3983,7 +4073,7 @@ fn env_with_body(
     outer: &ConstEnv,
     body: &[String],
     defined: &HashSet<String>,
-    sizes: &HashMap<String, i64>,
+    sym: &Sym,
     macros: &HashSet<String>,
     cpu: Cpu,
 ) -> ConstEnv {
@@ -3999,7 +4089,7 @@ fn env_with_body(
         &outer.known,
         &outer.poison,
         defined,
-        sizes,
+        sym,
         macros,
         cpu,
     )
@@ -4128,41 +4218,662 @@ fn introduced_equate(line: &str) -> Option<String> {
     None
 }
 
+/// Sizes already passed, and whether this line is allowed to publish more.
+struct Sizes<'a> {
+    sym: &'a Sym,
+    /// False inside a macro definition or a dead `.if` / `.repeat`.
+    publish: bool,
+}
+
+fn layout_publish(def_closed: bool, regions: &Regions) -> bool {
+    def_closed && region_maybe(regions)
+}
+
+/// Label widths, struct and union sizes, and field offsets.
+/// A size of -1 is poisoned: `.sizeof` of it is rejected.
+struct Sym {
+    sizes: RefCell<HashMap<String, i64>>,
+    offsets: RefCell<HashMap<String, i64>>,
+    stack: RefCell<Vec<Lay>>,
+}
+
+impl Sym {
+    fn new() -> Self {
+        Self {
+            sizes: RefCell::new(HashMap::new()),
+            offsets: RefCell::new(HashMap::new()),
+            stack: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn snapshot(&self) -> Self {
+        Self {
+            sizes: RefCell::new(self.sizes.borrow().clone()),
+            offsets: RefCell::new(self.offsets.borrow().clone()),
+            stack: RefCell::new(self.stack.borrow().clone()),
+        }
+    }
+
+    fn restore(&self, saved: &Sym) {
+        *self.sizes.borrow_mut() = saved.sizes.borrow().clone();
+        *self.offsets.borrow_mut() = saved.offsets.borrow().clone();
+        *self.stack.borrow_mut() = saved.stack.borrow().clone();
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LayKind {
+    Struct,
+    Union,
+    Proc,
+}
+
+#[derive(Clone)]
+struct Mem {
+    name: String,
+    size: i64,
+    rel: i64,
+}
+
+/// One open `.struct`, `.union`, `.proc`, or `.scope`.
+/// Struct size is `sum`. Union size is `maxw`. `.org` changes `offset` only.
+#[derive(Clone)]
+struct Lay {
+    kind: LayKind,
+    name: Option<String>,
+    offset: i64,
+    sum: i64,
+    maxw: i64,
+    bad: bool,
+    members: Vec<Mem>,
+}
+
+struct Eval<'a> {
+    known: &'a HashMap<String, i64>,
+    poison: &'a HashSet<String>,
+    charmap: &'a [u8; 256],
+    opaque: bool,
+}
+
+enum LayAct {
+    Ignore,
+    Poison,
+    PopProc,
+    Close(LayKind, bool),
+    Push(LayKind, Option<String>, bool),
+    Org(i64),
+    Field(Option<String>, i64),
+    Tag(Vec<String>, i64),
+}
+
+struct Closed {
+    parent_scopes: Vec<String>,
+    type_name: Option<String>,
+    size: i64,
+    members: Vec<Mem>,
+    parent_layout: bool,
+    base: i64,
+}
+
+fn lookup_size(sym: &Sym, parts: &[String]) -> Option<i64> {
+    lookup_map(&sym.sizes.borrow(), sym, parts)
+}
+
+fn lookup_offset(sym: &Sym, parts: &[String]) -> Option<i64> {
+    lookup_map(&sym.offsets.borrow(), sym, parts)
+}
+
+/// One name walks open scopes. A `::` path is the root key, and also that
+/// path under each open scope. Two different values are rejected.
+fn lookup_map(map: &HashMap<String, i64>, sym: &Sym, parts: &[String]) -> Option<i64> {
+    if parts.is_empty() {
+        return None;
+    }
+    let scopes = {
+        let stack = sym.stack.borrow();
+        scope_names(&stack)
+    };
+    let mut found = None;
+    if parts.len() > 1 {
+        let absolute = parts.join("::");
+        consider(map, &absolute, &mut found);
+        for len in (1..=scopes.len()).rev() {
+            let key = format!("{}::{absolute}", scopes[..len].join("::"));
+            consider(map, &key, &mut found);
+        }
+        return found;
+    }
+    let name = &parts[0];
+    for len in (0..=scopes.len()).rev() {
+        consider(map, &qualify(&scopes[..len], name), &mut found);
+    }
+    found
+}
+
+fn consider(map: &HashMap<String, i64>, key: &str, found: &mut Option<i64>) {
+    let Some(value) = map.get(key) else {
+        return;
+    };
+    *found = Some(match *found {
+        Some(prev) if prev != *value => -1,
+        Some(prev) => prev,
+        None => *value,
+    });
+}
+
+fn scope_names(stack: &[Lay]) -> Vec<String> {
+    stack.iter().filter_map(|frame| frame.name.clone()).collect()
+}
+
+fn qualify(scopes: &[String], name: &str) -> String {
+    if scopes.is_empty() {
+        name.to_string()
+    } else {
+        format!("{}::{name}", scopes.join("::"))
+    }
+}
+
+/// `Point::x`, or `Point` plus a leftover count. A trailing `::` is rejected.
+fn split_path(text: &str) -> Option<(Vec<String>, &str)> {
+    let mut rest = text.trim();
+    if rest.is_empty() {
+        return None;
+    }
+    let mut parts = Vec::new();
+    loop {
+        let (name, after) = take_name(rest)?;
+        parts.push(name.to_ascii_lowercase());
+        let after = after.trim_start();
+        if let Some(more) = after.strip_prefix("::") {
+            let more = more.trim_start();
+            if more.is_empty() {
+                return None;
+            }
+            rest = more;
+            continue;
+        }
+        return Some((parts, after));
+    }
+}
+
+fn note_layout(
+    line: &str,
+    facts: &Facts<'_>,
+    known: &HashMap<String, i64>,
+    poison: &HashSet<String>,
+    charmap: &[u8; 256],
+    opaque: bool,
+) {
+    let (labels, rest) = split_labels(line);
+    let eval = Eval {
+        known,
+        poison,
+        charmap,
+        opaque,
+    };
+    let act = if layout_top(facts.sym) {
+        plan_inside(rest.trim(), &labels, facts, &eval)
+    } else {
+        plan_outside(rest.trim(), &labels, facts, &eval)
+    };
+    apply_act(facts.sym, act);
+}
+
+fn layout_top(sym: &Sym) -> bool {
+    sym.stack
+        .borrow()
+        .last()
+        .is_some_and(|frame| matches!(frame.kind, LayKind::Struct | LayKind::Union))
+}
+
+fn plan_inside(rest: &str, labels: &[String], facts: &Facts<'_>, eval: &Eval<'_>) -> LayAct {
+    if rest.is_empty() {
+        return if labels.is_empty() {
+            LayAct::Ignore
+        } else {
+            LayAct::Poison
+        };
+    }
+    if let Some(tail) = strip_word(rest, ".endstruct") {
+        return LayAct::Close(LayKind::Struct, tail.is_empty() && labels.is_empty());
+    }
+    if let Some(tail) = strip_word(rest, ".endunion") {
+        return LayAct::Close(LayKind::Union, tail.is_empty() && labels.is_empty());
+    }
+    if !labels.is_empty() {
+        return LayAct::Poison;
+    }
+    if let Some(args) = strip_word(rest, ".org") {
+        return plan_org(args, facts, eval);
+    }
+    if let Some(args) = strip_word(rest, ".struct") {
+        return plan_push(LayKind::Struct, args);
+    }
+    if let Some(args) = strip_word(rest, ".union") {
+        return plan_push(LayKind::Union, args);
+    }
+    if skipped_dir(rest) {
+        return LayAct::Ignore;
+    }
+    if let Some((name, after)) = take_name(rest) {
+        let after = after.trim_start();
+        if after.starts_with('.') {
+            return plan_field(Some(name), after, facts, eval);
+        }
+        if facts.macros.contains(&name.to_ascii_lowercase()) {
+            return LayAct::Ignore;
+        }
+        return LayAct::Poison;
+    }
+    if rest.starts_with('.') {
+        return plan_field(None, rest, facts, eval);
+    }
+    LayAct::Poison
+}
+
+fn plan_outside(rest: &str, labels: &[String], facts: &Facts<'_>, eval: &Eval<'_>) -> LayAct {
+    if let Some(args) = strip_word(rest, ".struct") {
+        return plan_push(LayKind::Struct, args);
+    }
+    if let Some(args) = strip_word(rest, ".union") {
+        return plan_push(LayKind::Union, args);
+    }
+    if let Some(args) = strip_word(rest, ".proc").or_else(|| strip_word(rest, ".scope")) {
+        return plan_push(LayKind::Proc, args);
+    }
+    if strip_word(rest, ".endproc").is_some() || strip_word(rest, ".endscope").is_some() {
+        return LayAct::PopProc;
+    }
+    if strip_word(rest, ".endstruct").is_some() {
+        return LayAct::Close(LayKind::Struct, false);
+    }
+    if strip_word(rest, ".endunion").is_some() {
+        return LayAct::Close(LayKind::Union, false);
+    }
+    if let Some(args) = strip_word(rest, ".tag") {
+        let Some(width) = tag_width(args, facts, eval) else {
+            return LayAct::Ignore;
+        };
+        if labels.is_empty() {
+            return LayAct::Ignore;
+        }
+        return LayAct::Tag(labels.to_vec(), width);
+    }
+    LayAct::Ignore
+}
+
+fn plan_push(kind: LayKind, args: &str) -> LayAct {
+    let args = args.trim();
+    if args.is_empty() {
+        return LayAct::Push(kind, None, false);
+    }
+    if let Some((name, tail)) = take_name(args) {
+        return LayAct::Push(
+            kind,
+            Some(name.to_ascii_lowercase()),
+            !tail.trim().is_empty(),
+        );
+    }
+    LayAct::Push(kind, None, true)
+}
+
+fn plan_org(args: &str, facts: &Facts<'_>, eval: &Eval<'_>) -> LayAct {
+    let (value, rest) = eval_rest(args, eval.known, eval.poison, eval.charmap, eval.opaque, facts);
+    if !rest.trim().is_empty() {
+        return LayAct::Poison;
+    }
+    match value {
+        Fold::Value(n) if n >= 0 => LayAct::Org(n),
+        _ => LayAct::Poison,
+    }
+}
+
+fn plan_field(
+    name: Option<String>,
+    directive: &str,
+    facts: &Facts<'_>,
+    eval: &Eval<'_>,
+) -> LayAct {
+    let name = name.map(|item| item.to_ascii_lowercase());
+    if let Some(args) = strip_word(directive, ".res") {
+        let Some(width) = fold_count(args, facts, eval, false) else {
+            return LayAct::Poison;
+        };
+        return LayAct::Field(name, width);
+    }
+    if let Some((unit, args)) = unit_args(directive) {
+        let Some(count) = fold_count(args, facts, eval, true) else {
+            return LayAct::Poison;
+        };
+        let Some(width) = unit.checked_mul(count) else {
+            return LayAct::Poison;
+        };
+        return LayAct::Field(name, width);
+    }
+    if let Some(args) = strip_word(directive, ".tag") {
+        let Some(width) = tag_width(args, facts, eval) else {
+            return LayAct::Poison;
+        };
+        return LayAct::Field(name, width);
+    }
+    LayAct::Poison
+}
+
+fn unit_args(directive: &str) -> Option<(i64, &str)> {
+    if let Some(args) = strip_word(directive, ".byte").or_else(|| strip_word(directive, ".byt")) {
+        return Some((1, args));
+    }
+    if let Some(args) = strip_word(directive, ".word")
+        .or_else(|| strip_word(directive, ".addr"))
+        .or_else(|| strip_word(directive, ".dbyt"))
+    {
+        return Some((2, args));
+    }
+    if let Some(args) = strip_word(directive, ".faraddr") {
+        return Some((3, args));
+    }
+    if let Some(args) = strip_word(directive, ".dword") {
+        return Some((4, args));
+    }
+    None
+}
+
+fn tag_width(args: &str, facts: &Facts<'_>, eval: &Eval<'_>) -> Option<i64> {
+    let (parts, rest) = split_path(args)?;
+    let count = fold_count(rest, facts, eval, true)?;
+    let size = lookup_size(facts.sym, &parts)?;
+    if size < 0 {
+        return None;
+    }
+    size.checked_mul(count)
+}
+
+/// Empty input is one element, except `.res`, which requires a count.
+fn fold_count(text: &str, facts: &Facts<'_>, eval: &Eval<'_>, empty_one: bool) -> Option<i64> {
+    let text = text.trim();
+    if text.is_empty() {
+        return if empty_one { Some(1) } else { None };
+    }
+    let (value, rest) = eval_rest(text, eval.known, eval.poison, eval.charmap, eval.opaque, facts);
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    match value {
+        Fold::Value(n) if n >= 0 => Some(n),
+        _ => None,
+    }
+}
+
+fn skipped_dir(rest: &str) -> bool {
+    const SKIP: &[&str] = &[
+        ".endif",
+        ".elseif",
+        ".else",
+        ".ifdef",
+        ".ifndef",
+        ".ifconst",
+        ".ifnconst",
+        ".ifref",
+        ".ifnref",
+        ".ifnblank",
+        ".ifblank",
+        ".if",
+        ".endrepeat",
+        ".repeat",
+    ];
+    SKIP.iter().any(|word| strip_word(rest, word).is_some())
+}
+
+fn apply_act(sym: &Sym, act: LayAct) {
+    match act {
+        LayAct::Ignore => {}
+        LayAct::Poison => poison_top(sym),
+        LayAct::PopProc => pop_proc(sym),
+        LayAct::Close(kind, clean) => close_layout(sym, kind, clean),
+        LayAct::Push(kind, name, bad) => sym.stack.borrow_mut().push(Lay {
+            kind,
+            name,
+            offset: 0,
+            sum: 0,
+            maxw: 0,
+            bad,
+            members: Vec::new(),
+        }),
+        LayAct::Org(offset) => {
+            if let Some(top) = sym.stack.borrow_mut().last_mut() {
+                top.offset = offset;
+            }
+        }
+        LayAct::Field(name, width) => {
+            if let Some(top) = sym.stack.borrow_mut().last_mut() {
+                add_field(top, name, width);
+            }
+        }
+        LayAct::Tag(labels, width) => assign_tag(sym, &labels, width),
+    }
+}
+
+fn poison_top(sym: &Sym) {
+    if let Some(top) = sym.stack.borrow_mut().last_mut()
+        && matches!(top.kind, LayKind::Struct | LayKind::Union)
+    {
+        top.bad = true;
+    }
+}
+
+fn pop_proc(sym: &Sym) {
+    let mut stack = sym.stack.borrow_mut();
+    if stack.last().is_some_and(|frame| frame.kind == LayKind::Proc) {
+        stack.pop();
+        return;
+    }
+    if let Some(top) = stack.last_mut()
+        && matches!(top.kind, LayKind::Struct | LayKind::Union)
+    {
+        top.bad = true;
+    }
+}
+
+fn add_field(frame: &mut Lay, name: Option<String>, width: i64) {
+    if width < 0 {
+        frame.bad = true;
+        return;
+    }
+    if let Some(name) = name {
+        frame.members.push(Mem {
+            name: name.to_ascii_lowercase(),
+            size: width,
+            rel: frame.offset,
+        });
+    }
+    if frame.kind == LayKind::Union {
+        frame.maxw = frame.maxw.max(width);
+        return;
+    }
+    grant(frame, width);
+}
+
+fn grant(frame: &mut Lay, width: i64) {
+    if width < 0 {
+        frame.bad = true;
+        return;
+    }
+    if frame.kind == LayKind::Union {
+        frame.maxw = frame.maxw.max(width);
+        return;
+    }
+    match frame.sum.checked_add(width) {
+        Some(sum) => frame.sum = sum,
+        None => frame.bad = true,
+    }
+    match frame.offset.checked_add(width) {
+        Some(offset) => frame.offset = offset,
+        None => frame.bad = true,
+    }
+}
+
+fn assign_tag(sym: &Sym, labels: &[String], width: i64) {
+    let scopes = {
+        let stack = sym.stack.borrow();
+        scope_names(&stack)
+    };
+    let mut sizes = sym.sizes.borrow_mut();
+    for label in labels {
+        sizes.insert(qualify(&scopes, &label.to_ascii_lowercase()), width);
+    }
+}
+
+fn close_layout(sym: &Sym, expect: LayKind, clean: bool) {
+    let published = {
+        let mut stack = sym.stack.borrow_mut();
+        let Some(top_kind) = stack.last().map(|frame| frame.kind) else {
+            return;
+        };
+        if top_kind != expect {
+            if let Some(top) = stack.last_mut()
+                && matches!(top.kind, LayKind::Struct | LayKind::Union)
+            {
+                top.bad = true;
+            }
+            return;
+        }
+        let Some(mut frame) = stack.pop() else {
+            return;
+        };
+        if !clean {
+            frame.bad = true;
+        }
+        let bad = frame.bad;
+        let size = if bad {
+            -1
+        } else if frame.kind == LayKind::Union {
+            frame.maxw
+        } else {
+            frame.sum
+        };
+        let parent_scopes = scope_names(&stack);
+        let parent_layout = stack
+            .last()
+            .is_some_and(|parent| matches!(parent.kind, LayKind::Struct | LayKind::Union));
+        let base = stack.last().map(|parent| parent.offset).unwrap_or(0);
+        if parent_layout && let Some(parent) = stack.last_mut() {
+            if frame.name.is_none() {
+                copy_anon(parent, &frame.members, base, bad);
+            }
+            grant(parent, size);
+        }
+        Some(Closed {
+            parent_scopes,
+            type_name: frame.name,
+            size,
+            members: frame.members,
+            parent_layout,
+            base,
+        })
+    };
+    if let Some(closed) = published {
+        publish_closed(sym, &closed);
+    }
+}
+
+fn copy_anon(parent: &mut Lay, members: &[Mem], base: i64, bad: bool) {
+    for member in members {
+        let Some(rel) = base.checked_add(member.rel) else {
+            parent.bad = true;
+            continue;
+        };
+        parent.members.push(Mem {
+            name: member.name.clone(),
+            size: if bad { -1 } else { member.size },
+            rel,
+        });
+    }
+}
+
+fn publish_closed(sym: &Sym, closed: &Closed) {
+    let mut sizes = sym.sizes.borrow_mut();
+    let mut offsets = sym.offsets.borrow_mut();
+    if let Some(name) = &closed.type_name {
+        let key = qualify(&closed.parent_scopes, name);
+        sizes.insert(key.clone(), closed.size);
+        for member in &closed.members {
+            let member_key = format!("{key}::{}", member.name);
+            let member_size = if closed.size < 0 { -1 } else { member.size };
+            sizes.insert(member_key.clone(), member_size);
+            if member_size >= 0 {
+                offsets.insert(member_key, member.rel);
+            }
+        }
+        return;
+    }
+    for member in &closed.members {
+        let key = qualify(&closed.parent_scopes, &member.name);
+        let member_size = if closed.size < 0 { -1 } else { member.size };
+        sizes.insert(key.clone(), member_size);
+        if member_size < 0 {
+            continue;
+        }
+        let rel = if closed.parent_layout {
+            match closed.base.checked_add(member.rel) {
+                Some(rel) => rel,
+                None => {
+                    sizes.insert(key, -1);
+                    continue;
+                }
+            }
+        } else {
+            member.rel
+        };
+        offsets.insert(key, rel);
+    }
+}
+
 fn record_line(
     line: &str,
     defined: &mut HashSet<String>,
-    sizes: &mut HashMap<String, i64>,
+    sizes: Sizes<'_>,
     macros: &HashSet<String>,
     known: &HashMap<String, i64>,
     poison: &HashSet<String>,
     map: (&[u8; 256], bool, Cpu),
 ) {
     let (charmap, opaque, cpu) = map;
-    let (labels, rest) = split_labels(line);
-    let stored = {
+    if sizes.publish {
         let facts = Facts {
             defined,
-            sizes,
+            sym: sizes.sym,
             macros,
             cpu,
             uses: None,
             record: false,
             maybe: false,
         };
-        storage_of(rest, known, poison, charmap, opaque, &facts)
-    };
-    match stored {
-        Stor::Size(n) => {
-            for name in &labels {
-                sizes.insert(name.to_ascii_lowercase(), n);
+        let (labels, rest) = split_labels(line);
+        // `.tag` is unknown here so a label does not keep a fake size of 0.
+        // The layout pass writes the struct's real size when the type is known.
+        match storage_of(rest, known, poison, charmap, opaque, &facts) {
+            Stor::Size(n) => {
+                for name in &labels {
+                    sizes
+                        .sym
+                        .sizes
+                        .borrow_mut()
+                        .insert(name.to_ascii_lowercase(), n);
+                }
             }
-        }
-        Stor::No => {
-            for name in &labels {
-                sizes.entry(name.to_ascii_lowercase()).or_insert(0);
+            Stor::No => {
+                for name in &labels {
+                    sizes
+                        .sym
+                        .sizes
+                        .borrow_mut()
+                        .entry(name.to_ascii_lowercase())
+                        .or_insert(0);
+                }
             }
+            Stor::Unknown => {}
         }
-        Stor::Unknown => {}
+        note_layout(line, &facts, known, poison, charmap, opaque);
     }
     if let Some(name) = introduced_equate(line) {
         defined.insert(name.to_ascii_lowercase());
@@ -4186,6 +4897,10 @@ fn storage_of(
     }
     if let Some(args) = strip_word(rest, ".word").or_else(|| strip_word(rest, ".dbyt")) {
         return item_bytes(args, 2);
+    }
+    // A `.tag` label takes the struct's size. Zero would hide that address.
+    if strip_word(rest, ".tag").is_some() {
+        return Stor::Unknown;
     }
     Stor::No
 }
@@ -4289,12 +5004,12 @@ fn note_line(
     regions: &mut Regions,
     ctx: FoldCtx<'_>,
     defined: &HashSet<String>,
-    sizes: &HashMap<String, i64>,
+    sym: &Sym,
 ) {
     if open.is_empty() {
         let facts = Facts {
             defined,
-            sizes,
+            sym,
             macros,
             cpu: ctx.cpu,
             uses: ctx.uses,
@@ -4666,12 +5381,13 @@ fn repeat_decision(rest: &str, ctx: FoldCtx<'_>, facts: &Facts<'_>) -> Decision 
 }
 
 fn const_env(steps: &[Step]) -> ConstEnv {
+    let sym = Sym::new();
     const_env_from(
         steps,
         &HashMap::new(),
         &HashSet::new(),
         &HashSet::new(),
-        &HashMap::new(),
+        &sym,
         &HashSet::new(),
         Cpu::M6502,
     )
@@ -4682,7 +5398,7 @@ fn const_env_from(
     seed: &HashMap<String, i64>,
     seed_poison: &HashSet<String>,
     seed_defined: &HashSet<String>,
-    seed_sizes: &HashMap<String, i64>,
+    seed_sym: &Sym,
     seed_macros: &HashSet<String>,
     cpu_at_start: Cpu,
 ) -> ConstEnv {
@@ -4695,7 +5411,8 @@ fn const_env_from(
         let mut changed = false;
         let mut sequential = HashMap::new();
         let mut defined = seed_defined.clone();
-        let mut sizes = seed_sizes.clone();
+        // Replay sizes from the seed. The body does not write back into it.
+        let sym = seed_sym.snapshot();
         let mut macros = seed_macros.clone();
         let mut open = Vec::new();
         let mut regions = Regions {
@@ -4720,7 +5437,7 @@ fn const_env_from(
             let update = {
                 let facts = Facts {
                     defined: &defined,
-                    sizes: &sizes,
+                    sym: &sym,
                     macros: &macros,
                     cpu: cpu.get(),
                     uses: Some(&use_sets),
@@ -4759,7 +5476,7 @@ fn const_env_from(
                 }
                 let charm = Facts {
                     defined: &defined,
-                    sizes: &sizes,
+                    sym: &sym,
                     macros: &macros,
                     cpu: cpu.get(),
                     uses: Some(&use_sets),
@@ -4772,7 +5489,10 @@ fn const_env_from(
             record_line(
                 line,
                 &mut defined,
-                &mut sizes,
+                Sizes {
+                    sym: &sym,
+                    publish: layout_publish(open.is_empty(), &regions),
+                },
                 &macros,
                 &sequential,
                 &poison,
@@ -4798,7 +5518,7 @@ fn const_env_from(
                     maybe,
                 },
                 &defined,
-                &sizes,
+                &sym,
             );
         }
         if !changed {
@@ -5658,6 +6378,86 @@ mod tests {
         assert!(hit("d: .dbyt 1\nlda .sizeof(d)*$1800"));
         assert!(hit("w: .word 1,2\nlda .sizeof(w)*$c00"));
         assert!(hit("b: .res $1800\nn = .sizeof(b)\nlda n+n"));
+        assert!(hit(
+            ".struct point\nxx .byte\n.endstruct\nlda $2fff+.sizeof(point)"
+        ));
+        assert!(!hit(
+            ".struct point\nxx .byte\n.endstruct\nlda $2ffe+.sizeof(point)"
+        ));
+        assert!(!hit(
+            ".struct s\naa .byte\n.org 8\nbb .byte\n.endstruct\nlda $2ffd+.sizeof(s)"
+        ));
+        assert!(hit(
+            ".struct s\naa .byte\n.org 8\nbb .byte\n.endstruct\nlda $2ff8+s::bb"
+        ));
+        assert!(!hit(
+            ".struct s\naa .byte\n.org 8\nbb .byte\n.endstruct\nlda $2fff+s::aa"
+        ));
+        assert!(hit(
+            ".union u\naa .byte\nbb .word\n.endunion\nlda $2ffe+.sizeof(u)"
+        ));
+        assert!(!hit(
+            ".union u\naa .byte\nbb .word\n.endunion\nlda $2ffd+.sizeof(u)"
+        ));
+        assert!(hit(
+            ".struct point\nxx .byte\n.endstruct\npp: .tag point\nlda $2fff+.sizeof(pp)"
+        ));
+        assert!(hit(
+            ".struct circle\n.struct point\nxx .word 2\n.endstruct\nradius .byte\n.endstruct\nlda $2ffb+.sizeof(circle)"
+        ));
+        assert!(hit(
+            ".struct circle\n.struct point\nxx .word 2\n.endstruct\nradius .byte\n.endstruct\nlda $2ffc+.sizeof(circle::point)"
+        ));
+        assert!(!hit(
+            ".struct s\naa .dword\nbb .faraddr\ncc .addr\ndd .dbyt\n.endstruct\nlda $2ff4+.sizeof(s)"
+        ));
+        assert!(hit(
+            ".struct s\naa .dword\nbb .faraddr\ncc .addr\ndd .dbyt\n.endstruct\nlda $2ff5+.sizeof(s)"
+        ));
+        assert!(hit(
+            ".struct s\n.word\n.byte\n.endstruct\nlda $2ffd+.sizeof(s)"
+        ));
+        assert!(hit(
+            ".struct point\nxx .word\n.endstruct\n.struct s\npp .tag point 2\n.endstruct\nlda $2ffc+.sizeof(s::pp)"
+        ));
+        assert!(!hit(
+            ".struct point\nxx .word\n.endstruct\n.struct s\npp .tag point 2\n.endstruct\nlda $2ffb+.sizeof(s)"
+        ));
+        assert!(hit(
+            ".macro m\n.struct s\naa .byte\n.endstruct\n.endmacro\nm\nlda $2fff+.sizeof(s)"
+        ));
+        assert!(!hit(
+            ".macro m\n.struct s\naa .byte\n.endstruct\n.endmacro\nlda $2fff+.sizeof(s)\nm"
+        ));
+        assert!(hit(
+            ".macro m\naa .res $1800\nbb .res $1800\n.endmacro\n.struct s\nm\n.endstruct\nlda .sizeof(s)"
+        ));
+        assert!(!hit(
+            ".if 0\n.struct s\naa .byte\n.endstruct\n.endif\nlda $2fff+.sizeof(s)"
+        ));
+        assert!(hit(
+            ".if 1\n.struct s\naa .byte\n.endstruct\n.endif\nlda $2fff+.sizeof(s)"
+        ));
+        assert!(hit(
+            ".proc p\n.struct s\naa .byte\n.endstruct\n.endproc\nlda $2fff+.sizeof(p::s)"
+        ));
+        assert!(!hit(
+            ".proc p\n.struct s\naa .byte\n.endstruct\n.endproc\nlda $2fff+.sizeof(s)"
+        ));
+        assert!(hit(
+            ".struct\nprice .res $1800\n.endstruct\nlda $1800+.sizeof(price)"
+        ));
+        assert!(hit(".struct\nprice .word\n.endstruct\nlda $3000+price"));
+        assert!(!hit(".struct\nprice .word\n.endstruct\nlda $2fff+price"));
+        assert!(!hit(
+            ".struct s\naa .byte\n.endstruct\nlda $2ffd+.sizeof(s::aa)"
+        ));
+        assert!(!hit(
+            ".struct s\naa .byte\nlda $2fff+.sizeof(s)\n.endstruct"
+        ));
+        assert!(hit(
+            ".struct s\naa .byte\n.endunion\n.endstruct\nlda .sizeof(s)"
+        ));
         assert!(hit("foo = $10\nbase = $2ffe+.defined(foo)\nlda base+1"));
         assert!(hit("foo = 1\n.repeat .defined(foo)+1, i\nlda $2fff+i\n.endrepeat"));
         assert!(hit(

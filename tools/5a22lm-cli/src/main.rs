@@ -380,7 +380,10 @@ VERBS:
             .hiword and .loword fold. .defined and .def are 1 after the
             symbol's line, and a label on that line counts. .const is 1 for
             a constant. .sizeof of an earlier .byte, .byt, .word, .dbyt, or
-            .res is that many bytes. .blank and .tcount fold.
+            .res is that many bytes. A struct's size is the sum of its fields.
+            A union's size is the widest field. .org changes the offset and
+            not the size. .tag uses that size. A field's .sizeof is the
+            field's width. .blank and .tcount fold.
             .strlen is the byte count of one string. .strat is the byte at
             an index, read through the current .charmap. .left, .right, and
             .mid fold when the slice is one constant. .definedmacro is 1
