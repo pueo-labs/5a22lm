@@ -6,11 +6,13 @@
 ; Records are 96 bytes at WRAM $0400. $0010 = 1 means done.
 ;
 ; Around the first round of the first case it reads $2137, then $213C and
-; $213D twice each, and stores the eight bytes at WRAM $07F0. That round is
-; the script, not the five-station model round. The host core returns 0 for
-; those registers. Those zeros are not a latch and not a console time. A
-; bus-clock total from that core is not a console time, so this file does not
-; publish one.
+; $213D twice each. The inner pair is at WRAM $07E8 and brackets run_round.
+; Step marks at $07E0 and $07E4 are the ends of its first two steps. The
+; outer pair is at WRAM $07F0 and includes the calls around the procedure.
+; That round is the script, not the five-station model round.
+; The host core returns 0 for those registers. Those zeros are not a latch
+; and not a console time. A bus-clock total from that core is not a console
+; time, so this file does not publish one.
 
 .p816
 .smart
@@ -49,6 +51,10 @@ KEPT     = $0A40
 BUILD    = $0C00
 IMAGE    = $0E00
 REC0     = $0400
+HV_STEP0 = $07E0
+HV_STEP1 = $07E4
+HV_BODY  = $07E8
+HV_BODY_END = $07EC
 HV_OPEN  = $07F0
 HV_CLOSE = $07F4
 HALF     = 256
@@ -731,6 +737,7 @@ DONE_T   = 4
 .endproc
 
 .proc run_round
+    jsr latch_body_open
     rep #$20
     .a16
     lda #BUILD
@@ -825,6 +832,7 @@ DONE_T   = 4
     jsr append_turn
     jsr assemble
     jsr note_step
+    jsr latch_step
     rep #$20
     .a16
     inc a:NSTEPS
@@ -853,6 +861,7 @@ DONE_T   = 4
     sta a:STOP
 @commit:
     jsr commit_record
+    jsr latch_body_close
     rts
 @bad:
     jmp case_fault
@@ -899,6 +908,91 @@ DONE_T   = 4
 
 ; Direct page is $0000, so the counter registers are absolute. The first
 ; read strobes the latch and is discarded. Only case 0 round 0 is stored.
+.proc latch_step
+    rep #$20
+    .a16
+    lda a:CASE_I
+    bne @skip
+    lda a:ROUND
+    bne @skip
+    lda a:NSTEPS
+    beq @step0
+    cmp #1
+    beq @step1
+    bra @skip
+@step0:
+    sep #$20
+    .a8
+    lda a:SLHV
+    lda a:OPHCT
+    sta a:HV_STEP0
+    lda a:OPHCT
+    sta a:HV_STEP0+1
+    lda a:OPVCT
+    sta a:HV_STEP0+2
+    lda a:OPVCT
+    sta a:HV_STEP0+3
+    bra @skip
+@step1:
+    sep #$20
+    .a8
+    lda a:SLHV
+    lda a:OPHCT
+    sta a:HV_STEP1
+    lda a:OPHCT
+    sta a:HV_STEP1+1
+    lda a:OPVCT
+    sta a:HV_STEP1+2
+    lda a:OPVCT
+    sta a:HV_STEP1+3
+@skip:
+    rts
+.endproc
+
+.proc latch_body_open
+    rep #$20
+    .a16
+    lda a:CASE_I
+    bne @skip
+    lda a:ROUND
+    bne @skip
+    sep #$20
+    .a8
+    lda a:SLHV
+    lda a:OPHCT
+    sta a:HV_BODY
+    lda a:OPHCT
+    sta a:HV_BODY+1
+    lda a:OPVCT
+    sta a:HV_BODY+2
+    lda a:OPVCT
+    sta a:HV_BODY+3
+@skip:
+    rts
+.endproc
+
+.proc latch_body_close
+    rep #$20
+    .a16
+    lda a:CASE_I
+    bne @skip
+    lda a:ROUND
+    bne @skip
+    sep #$20
+    .a8
+    lda a:SLHV
+    lda a:OPHCT
+    sta a:HV_BODY_END
+    lda a:OPHCT
+    sta a:HV_BODY_END+1
+    lda a:OPVCT
+    sta a:HV_BODY_END+2
+    lda a:OPVCT
+    sta a:HV_BODY_END+3
+@skip:
+    rts
+.endproc
+
 .proc latch_open
     rep #$20
     .a16

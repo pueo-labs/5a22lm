@@ -390,7 +390,11 @@ pub fn check(repo: &Path) -> Result<String, String> {
     if agent_host.wram[0x0010] != 1 {
         return Err("host agent loop did not set the done flag".to_string());
     }
-    let mut agent_spans = Vec::new();
+    let mut step0s = Vec::new();
+    let mut step1s = Vec::new();
+    let mut rests = Vec::new();
+    let mut bodies = Vec::new();
+    let mut outers = Vec::new();
     for (name, path) in &present {
         let clear = *name == "snes9x";
         let run = run_core(Path::new(path), &agent, 0x0010, 1, 600, clear)?;
@@ -407,43 +411,98 @@ pub fn check(repo: &Path) -> Result<String, String> {
         if run.wram[0x0700] != 0 || run.wram[0x0701] != 0 {
             return Err(format!("{name} agent loop wrote past the records"));
         }
-        let start = &run.wram[0x07F0..0x07F4];
-        let end = &run.wram[0x07F4..0x07F8];
-        let clocks = hv_measure(start, end).ok_or_else(|| {
-            format!(
-                "{name} agent loop H/V latch is not a counter (start {} end {}). A zero read is not a latch and not a console time.",
-                hex_bytes(start),
-                hex_bytes(end)
-            )
-        })?;
-        agent_spans.push(clocks);
+        let open = &run.wram[0x07E8..0x07EC];
+        let mark0 = &run.wram[0x07E0..0x07E4];
+        let mark1 = &run.wram[0x07E4..0x07E8];
+        let close = &run.wram[0x07EC..0x07F0];
+        let outer_open = &run.wram[0x07F0..0x07F4];
+        let outer_close = &run.wram[0x07F4..0x07F8];
+        let step0 = require_span(name, "first step", open, mark0)?;
+        let step1 = require_span(name, "second step", mark0, mark1)?;
+        let rest = require_span(name, "rest of the procedure", mark1, close)?;
+        let body = require_span(name, "round procedure", open, close)?;
+        let outer = require_span(name, "outer pair", outer_open, outer_close)?;
+        step0s.push(step0);
+        step1s.push(step1);
+        rests.push(rest);
+        bodies.push(body);
+        outers.push(outer);
         lines.push(format!(
-            "{name} agent loop records match the host after {} frames. The first round of the first case is {clocks} master clocks from the H/V latch (start {} end {}). That is a latch of the script, not a model trace, not a console time, and not a seconds-per-token figure.",
+            "{name} agent loop records match the host after {} frames. Step 1 is {step0} master clocks (start {} end {}). Step 2 is {step1} (start {} end {}). The rest of the procedure is {rest} (start {} end {}). The round procedure is {body} (start {} end {}). The outer pair is {outer} (start {} end {}). That is a latch of the script, not a model trace, not a console time, and not a seconds-per-token figure.",
             run.frames,
-            hex_bytes(start),
-            hex_bytes(end)
+            hex_bytes(open),
+            hex_bytes(mark0),
+            hex_bytes(mark0),
+            hex_bytes(mark1),
+            hex_bytes(mark1),
+            hex_bytes(close),
+            hex_bytes(open),
+            hex_bytes(close),
+            hex_bytes(outer_open),
+            hex_bytes(outer_close)
         ));
     }
-    if agent_spans.len() < 2 {
+    if outers.len() < 2 {
         return Err(format!(
             "need two cores that publish the agent loop latch\n{}",
             lines.join("\n")
         ));
     }
-    let round = if agent_spans.windows(2).all(|pair| pair[0] == pair[1]) {
-        format!(
-            "The first scripted round is {} master clocks from the H/V latch on every core that published it.",
-            agent_spans[0]
-        )
-    } else {
-        "The first scripted round spans differ by core, so this run does not publish one number."
-            .to_string()
-    };
+    let round = round_sentence(&[
+        ("the first step", &step0s),
+        ("the second step", &step1s),
+        ("the rest of the procedure", &rests),
+        ("the round procedure", &bodies),
+        ("the outer pair", &outers),
+    ]);
     Ok(format!(
         "emu: {} cores, {matched} published the result table and matched the host integer rows. A core that returns no system RAM is not a result. The blank ROM shows phosphor green on black. The pad screen shows phosphor green and amber on black. That picture is an emulator framebuffer, not a console photo. H/V clocks are the latch, not a console time and not a seconds-per-token figure. {upload} It is not the matrix bench. {round} It is not the five-station model round. Issue #22 stays open.\n{}",
         present.len(),
         lines.join("\n")
     ))
+}
+
+fn require_span(name: &str, which: &str, start: &[u8], end: &[u8]) -> Result<u64, String> {
+    hv_measure(start, end).ok_or_else(|| {
+        format!(
+            "{name} agent loop {which} H/V latch is not a counter (start {} end {}). A zero read is not a latch and not a console time.",
+            hex_bytes(start),
+            hex_bytes(end)
+        )
+    })
+}
+
+fn round_sentence(parts: &[(&str, &[u64])]) -> String {
+    let mut published = Vec::new();
+    let mut open = Vec::new();
+    for (name, spans) in parts {
+        if spans.len() >= 2 && spans[1..].iter().all(|span| *span == spans[0]) {
+            published.push(format!("{name} is {} master clocks", spans[0]));
+        } else {
+            open.push(*name);
+        }
+    }
+    let mut out = String::new();
+    if published.is_empty() {
+        out.push_str(
+            "No H/V span of the scripted round agrees across cores, so this run does not publish one number.",
+        );
+    } else {
+        out.push_str("Agreed H/V spans of the script: ");
+        out.push_str(&published.join(", "));
+        out.push('.');
+    }
+    if !open.is_empty() {
+        if !published.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(
+            "These spans differ by core, so this run does not publish one number for them: ",
+        );
+        out.push_str(&open.join(", "));
+        out.push('.');
+    }
+    out
 }
 
 fn records_match(expect: &[u8], got: &[u8]) -> bool {

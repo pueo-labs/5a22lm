@@ -16,9 +16,26 @@ use crate::sfc;
 const MARKER: &[u8] = b"5A22LM-AGENTLOOP\0";
 const STRIDE: usize = 96;
 const REC0: usize = 0x0400;
+const HV_STEP0: usize = 0x07E0;
 const HV_AT: usize = 0x07F0;
 const MAX_TOKENS: usize = 32;
 
+const LATCH_STEP0: &[u8] = &[
+    0xAD, 0x37, 0x21, 0xAD, 0x3C, 0x21, 0x8D, 0xE0, 0x07, 0xAD, 0x3C, 0x21, 0x8D, 0xE1, 0x07, 0xAD,
+    0x3D, 0x21, 0x8D, 0xE2, 0x07, 0xAD, 0x3D, 0x21, 0x8D, 0xE3, 0x07,
+];
+const LATCH_STEP1: &[u8] = &[
+    0xAD, 0x37, 0x21, 0xAD, 0x3C, 0x21, 0x8D, 0xE4, 0x07, 0xAD, 0x3C, 0x21, 0x8D, 0xE5, 0x07, 0xAD,
+    0x3D, 0x21, 0x8D, 0xE6, 0x07, 0xAD, 0x3D, 0x21, 0x8D, 0xE7, 0x07,
+];
+const LATCH_BODY: &[u8] = &[
+    0xAD, 0x37, 0x21, 0xAD, 0x3C, 0x21, 0x8D, 0xE8, 0x07, 0xAD, 0x3C, 0x21, 0x8D, 0xE9, 0x07, 0xAD,
+    0x3D, 0x21, 0x8D, 0xEA, 0x07, 0xAD, 0x3D, 0x21, 0x8D, 0xEB, 0x07,
+];
+const LATCH_BODY_END: &[u8] = &[
+    0xAD, 0x37, 0x21, 0xAD, 0x3C, 0x21, 0x8D, 0xEC, 0x07, 0xAD, 0x3C, 0x21, 0x8D, 0xED, 0x07, 0xAD,
+    0x3D, 0x21, 0x8D, 0xEE, 0x07, 0xAD, 0x3D, 0x21, 0x8D, 0xEF, 0x07,
+];
 const LATCH_OPEN: &[u8] = &[
     0xAD, 0x37, 0x21, 0xAD, 0x3C, 0x21, 0x8D, 0xF0, 0x07, 0xAD, 0x3C, 0x21, 0x8D, 0xF1, 0x07, 0xAD,
     0x3D, 0x21, 0x8D, 0xF2, 0x07, 0xAD, 0x3D, 0x21, 0x8D, 0xF3, 0x07,
@@ -104,18 +121,30 @@ pub fn check(repo: &Path) -> Result<String, String> {
         }
     }
     expect_latch_program(&rom)?;
-    if cpu.wram[HV_AT..HV_AT + 8] != [0; 8] {
+    if cpu.wram[HV_STEP0..HV_AT + 8] != [0; 24] {
         return Err(format!(
-            "agent loop H/V bytes at $07F0 are {:02X?}. This core reads $2137, $213C, and $213D as 0.",
-            &cpu.wram[HV_AT..HV_AT + 8]
+            "agent loop H/V bytes at $07E0 are {:02X?}. This core reads $2137, $213C, and $213D as 0.",
+            &cpu.wram[HV_STEP0..HV_AT + 8]
         ));
     }
     Ok(format!(
-        "agent-loop: 8 scripted cases on the 65816. The fixed script agrees across 3 rounds. Token CRC-16 is {agree_crc:04X}. A gap of 256 keeps the first token. A smaller gap keeps the phrase. A negative gap keeps the phrase. The step cap stops after one step. An observation that does not fit beside the prefix and the card is not appended. A turn that crosses the room keeps its tail. A newer turn that fills the room drops the older turn. A second round that changes a token is marked diverged. An empty observation is a fault. This is a cartridge trace of the script. It is not a model trace. It is not a console time. The pad screen is not in this run. The cartridge strobes $2137 and stores $213C and $213D around the first round of the first case. This core reads those registers as 0, so the stored bytes are not a latch and not a console time. That round is not the five-station model round."
+        "agent-loop: 8 scripted cases on the 65816. The fixed script agrees across 3 rounds. Token CRC-16 is {agree_crc:04X}. A gap of 256 keeps the first token. A smaller gap keeps the phrase. A negative gap keeps the phrase. The step cap stops after one step. An observation that does not fit beside the prefix and the card is not appended. A turn that crosses the room keeps its tail. A newer turn that fills the room drops the older turn. A second round that changes a token is marked diverged. An empty observation is a fault. This is a cartridge trace of the script. It is not a model trace. It is not a console time. The pad screen is not in this run. The cartridge strobes $2137 and stores $213C and $213D around the first round of the first case. The inner pair brackets the round procedure. Step marks split its first two steps. The outer pair includes the calls around it. This core reads those registers as 0, so the stored bytes are not a latch and not a console time. That round is not the five-station model round."
     ))
 }
 
 fn expect_latch_program(rom: &[u8]) -> Result<(), String> {
+    if !rom.windows(LATCH_STEP0.len()).any(|window| window == LATCH_STEP0) {
+        return Err("agent loop ROM is missing the $2137 bookend at $07E0".to_string());
+    }
+    if !rom.windows(LATCH_STEP1.len()).any(|window| window == LATCH_STEP1) {
+        return Err("agent loop ROM is missing the $2137 bookend at $07E4".to_string());
+    }
+    if !rom.windows(LATCH_BODY.len()).any(|window| window == LATCH_BODY) {
+        return Err("agent loop ROM is missing the $2137 bookend at $07E8".to_string());
+    }
+    if !rom.windows(LATCH_BODY_END.len()).any(|window| window == LATCH_BODY_END) {
+        return Err("agent loop ROM is missing the $2137 bookend at $07EC".to_string());
+    }
     if !rom.windows(LATCH_OPEN.len()).any(|window| window == LATCH_OPEN) {
         return Err("agent loop ROM is missing the $2137 bookend at $07F0".to_string());
     }
@@ -430,6 +459,9 @@ mod tests {
         assert!(msg.contains("not a console time"), "{msg}");
         assert!(msg.contains("pad screen is not in this run"), "{msg}");
         assert!(msg.contains("first round of the first case"), "{msg}");
+        assert!(msg.contains("inner pair brackets the round procedure"), "{msg}");
+        assert!(msg.contains("Step marks split its first two steps"), "{msg}");
+        assert!(msg.contains("outer pair includes the calls"), "{msg}");
         assert!(msg.contains("stored bytes are not a latch"), "{msg}");
         assert!(msg.contains("not the five-station model round"), "{msg}");
         assert!(!msg.contains("master clocks"), "{msg}");
