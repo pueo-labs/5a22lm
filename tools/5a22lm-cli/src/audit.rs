@@ -242,42 +242,403 @@ fn directive_path(code: &str, directive: &str) -> Option<PathArg> {
     Some(PathArg::Quoted(body[..stop].to_string()))
 }
 
-/// A bank-0 address in the SA-1 or Super FX window. Leading zeros still count,
-/// and underscores are ignored, because ca65 accepts `$03000`, `$00003000`,
-/// and `$30_00` (with underline_in_numbers) as `lda $3000`. A longer value
-/// such as `$7E3000` is a different bank and is not this window.
+/// A bank-0 address in the SA-1 or Super FX window. ca65 folds `$03000`,
+/// `12288`, `%0011000000000000`, `12_288`, `$2FFF+1+1`, `$1800<<1`,
+/// `$1800*2`, `$6000/2`, `~$CFFF&$FFFF`, and `>$013000<<8` to `lda $3000`.
+/// A literal expression uses ca65 precedence, including the byte operators
+/// `<`, `>`, and `^`. A symbol stops the fold, so `stz vmadd+1` stays clean.
+/// `$7E3000` is a different bank.
 fn coprocessor_operand(lower_code: &str) -> bool {
     let b = lower_code.as_bytes();
     let mut i = 0;
     while i < b.len() {
-        if b[i] == b'$' {
-            let rest = &lower_code[i + 1..];
-            let digits: String = rest
-                .chars()
-                .take_while(|c| c.is_ascii_hexdigit() || *c == '_')
-                .filter(|c| *c != '_')
-                .collect();
-            if let Some(addr) = bank0_addr(&digits)
-                && ((0x2200..=0x23FF).contains(&addr) || (0x3000..=0x34FF).contains(&addr))
-            {
-                return true;
-            }
+        if starts_expr(b, i) && expr_in_window(&lower_code[i..]) {
+            return true;
         }
         i += 1;
     }
     false
 }
 
-fn bank0_addr(digits: &str) -> Option<u16> {
-    if digits.is_empty() {
+fn starts_literal(bytes: &[u8], i: usize) -> bool {
+    let c = bytes[i];
+    if c == b'$' || c == b'%' {
+        return true;
+    }
+    if !c.is_ascii_digit() {
+        return false;
+    }
+    if i == 0 {
+        return true;
+    }
+    let prev = bytes[i - 1];
+    !(prev.is_ascii_alphanumeric() || prev == b'_' || prev == b'$' || prev == b'%')
+}
+
+fn starts_expr(bytes: &[u8], i: usize) -> bool {
+    if starts_literal(bytes, i) || bytes[i] == b'~' || bytes[i] == b'(' || bytes[i] == b'^' {
+        return true;
+    }
+    if bytes[i] == b'<' && !two_char_op(bytes, i) {
+        return true;
+    }
+    if bytes[i] == b'>' && !two_char_op(bytes, i) {
+        return true;
+    }
+    bytes[i] == b'.'
+        && (dot_word_at(bytes, i, b"bitnot")
+            || dot_word_at(bytes, i, b"lobyte")
+            || dot_word_at(bytes, i, b"hibyte")
+            || dot_word_at(bytes, i, b"bankbyte"))
+}
+
+/// `<<`, `>>`, `<=`, `>=`, and `<>` are not the one-byte operators.
+fn two_char_op(bytes: &[u8], i: usize) -> bool {
+    let Some(second) = bytes.get(i + 1) else {
+        return false;
+    };
+    *second == bytes[i] || *second == b'=' || (bytes[i] == b'<' && *second == b'>')
+}
+
+fn dot_word_at(bytes: &[u8], i: usize, name: &[u8]) -> bool {
+    if bytes.get(i) != Some(&b'.') {
+        return false;
+    }
+    let start = i + 1;
+    let end = start + name.len();
+    bytes.get(start..end) == Some(name) && !bytes.get(end).is_some_and(u8::is_ascii_alphabetic)
+}
+
+fn in_coprocessor_window(addr: i64) -> bool {
+    (0x2200..=0x23FF).contains(&addr) || (0x3000..=0x34FF).contains(&addr)
+}
+
+fn expr_in_window(text: &str) -> bool {
+    let mut parser = Parser { text, at: 0 };
+    match parse_expr(&mut parser, 0) {
+        Fold::Flag => true,
+        Fold::Value(value) => in_coprocessor_window(value),
+        Fold::None => false,
+    }
+}
+
+enum Fold {
+    None,
+    Value(i64),
+    /// Nested past the depth cap, or a literal that does not fit. Fail closed.
+    Flag,
+}
+
+enum Bin {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+    And,
+    Or,
+    Xor,
+    Shl,
+    Shr,
+}
+
+struct Parser<'a> {
+    text: &'a str,
+    at: usize,
+}
+
+impl<'a> Parser<'a> {
+    fn rest(&self) -> &'a str {
+        &self.text[self.at..]
+    }
+
+    fn skip_ws(&mut self) {
+        while let Some(c) = self.rest().chars().next() {
+            if c == ' ' || c == '\t' {
+                self.at += c.len_utf8();
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn eat_dot(&mut self, name: &str) -> bool {
+        self.skip_ws();
+        let rest = self.rest();
+        if !rest.starts_with('.') {
+            return false;
+        }
+        let after = &rest[1..];
+        if !after.starts_with(name) {
+            return false;
+        }
+        let end = name.len();
+        if after
+            .as_bytes()
+            .get(end)
+            .is_some_and(u8::is_ascii_alphabetic)
+        {
+            return false;
+        }
+        self.at += 1 + name.len();
+        true
+    }
+
+    fn literal(&mut self) -> Fold {
+        self.skip_ws();
+        let bytes = self.rest().as_bytes();
+        if bytes.is_empty() {
+            return Fold::None;
+        }
+        let radix: i64 = if bytes[0] == b'$' {
+            self.at += 1;
+            16
+        } else if bytes[0] == b'%' {
+            self.at += 1;
+            2
+        } else if bytes[0].is_ascii_digit() {
+            10
+        } else {
+            return Fold::None;
+        };
+        let bytes = self.rest().as_bytes();
+        let mut acc: i64 = 0;
+        let mut any_digit = false;
+        let mut n = 0;
+        while n < bytes.len() {
+            let c = bytes[n];
+            if c == b'_' {
+                n += 1;
+                continue;
+            }
+            let Some(digit) = digit_value(c, radix) else {
+                break;
+            };
+            any_digit = true;
+            let Some(next) = acc.checked_mul(radix).and_then(|v| v.checked_add(digit)) else {
+                return Fold::Flag;
+            };
+            acc = next;
+            n += 1;
+        }
+        if !any_digit {
+            return Fold::None;
+        }
+        self.at += n;
+        Fold::Value(acc)
+    }
+}
+
+fn digit_value(c: u8, radix: i64) -> Option<i64> {
+    let value = match c {
+        b'0'..=b'9' => c - b'0',
+        b'a'..=b'f' => c - b'a' + 10,
+        b'A'..=b'F' => c - b'A' + 10,
+        _ => return None,
+    } as i64;
+    if value < radix { Some(value) } else { None }
+}
+
+fn parse_expr(parser: &mut Parser<'_>, depth: u32) -> Fold {
+    if depth > 32 {
+        return Fold::Flag;
+    }
+    let mut left = parse_term(parser, depth);
+    while let Some(op) = take_expr_op(parser) {
+        let right = parse_term(parser, depth);
+        left = fold_bin(left, right, op);
+    }
+    left
+}
+
+fn parse_term(parser: &mut Parser<'_>, depth: u32) -> Fold {
+    let start = parser.at;
+    let mut left = parse_unary(parser, depth);
+    if matches!(left, Fold::None) && parser.at == start {
+        return Fold::None;
+    }
+    while let Some(op) = take_term_op(parser) {
+        let right = parse_unary(parser, depth);
+        left = fold_bin(left, right, op);
+    }
+    left
+}
+
+fn parse_unary(parser: &mut Parser<'_>, depth: u32) -> Fold {
+    if depth > 32 {
+        return Fold::Flag;
+    }
+    parser.skip_ws();
+    if parser.eat_ascii("~") || parser.eat_dot("bitnot") {
+        return fold_not(parse_unary(parser, depth + 1));
+    }
+    if parser.eat_ascii("+") {
+        return parse_unary(parser, depth + 1);
+    }
+    if parser.eat_ascii("-") {
+        return fold_neg(parse_unary(parser, depth + 1));
+    }
+    // `<<`, `<=`, and `<>` are not the low-byte operator. `>>` and `>=`
+    // are not the high-byte operator.
+    if !parser.rest().starts_with("<<")
+        && !parser.rest().starts_with("<=")
+        && !parser.rest().starts_with("<>")
+        && (parser.eat_ascii("<") || parser.eat_dot("lobyte"))
+    {
+        return fold_byte(parse_unary(parser, depth + 1), 0);
+    }
+    if !parser.rest().starts_with(">>")
+        && !parser.rest().starts_with(">=")
+        && (parser.eat_ascii(">") || parser.eat_dot("hibyte"))
+    {
+        return fold_byte(parse_unary(parser, depth + 1), 8);
+    }
+    if parser.eat_ascii("^") || parser.eat_dot("bankbyte") {
+        return fold_byte(parse_unary(parser, depth + 1), 16);
+    }
+    parse_primary(parser, depth)
+}
+
+fn parse_primary(parser: &mut Parser<'_>, depth: u32) -> Fold {
+    if depth > 32 {
+        return Fold::Flag;
+    }
+    parser.skip_ws();
+    if parser.eat_ascii("(") {
+        let inner = parse_expr(parser, depth + 1);
+        parser.skip_ws();
+        let _ = parser.eat_ascii(")");
+        return inner;
+    }
+    parser.literal()
+}
+
+impl<'a> Parser<'a> {
+    fn eat_ascii(&mut self, token: &str) -> bool {
+        self.skip_ws();
+        if self.rest().starts_with(token) {
+            self.at += token.len();
+            true
+        } else {
+            false
+        }
+    }
+}
+
+fn take_expr_op(parser: &mut Parser<'_>) -> Option<Bin> {
+    parser.skip_ws();
+    if parser.rest().starts_with("||") {
         return None;
     }
-    let significant = digits.trim_start_matches('0');
-    if significant.len() > 4 {
+    if parser.eat_dot("bitor") {
+        return Some(Bin::Or);
+    }
+    let op = match parser.rest().chars().next() {
+        Some('+') => Some(Bin::Add),
+        Some('-') => Some(Bin::Sub),
+        Some('|') => Some(Bin::Or),
+        _ => None,
+    }?;
+    parser.at += 1;
+    Some(op)
+}
+
+fn take_term_op(parser: &mut Parser<'_>) -> Option<Bin> {
+    parser.skip_ws();
+    if parser.rest().starts_with("<<") {
+        parser.at += 2;
+        return Some(Bin::Shl);
+    }
+    if parser.rest().starts_with(">>") {
+        parser.at += 2;
+        return Some(Bin::Shr);
+    }
+    if parser.rest().starts_with("&&") {
         return None;
     }
-    let significant = if significant.is_empty() { "0" } else { significant };
-    u16::from_str_radix(significant, 16).ok()
+    if parser.eat_dot("shl") {
+        return Some(Bin::Shl);
+    }
+    if parser.eat_dot("shr") {
+        return Some(Bin::Shr);
+    }
+    if parser.eat_dot("mod") {
+        return Some(Bin::Mod);
+    }
+    if parser.eat_dot("bitand") {
+        return Some(Bin::And);
+    }
+    if parser.eat_dot("bitxor") {
+        return Some(Bin::Xor);
+    }
+    let op = match parser.rest().chars().next() {
+        Some('*') => Some(Bin::Mul),
+        Some('/') => Some(Bin::Div),
+        Some('&') => Some(Bin::And),
+        Some('^') => Some(Bin::Xor),
+        _ => None,
+    }?;
+    parser.at += 1;
+    Some(op)
+}
+
+fn fold_bin(left: Fold, right: Fold, op: Bin) -> Fold {
+    match (left, right) {
+        (Fold::Flag, _) | (_, Fold::Flag) => Fold::Flag,
+        (Fold::Value(a), Fold::Value(b)) => match apply_bin(op, a, b) {
+            Some(value) => Fold::Value(value),
+            None => Fold::Value(a),
+        },
+        (Fold::Value(a), Fold::None) => Fold::Value(a),
+        _ => Fold::None,
+    }
+}
+
+fn apply_bin(op: Bin, a: i64, b: i64) -> Option<i64> {
+    let a32 = a as i32;
+    let b32 = b as i32;
+    Some(match op {
+        Bin::Add => i64::from(a32.wrapping_add(b32)),
+        Bin::Sub => i64::from(a32.wrapping_sub(b32)),
+        Bin::Mul => i64::from(a32.wrapping_mul(b32)),
+        Bin::Div => i64::from(a32.checked_div(b32)?),
+        Bin::Mod => i64::from(a32.checked_rem(b32)?),
+        Bin::And => i64::from((a as u32) & (b as u32)),
+        Bin::Or => i64::from((a as u32) | (b as u32)),
+        Bin::Xor => i64::from((a as u32) ^ (b as u32)),
+        Bin::Shl => logical_shift(a, b, true)?,
+        Bin::Shr => logical_shift(a, b, false)?,
+    })
+}
+
+fn logical_shift(a: i64, count: i64, left: bool) -> Option<i64> {
+    if !(0..32).contains(&count) {
+        return None;
+    }
+    let count = u32::try_from(count).unwrap_or(0);
+    let bits = a as u32;
+    Some(i64::from(if left { bits << count } else { bits >> count }))
+}
+
+fn fold_not(value: Fold) -> Fold {
+    match value {
+        Fold::Value(n) => Fold::Value(i64::from(!(n as u32))),
+        other => other,
+    }
+}
+
+fn fold_neg(value: Fold) -> Fold {
+    match value {
+        Fold::Value(n) => Fold::Value(i64::from((n as i32).wrapping_neg())),
+        other => other,
+    }
+}
+
+fn fold_byte(value: Fold, shift: u32) -> Fold {
+    match value {
+        Fold::Value(n) => Fold::Value(i64::from((n as u32 >> shift) & 0xFF)),
+        other => other,
+    }
 }
 
 fn code_portion(line: &str) -> String {
@@ -552,10 +913,58 @@ mod tests {
         assert!(coprocessor_operand("lda $003000"));
         assert!(coprocessor_operand("lda $00003000"));
         assert!(coprocessor_operand("lda $30_00"));
+        assert!(coprocessor_operand("lda 12288"));
+        assert!(coprocessor_operand("lda %0011000000000000"));
+        assert!(coprocessor_operand("lda $2fff+1"));
+        assert!(coprocessor_operand("lda $2fff + 1"));
+        assert!(coprocessor_operand("lda $21ff+1"));
         assert!(coprocessor_operand("lda $2200"));
         assert!(coprocessor_operand("lda $02200"));
+        assert!(coprocessor_operand("lda $2ffe+1+1"));
+        assert!(coprocessor_operand("lda $2ffe + 1 + 1"));
+        assert!(coprocessor_operand("lda $3002-1-1"));
+        assert!(coprocessor_operand("lda $1800<<1"));
+        assert!(coprocessor_operand("lda $1800*2"));
+        assert!(coprocessor_operand("lda $6000/2"));
+        assert!(coprocessor_operand("lda $c000>>2"));
+        assert!(coprocessor_operand("lda $2ffe--2"));
+        assert!(coprocessor_operand("lda $2fff++1"));
+        assert!(coprocessor_operand("lda $2fff+(1)"));
+        assert!(coprocessor_operand("lda $2fff+(2-1)"));
+        assert!(coprocessor_operand("lda 12_288"));
+        assert!(coprocessor_operand("lda %0011_0000_0000_0000"));
+        assert!(coprocessor_operand("lda $1000+$1000<<1"));
+        assert!(coprocessor_operand("lda $1000<<1+$1000"));
+        assert!(coprocessor_operand("lda 1000+100*112+88"));
+        assert!(coprocessor_operand("lda $2000|$1000"));
+        assert!(coprocessor_operand("lda $2000^$1000"));
+        assert!(coprocessor_operand("lda ~$cfff&$ffff"));
+        assert!(coprocessor_operand("lda .bitnot $cfff & $ffff"));
+        assert!(coprocessor_operand("lda $1800 .shl 1"));
+        assert!(coprocessor_operand("lda 2*6144"));
+        assert!(coprocessor_operand("lda $8000 .mod $5000"));
+        assert!(coprocessor_operand("lda >$013000<<8"));
+        assert!(coprocessor_operand("lda <$000130<<8"));
+        assert!(coprocessor_operand("lda ^$300000<<8"));
+        assert!(coprocessor_operand("lda .lobyte($000130)<<8"));
+        assert!(coprocessor_operand("lda .hibyte($013000)<<8"));
+        assert!(coprocessor_operand("lda .bankbyte($300000)<<8"));
+        assert!(coprocessor_operand("lda >$013000 << 8 | $00"));
+        assert!(coprocessor_operand("lda $2800+$0800"));
+        assert!(coprocessor_operand("lda $3500-1"));
         assert!(!coprocessor_operand("lda $7e3000"));
         assert!(!coprocessor_operand("lda $7e_3000"));
+        assert!(!coprocessor_operand("lda 77824"));
+        assert!(!coprocessor_operand("lda $3100&$ff"));
+        assert!(!coprocessor_operand("stz vmadd+1"));
+        assert!(!coprocessor_operand("lda $1d+1"));
+        assert!(!coprocessor_operand(".res 21 - (* - title), $20"));
+        assert!(!coprocessor_operand(".byte (i * 17 + 3) & 255"));
+        assert!(!coprocessor_operand(".byte \"<unk>\""));
+        assert!(!coprocessor_operand(".byte \"</s>\""));
+        assert!(!coprocessor_operand(
+            ".assert * < $ffc0, error, \"attn bench overflowed the header\""
+        ));
         assert!(matches!(
             directive_path(".incbin \"tables/w.bin\"", ".incbin"),
             Some(PathArg::Quoted(path)) if path == "tables/w.bin"

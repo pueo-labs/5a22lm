@@ -365,8 +365,9 @@ VERBS:
             with / is rejected. An unquoted .include or .incbin is rejected,
             and so is a path that contains a backslash. .autoimport,
             .forceimport, and .macpack are rejected along with .import and
-            .importzp. A coprocessor address with a leading zero or an
-            underscore is still rejected. $7E3000 is a different bank.
+            .importzp. A coprocessor address is still rejected when it is
+            written with a leading zero, an underscore, or a literal
+            expression. $7E3000 is a different bank.
   hygiene   Reject tracked weights, ROM images, Python, em dashes, en dashes,
             emoji, cancel-in-progress, and self-hosted runners. Names are raw
             git paths, so a newline in a name cannot hide a file. A trailing
