@@ -257,7 +257,13 @@ fn directive_path(code: &str, directive: &str) -> Option<PathArg> {
 /// fold. `.defined` and `.def` are 1 after the symbol's line, and a label
 /// on that line counts. `.const` is 1 when the operand is a constant.
 /// `.sizeof` of an earlier `.byte`, `.byt`, `.word`, `.dbyt`, or `.res`
-/// is that many bytes. `.blank` and `.tcount` fold. `vmadd = $2116` /
+/// is that many bytes. `.blank` and `.tcount` fold. `.strlen` is the
+/// byte count of one string. `.strat` is the byte at an index, read
+/// through the current `.charmap`. `.left`, `.right`, and `.mid` fold
+/// when the slice is one constant. `.definedmacro` is 1 after `.endmacro`
+/// or `.endmac`, and 0 after `.delmacro`. A `.macro` line in a body is
+/// text. `.if`, `.else`, `.elseif`, and `.repeat` decide whether the
+/// macro is defined. `vmadd = $2116` /
 /// `stz vmadd+1` is `$2117`. `$7E3000` is a different bank.
 #[cfg(test)]
 fn coprocessor_operand(lower_code: &str) -> bool {
@@ -265,16 +271,14 @@ fn coprocessor_operand(lower_code: &str) -> bool {
     let poison = HashSet::new();
     let defined = HashSet::new();
     let sizes = HashMap::new();
+    let macros = HashSet::new();
+    let facts = Facts {
+        defined: &defined,
+        sizes: &sizes,
+        macros: &macros,
+    };
     let charmap = identity_map();
-    coprocessor_parts(
-        lower_code,
-        &known,
-        &poison,
-        &charmap,
-        false,
-        &defined,
-        &sizes,
-    )
+    coprocessor_parts(lower_code, &known, &poison, &charmap, false, &facts)
 }
 
 fn coprocessor_parts(
@@ -283,8 +287,7 @@ fn coprocessor_parts(
     poison: &HashSet<String>,
     charmap: &[u8; 256],
     charmap_opaque: bool,
-    defined: &HashSet<String>,
-    sizes: &HashMap<String, i64>,
+    facts: &Facts<'_>,
 ) -> bool {
     let b = lower_code.as_bytes();
     let mut i = 0;
@@ -296,8 +299,7 @@ fn coprocessor_parts(
                 poison,
                 charmap,
                 charmap_opaque,
-                defined,
-                sizes,
+                facts,
             )
         {
             return true;
@@ -351,7 +353,13 @@ fn starts_expr(bytes: &[u8], i: usize) -> bool {
             || dot_word_at(bytes, i, b"const")
             || dot_word_at(bytes, i, b"sizeof")
             || dot_word_at(bytes, i, b"blank")
-            || dot_word_at(bytes, i, b"tcount"))
+            || dot_word_at(bytes, i, b"tcount")
+            || dot_word_at(bytes, i, b"definedmacro")
+            || dot_word_at(bytes, i, b"strlen")
+            || dot_word_at(bytes, i, b"strat")
+            || dot_word_at(bytes, i, b"left")
+            || dot_word_at(bytes, i, b"right")
+            || dot_word_at(bytes, i, b"mid"))
 }
 
 fn starts_ident(bytes: &[u8], i: usize) -> bool {
@@ -397,8 +405,7 @@ fn expr_in_window(
     poison: &HashSet<String>,
     charmap: &[u8; 256],
     charmap_opaque: bool,
-    defined: &HashSet<String>,
-    sizes: &HashMap<String, i64>,
+    facts: &Facts<'_>,
 ) -> bool {
     let mut parser = Parser {
         text,
@@ -407,8 +414,7 @@ fn expr_in_window(
         poison,
         charmap,
         charmap_opaque,
-        defined,
-        sizes,
+        facts,
     };
     match parse_expr(&mut parser, 0) {
         Fold::Flag => true,
@@ -456,6 +462,14 @@ enum CmpOp {
     Ge,
 }
 
+/// Names and sizes ca65 has already passed. A macro name joins `macros`
+/// at `.endmacro`, not on the header line.
+struct Facts<'a> {
+    defined: &'a HashSet<String>,
+    sizes: &'a HashMap<String, i64>,
+    macros: &'a HashSet<String>,
+}
+
 struct Parser<'a> {
     text: &'a str,
     at: usize,
@@ -463,10 +477,7 @@ struct Parser<'a> {
     poison: &'a HashSet<String>,
     charmap: &'a [u8; 256],
     charmap_opaque: bool,
-    /// Names whose definition ca65 has already passed.
-    defined: &'a HashSet<String>,
-    /// Byte size of a label defined on an earlier line.
-    sizes: &'a HashMap<String, i64>,
+    facts: &'a Facts<'a>,
 }
 
 impl<'a> Parser<'a> {
@@ -755,6 +766,24 @@ fn ident_symbol(parser: &mut Parser<'_>, depth: u32) -> Fold {
 }
 
 fn named_call(parser: &mut Parser<'_>, depth: u32) -> Option<Fold> {
+    if parser.eat_dot("definedmacro") {
+        return Some(defined_macro(parser));
+    }
+    if parser.eat_dot("strlen") {
+        return Some(strlen_value(parser, depth));
+    }
+    if parser.eat_dot("strat") {
+        return Some(strat_value(parser, depth));
+    }
+    if parser.eat_dot("left") {
+        return Some(slice_value(parser, depth, Slice::Left));
+    }
+    if parser.eat_dot("right") {
+        return Some(slice_value(parser, depth, Slice::Right));
+    }
+    if parser.eat_dot("mid") {
+        return Some(slice_value(parser, depth, Slice::Mid));
+    }
     if parser.eat_dot("hiword") {
         return Some(fold_word(paren_expr(parser, depth), 16));
     }
@@ -805,7 +834,10 @@ fn defined_value(parser: &mut Parser<'_>) -> Fold {
         return Fold::Flag;
     };
     Fold::Value(i64::from(
-        parser.defined.contains(&name.to_ascii_lowercase()),
+        parser
+            .facts
+            .defined
+            .contains(&name.to_ascii_lowercase()),
     ))
 }
 
@@ -813,7 +845,7 @@ fn sizeof_value(parser: &mut Parser<'_>) -> Fold {
     let Some(name) = paren_ident(parser) else {
         return Fold::Flag;
     };
-    match parser.sizes.get(&name.to_ascii_lowercase()) {
+    match parser.facts.sizes.get(&name.to_ascii_lowercase()) {
         Some(size) => Fold::Value(*size),
         None => Fold::None,
     }
@@ -1024,6 +1056,316 @@ fn digit_ok(c: u8, hex: bool, bin: bool) -> bool {
         return c.is_ascii_hexdigit();
     }
     c.is_ascii_digit()
+}
+
+fn defined_macro(parser: &mut Parser<'_>) -> Fold {
+    let Some(name) = paren_ident(parser) else {
+        return Fold::Flag;
+    };
+    Fold::Value(i64::from(
+        parser
+            .facts
+            .macros
+            .contains(&name.to_ascii_lowercase()),
+    ))
+}
+
+/// `.strlen` is the raw byte count. A backslash is a byte, not an escape.
+/// `.charmap` does not change the count.
+fn strlen_value(parser: &mut Parser<'_>, depth: u32) -> Fold {
+    let Some(inner) = paren_raw(parser) else {
+        return Fold::Flag;
+    };
+    let inner = inner.to_string();
+    let TextFold::Value(body) = text_arg(parser, inner.trim(), depth + 1) else {
+        return Fold::Flag;
+    };
+    i64::try_from(body.len()).map(Fold::Value).unwrap_or(Fold::Flag)
+}
+
+/// `.strat` is one byte after the current `.charmap`. An index outside the
+/// string is not a value. An opaque map can be any byte, so it is rejected.
+fn strat_value(parser: &mut Parser<'_>, depth: u32) -> Fold {
+    let Some(parts) = call_parts(parser) else {
+        return Fold::Flag;
+    };
+    if parts.len() != 2 {
+        return Fold::Flag;
+    }
+    let TextFold::Value(body) = text_arg(parser, parts[0].trim(), depth + 1) else {
+        return Fold::Flag;
+    };
+    let index = eval_piece(parser, parts[1].trim(), depth + 1);
+    let Fold::Value(index) = index else {
+        return index;
+    };
+    let Ok(index) = usize::try_from(index) else {
+        return Fold::None;
+    };
+    let Some(byte) = body.as_bytes().get(index).copied() else {
+        return Fold::None;
+    };
+    if parser.charmap_opaque {
+        return Fold::Flag;
+    }
+    Fold::Value(i64::from(parser.charmap[byte as usize]))
+}
+
+/// One string expression: a quote, `.concat`, or `.sprintf`.
+fn text_arg(parser: &Parser<'_>, text: &str, depth: u32) -> TextFold {
+    let mut child = Parser {
+        text,
+        at: 0,
+        known: parser.known,
+        poison: parser.poison,
+        charmap: parser.charmap,
+        charmap_opaque: parser.charmap_opaque,
+        facts: parser.facts,
+    };
+    let value = parse_text(&mut child, depth);
+    child.skip_ws();
+    if !child.rest().is_empty() {
+        return TextFold::Flag;
+    }
+    value
+}
+
+enum Slice {
+    Left,
+    Right,
+    Mid,
+}
+
+/// `.left`, `.right`, and `.mid` splice tokens, then the splice is an expression.
+/// An empty splice is a syntax error on this ca65.
+fn slice_value(parser: &mut Parser<'_>, depth: u32, kind: Slice) -> Fold {
+    let Some(parts) = call_parts(parser) else {
+        return Fold::Flag;
+    };
+    let (start_text, count_text, list) = match kind {
+        Slice::Mid => {
+            if parts.len() != 3 {
+                return Fold::Flag;
+            }
+            (Some(parts[0].trim().to_string()), parts[1].trim().to_string(), parts[2].clone())
+        }
+        Slice::Left | Slice::Right => {
+            if parts.len() != 2 {
+                return Fold::Flag;
+            }
+            (None, parts[0].trim().to_string(), parts[1].clone())
+        }
+    };
+    let list = unwrap_braces(&list).to_string();
+    let Some(tokens) = tokens_of(&list) else {
+        return Fold::Flag;
+    };
+    let count = match eval_piece(parser, &count_text, depth + 1) {
+        Fold::Value(n) => n,
+        other => return other,
+    };
+    let start = if let Some(text) = start_text {
+        match eval_piece(parser, &text, depth + 1) {
+            Fold::Value(n) => n,
+            other => return other,
+        }
+    } else if matches!(kind, Slice::Right) {
+        let len = tokens.len() as i64;
+        if count >= len { 0 } else { len - count }
+    } else {
+        0
+    };
+    let Some(text) = slice_tokens(&tokens, start, count) else {
+        return Fold::Flag;
+    };
+    eval_piece(parser, &text, depth + 1)
+}
+
+fn call_parts(parser: &mut Parser<'_>) -> Option<Vec<String>> {
+    let inner = paren_raw(parser)?;
+    split_commas(inner).map(|parts| parts.into_iter().map(str::to_string).collect())
+}
+
+fn unwrap_braces(text: &str) -> &str {
+    let text = text.trim();
+    let bytes = text.as_bytes();
+    if bytes.first() != Some(&b'{') || bytes.last() != Some(&b'}') {
+        return text;
+    }
+    let mut depth = 0i32;
+    let mut in_string = false;
+    for (i, c) in bytes.iter().enumerate() {
+        if *c == b'"' {
+            in_string = !in_string;
+            continue;
+        }
+        if in_string {
+            continue;
+        }
+        if *c == b'{' {
+            depth += 1;
+        } else if *c == b'}' {
+            depth -= 1;
+            if depth == 0 {
+                if i + 1 == bytes.len() {
+                    return text[1..text.len() - 1].trim();
+                }
+                return text;
+            }
+        }
+    }
+    text
+}
+
+fn split_commas(text: &str) -> Option<Vec<&str>> {
+    let bytes = text.as_bytes();
+    let mut items = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    let mut paren = 0i32;
+    let mut brace = 0i32;
+    let mut in_string = false;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c == b'"' {
+            in_string = !in_string;
+        } else if !in_string && c == b'(' {
+            paren += 1;
+        } else if !in_string && c == b')' {
+            paren -= 1;
+            if paren < 0 {
+                return None;
+            }
+        } else if !in_string && c == b'{' {
+            brace += 1;
+        } else if !in_string && c == b'}' {
+            brace -= 1;
+            if brace < 0 {
+                return None;
+            }
+        } else if !in_string && paren == 0 && brace == 0 && c == b',' {
+            items.push(&text[start..i]);
+            start = i + 1;
+        }
+        i += 1;
+    }
+    if in_string || paren != 0 || brace != 0 {
+        return None;
+    }
+    items.push(&text[start..]);
+    Some(items)
+}
+
+fn tokens_of(text: &str) -> Option<Vec<&str>> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    let mut out = Vec::new();
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c == b' ' || c == b'\t' || c == b'{' || c == b'}' {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        if c == b'"' {
+            i += 1;
+            while i < bytes.len() && bytes[i] != b'"' {
+                i += 1;
+            }
+            if i >= bytes.len() {
+                return None;
+            }
+            i += 1;
+        } else if c == b'\'' {
+            if i + 2 < bytes.len() && bytes[i + 1] != b'\'' && bytes[i + 2] == b'\'' {
+                i += 3;
+            } else {
+                return None;
+            }
+        } else if c == b'.' {
+            i += 1;
+            if i < bytes.len() && (bytes[i].is_ascii_alphabetic() || bytes[i] == b'_') {
+                i += 1;
+                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    i += 1;
+                }
+            }
+        } else if c == b'$' || c == b'%' || c.is_ascii_digit() {
+            let hex = c == b'$';
+            let bin = c == b'%';
+            if hex || bin {
+                i += 1;
+            }
+            let digits = i;
+            while i < bytes.len() && (bytes[i] == b'_' || digit_ok(bytes[i], hex, bin)) {
+                i += 1;
+            }
+            if i == digits {
+                return None;
+            }
+        } else if c.is_ascii_alphabetic() || c == b'_' {
+            i += 1;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+        } else if i + 1 < bytes.len() {
+            let two = &bytes[i..i + 2];
+            if two == b"<<"
+                || two == b">>"
+                || two == b"<="
+                || two == b">="
+                || two == b"<>"
+                || two == b"&&"
+                || two == b"||"
+            {
+                i += 2;
+            } else if c.is_ascii() {
+                i += 1;
+            } else {
+                return None;
+            }
+        } else if c.is_ascii() {
+            i += 1;
+        } else {
+            return None;
+        }
+        out.push(&text[start..i]);
+    }
+    Some(out)
+}
+
+fn slice_tokens(tokens: &[&str], start: i64, count: i64) -> Option<String> {
+    if start < 0 || count <= 0 {
+        return None;
+    }
+    let start = usize::try_from(start).ok()?;
+    if start >= tokens.len() {
+        return None;
+    }
+    let count = usize::try_from(count).unwrap_or(usize::MAX);
+    let end = start.saturating_add(count).min(tokens.len());
+    if end == start {
+        return None;
+    }
+    Some(tokens[start..end].concat())
+}
+
+fn eval_piece(parser: &Parser<'_>, text: &str, depth: u32) -> Fold {
+    let mut child = Parser {
+        text,
+        at: 0,
+        known: parser.known,
+        poison: parser.poison,
+        charmap: parser.charmap,
+        charmap_opaque: parser.charmap_opaque,
+        facts: parser.facts,
+    };
+    let value = parse_expr(&mut child, depth);
+    child.skip_ws();
+    if !child.rest().is_empty() {
+        return Fold::Flag;
+    }
+    value
 }
 
 fn lookup_name(parser: &Parser<'_>, name: &str) -> Fold {
@@ -1589,27 +1931,10 @@ fn judge_line(
     env: &ConstEnv,
     charmap: &[u8; 256],
     opaque: bool,
-    defined: &HashSet<String>,
-    sizes: &HashMap<String, i64>,
+    facts: &Facts<'_>,
 ) -> (bool, Charmap) {
-    let hit = coprocessor_parts(
-        line,
-        &env.known,
-        &env.poison,
-        charmap,
-        opaque,
-        defined,
-        sizes,
-    );
-    let update = charmap_update(
-        line,
-        &env.known,
-        &env.poison,
-        charmap,
-        opaque,
-        defined,
-        sizes,
-    );
+    let hit = coprocessor_parts(line, &env.known, &env.poison, charmap, opaque, facts);
+    let update = charmap_update(line, &env.known, &env.poison, charmap, opaque, facts);
     (hit, update)
 }
 
@@ -1656,6 +1981,8 @@ struct Check<'a> {
     defined: &'a HashSet<String>,
     /// Byte size of a label on an earlier line.
     sizes: &'a HashMap<String, i64>,
+    /// Macro names closed by `.endmacro` or `.endmac` on an earlier line.
+    macros: &'a HashSet<String>,
 }
 
 fn r4_hits(steps: &[Step]) -> Vec<bool> {
@@ -1665,24 +1992,52 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
     let mut opaque = false;
     let mut defined = HashSet::new();
     let mut sizes = HashMap::new();
+    let mut macros = HashSet::new();
+    let mut open = Vec::new();
+    let mut regions = Regions {
+        conds: Vec::new(),
+        repeats: Vec::new(),
+    };
     let mut hits = Vec::with_capacity(steps.len());
     let mut stack: Vec<Frame> = Vec::new();
     for step in steps {
         bind_labels(&step.lower, &mut defined);
-        if let Some(frame) = repeat_header(&step.lower, &env, &charmap, opaque, &defined, &sizes)
-        {
-            let (hit, update) =
-                judge_line(&step.lower, &env, &charmap, opaque, &defined, &sizes);
+        let repeated = {
+            let facts = Facts {
+                defined: &defined,
+                sizes: &sizes,
+                macros: &macros,
+            };
+            repeat_header(&step.lower, &env, &charmap, opaque, &facts).map(|frame| {
+                let (hit, update) = judge_line(&step.lower, &env, &charmap, opaque, &facts);
+                (frame, hit, update)
+            })
+        };
+        if let Some((frame, hit, update)) = repeated {
             hits.push(hit);
             apply_charmap(update, &mut charmap, &mut opaque);
             record_line(
                 &step.lower,
                 &mut defined,
                 &mut sizes,
+                &macros,
                 &env.known,
                 &env.poison,
-                &charmap,
-                opaque,
+                (&charmap, opaque),
+            );
+            note_line(
+                &step.lower,
+                &mut open,
+                &mut macros,
+                &mut regions,
+                FoldCtx {
+                    known: &env.known,
+                    poison: &env.poison,
+                    charmap: &charmap,
+                    opaque,
+                },
+                &defined,
+                &sizes,
             );
             stack.push(frame);
             continue;
@@ -1701,20 +2056,42 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
                 budget: &budget,
                 defined: &defined,
                 sizes: &sizes,
+                macros: &macros,
             };
             stacked_hits(&step.lower, &stack, &check)
         };
         hits.push(hit);
-        let (_, update) = judge_line(&step.lower, &env, &charmap, opaque, &defined, &sizes);
+        let update = {
+            let facts = Facts {
+                defined: &defined,
+                sizes: &sizes,
+                macros: &macros,
+            };
+            judge_line(&step.lower, &env, &charmap, opaque, &facts).1
+        };
         apply_charmap(update, &mut charmap, &mut opaque);
         record_line(
             &step.lower,
             &mut defined,
             &mut sizes,
+            &macros,
             &env.known,
             &env.poison,
-            &charmap,
-            opaque,
+            (&charmap, opaque),
+        );
+        note_line(
+            &step.lower,
+            &mut open,
+            &mut macros,
+            &mut regions,
+            FoldCtx {
+                known: &env.known,
+                poison: &env.poison,
+                charmap: &charmap,
+                opaque,
+            },
+            &defined,
+            &sizes,
         );
     }
     hits
@@ -1729,23 +2106,15 @@ fn repeat_header(
     env: &ConstEnv,
     charmap: &[u8; 256],
     opaque: bool,
-    defined: &HashSet<String>,
-    sizes: &HashMap<String, i64>,
+    facts: &Facts<'_>,
 ) -> Option<Frame> {
     let rest = strip_word(line.trim(), ".repeat")?;
     let (count_src, index, bad) = split_repeat(rest);
     let count = if bad || count_src.is_empty() {
         RepCount::Wide
     } else {
-        let (value, leftover) = eval_rest(
-            &count_src,
-            &env.known,
-            &env.poison,
-            charmap,
-            opaque,
-            defined,
-            sizes,
-        );
+        let (value, leftover) =
+            eval_rest(&count_src, &env.known, &env.poison, charmap, opaque, facts);
         match value {
             Fold::Value(n) if leftover.is_empty() && (0..=REPEAT_CAP).contains(&n) => {
                 RepCount::Value(n)
@@ -1786,16 +2155,8 @@ fn split_repeat(rest: &str) -> (String, Option<String>, bool) {
 }
 
 fn stacked_hits(line: &str, stack: &[Frame], check: &Check<'_>) -> bool {
-    if judge_line(
-        line,
-        check.env,
-        check.charmap,
-        check.opaque,
-        check.defined,
-        check.sizes,
-    )
-    .0
-    {
+    let facts = check_facts(check);
+    if judge_line(line, check.env, check.charmap, check.opaque, &facts).0 {
         return true;
     }
     for frame in stack {
@@ -1855,19 +2216,19 @@ fn search_repeat(
 }
 
 fn content_hits(line: &str, check: &Check<'_>) -> bool {
-    if judge_line(
-        line,
-        check.env,
-        check.charmap,
-        check.opaque,
-        check.defined,
-        check.sizes,
-    )
-    .0
-    {
+    let facts = check_facts(check);
+    if judge_line(line, check.env, check.charmap, check.opaque, &facts).0 {
         return true;
     }
     expand_call(line, check)
+}
+
+fn check_facts<'a>(check: &'a Check<'_>) -> Facts<'a> {
+    Facts {
+        defined: check.defined,
+        sizes: check.sizes,
+        macros: check.macros,
+    }
 }
 
 fn apply_bindings(line: &str, bound: &HashMap<String, i64>) -> String {
@@ -2239,7 +2600,7 @@ fn expand_call(line: &str, check: &Check<'_>) -> bool {
         .iter()
         .map(|body_line| apply_text(body_line, &bound))
         .collect();
-    let local = env_with_body(check.env, &body, check.defined, check.sizes);
+    let local = env_with_body(check.env, &body, check.defined, check.sizes, check.macros);
     let nested = Check {
         env: &local,
         defs: check.defs,
@@ -2249,6 +2610,7 @@ fn expand_call(line: &str, check: &Check<'_>) -> bool {
         budget: check.budget,
         defined: check.defined,
         sizes: check.sizes,
+        macros: check.macros,
     };
     region_hits(&body, &nested)
 }
@@ -2258,6 +2620,12 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
     let mut opaque = check.opaque;
     let mut defined = check.defined.clone();
     let mut sizes = check.sizes.clone();
+    let mut macros = check.macros.clone();
+    let mut open = Vec::new();
+    let mut regions = Regions {
+        conds: Vec::new(),
+        repeats: Vec::new(),
+    };
     let mut stack: Vec<Frame> = Vec::new();
     for line in lines {
         if check.budget.get() <= 0 {
@@ -2265,20 +2633,41 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
         }
         check.budget.set(check.budget.get() - 1);
         bind_labels(line, &mut defined);
-        if let Some(frame) =
-            repeat_header(line, check.env, &charmap, opaque, &defined, &sizes)
-        {
-            let (hit, update) =
-                judge_line(line, check.env, &charmap, opaque, &defined, &sizes);
+        let repeated = {
+            let facts = Facts {
+                defined: &defined,
+                sizes: &sizes,
+                macros: &macros,
+            };
+            repeat_header(line, check.env, &charmap, opaque, &facts).map(|frame| {
+                let (hit, update) = judge_line(line, check.env, &charmap, opaque, &facts);
+                (frame, hit, update)
+            })
+        };
+        if let Some((frame, hit, update)) = repeated {
             apply_charmap(update, &mut charmap, &mut opaque);
             record_line(
                 line,
                 &mut defined,
                 &mut sizes,
+                &macros,
                 &check.env.known,
                 &check.env.poison,
-                &charmap,
-                opaque,
+                (&charmap, opaque),
+            );
+            note_line(
+                line,
+                &mut open,
+                &mut macros,
+                &mut regions,
+                FoldCtx {
+                    known: &check.env.known,
+                    poison: &check.env.poison,
+                    charmap: &charmap,
+                    opaque,
+                },
+                &defined,
+                &sizes,
             );
             stack.push(frame);
             if hit {
@@ -2299,22 +2688,44 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
                 budget: check.budget,
                 defined: &defined,
                 sizes: &sizes,
+                macros: &macros,
             };
             stacked_hits(line, &stack, &here)
         };
         if hit {
             return true;
         }
-        let (_, update) = judge_line(line, check.env, &charmap, opaque, &defined, &sizes);
+        let update = {
+            let facts = Facts {
+                defined: &defined,
+                sizes: &sizes,
+                macros: &macros,
+            };
+            judge_line(line, check.env, &charmap, opaque, &facts).1
+        };
         apply_charmap(update, &mut charmap, &mut opaque);
         record_line(
             line,
             &mut defined,
             &mut sizes,
+            &macros,
             &check.env.known,
             &check.env.poison,
-            &charmap,
-            opaque,
+            (&charmap, opaque),
+        );
+        note_line(
+            line,
+            &mut open,
+            &mut macros,
+            &mut regions,
+            FoldCtx {
+                known: &check.env.known,
+                poison: &check.env.poison,
+                charmap: &charmap,
+                opaque,
+            },
+            &defined,
+            &sizes,
         );
     }
     false
@@ -2327,6 +2738,7 @@ fn env_with_body(
     body: &[String],
     defined: &HashSet<String>,
     sizes: &HashMap<String, i64>,
+    macros: &HashSet<String>,
 ) -> ConstEnv {
     let steps: Vec<Step> = body
         .iter()
@@ -2335,7 +2747,14 @@ fn env_with_body(
             lower: lower.clone(),
         })
         .collect();
-    const_env_from(&steps, &outer.known, &outer.poison, defined, sizes)
+    const_env_from(
+        &steps,
+        &outer.known,
+        &outer.poison,
+        defined,
+        sizes,
+        macros,
+    )
 }
 
 fn expand_steps(
@@ -2460,13 +2879,22 @@ fn record_line(
     line: &str,
     defined: &mut HashSet<String>,
     sizes: &mut HashMap<String, i64>,
+    macros: &HashSet<String>,
     known: &HashMap<String, i64>,
     poison: &HashSet<String>,
-    charmap: &[u8; 256],
-    opaque: bool,
+    map: (&[u8; 256], bool),
 ) {
+    let (charmap, opaque) = map;
     let (labels, rest) = split_labels(line);
-    match storage_of(rest, known, poison, charmap, opaque, defined, sizes) {
+    let stored = {
+        let facts = Facts {
+            defined,
+            sizes,
+            macros,
+        };
+        storage_of(rest, known, poison, charmap, opaque, &facts)
+    };
+    match stored {
         Stor::Size(n) => {
             for name in &labels {
                 sizes.insert(name.to_ascii_lowercase(), n);
@@ -2490,12 +2918,11 @@ fn storage_of(
     poison: &HashSet<String>,
     charmap: &[u8; 256],
     opaque: bool,
-    defined: &HashSet<String>,
-    sizes: &HashMap<String, i64>,
+    facts: &Facts<'_>,
 ) -> Stor {
     let rest = rest.trim_start();
     if let Some(args) = strip_word(rest, ".res") {
-        return res_size(args, known, poison, charmap, opaque, defined, sizes);
+        return res_size(args, known, poison, charmap, opaque, facts);
     }
     if let Some(args) = strip_word(rest, ".byte").or_else(|| strip_word(rest, ".byt")) {
         return item_bytes(args, 1);
@@ -2512,10 +2939,9 @@ fn res_size(
     poison: &HashSet<String>,
     charmap: &[u8; 256],
     opaque: bool,
-    defined: &HashSet<String>,
-    sizes: &HashMap<String, i64>,
+    facts: &Facts<'_>,
 ) -> Stor {
-    let (value, rest) = eval_rest(args, known, poison, charmap, opaque, defined, sizes);
+    let (value, rest) = eval_rest(args, known, poison, charmap, opaque, facts);
     let rest = rest.trim_start();
     if !rest.is_empty() && !rest.starts_with(',') {
         return Stor::Unknown;
@@ -2595,6 +3021,357 @@ fn split_items(text: &str) -> Option<Vec<&str>> {
     Some(items)
 }
 
+/// A `.macro` or `.mac` name counts after its `.endmacro` when that definition
+/// assembles. The body is text: a `.macro` written there is not a new name.
+/// `.delmacro` removes a name only when the line definitely assembles.
+/// A `.define` name is not a macro for `.definedmacro`.
+fn note_line(
+    line: &str,
+    open: &mut Vec<(String, bool)>,
+    macros: &mut HashSet<String>,
+    regions: &mut Regions,
+    ctx: FoldCtx<'_>,
+    defined: &HashSet<String>,
+    sizes: &HashMap<String, i64>,
+) {
+    if open.is_empty() {
+        let facts = Facts {
+            defined,
+            sizes,
+            macros,
+        };
+        update_region(line, regions, ctx, &facts);
+    }
+    let define = region_maybe(regions);
+    let delete = region_sure(regions);
+    note_macro(line, open, macros, define, delete);
+}
+
+fn note_macro(
+    line: &str,
+    open: &mut Vec<(String, bool)>,
+    macros: &mut HashSet<String>,
+    define: bool,
+    delete: bool,
+) {
+    let (_, rest) = split_labels(line);
+    let line = rest.trim();
+    // The first `.endmacro` closes the definition. Conditionals in the body
+    // are not evaluated yet.
+    if !open.is_empty() {
+        if endmacro_trailing(line).is_some()
+            && let Some((name, keep)) = open.pop()
+            && keep
+        {
+            macros.insert(name);
+        }
+        return;
+    }
+    if let Some((name, _, _)) = macro_header(line) {
+        open.push((name.to_ascii_lowercase(), define));
+        return;
+    }
+    if endmacro_trailing(line).is_some() {
+        return;
+    }
+    let rest = if let Some(rest) = strip_word(line, ".delmacro") {
+        rest
+    } else if let Some(rest) = strip_word(line, ".delmac") {
+        rest
+    } else {
+        return;
+    };
+    if delete
+        && let Some((name, tail)) = take_name(rest)
+        && tail.trim().is_empty()
+    {
+        macros.remove(&name.to_ascii_lowercase());
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Arm {
+    Sure,
+    Dead,
+    Maybe,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Decision {
+    Yes,
+    No,
+    Unknown,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Cond {
+    arm: Arm,
+    taken: bool,
+    fuzzy: bool,
+}
+
+struct Regions {
+    conds: Vec<Cond>,
+    repeats: Vec<Arm>,
+}
+
+#[derive(Clone, Copy)]
+struct FoldCtx<'a> {
+    known: &'a HashMap<String, i64>,
+    poison: &'a HashSet<String>,
+    charmap: &'a [u8; 256],
+    opaque: bool,
+}
+
+fn region_maybe(regions: &Regions) -> bool {
+    !regions.conds.iter().any(|cond| cond.arm == Arm::Dead)
+        && !regions.repeats.contains(&Arm::Dead)
+}
+
+fn region_sure(regions: &Regions) -> bool {
+    regions.conds.iter().all(|cond| cond.arm == Arm::Sure)
+        && regions.repeats.iter().all(|arm| *arm == Arm::Sure)
+}
+
+fn parent_dead(regions: &Regions) -> bool {
+    !region_maybe(regions)
+}
+
+fn parent_sure(regions: &Regions) -> bool {
+    region_sure(regions)
+}
+
+/// A dead parent stays dead. An unknown condition might run, so a macro
+/// defined there counts and a `.delmacro` there does not.
+fn nest_arm(parent_dead: bool, parent_sure: bool, decision: Decision) -> (Arm, bool) {
+    let fuzzy = !parent_sure || decision == Decision::Unknown;
+    let arm = if parent_dead || decision == Decision::No {
+        Arm::Dead
+    } else if decision == Decision::Yes && parent_sure {
+        Arm::Sure
+    } else {
+        Arm::Maybe
+    };
+    (arm, fuzzy)
+}
+
+fn push_if(regions: &mut Regions, decision: Decision) {
+    let (arm, fuzzy) = nest_arm(parent_dead(regions), parent_sure(regions), decision);
+    regions.conds.push(Cond {
+        arm,
+        taken: arm == Arm::Sure,
+        fuzzy,
+    });
+}
+
+fn flip_else(top: Cond, parent_dead: bool, parent_sure: bool) -> Cond {
+    if top.taken || parent_dead {
+        return Cond {
+            arm: Arm::Dead,
+            taken: top.taken,
+            fuzzy: top.fuzzy,
+        };
+    }
+    if top.arm == Arm::Dead && !top.fuzzy && parent_sure {
+        return Cond {
+            arm: Arm::Sure,
+            taken: true,
+            fuzzy: false,
+        };
+    }
+    Cond {
+        arm: Arm::Maybe,
+        taken: false,
+        fuzzy: true,
+    }
+}
+
+fn flip_elseif(top: Cond, parent_dead: bool, parent_sure: bool, decision: Decision) -> Cond {
+    if top.taken || parent_dead {
+        return Cond {
+            arm: Arm::Dead,
+            taken: top.taken,
+            fuzzy: top.fuzzy,
+        };
+    }
+    if top.fuzzy || top.arm == Arm::Maybe {
+        let arm = if decision == Decision::No {
+            Arm::Dead
+        } else {
+            Arm::Maybe
+        };
+        return Cond {
+            arm,
+            taken: false,
+            fuzzy: true,
+        };
+    }
+    let (arm, fuzzy) = nest_arm(false, parent_sure, decision);
+    Cond {
+        arm,
+        taken: arm == Arm::Sure,
+        fuzzy,
+    }
+}
+
+fn update_region(line: &str, regions: &mut Regions, ctx: FoldCtx<'_>, facts: &Facts<'_>) {
+    let (_, rest) = split_labels(line);
+    let line = rest.trim();
+    if strip_word(line, ".endif").is_some() {
+        regions.conds.pop();
+        return;
+    }
+    if let Some(rest) = strip_word(line, ".elseif") {
+        if let Some(top) = regions.conds.pop() {
+            let decision = condition_decision(rest, ctx, facts);
+            let parent_dead = parent_dead(regions);
+            let parent_sure = parent_sure(regions);
+            regions
+                .conds
+                .push(flip_elseif(top, parent_dead, parent_sure, decision));
+        }
+        return;
+    }
+    if strip_word(line, ".else").is_some() {
+        if let Some(top) = regions.conds.pop() {
+            let parent_dead = parent_dead(regions);
+            let parent_sure = parent_sure(regions);
+            regions
+                .conds
+                .push(flip_else(top, parent_dead, parent_sure));
+        }
+        return;
+    }
+    if let Some(rest) = strip_word(line, ".ifdef") {
+        push_if(regions, name_decision(rest, facts, true));
+        return;
+    }
+    if let Some(rest) = strip_word(line, ".ifndef") {
+        push_if(regions, name_decision(rest, facts, false));
+        return;
+    }
+    if let Some(rest) = strip_word(line, ".ifconst") {
+        push_if(regions, const_decision(rest, ctx, facts));
+        return;
+    }
+    if let Some(rest) = strip_word(line, ".ifnblank") {
+        push_if(regions, invert(blank_decision(rest)));
+        return;
+    }
+    if let Some(rest) = strip_word(line, ".ifblank") {
+        push_if(regions, blank_decision(rest));
+        return;
+    }
+    if strip_word(line, ".ifnref").is_some() || strip_word(line, ".ifref").is_some() {
+        // A reference is not tracked. Either arm might run.
+        push_if(regions, Decision::Unknown);
+        return;
+    }
+    if let Some(rest) = strip_word(line, ".if") {
+        push_if(regions, condition_decision(rest, ctx, facts));
+        return;
+    }
+    if strip_word(line, ".endrepeat").is_some() {
+        regions.repeats.pop();
+        return;
+    }
+    if let Some(rest) = strip_word(line, ".repeat") {
+        regions
+            .repeats
+            .push(nest_arm(parent_dead(regions), parent_sure(regions), repeat_decision(rest, ctx, facts)).0);
+    }
+}
+
+fn condition_decision(text: &str, ctx: FoldCtx<'_>, facts: &Facts<'_>) -> Decision {
+    let (value, rest) = eval_rest(
+        text,
+        ctx.known,
+        ctx.poison,
+        ctx.charmap,
+        ctx.opaque,
+        facts,
+    );
+    if !rest.is_empty() {
+        return Decision::Unknown;
+    }
+    match value {
+        Fold::Value(0) => Decision::No,
+        Fold::Value(_) => Decision::Yes,
+        Fold::None | Fold::Flag => Decision::Unknown,
+    }
+}
+
+fn name_decision(rest: &str, facts: &Facts<'_>, want: bool) -> Decision {
+    let Some((name, tail)) = take_name(rest.trim()) else {
+        return Decision::Unknown;
+    };
+    if !tail.trim().is_empty() {
+        return Decision::Unknown;
+    }
+    let found = facts.defined.contains(&name.to_ascii_lowercase());
+    if found == want {
+        Decision::Yes
+    } else {
+        Decision::No
+    }
+}
+
+fn const_decision(rest: &str, ctx: FoldCtx<'_>, facts: &Facts<'_>) -> Decision {
+    let Some((name, tail)) = take_name(rest.trim()) else {
+        return Decision::Unknown;
+    };
+    if !tail.trim().is_empty() {
+        return Decision::Unknown;
+    }
+    let key = name.to_ascii_lowercase();
+    if ctx.poison.contains(&key) {
+        return Decision::Unknown;
+    }
+    if ctx.known.contains_key(&key) {
+        return Decision::Yes;
+    }
+    if facts.defined.contains(&key) {
+        return Decision::No;
+    }
+    Decision::Unknown
+}
+
+fn blank_decision(rest: &str) -> Decision {
+    if rest.trim().is_empty() {
+        Decision::Yes
+    } else {
+        Decision::No
+    }
+}
+
+fn invert(decision: Decision) -> Decision {
+    match decision {
+        Decision::Yes => Decision::No,
+        Decision::No => Decision::Yes,
+        Decision::Unknown => Decision::Unknown,
+    }
+}
+
+fn repeat_decision(rest: &str, ctx: FoldCtx<'_>, facts: &Facts<'_>) -> Decision {
+    let (count_src, _, bad) = split_repeat(rest);
+    if bad || count_src.is_empty() {
+        return Decision::Unknown;
+    }
+    let (value, leftover) = eval_rest(
+        &count_src,
+        ctx.known,
+        ctx.poison,
+        ctx.charmap,
+        ctx.opaque,
+        facts,
+    );
+    match value {
+        Fold::Value(0) if leftover.is_empty() => Decision::No,
+        Fold::Value(n) if leftover.is_empty() && (1..=REPEAT_CAP).contains(&n) => Decision::Yes,
+        _ => Decision::Unknown,
+    }
+}
+
 fn const_env(steps: &[Step]) -> ConstEnv {
     const_env_from(
         steps,
@@ -2602,6 +3379,7 @@ fn const_env(steps: &[Step]) -> ConstEnv {
         &HashSet::new(),
         &HashSet::new(),
         &HashMap::new(),
+        &HashSet::new(),
     )
 }
 
@@ -2611,6 +3389,7 @@ fn const_env_from(
     seed_poison: &HashSet<String>,
     seed_defined: &HashSet<String>,
     seed_sizes: &HashMap<String, i64>,
+    seed_macros: &HashSet<String>,
 ) -> ConstEnv {
     let lines: Vec<&str> = steps.iter().map(|step| step.lower.as_str()).collect();
     let mut resolved = seed.clone();
@@ -2622,59 +3401,65 @@ fn const_env_from(
         let mut sequential = HashMap::new();
         let mut defined = seed_defined.clone();
         let mut sizes = seed_sizes.clone();
+        let mut macros = seed_macros.clone();
+        let mut open = Vec::new();
+        let mut regions = Regions {
+            conds: Vec::new(),
+            repeats: Vec::new(),
+        };
         let mut charmap = identity_map();
         let mut opaque = false;
         for (i, line) in lines.iter().enumerate() {
             // A label on this line is defined for the rest of the line.
             // Its size, and an equate on this line, wait until the next line.
             bind_labels(line, &mut defined);
-            if !done[i] {
-                let found = equate_line(
-                    line,
-                    &resolved,
-                    &poison,
-                    &charmap,
-                    opaque,
-                    &defined,
-                    &sizes,
-                );
-                if note_equate(found, &mut done[i], &mut resolved, &mut poison, &mut counts) {
-                    changed = true;
+            let update = {
+                let facts = Facts {
+                    defined: &defined,
+                    sizes: &sizes,
+                    macros: &macros,
+                };
+                if !done[i] {
+                    let found = equate_line(line, &resolved, &poison, &charmap, opaque, &facts);
+                    if note_equate(found, &mut done[i], &mut resolved, &mut poison, &mut counts)
+                    {
+                        changed = true;
+                    }
                 }
-            }
-            // Charmap indexes see only names defined earlier in the file.
-            // ca65 rejects a forward constant in `.charmap`.
-            if let Equate::Set(name, value) = equate_line(
-                line,
-                &resolved,
-                &poison,
-                &charmap,
-                opaque,
-                &defined,
-                &sizes,
-            ) && !poison.contains(&name)
-                && resolved.get(&name) == Some(&value)
-            {
-                sequential.insert(name, value);
-            }
-            let update = charmap_update(
-                line,
-                &sequential,
-                &poison,
-                &charmap,
-                opaque,
-                &defined,
-                &sizes,
-            );
+                // Charmap indexes see only names defined earlier in the file.
+                // ca65 rejects a forward constant in `.charmap`.
+                if let Equate::Set(name, value) =
+                    equate_line(line, &resolved, &poison, &charmap, opaque, &facts)
+                    && !poison.contains(&name)
+                    && resolved.get(&name) == Some(&value)
+                {
+                    sequential.insert(name, value);
+                }
+                charmap_update(line, &sequential, &poison, &charmap, opaque, &facts)
+            };
             apply_charmap(update, &mut charmap, &mut opaque);
             record_line(
                 line,
                 &mut defined,
                 &mut sizes,
+                &macros,
                 &sequential,
                 &poison,
-                &charmap,
-                opaque,
+                (&charmap, opaque),
+            );
+            note_line(
+                line,
+                &mut open,
+                &mut macros,
+                &mut regions,
+                FoldCtx {
+                    known: &sequential,
+                    poison: &poison,
+                    charmap: &charmap,
+                    opaque,
+                },
+                &defined,
+                &sizes,
             );
         }
         if !changed {
@@ -2741,8 +3526,7 @@ fn equate_line(
     poison: &HashSet<String>,
     charmap: &[u8; 256],
     charmap_opaque: bool,
-    defined: &HashSet<String>,
-    sizes: &HashMap<String, i64>,
+    facts: &Facts<'_>,
 ) -> Equate {
     let line = line.trim();
     if let Some(rest) = strip_word(line, ".undef") {
@@ -2775,7 +3559,7 @@ fn equate_line(
     if rhs.is_empty() {
         return Equate::Later;
     }
-    let (value, rest) = eval_rest(rhs, known, poison, charmap, charmap_opaque, defined, sizes);
+    let (value, rest) = eval_rest(rhs, known, poison, charmap, charmap_opaque, facts);
     match value {
         Fold::Flag => Equate::Bad(name),
         Fold::Value(value) if rest.is_empty() => Equate::Set(name, value),
@@ -2789,8 +3573,7 @@ fn eval_rest<'a>(
     poison: &'a HashSet<String>,
     charmap: &'a [u8; 256],
     charmap_opaque: bool,
-    defined: &'a HashSet<String>,
-    sizes: &'a HashMap<String, i64>,
+    facts: &'a Facts<'a>,
 ) -> (Fold, &'a str) {
     let mut parser = Parser {
         text,
@@ -2799,8 +3582,7 @@ fn eval_rest<'a>(
         poison,
         charmap,
         charmap_opaque,
-        defined,
-        sizes,
+        facts,
     };
     let value = parse_expr(&mut parser, 0);
     parser.skip_ws();
@@ -2813,8 +3595,7 @@ fn charmap_update(
     poison: &HashSet<String>,
     charmap: &[u8; 256],
     charmap_opaque: bool,
-    defined: &HashSet<String>,
-    sizes: &HashMap<String, i64>,
+    facts: &Facts<'_>,
 ) -> Charmap {
     let Some(rest) = strip_word(line.trim(), ".charmap") else {
         return Charmap::No;
@@ -2822,11 +3603,11 @@ fn charmap_update(
     if charmap_opaque {
         return Charmap::Opaque;
     }
-    let (index, after) = eval_rest(rest, known, poison, charmap, false, defined, sizes);
+    let (index, after) = eval_rest(rest, known, poison, charmap, false, facts);
     let Some(after) = after.trim_start().strip_prefix(',') else {
         return Charmap::Opaque;
     };
-    let (value, after) = eval_rest(after, known, poison, charmap, false, defined, sizes);
+    let (value, after) = eval_rest(after, known, poison, charmap, false, facts);
     if !after.trim().is_empty() {
         return Charmap::Opaque;
     }
@@ -2878,10 +3659,9 @@ fn take_name(text: &str) -> Option<(String, &str)> {
     Some((text[..n].to_string(), &text[n..]))
 }
 
-/// Lowercase a code line, but keep a character constant's byte. `'A'+$34BE`
-/// is `$34FF` in the Super FX window. Lowercasing the letter first would
-/// move that sum out of the window. Bytes inside double quotes still fold,
-/// so an include path is unchanged.
+/// Lowercase a code line, but keep a character constant's byte and the
+/// bytes inside a string. `'A'+$34BE` is `$34FF`. `.strat("A", 0)` is `$41`.
+/// Lowercasing either one would move a sum near the top of the window out.
 fn lower_code(code: &str) -> String {
     let bytes = code.as_bytes();
     let mut out = String::with_capacity(code.len());
@@ -2893,6 +3673,13 @@ fn lower_code(code: &str) -> String {
             in_string = !in_string;
             out.push(ch);
             i += 1;
+            continue;
+        }
+        // A string byte is a value. `.strat("A", 0)` is `$41`. Lowercasing
+        // the letter first would move a sum near the top of the window out.
+        if in_string {
+            out.push(ch);
+            i += ch.len_utf8();
             continue;
         }
         if !in_string
@@ -3230,7 +4017,7 @@ mod tests {
         assert!(!coprocessor_operand("don't"));
         assert_eq!(
             lower_code(".INCLUDE \"Tables/W.BIN\""),
-            ".include \"tables/w.bin\""
+            ".include \"Tables/W.BIN\""
         );
         assert!(coprocessor_operand("lda $2800+$0800"));
         assert!(coprocessor_operand("lda $3500-1"));
@@ -3270,7 +4057,21 @@ mod tests {
         assert!(coprocessor_operand("lda $2fff+.blank()"));
         assert!(coprocessor_operand("lda $2fff+.blank({})"));
         assert!(coprocessor_operand("lda $2fff+.const(1+2)"));
+        assert!(coprocessor_operand("lda $2ffe+.strlen(\"ab\")"));
+        assert!(coprocessor_operand("lda $2fff+.strat(\"a\", 0)"));
+        assert!(coprocessor_operand(&lower_code("lda $34a0+.strat(\"A\", 0)")));
+        assert!(coprocessor_operand("lda $2fff+.left(1, {1})"));
+        assert!(coprocessor_operand("lda $2ffe+.left(3, {1+1})"));
+        assert!(coprocessor_operand("lda $2fff+.right(1, {0+1})"));
+        assert!(coprocessor_operand("lda $2ffd+.mid(0, 3, {1+2})"));
+        assert!(coprocessor_operand("lda $2ffe+.left(4, {.strlen(\"ab\")})"));
+        assert!(coprocessor_operand("lda $2ffd+.strlen(.concat(\"ab\",\"c\"))"));
+        assert!(!coprocessor_operand("lda $10+.strlen(.concat(\"ab\",\"c\"))"));
         assert!(!coprocessor_operand("lda .hiword($02200000)"));
+        assert!(!coprocessor_operand("lda $2ffc+.strlen(\"ab\")"));
+        assert!(!coprocessor_operand("lda .strat(\"ab\", 0)"));
+        assert!(!coprocessor_operand(&lower_code("lda $10+.strat(\"A\", 0)")));
+        assert!(!coprocessor_operand("lda $2fff+.left(1, {0})"));
         assert!(!coprocessor_operand("lda .loword($1234)"));
         assert!(!coprocessor_operand("lda $2fff+.blank(1)"));
         assert!(!coprocessor_operand("lda $2ffc+.tcount(1+2)"));
@@ -3420,6 +4221,83 @@ mod tests {
         assert!(hit("b: .res $1800\nn = .sizeof(b)\nlda n+n"));
         assert!(hit("foo = $10\nbase = $2ffe+.defined(foo)\nlda base+1"));
         assert!(hit("foo = 1\n.repeat .defined(foo)+1, i\nlda $2fff+i\n.endrepeat"));
+        assert!(hit(
+            ".macro hide\n.endmacro\nlda $2fff+.definedmacro(hide)"
+        ));
+        assert!(hit(
+            ".mac also\n.endmac\nlda $2fff+.definedmacro(also)"
+        ));
+        assert!(hit(
+            ".macro hide\n.endmacro\nn = $2fff+.definedmacro(hide)\nlda n+0"
+        ));
+        assert!(!hit(
+            "lda $2fff+.definedmacro(hide)\n.macro hide\n.endmacro"
+        ));
+        assert!(!hit("lda $2fff+.definedmacro(missing)"));
+        assert!(!hit(
+            ".macro hide\n.endmacro\n.delmacro hide\nlda $2fff+.definedmacro(hide)"
+        ));
+        assert!(hit(
+            ".charmap $41, $61\nlda $2f9f+.strat(\"A\", 0)"
+        ));
+        assert!(!hit(
+            ".charmap $41, $01\nlda $2ffe+.strat(\"A\", 0)"
+        ));
+        assert!(hit(
+            ".charmap $42, $01\nlda $2fff+.strat(\"AB\", 1)"
+        ));
+        assert!(!hit(
+            ".charmap $42, $01\nlda $2ffe+.strat(\"AB\", 1)"
+        ));
+        assert!(hit(
+            ".charmap $41, $61\nlda $2f9f+.strat(.concat(\"A\",\"B\"), 0)"
+        ));
+        assert!(hit(
+            ".charmap $41, $62\nlda $2f9e+.strat(.sprintf(\"%c\", 65), 0)"
+        ));
+        assert!(!hit(
+            ".charmap $41, $61\nlda $10+.strat(.concat(\"A\",\"B\"), 1)"
+        ));
+        assert!(hit(".charmap later, $30\nlda $10+.strat(\"A\", 0)"));
+        assert!(hit(
+            ".macro outer\n.macro inner\nlda #1\n.endmacro\nlda $2fff+.definedmacro(outer)"
+        ));
+        assert!(!hit(
+            ".macro outer\n.macro inner\nlda #1\n.endmacro\nlda $2fff+.definedmacro(inner)"
+        ));
+        assert!(hit(
+            ".macro hide\n.endmacro\n.if 0\n.delmacro hide\n.endif\nlda $2fff+.definedmacro(hide)"
+        ));
+        assert!(!hit(
+            ".macro hide\n.endmacro\n.if 1\n.delmacro hide\n.endif\nlda $2fff+.definedmacro(hide)"
+        ));
+        assert!(hit(
+            ".if 0\n.else\n.macro show\n.endmacro\n.endif\nlda $2fff+.definedmacro(show)"
+        ));
+        assert!(!hit(
+            ".if 0\n.macro hide\n.endmacro\n.else\n.macro show\n.endmacro\n.endif\nlda $2fff+.definedmacro(hide)"
+        ));
+        assert!(hit(
+            ".if 0\n.elseif 1\n.macro hide\n.endmacro\n.endif\nlda $2fff+.definedmacro(hide)"
+        ));
+        assert!(hit(
+            ".macro hide\n.endmacro\n.repeat 0\n.delmacro hide\n.endrepeat\nlda $2fff+.definedmacro(hide)"
+        ));
+        assert!(!hit(
+            ".repeat 0\n.macro hide\n.endmacro\n.endrepeat\nlda $2fff+.definedmacro(hide)"
+        ));
+        assert!(!hit(
+            ".macro hide\n.endmacro\n.repeat 1\n.delmacro hide\n.endrepeat\nlda $2fff+.definedmacro(hide)"
+        ));
+        assert!(!hit(
+            ".ifdef missing\n.macro hide\n.endmacro\n.endif\nlda $2fff+.definedmacro(hide)"
+        ));
+        assert!(hit(
+            ".ifndef missing\n.macro hide\n.endmacro\n.endif\nlda $2fff+.definedmacro(hide)"
+        ));
+        assert!(hit(
+            "hide:\n.ifconst hide\n.else\n.macro show\n.endmacro\n.endif\nlda $2fff+.definedmacro(show)"
+        ));
         assert!(!hit("lda $2fff+.defined(foo)\nfoo = $10"));
         assert!(!hit("lda $2fff+.defined(later)\nlater = 1"));
         assert!(!hit("foo = $2fff+.defined(foo)\nlda foo"));

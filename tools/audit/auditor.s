@@ -21,6 +21,12 @@
 ;       symbol's line, and a label on that line counts. .const is 1 for
 ;       a constant. .sizeof of an earlier .byte, .byt, .word, .dbyt, or
 ;       .res is that many bytes. .blank and .tcount fold.
+;       .strlen is the byte count of one string. .strat is the byte at
+;       an index, read through the current .charmap. .left, .right, and
+;       .mid fold when the slice is one constant. .definedmacro is 1
+;       after .endmacro or .endmac, and 0 after .delmacro. A .macro line
+;       in a body is text. .if, .else, .elseif, and .repeat decide
+;       whether the macro is defined.
 ;       $7E3000 is a different bank and is not this window.
 ;   R5  No tracked weight or ROM image (.bin .pt .gguf .sfc .smc .nes .rom).
 ;   R6  Every cart .s file selects the 65816 (.p816 or .setcpu "65816").
