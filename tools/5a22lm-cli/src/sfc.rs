@@ -190,7 +190,9 @@ pub fn inspect(rom: &[u8]) -> Result<SfcReport, String> {
 /// disassembler. A `$40` ends the NMI scan only when it is the opcode. M and X
 /// start 8-bit, and `REP` and `SEP` update them. An indexed write is judged by
 /// its base address. The FastROM claim is the first 96 bytes at the reset
-/// vector, read as instructions. `STA $420D` is opcode `$8D` only. `JML` and
+/// vector, read as instructions. `STA $420D` is opcode `$8D` only, and it
+/// counts when the previous instruction is `LDA #` with bit 0 set. The
+/// accumulator is not tracked through any other instruction. `JML` and
 /// `JSL` count only as opcodes, and only into bank `$80-$FF`. An RTI opcode
 /// ends that path. The same bytes later in the image do not count. HDMA
 /// tables, bank-crossing weights, and the save layout are reported as not
@@ -233,9 +235,9 @@ fn check_fastrom_claim(rom: &[u8], fastrom: bool) -> Result<(), String> {
         return Ok(());
     }
     let missing = if !memsel && !high {
-        "no STA $420D (8D 0D 42) and no JML or JSL to bank $80-$FF"
+        "no STA $420D (8D 0D 42) of an LDA # with bit 0 set and no JML or JSL to bank $80-$FF"
     } else if !memsel {
-        "no STA $420D (8D 0D 42)"
+        "no STA $420D (8D 0D 42) of an LDA # with bit 0 set"
     } else {
         "no JML or JSL to bank $80-$FF"
     };
@@ -245,14 +247,16 @@ fn check_fastrom_claim(rom: &[u8], fastrom: bool) -> Result<(), String> {
 }
 
 /// Walk the reset path as instructions. M and X start 8-bit.
-/// An RTI opcode ends the walk. `STA $420D` is opcode `$8D` only.
-/// A long or indexed store is not this claim.
+/// An RTI opcode ends the walk. `STA $420D` is opcode `$8D` only, and only
+/// when the previous instruction was `LDA #` with bit 0 set. A long or
+/// indexed store is not this claim. The accumulator is not tracked further.
 fn fastrom_path(path: &[u8]) -> (bool, bool) {
     let mut i = 0;
     let mut m16 = false;
     let mut x16 = false;
     let mut memsel = false;
     let mut high = false;
+    let mut loaded_bit0 = false;
     while i < path.len() {
         let op = path[i];
         if op == 0x40 {
@@ -262,11 +266,13 @@ fn fastrom_path(path: &[u8]) -> (bool, bool) {
         if i + len > path.len() {
             break;
         }
-        if op == 0x8D && path[i + 1] == 0x0D && path[i + 2] == 0x42 {
+        if op == 0x8D && path[i + 1] == 0x0D && path[i + 2] == 0x42 && loaded_bit0 {
             memsel = true;
         } else if matches!(op, 0x22 | 0x5C) && path[i + 3] >= 0x80 {
             high = true;
         }
+        // The low byte of A is what a 16-bit store writes to $420D first.
+        loaded_bit0 = op == 0xA9 && (path[i + 1] & 1) == 1;
         if matches!(op, 0xC2 | 0xE2) {
             apply_width(op, path[i + 1], &mut m16, &mut x16);
         }
@@ -843,22 +849,27 @@ mod tests {
     #[test]
     fn preflight_accepts_fastrom_when_memsel_and_a_high_bank_call_are_present() {
         // JML ($5C) and JSL ($22) both count, before the RTI opcode.
+        // #$01 and #$81 both set MEMSEL bit 0.
         for op in [0x5Cu8, 0x22] {
-            let mut rom = base_rom();
-            rom[LOROM_HEADER + 0x15] = 0x30;
-            rom[4] = 0x8D;
-            rom[5] = 0x0D;
-            rom[6] = 0x42;
-            rom[7] = op;
-            rom[8] = 0x00;
-            rom[9] = 0x80;
-            rom[10] = 0x80;
-            rom[11] = 0x40;
-            rom[0x7FEA] = 0x0B;
-            rom[0x7FEB] = 0x80;
-            fix_lorom_checksum(&mut rom).unwrap();
-            let notes = preflight(&rom).unwrap();
-            assert_eq!(notes.len(), 3);
+            for imm in [0x01u8, 0x81] {
+                let mut rom = base_rom();
+                rom[LOROM_HEADER + 0x15] = 0x30;
+                rom[4] = 0xA9;
+                rom[5] = imm;
+                rom[6] = 0x8D;
+                rom[7] = 0x0D;
+                rom[8] = 0x42;
+                rom[9] = op;
+                rom[10] = 0x00;
+                rom[11] = 0x80;
+                rom[12] = 0x80;
+                rom[13] = 0x40;
+                rom[0x7FEA] = 0x0D;
+                rom[0x7FEB] = 0x80;
+                fix_lorom_checksum(&mut rom).unwrap();
+                let notes = preflight(&rom).unwrap();
+                assert_eq!(notes.len(), 3);
+            }
         }
     }
 
@@ -885,15 +896,17 @@ mod tests {
     fn preflight_rejects_fastrom_that_stores_memsel_but_never_leaves_the_low_banks() {
         let mut rom = base_rom();
         rom[LOROM_HEADER + 0x15] = 0x30;
-        rom[4] = 0x8D;
-        rom[5] = 0x0D;
-        rom[6] = 0x42;
-        rom[7] = 0x5C;
-        rom[8] = 0x00;
-        rom[9] = 0x80;
-        rom[10] = 0x7F;
-        rom[11] = 0x40;
-        rom[0x7FEA] = 0x0B;
+        rom[4] = 0xA9;
+        rom[5] = 0x01;
+        rom[6] = 0x8D;
+        rom[7] = 0x0D;
+        rom[8] = 0x42;
+        rom[9] = 0x5C;
+        rom[10] = 0x00;
+        rom[11] = 0x80;
+        rom[12] = 0x7F;
+        rom[13] = 0x40;
+        rom[0x7FEA] = 0x0D;
         rom[0x7FEB] = 0x80;
         fix_lorom_checksum(&mut rom).unwrap();
         let err = preflight(&rom).unwrap_err();
@@ -949,23 +962,67 @@ mod tests {
     fn preflight_rejects_an_operand_that_looks_like_a_high_bank_call() {
         let mut rom = base_rom();
         rom[LOROM_HEADER + 0x15] = 0x30;
-        // STA $420D, JMP $805C, LDA #$80, RTI. Bytes 5C 80 A9 80 are a JMP
-        // operand and the next immediate, not JML.
-        rom[4] = 0x8D;
-        rom[5] = 0x0D;
-        rom[6] = 0x42;
-        rom[7] = 0x4C;
-        rom[8] = 0x5C;
-        rom[9] = 0x80;
-        rom[10] = 0xA9;
+        // LDA #$01, STA $420D, JMP $805C, LDA #$80, RTI. Bytes 5C 80 A9 80
+        // are a JMP operand and the next immediate, not JML.
+        rom[4] = 0xA9;
+        rom[5] = 0x01;
+        rom[6] = 0x8D;
+        rom[7] = 0x0D;
+        rom[8] = 0x42;
+        rom[9] = 0x4C;
+        rom[10] = 0x5C;
         rom[11] = 0x80;
-        rom[12] = 0x40;
-        rom[0x7FEA] = 0x0C;
+        rom[12] = 0xA9;
+        rom[13] = 0x80;
+        rom[14] = 0x40;
+        rom[0x7FEA] = 0x0E;
         rom[0x7FEB] = 0x80;
         fix_lorom_checksum(&mut rom).unwrap();
         let err = preflight(&rom).unwrap_err();
         assert!(err.contains("no JML or JSL"), "{err}");
         assert!(!err.contains("no STA"), "{err}");
+    }
+
+    #[test]
+    fn preflight_rejects_a_memsel_store_whose_immediate_leaves_bit_0_clear() {
+        // #$00 stores zero. #$02 sets bit 1, which is not MEMSEL here.
+        // REP #$20 / LDA #$0100 stores a zero low byte. A NOP between the
+        // load and the store drops the load.
+        let plants: &[&[u8]] = &[
+            &[0xA9, 0x00, 0x8D, 0x0D, 0x42, 0x5C, 0x00, 0x80, 0x80, 0x40],
+            &[0xA9, 0x02, 0x8D, 0x0D, 0x42, 0x5C, 0x00, 0x80, 0x80, 0x40],
+            &[
+                0xC2, 0x20, 0xA9, 0x00, 0x01, 0x8D, 0x0D, 0x42, 0x5C, 0x00, 0x80, 0x80, 0x40,
+            ],
+            &[0xA9, 0x01, 0xEA, 0x8D, 0x0D, 0x42, 0x5C, 0x00, 0x80, 0x80, 0x40],
+        ];
+        for plant in plants {
+            let mut rom = base_rom();
+            rom[LOROM_HEADER + 0x15] = 0x30;
+            rom[4..4 + plant.len()].copy_from_slice(plant);
+            rom[0x7FEA] = (3 + plant.len()) as u8;
+            rom[0x7FEB] = 0x80;
+            fix_lorom_checksum(&mut rom).unwrap();
+            let err = preflight(&rom).unwrap_err();
+            assert!(err.contains("bit 0"), "{err}");
+            assert!(!err.contains("no JML"), "{err}");
+        }
+    }
+
+    #[test]
+    fn preflight_accepts_a_16_bit_lda_whose_low_byte_sets_bit_0() {
+        let mut rom = base_rom();
+        rom[LOROM_HEADER + 0x15] = 0x30;
+        // REP #$20, LDA #$0001, STA $420D, JML $80:8000, RTI.
+        let plant = [
+            0xC2, 0x20, 0xA9, 0x01, 0x00, 0x8D, 0x0D, 0x42, 0x5C, 0x00, 0x80, 0x80, 0x40,
+        ];
+        rom[4..4 + plant.len()].copy_from_slice(&plant);
+        rom[0x7FEA] = (3 + plant.len()) as u8;
+        rom[0x7FEB] = 0x80;
+        fix_lorom_checksum(&mut rom).unwrap();
+        let notes = preflight(&rom).unwrap();
+        assert_eq!(notes.len(), 3);
     }
 
     #[test]
