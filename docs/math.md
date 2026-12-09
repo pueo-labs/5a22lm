@@ -30,6 +30,26 @@ Multiply-accumulates per token at position `t` ([derived], same derivation as `r
 
 A 512 KiB (4 Mbit) LoROM holds the data with about 240 KiB left over for code, tables and a font. Storing weights sign-extended to 16 bits (a possible kernel layout) doubles the weights to about 520 KB and still fits in 1 MiB ([derived]). **ROM size is not the constraint on the SNES; operand movement is.**
 
+### 2.1 Canonical tables
+
+`5a22lm-cli convert` writes canonical-v1, the logical tensors. It does not choose a cartridge bank (D18). Issues #28 and #29 still choose 512 KiB against the 2 MiB bank-sliced map, and direct page at `$2100` against hot vectors on the direct page.
+
+The quantizer matches ricohlm math.md section 2.1, and the bytes on disk do not. For each output row, `s = max|w| / 127`. A weight is `round_ties_even(w / s_eff)` clamped to [-127, 127]. The stored byte is that signed value. `-128` is never produced. An all-zero row stores scale mantissa 0 and exponent 0. Otherwise the scale is a block float: exponent `e = clamp(floor(8 - log2(s)), 0, 31)`, mantissa `m = round_ties_even(s * 2^e)` adjusted into [128, 255], and `s_eff = m * 2^(-e)`.
+
+On disk, little-endian except the raw int8 and u8 files:
+
+| File | Bytes | Contents |
+| --- | ---: | --- |
+| `weights.i8` | 259,328 | Signed row-major int8. Order: embedding `(512, 64)`, then each layer `wq (64, 64)`, `wk (32, 64)`, `wv (32, 64)`, `wo (64, 64)`, `w1 (172, 64)`, `w3 (172, 64)`, `w2 (64, 172)`. |
+| `scales.u8` | 7,024 | For each matrix, every row's mantissa, then every row's exponent. |
+| `norms.i16` | 1,408 | `round_ties_even(gain * 2048)` as i16. Per layer, RMSNorm attention (64) then FFN (64), then the final RMSNorm (64). |
+| `tokenizer.bin` | 6,227 | Exact copy of `tok512.bin`. |
+| `luts.bin` | 14,080 | `sq256` (256 u16), `rsqrt` (768 u16), `exp` (768 u16), sigmoid (8 x 256 u8), RoPE cos and sin (512 positions x 4 pairs, Q14 i16), then 128 pairs of recip u8 and scale mantissa u8. |
+
+There is no MMC5 row-sum table and no quarter-square table. RoPE uses `freq = 1/10000^((2p)/8)` for pair `p` in 0..4, the same formula as the float reference, extended to 512 positions. `manifest.txt` is ASCII, written last, and two runs into empty directories match byte for byte, including the manifest. The relative Frobenius error on the pinned checkpoint is the band ricohlm published: mean about 0.61% and max about 0.71% ([source] ricohlm math.md section 2.1). The host check expects mean in 0.005..0.008 and max under 0.008.
+
+The integer reference dequantizes with the combined mantissa `(m_x * m_w + 128) >> 8` and shift `e_x + e_w - 8 - out_q`, round-half-up on the magnitude. `Q_RES` is 11 and `Q_QK` is 9. The KV cache in the integer reference is packed int8 and stops at 256 positions (D6). The float reference cache stays 512 so the first positions can match the trained length. The T3 gate is teacher-forced on five prompts for 48 steps: top-1 at least 92%, mean KL at most 0.050, max KL at most 0.500, residual saturation 0. It is not part of `all`, and CI skips it when `models/stories260K.bin` is absent.
+
 ## 3. RAM budget
 
 Per position the KV cache holds K and V for every layer, 32 bytes each (4 KV heads x head size 8), int8: 2 x 32 x 5 = 320 bytes ([derived]). `ricohlm` budgets 340 bytes per position ([source] [ricohlm ROADMAP](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md)); this repo plans with 340 until its own layout fixes the number. The two figures bracket the answer, so both are shown.

@@ -10,15 +10,15 @@ Order of the waves follows `ricohlm`: the platform first, then one good scene, t
 
 ## What is next
 
-Thirty-seven open issues landed with the optimization research in [docs/65816-optimization.md](docs/65816-optimization.md). They do not pull the Super games forward. They put a measurement in front of the converter.
+The open issues do not pull the Super games forward. The parity half of the matrix bench is done. The logical tables and the host reference are in the CLI. What is still in front of a packed ROM is the clock half of that bench, then the layout.
 
-1. **Measure one matrix before packing weights.** Issue #22. `mac-check` now runs the textbook, zero-latch, and latch-chain forms on width 64 and 172, on a small Rust 65816 core, and checks the integer dot product including the overflow fix-up count. A flag-only NMI keeps the sum. An NMI that writes `$211B` changes it. The host bus-model clocks are not a seconds-per-token number. Two emulator lineages and the H/V-counter timing are still open, and they still gate any measured speed claim.
-2. **Then decide the layout and the direct page.** Issues #28 and #29. The 512 KiB map and direct-page rule 8 stay until that measurement. The converter does not run before the decision (D18).
-3. **`stories260K` stays the baseline.** Issues #21 and #23 propose `tiny1m` and `tinyqwen2m`. They disagree with each other, and neither table has been reproduced in this repository. D1, D4, and D10 stand until an in-repo eval and an owner decision.
-4. **Then the rest of the platform.** Converter (Wave 2 exit), integer reference and kernels (Wave 3, issues #17, #33, #34, #35), preflight (#16). Doc corrections that do not pick a kernel are in this revision: rules 11 and 17 (#30), the three multiply forms (#31), and both overheads (#32). Issue #36 stays open: fullsnes and a later hardware note disagree about FastROM beside an SA-1 (D5).
+1. **Finish the matrix measurement before packing weights.** Issue #22. `mac-check` runs the textbook, zero-latch, and latch-chain forms on width 64 and 172, on a small Rust 65816 core, and checks the integer dot product including the overflow fix-up count. A flag-only NMI keeps the sum. An NMI that writes `$211B` changes it. The host bus-model clocks are not a seconds-per-token number. Two emulator lineages and the H/V-counter timing are still open, and they still gate any measured speed claim and the layout choice.
+2. **Then decide the layout and the direct page.** Issues #28 and #29. The 512 KiB map and direct-page rule 8 stay until that measurement. `convert` writes canonical-v1 logical tables and does not choose a bank (D18). The packer waits.
+3. **`stories260K` stays the baseline.** Issues #21 and #23 propose `tiny1m` and `tinyqwen2m`. They disagree with each other, and neither table has been reproduced in this repository. D1, D4, and D10 stand until an in-repo eval and an owner decision. Issue #38, a rename, stays open for the same reason: the owner decides it, and this revision does not.
+4. **Then the rest of the platform.** The Wave 2 converter exit is the canonical tables. The Wave 3 host reference and the T3 gate are in `5a22lm-cli t3`. Still open: T0 kernels and the emulator cross-check (#17), attention in WRAM (#33), the classifier skip (#34), the fix-up rate (#35), and preflight (#16). Issue #36 stays open: fullsnes and a later hardware note disagree about FastROM beside an SA-1 (D5).
 5. **Games and the agent harness wait for Wave 6.** Issues #1 through #15, and #18 through #20, #24 through #27. The platform pieces inside them (the bench, the 65816 core, context policy once a kernel exists) are the exceptions. Dialogue carts keep authored clues and instant controls with the model off.
 
-Why this order: a converter that freezes 512 KiB banks, or 2 MiB sliced banks, before an assembled row has matched the dot product would pack the weights twice. A bigger checkpoint before that measurement would pack them twice on a board the games cannot use yet.
+Why this order: a converter that freezes 512 KiB banks, or 2 MiB sliced banks, before an assembled row has matched the dot product would pack the weights twice. The logical tables do not freeze that map. A bigger checkpoint before the remaining measurement would pack the weights twice on a board the games cannot use yet.
 
 | Issues | When | Why |
 | --- | --- | --- |
@@ -26,7 +26,8 @@ Why this order: a converter that freezes 512 KiB banks, or 2 MiB sliced banks, b
 | #30, #31, #32 | This revision, docs only | Latch wording, the three forms, and both overheads. They do not pick a kernel. |
 | #36 | Stays open | fullsnes and SnesLab disagree on FastROM beside an SA-1 (D5). S-CPU work on that board is priced SlowROM until measured. |
 | #21 and #23 | Open until an in-repo eval | They disagree with each other. D1, D4, and D10 stand (D18). |
-| #16, #17, #33, #34, #35 | With the converter and the kernels | Platform. The Rust core in `mac-check` is the start of #17, not its emulator cross-check. |
+| #38 | Open, owner decision | A rename. Links and CI stay on `5a22lm` until that decision. |
+| #16, #17, #33, #34, #35 | Kernels, then preflight | The host reference and T3 are in. T0, the emulator cross-check, attention, the classifier skip, and the fix-up rate are not. |
 | #37 | Next research pass | Manual cross-check of the timing and register sections. Not this revision. |
 | #1 to #15, #18 to #20, #24 to #27 | After Wave 6 | Games, the agent harness, and evals. |
 
@@ -60,24 +61,24 @@ Starts from: [`ricohlm` Wave 1](https://github.com/pueo-labs/ricohlm/blob/main/R
 
 **Exit:** docs and architecture are complete, internally consistent, and every claim is tagged `[source]`, `[reported]`, `[measured]`, `[derived]` or `[estimate]`; the per-MAC table is replaced by `[measured]` numbers from two emulator lineages that agree within 1%. Decide D3 on the data.
 
-## Wave 2 (Stage 1): language-rule auditor, converter and blank boot ROM [platform in CI; converter still open]
+## Wave 2 (Stage 1): language-rule auditor, converter and blank boot ROM [platform in CI; logical tables in the CLI]
 
 Starts from: [`ricohlm` Wave 2](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md): the pure-6502 auditor, the converter and the blank NES 2.0 boot ROM. Pushes: 24-bit addressing and LoROM layout; Rust-only host tooling.
 
 - **65816 language-rule auditor** with planted violations. `sim65` cannot run 65816. The rules run in `5a22lm-cli audit` now, and `tools/audit/auditor.s` assembles. The pinned emulator runs that binary in Wave 5 (D14).
 - **Blank LoROM boot ROM** with a valid SNES header and checksum, booting to a phosphor title screen. `build --target blank` and `rom-check` cover it. CI on GitHub-hosted runners runs `cargo test`, clippy, and `5a22lm-cli all`, which includes `mac-check`.
-- **Weight and tokenizer converter** in Rust, producing SNES-layout tables, SHA-256 pins for `stories260K.bin` and `tok512.bin`, no MMC5 row-sum table. Not built yet. It waits on the layout decision in issue #28 (D18).
+- **Weight and tokenizer converter** in Rust. `convert` writes canonical-v1 signed row-major tables, SHA-256 pins for `stories260K.bin` and `tok512.bin`, no MMC5 row-sum table, no quarter-square table, and no ROM bank map (D18, [docs/math.md](docs/math.md) section 2.1). The packer still waits on issue #28.
 
-**Exit:** auditor passes on the tree and catches all planted violations (met for R1-R6); blank LoROM assembles with a valid header and checksum (met); converter manifest is byte-for-byte reproducible across two runs (open). The per-MAC bench from Wave 1 is still open and still blocks any measured speed claim.
+**Exit:** auditor passes on the tree and catches all planted violations (met for R1-R6); blank LoROM assembles with a valid header and checksum (met); converter manifest is byte-for-byte reproducible across two runs (met on the host, including a synthetic checkpoint in CI; the pinned checkpoint runs when `models/` is present and is skipped when it is not). The per-MAC bench from Wave 1 is still open and still blocks any measured speed claim and any packed layout.
 
-## Wave 3 (Stages 2 and 3): T3 integer reference and T0 65816 kernels [PLANNED]
+## Wave 3 (Stages 2 and 3): T3 integer reference and T0 65816 kernels [host reference in the CLI; kernels open]
 
 Starts from: [`ricohlm` Wave 3](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md) and its kernels (`src/kernels/`). Pushes: the PPU signed multiplier (no offset-binary correction), 16-bit accumulator and index registers, DMA for bulk copies.
 
-- **Float and integer host references** in Rust, the same rules as `ricohlm`'s (`ref_model.rs`).
-- **65816 kernels**: PPU-multiplier matvec, RMSNorm, RoPE, softmax, SiLU/SwiGLU, argmax, deterministic LFSR top-k/temperature sampler with repetition penalty, CRC-16, BPE tokenizer.
+- **Float and integer host references** in Rust, the same rules as `ricohlm`'s (`ref_model.rs`). `t3` runs the gate. It is not part of `all`, because CI has no weight file.
+- **65816 kernels**: PPU-multiplier matvec, RMSNorm, RoPE, softmax, SiLU/SwiGLU, argmax, deterministic LFSR top-k/temperature sampler with repetition penalty, CRC-16, BPE tokenizer. Not built yet. The host sampler covers greedy, repetition penalty, and one LFSR top-k draw. The 65816 kernels still have to match it.
 
-**Exit:** T3 passes its gate with zero residual saturation; T0 passes for every kernel; measured cycles/MAC replace estimates in `docs/math.md`; the PPU-multiplier latch rules are tested with an NMI firing between operand writes.
+**Exit:** T3 passes its gate with zero residual saturation (met on the host when the pinned checkpoint is present; CI skips that test when `models/` is absent); T0 passes for every kernel (open); measured cycles/MAC replace estimates in `docs/math.md` (open, still gated by issue #22); the PPU-multiplier latch rules are tested with an NMI firing between operand writes (met in `mac-check`).
 
 ## Wave 4 (Stages 4 and 5): full LoROM ROMs, modern UX and T1/T2 parity [PLANNED]
 

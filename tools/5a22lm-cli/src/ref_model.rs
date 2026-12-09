@@ -1,0 +1,1268 @@
+//! Float and integer references for stories260K.
+//!
+//! The integer path is the ricohlm forward pass: Q4.11 residual, Q6.9 attention
+//! scores stored as Q_QK, per-row scales, and the same LUTs. The matvec is the
+//! signed product. It does not use the NES offset-binary correction.
+//! Context on this reference is 256 positions, the SNES baseline. The float
+//! cache still covers the trained 512.
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+
+use crate::convert::{self, DIM, HIDDEN, MatrixShape, N_LAYERS, VOCAB};
+
+pub const Q_RES: i32 = 11;
+pub const Q_QK: i32 = 9;
+pub const MAX_POS: usize = 256;
+
+pub const RECEIPT_PROMPTS: [(&str, &str); 5] = [
+    ("bos_only", ""),
+    ("once_upon", "Once upon a time"),
+    ("one_day", "One day, a little"),
+    ("lily_had", "Lily had a"),
+    ("tim_went", "Tim went to the"),
+];
+
+pub fn crc16_ccitt(data: &[u8], init: u16) -> u16 {
+    let mut crc = init;
+    for &b in data {
+        crc ^= u16::from(b) << 8;
+        for _ in 0..8 {
+            if (crc & 0x8000) != 0 {
+                crc = (crc << 1) ^ 0x1021;
+            } else {
+                crc <<= 1;
+            }
+        }
+    }
+    crc
+}
+
+#[inline]
+pub fn clamp_i16(val: i64, sat_counter: &mut usize) -> i16 {
+    if val > 32767 {
+        *sat_counter += 1;
+        32767
+    } else if val < -32768 {
+        *sat_counter += 1;
+        -32768
+    } else {
+        val as i16
+    }
+}
+
+#[inline]
+pub fn rshift_round_signed(val: i64, shift: i32) -> i64 {
+    if shift == 0 {
+        val
+    } else if shift < 0 {
+        val << (-shift)
+    } else if val >= 0 {
+        (val + (1_i64 << (shift - 1))) >> shift
+    } else {
+        -(((-val) + (1_i64 << (shift - 1))) >> shift)
+    }
+}
+
+pub fn lfsr16_next(mut state: u16) -> u16 {
+    if state == 0 {
+        state = 0xACE1;
+    }
+    let lsb = state & 1;
+    state >>= 1;
+    if lsb != 0 {
+        state ^= 0xB400;
+    }
+    state
+}
+
+pub fn crc16_update_token(crc: u16, token_id: u16) -> u16 {
+    let bytes = [(token_id & 0xFF) as u8, ((token_id >> 8) & 0xFF) as u8];
+    crc16_ccitt(&bytes, crc)
+}
+
+pub struct Tokenizer {
+    pub vocab: Vec<Vec<u8>>,
+    pub scores: Vec<f32>,
+    str_to_id: HashMap<Vec<u8>, usize>,
+}
+
+impl Tokenizer {
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let raw = read_capped(path, convert::TOK_READ_CAP)?;
+        if raw.len() < 4 {
+            return Err("tokenizer file truncated".to_string());
+        }
+        let mut pos = 4_usize;
+        let mut vocab = Vec::with_capacity(VOCAB);
+        let mut scores = Vec::with_capacity(VOCAB);
+        let mut str_to_id = HashMap::with_capacity(VOCAB);
+        for i in 0..VOCAB {
+            if pos + 8 > raw.len() {
+                return Err(format!("tokenizer truncated at entry {i}"));
+            }
+            let sc = f32::from_le_bytes(raw[pos..pos + 4].try_into().unwrap());
+            let slen = i32::from_le_bytes(raw[pos + 4..pos + 8].try_into().unwrap());
+            pos += 8;
+            if slen < 0 {
+                return Err(format!("negative tokenizer length {slen} at {i}"));
+            }
+            let end = pos
+                .checked_add(slen as usize)
+                .ok_or_else(|| format!("tokenizer length overflow at {i}"))?;
+            if end > raw.len() {
+                return Err(format!("tokenizer length {slen} overruns at {i}"));
+            }
+            let piece = raw[pos..end].to_vec();
+            pos = end;
+            str_to_id.insert(piece.clone(), i);
+            vocab.push(piece);
+            scores.push(sc);
+        }
+        Ok(Self {
+            vocab,
+            scores,
+            str_to_id,
+        })
+    }
+
+    pub fn decode(&self, prev_token: usize, token: usize) -> String {
+        let mut piece: &[u8] = &self.vocab[token];
+        if prev_token == 1 && piece.starts_with(b" ") {
+            piece = &piece[1..];
+        }
+        if piece.len() == 6
+            && piece.starts_with(b"<0x")
+            && piece.ends_with(b">")
+            && let Ok(hex) = std::str::from_utf8(&piece[3..5])
+            && let Ok(b) = u8::from_str_radix(hex, 16)
+        {
+            return String::from_utf8_lossy(&[b]).into_owned();
+        }
+        String::from_utf8_lossy(piece).into_owned()
+    }
+
+    pub fn decode_ids(&self, ids: &[usize]) -> String {
+        let mut out = String::new();
+        let mut prev = 1_usize;
+        for &tid in ids {
+            if tid == 1 || tid == 2 {
+                prev = tid;
+                continue;
+            }
+            out.push_str(&self.decode(prev, tid));
+            prev = tid;
+        }
+        out
+    }
+
+    pub fn encode(&self, text: &str, bos: bool, eos: bool) -> Vec<usize> {
+        let mut tokens = Vec::new();
+        if bos {
+            tokens.push(1);
+        }
+        if !text.is_empty() {
+            if let Some(&sp) = self.str_to_id.get(b" ".as_slice()) {
+                tokens.push(sp);
+            }
+            let raw = text.as_bytes();
+            let mut i = 0_usize;
+            while i < raw.len() {
+                let b0 = raw[i];
+                let clen = if b0 < 0x80 {
+                    1
+                } else if (b0 & 0xE0) == 0xC0 {
+                    2
+                } else if (b0 & 0xF0) == 0xE0 {
+                    3
+                } else {
+                    4
+                };
+                let end = (i + clen).min(raw.len());
+                let ch = &raw[i..end];
+                i = end;
+                if let Some(&tid) = self.str_to_id.get(ch) {
+                    tokens.push(tid);
+                } else {
+                    for &b in ch {
+                        tokens.push((b as usize) + 3);
+                    }
+                }
+            }
+            loop {
+                let mut best_score = -1e10_f32;
+                let mut best_id = 0_usize;
+                let mut best_idx: Option<usize> = None;
+                for idx in 0..tokens.len().saturating_sub(1) {
+                    let mut merged = self.vocab[tokens[idx]].clone();
+                    merged.extend_from_slice(&self.vocab[tokens[idx + 1]]);
+                    if let Some(&mid) = self.str_to_id.get(&merged)
+                        && self.scores[mid] > best_score
+                    {
+                        best_score = self.scores[mid];
+                        best_id = mid;
+                        best_idx = Some(idx);
+                    }
+                }
+                if let Some(bi) = best_idx {
+                    tokens[bi] = best_id;
+                    tokens.remove(bi + 1);
+                } else {
+                    break;
+                }
+            }
+        }
+        if eos {
+            tokens.push(2);
+        }
+        tokens
+    }
+}
+
+pub struct FloatTransformer {
+    emb: Vec<f32>,
+    rms_att: Vec<f32>,
+    wq: Vec<f32>,
+    wk: Vec<f32>,
+    wv: Vec<f32>,
+    wo: Vec<f32>,
+    rms_ffn: Vec<f32>,
+    w1: Vec<f32>,
+    w2: Vec<f32>,
+    w3: Vec<f32>,
+    rms_final: Vec<f32>,
+    key_cache: Vec<f32>,
+    val_cache: Vec<f32>,
+}
+
+fn rmsnorm_f32(x: &[f32], w: &[f32]) -> Vec<f32> {
+    let ss: f64 = x.iter().map(|&v| (v as f64) * (v as f64)).sum::<f64>() / (x.len() as f64);
+    let inv = (1.0 / (ss + 1e-5).sqrt()) as f32;
+    x.iter()
+        .zip(w.iter())
+        .map(|(&xi, &wi)| (xi * inv) * wi)
+        .collect()
+}
+
+fn matmul_f32(w: &[f32], x: &[f32], n_out: usize, n_in: usize) -> Vec<f32> {
+    let mut out = vec![0.0_f32; n_out];
+    for r in 0..n_out {
+        let row = &w[r * n_in..(r + 1) * n_in];
+        let mut s = 0.0_f32;
+        for c in 0..n_in {
+            s += row[c] * x[c];
+        }
+        out[r] = s;
+    }
+    out
+}
+
+pub fn softmax_f64(x: &[f64]) -> Vec<f64> {
+    let m = x.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let ex: Vec<f64> = x.iter().map(|&v| (v - m).exp()).collect();
+    let sum: f64 = ex.iter().sum();
+    ex.into_iter().map(|v| v / sum).collect()
+}
+
+impl FloatTransformer {
+    pub fn load(model_path: &Path) -> Result<Self, String> {
+        let raw = read_capped(model_path, convert::MODEL_READ_CAP)?;
+        if raw.len() < 28 {
+            return Err("model truncated".to_string());
+        }
+        let rem = raw.len() - 28;
+        if !rem.is_multiple_of(4) {
+            return Err(format!("model payload length {rem} is not a multiple of 4"));
+        }
+        let n_floats = rem / 4;
+        let mut f = Vec::with_capacity(n_floats);
+        for i in 0..n_floats {
+            let off = 28 + i * 4;
+            f.push(f32::from_le_bytes(raw[off..off + 4].try_into().unwrap()));
+        }
+        let mut pos = 0_usize;
+        let mut take = |n: usize| -> Result<Vec<f32>, String> {
+            if pos + n > f.len() {
+                return Err("model payload truncated".to_string());
+            }
+            let s = f[pos..pos + n].to_vec();
+            pos += n;
+            Ok(s)
+        };
+        let emb = take(VOCAB * DIM)?;
+        let rms_att = take(N_LAYERS * DIM)?;
+        let wq = take(N_LAYERS * DIM * DIM)?;
+        let wk = take(N_LAYERS * 32 * DIM)?;
+        let wv = take(N_LAYERS * 32 * DIM)?;
+        let wo = take(N_LAYERS * DIM * DIM)?;
+        let rms_ffn = take(N_LAYERS * DIM)?;
+        let w1 = take(N_LAYERS * HIDDEN * DIM)?;
+        let w2 = take(N_LAYERS * DIM * HIDDEN)?;
+        let w3 = take(N_LAYERS * HIDDEN * DIM)?;
+        let rms_final = take(DIM)?;
+        Ok(Self {
+            emb,
+            rms_att,
+            wq,
+            wk,
+            wv,
+            wo,
+            rms_ffn,
+            w1,
+            w2,
+            w3,
+            rms_final,
+            key_cache: vec![0.0; N_LAYERS * 512 * 32],
+            val_cache: vec![0.0; N_LAYERS * 512 * 32],
+        })
+    }
+
+    pub fn reset_cache(&mut self) {
+        self.key_cache.fill(0.0);
+        self.val_cache.fill(0.0);
+    }
+
+    pub fn forward(&mut self, token: usize, pos: usize) -> Vec<f32> {
+        let mut x = self.emb[token * DIM..(token + 1) * DIM].to_vec();
+        for l in 0..N_LAYERS {
+            let xb = rmsnorm_f32(&x, &self.rms_att[l * DIM..(l + 1) * DIM]);
+            let mut q = matmul_f32(&self.wq[l * 4096..(l + 1) * 4096], &xb, DIM, DIM);
+            let mut k = matmul_f32(&self.wk[l * 2048..(l + 1) * 2048], &xb, 32, DIM);
+            let v = matmul_f32(&self.wv[l * 2048..(l + 1) * 2048], &xb, 32, DIM);
+            for i in (0..DIM).step_by(2) {
+                let head_dim = i % 8;
+                let freq = 1.0_f64 / 10000.0_f64.powf((head_dim as f64) / 8.0);
+                let val = (pos as f64) * freq;
+                let (fcr, fci) = (val.cos(), val.sin());
+                let (q0, q1) = (q[i] as f64, q[i + 1] as f64);
+                q[i] = (q0 * fcr - q1 * fci) as f32;
+                q[i + 1] = (q0 * fci + q1 * fcr) as f32;
+                if i < 32 {
+                    let (k0, k1) = (k[i] as f64, k[i + 1] as f64);
+                    k[i] = (k0 * fcr - k1 * fci) as f32;
+                    k[i + 1] = (k0 * fci + k1 * fcr) as f32;
+                }
+            }
+            let cache_off = (l * 512 + pos) * 32;
+            self.key_cache[cache_off..cache_off + 32].copy_from_slice(&k);
+            self.val_cache[cache_off..cache_off + 32].copy_from_slice(&v);
+            let mut xb_att = vec![0.0_f32; DIM];
+            let scale = (1.0_f64 / 8.0_f64.sqrt()) as f32;
+            for h in 0..8 {
+                let qh = &q[h * 8..(h + 1) * 8];
+                let kvh = (h / 2) * 8;
+                let mut att = Vec::with_capacity(pos + 1);
+                for t in 0..=pos {
+                    let ko = (l * 512 + t) * 32 + kvh;
+                    let mut s = 0.0_f32;
+                    for d in 0..8 {
+                        s += self.key_cache[ko + d] * qh[d];
+                    }
+                    att.push((s * scale) as f64);
+                }
+                let probs = softmax_f64(&att);
+                for (t, &p64) in probs.iter().enumerate() {
+                    let p = p64 as f32;
+                    let vo = (l * 512 + t) * 32 + kvh;
+                    for d in 0..8 {
+                        xb_att[h * 8 + d] += p * self.val_cache[vo + d];
+                    }
+                }
+            }
+            let xb2 = matmul_f32(&self.wo[l * 4096..(l + 1) * 4096], &xb_att, DIM, DIM);
+            for i in 0..DIM {
+                x[i] += xb2[i];
+            }
+            let xb = rmsnorm_f32(&x, &self.rms_ffn[l * DIM..(l + 1) * DIM]);
+            let hb = matmul_f32(&self.w1[l * 11008..(l + 1) * 11008], &xb, HIDDEN, DIM);
+            let hb2 = matmul_f32(&self.w3[l * 11008..(l + 1) * 11008], &xb, HIDDEN, DIM);
+            let mut gated = vec![0.0_f32; HIDDEN];
+            for i in 0..HIDDEN {
+                let v = hb[i] as f64;
+                let silu = (v / (1.0 + (-v).exp())) as f32;
+                gated[i] = silu * hb2[i];
+            }
+            let w2o = matmul_f32(&self.w2[l * 11008..(l + 1) * 11008], &gated, DIM, HIDDEN);
+            for i in 0..DIM {
+                x[i] += w2o[i];
+            }
+        }
+        let xf = rmsnorm_f32(&x, &self.rms_final);
+        matmul_f32(&self.emb, &xf, VOCAB, DIM)
+    }
+}
+
+pub struct QMatrix {
+    pub n_in: usize,
+    pub n_out: usize,
+    pub w: Vec<i8>,
+    pub sm: Vec<u8>,
+    pub se: Vec<u8>,
+}
+
+pub struct IntLayer {
+    pub wq: QMatrix,
+    pub wk: QMatrix,
+    pub wv: QMatrix,
+    pub wo: QMatrix,
+    pub w1: QMatrix,
+    pub w3: QMatrix,
+    pub w2: QMatrix,
+    pub rms_att: [i16; DIM],
+    pub rms_ffn: [i16; DIM],
+}
+
+pub struct IntTransformer {
+    pub sq256: Vec<u16>,
+    pub rsqrt: Vec<u16>,
+    pub exp_lut: Vec<u16>,
+    pub sig_lut: Vec<u8>,
+    pub rope_cos: Vec<i16>,
+    pub rope_sin: Vec<i16>,
+    recip128: [i32; 128],
+    scale_m128: [u8; 128],
+    pub emb: QMatrix,
+    pub layers: Vec<IntLayer>,
+    pub rms_final: [i16; DIM],
+    k_cache_q: Vec<i8>,
+    k_cache_m: Vec<u8>,
+    k_cache_e: Vec<u8>,
+    v_cache_q: Vec<i8>,
+    v_cache_m: Vec<u8>,
+    v_cache_e: Vec<u8>,
+    pub residual_sat: usize,
+    pub other_sat: usize,
+    pub max_abs_res_q11: i32,
+    pub max_abs_qk_q9: i32,
+}
+
+impl IntTransformer {
+    pub fn load(tables_dir: &Path) -> Result<Self, String> {
+        let weights = read_exact(tables_dir, "weights.i8", convert::WEIGHT_BYTES)?;
+        let scales = read_exact(tables_dir, "scales.u8", convert::SCALE_BYTES)?;
+        let norms = read_exact(tables_dir, "norms.i16", convert::NORM_BYTES)?;
+        let luts = read_exact(tables_dir, "luts.bin", convert::LUT_BYTES)?;
+        let shapes = convert::matrix_shapes();
+        let mut mats = Vec::with_capacity(shapes.len());
+        let mut wo = 0_usize;
+        let mut so = 0_usize;
+        for shape in &shapes {
+            mats.push(read_matrix(&weights, &scales, &mut wo, &mut so, shape)?);
+        }
+        if wo != weights.len() || so != scales.len() {
+            return Err(format!(
+                "unconsumed table bytes: weights {} scales {}",
+                weights.len() - wo,
+                scales.len() - so
+            ));
+        }
+        let mut cursor = 0_usize;
+        let sq256 = read_u16s(&luts, &mut cursor, 256)?;
+        let rsqrt = read_u16s(&luts, &mut cursor, 768)?;
+        let exp_lut = read_u16s(&luts, &mut cursor, 768)?;
+        if cursor + 2048 > luts.len() {
+            return Err("sig lut truncated".to_string());
+        }
+        let sig_lut = luts[cursor..cursor + 2048].to_vec();
+        cursor += 2048;
+        let rope_n = convert::ROPE_POSITIONS * convert::ROPE_PAIRS;
+        let rope_cos = read_i16s(&luts, &mut cursor, rope_n)?;
+        let rope_sin = read_i16s(&luts, &mut cursor, rope_n)?;
+        if cursor + 256 != luts.len() {
+            return Err(format!("lut size {}: cursor {cursor}", luts.len()));
+        }
+        let mut recip128 = [0_i32; 128];
+        let mut scale_m128 = [0_u8; 128];
+        for i in 0..128 {
+            recip128[i] = i32::from(luts[cursor]);
+            scale_m128[i] = luts[cursor + 1];
+            cursor += 2;
+        }
+        let norm_i16 = read_i16s(&norms, &mut 0, norms.len() / 2)?;
+        let mut no = 0_usize;
+        let mut layers = Vec::with_capacity(N_LAYERS);
+        let mut mi = 1_usize;
+        for _ in 0..N_LAYERS {
+            let rms_att = copy_64(&norm_i16, &mut no)?;
+            let rms_ffn = copy_64(&norm_i16, &mut no)?;
+            layers.push(IntLayer {
+                wq: mats[mi].clone_matrix(),
+                wk: mats[mi + 1].clone_matrix(),
+                wv: mats[mi + 2].clone_matrix(),
+                wo: mats[mi + 3].clone_matrix(),
+                w1: mats[mi + 4].clone_matrix(),
+                w3: mats[mi + 5].clone_matrix(),
+                w2: mats[mi + 6].clone_matrix(),
+                rms_att,
+                rms_ffn,
+            });
+            mi += 7;
+        }
+        let rms_final = copy_64(&norm_i16, &mut no)?;
+        if no != norm_i16.len() {
+            return Err("unconsumed norm gains".to_string());
+        }
+        let slots = N_LAYERS * MAX_POS;
+        Ok(Self {
+            sq256,
+            rsqrt,
+            exp_lut,
+            sig_lut,
+            rope_cos,
+            rope_sin,
+            recip128,
+            scale_m128,
+            emb: mats[0].clone_matrix(),
+            layers,
+            rms_final,
+            k_cache_q: vec![0; slots * 32],
+            k_cache_m: vec![0; slots],
+            k_cache_e: vec![0; slots],
+            v_cache_q: vec![0; slots * 32],
+            v_cache_m: vec![0; slots],
+            v_cache_e: vec![0; slots],
+            residual_sat: 0,
+            other_sat: 0,
+            max_abs_res_q11: 0,
+            max_abs_qk_q9: 0,
+        })
+    }
+
+    pub fn reset_cache(&mut self) {
+        self.k_cache_q.fill(0);
+        self.k_cache_m.fill(0);
+        self.k_cache_e.fill(0);
+        self.v_cache_q.fill(0);
+        self.v_cache_m.fill(0);
+        self.v_cache_e.fill(0);
+        self.residual_sat = 0;
+        self.other_sat = 0;
+        self.max_abs_res_q11 = 0;
+        self.max_abs_qk_q9 = 0;
+    }
+
+    pub fn quantize_vec_i16(&self, vec: &[i16], q_bits: i32) -> (Vec<i8>, u8, u8) {
+        let mut max_abs = 0_i32;
+        for &v in vec {
+            max_abs = max_abs.max((v as i32).abs());
+        }
+        if max_abs == 0 {
+            return (vec![0; vec.len()], 0, 0);
+        }
+        let mut sh = 0_i32;
+        let mut nm = max_abs;
+        while nm >= 256 {
+            nm >>= 1;
+            sh += 1;
+        }
+        while nm < 128 {
+            nm <<= 1;
+            sh -= 1;
+        }
+        let idx = (nm - 128) as usize;
+        let recip = self.recip128[idx] as i64;
+        let m_x = self.scale_m128[idx];
+        let e_x = (q_bits + 7 - sh) as u8;
+        let mut out = Vec::with_capacity(vec.len());
+        for &v in vec {
+            let vn = rshift_round_signed(v as i64, sh);
+            let qv = rshift_round_signed(vn * recip, 8).clamp(-127, 127) as i8;
+            out.push(qv);
+        }
+        (out, m_x, e_x)
+    }
+
+    fn matvec_rescale(
+        &self,
+        m: &QMatrix,
+        x_q: &[i8],
+        m_x: u8,
+        e_x: u8,
+        out_q: i32,
+        sat_counter: &mut usize,
+    ) -> Vec<i16> {
+        if m_x == 0 {
+            return vec![0; m.n_out];
+        }
+        let mut out = Vec::with_capacity(m.n_out);
+        for i in 0..m.n_out {
+            let row = &m.w[i * m.n_in..(i + 1) * m.n_in];
+            let mut acc = 0_i64;
+            for (j, &qj) in row.iter().enumerate() {
+                let xj = x_q[j] as i64;
+                if xj != 0 {
+                    acc += xj * (qj as i64);
+                }
+            }
+            let mw = m.sm[i] as i64;
+            if mw == 0 || acc == 0 {
+                out.push(0);
+                continue;
+            }
+            let m_comb = ((m_x as i64) * mw + 128) >> 8;
+            let shift = (e_x as i32) + (m.se[i] as i32) - 8 - out_q;
+            let neg = acc < 0;
+            let mag = acc.abs();
+            let prod = mag * m_comb;
+            let mut val = if shift > 0 {
+                (prod + (1_i64 << (shift - 1))) >> shift
+            } else if shift < 0 {
+                prod << (-shift)
+            } else {
+                prod
+            };
+            if neg {
+                val = -val;
+            }
+            out.push(clamp_i16(val, sat_counter));
+        }
+        out
+    }
+
+    pub fn rmsnorm_quant(&mut self, x_q11: &[i16], gain_q11: &[i16]) -> (Vec<i8>, u8, u8) {
+        let n = x_q11.len();
+        let mut max_abs = 0_i32;
+        for &v in x_q11 {
+            max_abs = max_abs.max((v as i32).abs());
+        }
+        if max_abs == 0 {
+            return (vec![0; n], 0, 0);
+        }
+        let mut sh_u = 0_i32;
+        let mut t = max_abs;
+        while t > 127 {
+            t >>= 1;
+            sh_u += 1;
+        }
+        while t < 64 && sh_u > -8 {
+            t <<= 1;
+            sh_u -= 1;
+        }
+        let mut u = Vec::with_capacity(n);
+        let mut ss = 0_u32;
+        for &v in x_q11 {
+            let uv = rshift_round_signed(v as i64, sh_u).clamp(-127, 127) as i32;
+            u.push(uv);
+            ss += u32::from(self.sq256[uv.unsigned_abs() as usize]);
+        }
+        if ss == 0 {
+            return (vec![0; n], 0, 0);
+        }
+        let mut k = 0_i32;
+        let mut m = ss;
+        while m >= 1024 {
+            m >>= 2;
+            k += 1;
+        }
+        while m < 256 {
+            m <<= 2;
+            k -= 1;
+        }
+        let r = self.rsqrt[(m - 256) as usize] as i64;
+        let mut y_q11 = Vec::with_capacity(n);
+        for i in 0..n {
+            let norm_q11 = rshift_round_signed((u[i] as i64) * r, k + 1);
+            let yv = rshift_round_signed(norm_q11 * (gain_q11[i] as i64), 11);
+            y_q11.push(clamp_i16(yv, &mut self.other_sat));
+        }
+        self.quantize_vec_i16(&y_q11, Q_RES)
+    }
+
+    pub fn rope_inplace(&mut self, vec: &mut [i16], n_heads: usize, pos: usize) {
+        let base = pos * convert::ROPE_PAIRS;
+        for h in 0..n_heads {
+            let hb = h * 8;
+            for p in 0..convert::ROPE_PAIRS {
+                let c = self.rope_cos[base + p] as i64;
+                let s = self.rope_sin[base + p] as i64;
+                let v0 = vec[hb + 2 * p] as i64;
+                let v1 = vec[hb + 2 * p + 1] as i64;
+                let n0 = rshift_round_signed(v0 * c - v1 * s, 14);
+                let n1 = rshift_round_signed(v0 * s + v1 * c, 14);
+                vec[hb + 2 * p] = clamp_i16(n0, &mut self.other_sat);
+                vec[hb + 2 * p + 1] = clamp_i16(n1, &mut self.other_sat);
+            }
+        }
+    }
+
+    pub fn softmax_u8(&self, scores_q6: &[i16]) -> Vec<u8> {
+        let max_s = i32::from(*scores_q6.iter().max().unwrap_or(&0));
+        let mut weights = Vec::with_capacity(scores_q6.len());
+        let mut z = 0_u32;
+        for &s in scores_q6 {
+            let delta = max_s - i32::from(s);
+            let w = if delta >= 768 {
+                0_u32
+            } else {
+                u32::from(self.exp_lut[delta as usize])
+            };
+            weights.push(w);
+            z += w;
+        }
+        if z == 0 {
+            return (0..scores_q6.len())
+                .map(|i| if i == 0 { 255 } else { 0 })
+                .collect();
+        }
+        let half_z = z >> 1;
+        weights
+            .into_iter()
+            .map(|w| ((w * 255 + half_z) / z).min(255) as u8)
+            .collect()
+    }
+
+    pub fn swiglu_q11(&mut self, hb_q11: &[i16], hb2_q11: &[i16]) -> Vec<i16> {
+        let mut max_abs = 0_i32;
+        for &v in hb_q11 {
+            max_abs = max_abs.max((v as i32).abs());
+        }
+        let mut e = 0_i32;
+        while e < 7 && (max_abs >> (e + 4)) > 127 {
+            e += 1;
+        }
+        let sh = e + 4;
+        let lut_base = (e as usize) * 256;
+        let mut out = Vec::with_capacity(hb_q11.len());
+        for i in 0..hb_q11.len() {
+            let h1 = hb_q11[i] as i64;
+            let idx_s = rshift_round_signed(h1, sh).clamp(-128, 127) as i8;
+            let sig = self.sig_lut[lut_base + (idx_s as u8 as usize)] as i64;
+            let silu_q11 = rshift_round_signed(h1 * sig, 8);
+            let gated = rshift_round_signed(silu_q11 * (hb2_q11[i] as i64), Q_RES);
+            out.push(clamp_i16(gated, &mut self.other_sat));
+        }
+        out
+    }
+
+    pub fn forward(&mut self, token: usize, pos: usize) -> Vec<i16> {
+        assert!(pos < MAX_POS, "position {pos} is past the 256 cap");
+        let mw = self.emb.sm[token] as i64;
+        let shift = (self.emb.se[token] as i32) - Q_RES;
+        let mut x = Vec::with_capacity(DIM);
+        let row = &self.emb.w[token * DIM..(token + 1) * DIM];
+        for &qij in row {
+            let val = rshift_round_signed((qij as i64) * mw, shift);
+            x.push(clamp_i16(val, &mut self.residual_sat));
+        }
+        for &v in &x {
+            self.max_abs_res_q11 = self.max_abs_res_q11.max((v as i32).abs());
+        }
+        for l in 0..N_LAYERS {
+            let rms_att = self.layers[l].rms_att;
+            let (xb_q, mx, ex) = self.rmsnorm_quant(&x, &rms_att);
+            let mut other_sat = self.other_sat;
+            let mut q =
+                self.matvec_rescale(&self.layers[l].wq, &xb_q, mx, ex, Q_QK, &mut other_sat);
+            let mut k =
+                self.matvec_rescale(&self.layers[l].wk, &xb_q, mx, ex, Q_QK, &mut other_sat);
+            let v = self.matvec_rescale(&self.layers[l].wv, &xb_q, mx, ex, Q_RES, &mut other_sat);
+            self.other_sat = other_sat;
+            self.rope_inplace(&mut q, 8, pos);
+            self.rope_inplace(&mut k, 4, pos);
+            for &z in q.iter().chain(k.iter()) {
+                self.max_abs_qk_q9 = self.max_abs_qk_q9.max((z as i32).abs());
+            }
+            let (k_q, mk, ek) = self.quantize_vec_i16(&k, Q_QK);
+            let (v_q, mv, ev) = self.quantize_vec_i16(&v, Q_RES);
+            let kv_slot = l * MAX_POS + pos;
+            self.k_cache_q[kv_slot * 32..(kv_slot + 1) * 32].copy_from_slice(&k_q);
+            self.k_cache_m[kv_slot] = mk;
+            self.k_cache_e[kv_slot] = ek;
+            self.v_cache_q[kv_slot * 32..(kv_slot + 1) * 32].copy_from_slice(&v_q);
+            self.v_cache_m[kv_slot] = mv;
+            self.v_cache_e[kv_slot] = ev;
+            let (q_q, mq, eq) = self.quantize_vec_i16(&q, Q_QK);
+            let mut att_out_q11 = [0_i16; DIM];
+            let mut min_ev = 255_u8;
+            for t in 0..=pos {
+                let ts = l * MAX_POS + t;
+                if self.v_cache_m[ts] != 0 && self.v_cache_e[ts] < min_ev {
+                    min_ev = self.v_cache_e[ts];
+                }
+            }
+            for h in 0..8 {
+                let kvh = (h >> 1) * 8;
+                let qh_off = h * 8;
+                let mut scores_q6 = Vec::with_capacity(pos + 1);
+                for t in 0..=pos {
+                    let ts = l * MAX_POS + t;
+                    let mkt = self.k_cache_m[ts] as i64;
+                    if mq == 0 || mkt == 0 {
+                        scores_q6.push(0);
+                        continue;
+                    }
+                    let ekt = self.k_cache_e[ts] as i32;
+                    let mut dot = 0_i64;
+                    let kbase = ts * 32 + kvh;
+                    for d in 0..8 {
+                        dot += (q_q[qh_off + d] as i64) * (self.k_cache_q[kbase + d] as i64);
+                    }
+                    let m_qk = ((mq as i64) * mkt + 128) >> 8;
+                    let m_sc = (m_qk * 181 + 128) >> 8;
+                    let sh_sc = (eq as i32) + ekt - 13;
+                    let sc_val = rshift_round_signed(dot * m_sc, sh_sc);
+                    scores_q6.push(clamp_i16(sc_val, &mut self.other_sat));
+                }
+                let probs = self.softmax_u8(&scores_q6);
+                if min_ev < 255 {
+                    let mut acc_v = [0_i64; 8];
+                    for (t, &p_u8) in probs.iter().enumerate() {
+                        let pt = i64::from(p_u8);
+                        let ts = l * MAX_POS + t;
+                        let mvt = self.v_cache_m[ts] as i64;
+                        if pt == 0 || mvt == 0 {
+                            continue;
+                        }
+                        let evt = self.v_cache_e[ts];
+                        let ediff = i32::from(evt) - i32::from(min_ev);
+                        let pw = if ediff < 16 {
+                            ((pt * mvt) + (1_i64 << (ediff + 7))) >> (ediff + 8)
+                        } else {
+                            0
+                        };
+                        if pw == 0 {
+                            continue;
+                        }
+                        let vbase = ts * 32 + kvh;
+                        for d in 0..8 {
+                            acc_v[d] += pw * (self.v_cache_q[vbase + d] as i64);
+                        }
+                    }
+                    let sh_v = i32::from(min_ev) - Q_RES;
+                    for d in 0..8 {
+                        att_out_q11[qh_off + d] =
+                            clamp_i16(rshift_round_signed(acc_v[d], sh_v), &mut self.other_sat);
+                    }
+                }
+            }
+            let (att_q, ma, ea) = self.quantize_vec_i16(&att_out_q11, Q_RES);
+            let mut other_sat = self.other_sat;
+            let wo_out =
+                self.matvec_rescale(&self.layers[l].wo, &att_q, ma, ea, Q_RES, &mut other_sat);
+            self.other_sat = other_sat;
+            for i in 0..DIM {
+                x[i] = clamp_i16((x[i] as i64) + (wo_out[i] as i64), &mut self.residual_sat);
+                self.max_abs_res_q11 = self.max_abs_res_q11.max((x[i] as i32).abs());
+            }
+            let rms_ffn = self.layers[l].rms_ffn;
+            let (xb_q, mx, ex) = self.rmsnorm_quant(&x, &rms_ffn);
+            let mut other_sat = self.other_sat;
+            let hb = self.matvec_rescale(&self.layers[l].w1, &xb_q, mx, ex, Q_RES, &mut other_sat);
+            let hb2 = self.matvec_rescale(&self.layers[l].w3, &xb_q, mx, ex, Q_RES, &mut other_sat);
+            self.other_sat = other_sat;
+            let gated_q11 = self.swiglu_q11(&hb, &hb2);
+            let (g_q, mg, eg) = self.quantize_vec_i16(&gated_q11, Q_RES);
+            let mut other_sat = self.other_sat;
+            let w2_out =
+                self.matvec_rescale(&self.layers[l].w2, &g_q, mg, eg, Q_RES, &mut other_sat);
+            self.other_sat = other_sat;
+            for i in 0..DIM {
+                x[i] = clamp_i16((x[i] as i64) + (w2_out[i] as i64), &mut self.residual_sat);
+                self.max_abs_res_q11 = self.max_abs_res_q11.max((x[i] as i32).abs());
+            }
+        }
+        let rms_final = self.rms_final;
+        let (xf_q, mxf, exf) = self.rmsnorm_quant(&x, &rms_final);
+        let mut other_sat = self.other_sat;
+        let logits = self.matvec_rescale(&self.emb, &xf_q, mxf, exf, Q_QK, &mut other_sat);
+        self.other_sat = other_sat;
+        logits
+    }
+
+    pub fn sample_next(
+        &self,
+        logits_q9: &[i16],
+        top_k: usize,
+        inv_temp_q4: i32,
+        mut lfsr_state: u16,
+        recent_tokens: &[usize],
+        rep_penalty: bool,
+    ) -> (usize, u16) {
+        let mut work = logits_q9.to_vec();
+        if rep_penalty && !recent_tokens.is_empty() {
+            let mut seen = [false; VOCAB];
+            for &tid in recent_tokens {
+                if tid < work.len() && tid < VOCAB && !seen[tid] {
+                    seen[tid] = true;
+                    let v = i32::from(work[tid]);
+                    if v > 0 {
+                        work[tid] = ((v * 213) >> 8) as i16;
+                    } else if v < 0 {
+                        work[tid] = -(((-v * 307) >> 8) as i16);
+                    }
+                }
+            }
+        }
+        if top_k <= 1 {
+            let mut best_i = 0_usize;
+            let mut best_v = work[0];
+            for (i, &v) in work.iter().enumerate().skip(1) {
+                if v > best_v {
+                    best_v = v;
+                    best_i = i;
+                }
+            }
+            return (best_i, lfsr_state);
+        }
+        let k = top_k.min(work.len());
+        let mut top_ids = Vec::with_capacity(k);
+        let mut top_vals = Vec::with_capacity(k);
+        for (i, &v) in work.iter().enumerate() {
+            if top_ids.len() < k {
+                top_ids.push(i);
+                top_vals.push(v);
+            } else {
+                let mut min_pos = 0_usize;
+                for j in 1..k {
+                    if top_vals[j] < top_vals[min_pos]
+                        || (top_vals[j] == top_vals[min_pos] && top_ids[j] > top_ids[min_pos])
+                    {
+                        min_pos = j;
+                    }
+                }
+                if v > top_vals[min_pos] {
+                    top_ids[min_pos] = i;
+                    top_vals[min_pos] = v;
+                }
+            }
+        }
+        let mut pairs: Vec<(i16, usize)> = top_vals.into_iter().zip(top_ids).collect();
+        pairs.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        let max_v = i32::from(pairs[0].0);
+        let mut weights = Vec::with_capacity(k);
+        let mut z = 0_u32;
+        for &(v, _) in &pairs {
+            let diff_q9 = max_v - i32::from(v);
+            let delta_q6 = (diff_q9 * inv_temp_q4 + 64) >> 7;
+            let w = if delta_q6 >= 768 {
+                0_u32
+            } else {
+                u32::from(self.exp_lut[delta_q6 as usize])
+            };
+            weights.push(w);
+            z += w;
+        }
+        lfsr_state = lfsr16_next(lfsr_state);
+        if z == 0 {
+            return (pairs[0].1, lfsr_state);
+        }
+        let thresh = (((u64::from(lfsr_state)) * (u64::from(z))) >> 16) as u32;
+        let mut cdf = 0_u32;
+        for (&(_, tid), &w) in pairs.iter().zip(weights.iter()) {
+            cdf += w;
+            if thresh < cdf {
+                return (tid, lfsr_state);
+            }
+        }
+        (pairs[pairs.len() - 1].1, lfsr_state)
+    }
+}
+
+impl QMatrix {
+    fn clone_matrix(&self) -> Self {
+        Self {
+            n_in: self.n_in,
+            n_out: self.n_out,
+            w: self.w.clone(),
+            sm: self.sm.clone(),
+            se: self.se.clone(),
+        }
+    }
+}
+
+fn read_capped(path: &Path, cap: usize) -> Result<Vec<u8>, String> {
+    let meta = fs::metadata(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!("{} is not a regular file", path.display()));
+    }
+    if meta.len() > cap as u64 {
+        return Err(format!(
+            "{} is {} bytes, over the {cap} byte cap",
+            path.display(),
+            meta.len()
+        ));
+    }
+    fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))
+}
+
+fn read_exact(dir: &Path, name: &str, len: usize) -> Result<Vec<u8>, String> {
+    let path = dir.join(name);
+    let bytes = read_capped(&path, len)?;
+    if bytes.len() != len {
+        return Err(format!(
+            "{} is {} bytes, expected {len}",
+            path.display(),
+            bytes.len()
+        ));
+    }
+    Ok(bytes)
+}
+
+fn read_matrix(
+    weights: &[u8],
+    scales: &[u8],
+    wo: &mut usize,
+    so: &mut usize,
+    shape: &MatrixShape,
+) -> Result<QMatrix, String> {
+    let wn = shape.n_out * shape.n_in;
+    if *wo + wn > weights.len() || *so + 2 * shape.n_out > scales.len() {
+        return Err(format!("truncated matrix {}", shape.name));
+    }
+    let w = weights[*wo..*wo + wn].iter().map(|&b| b as i8).collect();
+    let sm = scales[*so..*so + shape.n_out].to_vec();
+    let se = scales[*so + shape.n_out..*so + 2 * shape.n_out].to_vec();
+    *wo += wn;
+    *so += 2 * shape.n_out;
+    Ok(QMatrix {
+        n_in: shape.n_in,
+        n_out: shape.n_out,
+        w,
+        sm,
+        se,
+    })
+}
+
+fn read_u16s(buf: &[u8], at: &mut usize, n: usize) -> Result<Vec<u16>, String> {
+    if *at + n * 2 > buf.len() {
+        return Err("u16 table truncated".to_string());
+    }
+    let mut out = Vec::with_capacity(n);
+    for _ in 0..n {
+        out.push(u16::from_le_bytes([buf[*at], buf[*at + 1]]));
+        *at += 2;
+    }
+    Ok(out)
+}
+
+fn read_i16s(buf: &[u8], at: &mut usize, n: usize) -> Result<Vec<i16>, String> {
+    Ok(read_u16s(buf, at, n)?
+        .into_iter()
+        .map(|v| v as i16)
+        .collect())
+}
+
+fn copy_64(src: &[i16], at: &mut usize) -> Result<[i16; DIM], String> {
+    if *at + DIM > src.len() {
+        return Err("norm gain truncated".to_string());
+    }
+    let mut out = [0_i16; DIM];
+    out.copy_from_slice(&src[*at..*at + DIM]);
+    *at += DIM;
+    Ok(out)
+}
+
+pub struct T3Report {
+    pub positions: usize,
+    pub top1_matches: usize,
+    pub kl_mean: f64,
+    pub kl_max: f64,
+    pub max_logit_diff: f64,
+    pub residual_sat: usize,
+}
+
+pub fn run_t3_fidelity_suite(
+    model_path: &Path,
+    tok_path: &Path,
+    tables_dir: &Path,
+    steps_per_prompt: usize,
+) -> Result<T3Report, String> {
+    let tok = Tokenizer::load(tok_path)?;
+    let mut f_model = FloatTransformer::load(model_path)?;
+    let mut i_model = IntTransformer::load(tables_dir)?;
+    let mut total_pos = 0_usize;
+    let mut top1_matches = 0_usize;
+    let mut kl_vals = Vec::new();
+    let mut max_logit_diff = 0.0_f64;
+    for &(_name, text) in &RECEIPT_PROMPTS {
+        f_model.reset_cache();
+        i_model.reset_cache();
+        let prompt_ids = tok.encode(text, true, false);
+        let mut tf_ids = prompt_ids.clone();
+        for pos in 0..steps_per_prompt {
+            let tid = tf_ids[pos];
+            let f_logits = f_model.forward(tid, pos);
+            let i_logits_q9 = i_model.forward(tid, pos);
+            let i_logits_f: Vec<f64> = i_logits_q9
+                .iter()
+                .map(|&v| (v as f64) / f64::from(1_i32 << Q_QK))
+                .collect();
+            let f_top1 = f_logits
+                .iter()
+                .enumerate()
+                .max_by(|a, b| a.1.total_cmp(b.1))
+                .map(|(i, _)| i)
+                .unwrap();
+            let i_top1 = i_logits_q9
+                .iter()
+                .enumerate()
+                .max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(&a.0)))
+                .map(|(i, _)| i)
+                .unwrap();
+            total_pos += 1;
+            if f_top1 == i_top1 {
+                top1_matches += 1;
+            }
+            for k in 0..VOCAB {
+                let d = ((f_logits[k] as f64) - i_logits_f[k]).abs();
+                if d > max_logit_diff {
+                    max_logit_diff = d;
+                }
+            }
+            let p_f = softmax_f64(&f_logits.iter().map(|&v| v as f64).collect::<Vec<_>>());
+            let p_i = softmax_f64(&i_logits_f);
+            let kl: f64 = p_f
+                .iter()
+                .zip(p_i.iter())
+                .map(|(&pf, &pi)| pf * ((pf + 1e-12) / (pi + 1e-12)).ln())
+                .sum();
+            kl_vals.push(kl.max(0.0));
+            if pos + 1 >= tf_ids.len() {
+                tf_ids.push(f_top1);
+            }
+        }
+        i_model.reset_cache();
+        let mut free_i = prompt_ids;
+        let mut crc = 0xFFFF_u16;
+        for pos in 0..steps_per_prompt {
+            let i_lg = i_model.forward(free_i[pos], pos);
+            if pos + 1 >= free_i.len() {
+                let (nxt, _lfsr) = i_model.sample_next(&i_lg, 1, 16, 0xACE1, &[], false);
+                free_i.push(nxt);
+                crc = crc16_update_token(crc, nxt as u16);
+            }
+        }
+        let decoded = tok.decode_ids(&free_i);
+        let _ = (crc, decoded.len());
+    }
+    let top1_pct = (top1_matches as f64) * 100.0 / (total_pos as f64);
+    let kl_mean = kl_vals.iter().sum::<f64>() / (kl_vals.len() as f64);
+    let kl_max = kl_vals.iter().copied().fold(0.0_f64, f64::max);
+    let report = T3Report {
+        positions: total_pos,
+        top1_matches,
+        kl_mean,
+        kl_max,
+        max_logit_diff,
+        residual_sat: i_model.residual_sat,
+    };
+    if top1_pct < 92.0 {
+        return Err(format!(
+            "T3 top-1 gate failed: {top1_pct:.2}% < 92.0% ({top1_matches}/{total_pos})"
+        ));
+    }
+    if kl_mean > 0.05 {
+        return Err(format!("T3 mean KL gate failed: {kl_mean:.6} > 0.05"));
+    }
+    if kl_max > 0.50 {
+        return Err(format!("T3 max KL gate failed: {kl_max:.6} > 0.50"));
+    }
+    if i_model.residual_sat != 0 {
+        return Err(format!(
+            "T3 residual saturation gate failed: {}",
+            i_model.residual_sat
+        ));
+    }
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::convert::convert_stock;
+    use crate::rombuild::repo_root_from_manifest;
+
+    #[test]
+    fn lfsr_zero_state_matches_the_seed_and_decode_skips_bos() {
+        assert_eq!(lfsr16_next(0), lfsr16_next(0xACE1));
+        let tok = Tokenizer {
+            vocab: vec![
+                b" ".to_vec(),
+                b"<s>".to_vec(),
+                b"</s>".to_vec(),
+                b"Hi".to_vec(),
+            ],
+            scores: vec![0.0; 4],
+            str_to_id: HashMap::new(),
+        };
+        assert_eq!(tok.decode_ids(&[1, 3]), "Hi");
+        assert_eq!(tok.decode(1, 3), "Hi");
+    }
+
+    #[test]
+    fn argmax_picks_the_highest_logit_and_the_lowest_index_on_a_tie() {
+        let logits = [1_i16, 4, 4, -2];
+        let model = empty_for_argmax();
+        assert_eq!(model.sample_next(&logits, 1, 16, 0, &[], false).0, 1);
+    }
+
+    #[test]
+    fn repetition_penalty_can_change_the_greedy_pick() {
+        let model = empty_for_argmax();
+        assert_eq!(model.sample_next(&[100, 90], 1, 16, 7, &[], false).0, 0);
+        let (picked, state) = model.sample_next(&[100, 90], 1, 16, 7, &[0], true);
+        assert_eq!(picked, 1);
+        assert_eq!(state, 7);
+    }
+
+    #[test]
+    fn top_k_draw_uses_the_lfsr_and_the_exp_table() {
+        let mut model = empty_for_argmax();
+        model.exp_lut = vec![100_u16, 50];
+        let (picked, state) = model.sample_next(&[10, 30, 20], 2, 16, 1, &[], false);
+        assert_eq!(lfsr16_next(1), 0xB400);
+        assert_eq!(state, 0xB400);
+        assert_eq!(picked, 2);
+    }
+
+    fn empty_for_argmax() -> IntTransformer {
+        IntTransformer {
+            sq256: vec![],
+            rsqrt: vec![],
+            exp_lut: vec![],
+            sig_lut: vec![],
+            rope_cos: vec![],
+            rope_sin: vec![],
+            recip128: [0; 128],
+            scale_m128: [0; 128],
+            emb: QMatrix {
+                n_in: 1,
+                n_out: 1,
+                w: vec![0],
+                sm: vec![0],
+                se: vec![0],
+            },
+            layers: vec![],
+            rms_final: [0; DIM],
+            k_cache_q: vec![],
+            k_cache_m: vec![],
+            k_cache_e: vec![],
+            v_cache_q: vec![],
+            v_cache_m: vec![],
+            v_cache_e: vec![],
+            residual_sat: 0,
+            other_sat: 0,
+            max_abs_res_q11: 0,
+            max_abs_qk_q9: 0,
+        }
+    }
+
+    #[test]
+    fn pinned_checkpoint_passes_the_t3_gate() {
+        let root = repo_root_from_manifest();
+        let model = root.join("models/stories260K.bin");
+        let tok = root.join("models/tok512.bin");
+        if !model.is_file() || !tok.is_file() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("a22lm-t3-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        convert_stock(&model, &tok, &dir, false, false).unwrap();
+        let report = run_t3_fidelity_suite(&model, &tok, &dir, 48).unwrap();
+        assert_eq!(report.positions, 240);
+        assert_eq!(report.residual_sat, 0);
+        assert!(report.top1_matches * 100 / report.positions >= 92);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

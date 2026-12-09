@@ -1,11 +1,13 @@
-//! Offline host CLI for 5a22lm. Wave 2 verbs are doctor, audit, hygiene,
-//! build (blank only), rom-check, and all. Later verbs arrive with their wave.
+//! Offline host CLI for 5a22lm. Verbs: doctor, audit, hygiene, build,
+//! rom-check, mac-check, convert, t3, and all.
 
 mod audit;
+mod convert;
 mod cpu;
 mod hygiene;
 mod mac;
 mod macbench;
+mod ref_model;
 mod rombuild;
 mod sfc;
 
@@ -40,9 +42,11 @@ fn dispatch() -> Result<(), String> {
         "build" => cmd_build(&repo, &args, json),
         "rom-check" => cmd_rom_check(&args, json),
         "mac-check" => finish("mac-check", json, macbench::check(&repo)),
+        "convert" => cmd_convert(&repo, &args, json),
+        "t3" => cmd_t3(&repo, &args, json),
         "all" => cmd_all(&repo, json),
         other => Err(format!(
-            "unknown verb '{other}'. Wave 2 verbs: doctor, audit, hygiene, build, rom-check, mac-check, all"
+            "unknown verb '{other}'. Verbs: doctor, audit, hygiene, build, rom-check, mac-check, convert, t3, all"
         )),
     }
 }
@@ -127,6 +131,60 @@ fn cmd_rom_check(args: &[String], json: bool) -> Result<(), String> {
         "rom-check",
         json,
         Ok(format_report(&report, Path::new(path))),
+    )
+}
+
+fn cmd_convert(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
+    let model = flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
+    let tok = flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
+    let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("tables"));
+    let allow = args.iter().any(|a| a == "--allow-custom-hashes");
+    let dry = args.iter().any(|a| a == "--dry-run");
+    let summary = convert::convert_stock(&model, &tok, &out, allow, dry)?;
+    finish(
+        "convert",
+        json,
+        Ok(format!(
+            "canonical-v1 model {} tok {} frob mean {:.6} max {:.6} manifest {}\n{}",
+            summary.model_sha256,
+            summary.tok_sha256,
+            summary.frob_mean,
+            summary.frob_max,
+            summary.manifest_sha256,
+            if dry {
+                "dry run, no files written".to_string()
+            } else {
+                format!("wrote {}", out.display())
+            }
+        )),
+    )
+}
+
+fn cmd_t3(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
+    let model = flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
+    let tok = flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
+    let tables = flag_path(args, "--tables").unwrap_or_else(|| repo.join("tables"));
+    let steps = flag_value(args, "--steps")
+        .unwrap_or_else(|| "48".to_string())
+        .parse::<usize>()
+        .map_err(|_| "steps must be an integer".to_string())?;
+    if steps == 0 || steps > ref_model::MAX_POS {
+        return Err(format!("steps must be 1 to {}", ref_model::MAX_POS));
+    }
+    let report = ref_model::run_t3_fidelity_suite(&model, &tok, &tables, steps)?;
+    let pct = (report.top1_matches as f64) * 100.0 / (report.positions as f64);
+    finish(
+        "t3",
+        json,
+        Ok(format!(
+            "T3 passed: top-1 {}/{} ({pct:.2}%) KL mean {:.6} max {:.6} logit diff {:.4} residual sat {}",
+            report.top1_matches,
+            report.positions,
+            report.kl_mean,
+            report.kl_max,
+            report.max_logit_diff,
+            report.residual_sat
+        )),
     )
 }
 
@@ -239,7 +297,7 @@ fn print_help() {
 USAGE:
   5a22lm-cli <VERB> [OPTIONS]
 
-WAVE 2 VERBS:
+VERBS:
   doctor    [--model <path>] [--tokenizer <path>] [--allow-custom-hashes] [--json]
             Check ca65 and ld65. With --model and --tokenizer, check the pinned SHA-256.
   audit     Assemble tools/audit/auditor.s and scan src/ for rules R1-R6,
@@ -253,10 +311,21 @@ WAVE 2 VERBS:
   mac-check Assemble the no-model matrix bench and run it on the Rust 65816
             core. Rows must match the integer dot product. Clock totals are
             the host bus model, not a seconds-per-token figure.
+  convert   [--model <path>] [--tokenizer <path>] [--out <dir>] [--dry-run]
+            [--allow-custom-hashes] [--json]
+            Write canonical-v1 signed int8 tables. This does not choose a ROM
+            bank map. Defaults read models/stories260K.bin and models/tok512.bin
+            and write tables/.
+  t3        [--model <path>] [--tokenizer <path>] [--tables <dir>] [--steps N]
+            [--json]
+            Integer-versus-float fidelity gate on the canonical tables.
+            The gate is top-1 >= 92%, mean KL <= 0.05, max KL <= 0.50,
+            residual saturation 0. Default steps is 48.
   all       Run audit, build build/blank.sfc, mac-check, and hygiene.
+            convert and t3 stay separate. CI has no model file.
 
-Later waves add convert, t0, t3, t1t2, the Super cartridges, and the rest of
-the ricohlm verb list. Pass --repo-root <dir> when the checkout is not the
-default. --json prints one object and still uses the exit code."
+Later waves add t0, t1t2, the Super cartridges, and the rest of the ricohlm
+verb list. Pass --repo-root <dir> when the checkout is not the default.
+--json prints one object and still uses the exit code."
     );
 }

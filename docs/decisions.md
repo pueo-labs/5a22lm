@@ -91,10 +91,12 @@ Each call is made from the research in [research.md](research.md) and [math.md](
 **Call (Dec 8, 2026):** The stock terminal and Super Midnight Signal stay phosphor green or amber on true black. The other Super games are redrawn for the SNES: 256x224, 4bpp backgrounds and sprites, the background mode the scene needs. Mode 7 only while inference is idle. No neon and no magenta. No NES tile stretched to 16-bit, and no Nintendo art.
 **Why:** The owner asked for the same games, rebuilt with what the SNES can show. The phosphor gate still binds the terminal and the radio. It does not flatten Turtle, the museum, or the groovebox to two colors. The model stays `stories260K`. The picture is the super part.
 
-## D18. `stories260K` stays, and the converter waits on one matrix
+## D18. `stories260K` stays, and the packer waits on the layout
 
 **Call (Dec 8, 2026):** `stories260K` int8 remains the baseline. Issue #21 proposes `tiny1m` as an optional quality lane on the same tokenizer. Issue #23 proposes `tinyqwen2m` as the flagship, with `stories260K` kept as a fast lineage. The two disagree, and neither table has been reproduced by an in-repo host eval. D1, D4, and D10 are not rewritten from those issues. They stay open until that eval exists and the owner decides.
 
-The weight converter does not run until issue #22's matrix bench has chosen a layout (issue #28) and a direct-page rule (issue #29). Until then [architecture.md](architecture.md) section 2 stays the 512 KiB, 16-bank LoROM plan, and optimization rules 8 and 9 stay as written. The bench ROM may set the direct page to `$2100` because it has no hot vectors. That is a bench choice, not a change to rule 8.
+The weight converter does not choose a ROM layout until issue #22's matrix bench has chosen one (issue #28) and a direct-page rule (issue #29). Until then [architecture.md](architecture.md) section 2 stays the 512 KiB, 16-bank LoROM plan, and optimization rules 8 and 9 stay as written. The bench ROM may set the direct page to `$2100` because it has no hot vectors. That is a bench choice, not a change to rule 8.
 
-**Why:** Packing weights into 512 KiB banks, or into the 2 MiB bank-sliced map in the research doc, before one assembled row matches the integer dot product would freeze the wrong layout. A larger checkpoint before that measurement would do the same on a board the games cannot use yet.
+**Amendment (Dec 9, 2026):** `mac-check` matched the integer dot product, which was the gate in front of any table. `convert` now writes canonical-v1 logical tables: signed row-major int8, a per-row scale, norm gains, the tokenizer, and the LUTs ([math.md](math.md) section 2.1). It does not place those bytes in a ROM bank. The bank packer still waits on #28 and #29.
+
+**Why:** Packing weights into 512 KiB banks, or into the 2 MiB bank-sliced map in the research doc, before one assembled row matches the integer dot product would freeze the wrong layout. A larger checkpoint before that measurement would do the same on a board the games cannot use yet. The logical tables can exist before that choice, because a later packer is the only step that freezes a map.
