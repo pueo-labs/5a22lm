@@ -4,6 +4,7 @@
 
 mod agent;
 mod agentbench;
+mod padbench;
 mod attnbench;
 mod audit;
 mod context;
@@ -269,12 +270,13 @@ fn cmd_all(repo: &Path, json: bool) -> Result<(), String> {
     let stress_rule = stress::check()?;
     let agent_rule = agent::check()?;
     let agent_loop = agentbench::check(repo)?;
+    let pad_screen = padbench::check(repo)?;
     let hygiene = hygiene::run_hygiene(repo)?;
     finish(
         "all",
         json,
         Ok(format!(
-            "{audit}\n{built}\n{mac}\n{kernels}\n{context}\n{tools_rule}\n{prefix_rule}\n{stress_rule}\n{agent_rule}\n{agent_loop}\n{hygiene}"
+            "{audit}\n{built}\n{mac}\n{kernels}\n{context}\n{tools_rule}\n{prefix_rule}\n{stress_rule}\n{agent_rule}\n{agent_loop}\n{pad_screen}\n{hygiene}"
         )),
     )
 }
@@ -520,7 +522,7 @@ VERBS:
   all       Run audit, build build/blank.sfc, mac-check, t0, context, the
             model-free tools rule, the model-free prefix rule, the model-free
             stress rule, the model-free agent rule, the same rule on the 65816,
-            and hygiene. convert, t3,
+            the scripted pad screen, and hygiene. convert, t3,
             fixup, prefill, the tools receipt, the prefix receipt, the stress
             receipt, the agent receipt, and emu stay separate.
             CI has no model file.

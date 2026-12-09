@@ -1,0 +1,1015 @@
+; Scripted pad screen. No weights, no H/V latch, no live joypad read.
+;
+; Direct page stays at $0000. That is not a decision on optimization rule 8
+; and not a decision on the ROM bank map. The bytes after the marker are the
+; only copy of the glyphs, the keys, and the button script. The host parses
+; those same bytes and composes the same nametable.
+;
+; The nametable lives at WRAM $0800. The core does not draw the PPU, so the
+; work RAM copy is the picture this run checks. The cartridge still writes
+; the VRAM ports while the screen is blank. It writes the BG1 scroll pair
+; once. It does not write $211B-$2120. It does not read or write $2137.
+; $000E and $000F stay untouched. $0010 = 1 means done.
+;
+; Buttons are the script: 0 right, 1 left, 2 down, 3 up, 4 commit. The core's
+; joypad read is not the controller. A commit past three letters is ignored.
+; The cursor clamps at the edge of a row.
+
+.p816
+.smart
+.include "hw.inc"
+
+PTR_A    = $0008
+COUNT    = $000C
+SCRIPT   = $0012
+CUR_R    = $0020
+CUR_C    = $0022
+PLEN     = $0024
+ROW      = $0040
+COL      = $0042
+TILE     = $0044
+PAL      = $0046
+OFF      = $0048
+EI       = $0058
+EC       = $005A
+GI       = $0062
+BC       = $0064
+TMP      = $0066
+WID      = $0068
+CI       = $006A
+REC      = $0400
+PROMPT   = $0440
+PALETTE  = $0480
+MAP      = $0800
+TILES    = $1000
+KEYS     = $1200
+WIDTHS   = $1220
+STARTS   = $1230
+EVENTS   = $1240
+CAP      = 3
+GLYPHS   = 27
+KEY_N    = 26
+ROW_N    = 3
+
+.segment "CODE"
+
+.proc rti_stub
+    rti
+.endproc
+
+.proc read_byte
+    sep #$20
+    .a8
+    lda ($12)
+    sta a:$0006
+    rep #$20
+    .a16
+    inc a:SCRIPT
+    sep #$20
+    .a8
+    lda a:$0006
+    rts
+.endproc
+
+.proc crc_init
+    .a8
+    .i8
+    rep #$20
+    .a16
+    lda #$ffff
+    sta a:$0000
+    sep #$20
+    .a8
+    rts
+.endproc
+
+; Byte is in the low half of A. Enter with the index registers at 8 bits.
+.proc crc_byte
+    .a8
+    .i8
+    rep #$20
+    .a16
+    and #$00ff
+    xba
+    eor a:$0000
+    ldy #8
+@bit:
+    asl a
+    bcc @noxor
+    eor #$1021
+@noxor:
+    dey
+    bne @bit
+    sta a:$0000
+    sep #$20
+    .a8
+    rts
+.endproc
+
+; PTR_A is the address. COUNT is the word count.
+.proc zero_words
+    rep #$30
+    .a16
+    .i16
+    ldx a:PTR_A
+@z:
+    lda a:COUNT
+    beq @done
+    lda #0
+    sta a:$0000, x
+    inx
+    inx
+    dec a:COUNT
+    bra @z
+@done:
+    rts
+.endproc
+
+.proc clear_work
+    rep #$20
+    .a16
+    lda #REC
+    sta a:PTR_A
+    lda #256
+    sta a:COUNT
+    jsr zero_words
+    rep #$20
+    .a16
+    lda #MAP
+    sta a:PTR_A
+    lda #1024
+    sta a:COUNT
+    jsr zero_words
+    rep #$20
+    .a16
+    lda #TILES
+    sta a:PTR_A
+    lda #384
+    sta a:COUNT
+    jsr zero_words
+    sep #$30
+    .a8
+    .i8
+    rts
+.endproc
+
+.proc make_palette
+    sep #$30
+    .a8
+    .i8
+    stz PALETTE
+    stz PALETTE+1
+    lda #$43
+    sta PALETTE+2
+    lda #$17
+    sta PALETTE+3
+    stz PALETTE+4
+    stz PALETTE+5
+    stz PALETTE+6
+    stz PALETTE+7
+    stz PALETTE+8
+    stz PALETTE+9
+    lda #$42
+    sta PALETTE+10
+    lda #$7e
+    sta PALETTE+11
+    stz PALETTE+12
+    stz PALETTE+13
+    stz PALETTE+14
+    stz PALETTE+15
+    rts
+.endproc
+
+.proc load_glyphs
+    sep #$30
+    .a8
+    .i8
+    jsr read_byte
+    sep #$20
+    .a8
+    cmp #GLYPHS
+    beq @count_ok
+    jmp pad_fault
+@count_ok:
+    rep #$20
+    .a16
+    stz a:GI
+    sep #$20
+    .a8
+@next:
+    lda a:GI
+    cmp #GLYPHS
+    beq @done
+    jsr read_byte
+    sep #$20
+    .a8
+    cmp #$00
+    beq @tag_ok
+    jmp pad_fault
+@tag_ok:
+    jsr read_byte
+    sep #$20
+    .a8
+    cmp #16
+    beq @len_ok
+    jmp pad_fault
+@len_ok:
+    rep #$20
+    .a16
+    lda a:GI
+    and #$00ff
+    asl a
+    asl a
+    asl a
+    asl a
+    clc
+    adc #TILES
+    sta a:PTR_A
+    sep #$20
+    .a8
+    lda #16
+    sta a:BC
+@bytes:
+    jsr read_byte
+    sep #$20
+    .a8
+    rep #$10
+    .i16
+    ldx a:PTR_A
+    sta a:$0000, x
+    inx
+    stx a:PTR_A
+    sep #$10
+    .i8
+    dec a:BC
+    bne @bytes
+    inc a:GI
+    jmp @next
+@done:
+    rts
+.endproc
+
+.proc load_keys
+    sep #$30
+    .a8
+    .i8
+    jsr read_byte
+    sep #$20
+    .a8
+    cmp #$00
+    beq @tag_ok
+    jmp pad_fault
+@tag_ok:
+    jsr read_byte
+    sep #$20
+    .a8
+    cmp #KEY_N
+    beq @len_ok
+    jmp pad_fault
+@len_ok:
+    stz a:GI
+@copy:
+    lda a:GI
+    cmp #KEY_N
+    beq @done
+    jsr read_byte
+    sep #$20
+    .a8
+    ldx a:GI
+    sta KEYS, x
+    inc a:GI
+    bra @copy
+@done:
+    rts
+.endproc
+
+.proc load_widths
+    sep #$30
+    .a8
+    .i8
+    jsr read_byte
+    sep #$20
+    .a8
+    cmp #$00
+    beq @tag_ok
+    jmp pad_fault
+@tag_ok:
+    jsr read_byte
+    sep #$20
+    .a8
+    cmp #ROW_N
+    beq @len_ok
+    jmp pad_fault
+@len_ok:
+    stz a:GI
+@copy:
+    lda a:GI
+    cmp #ROW_N
+    beq @starts
+    jsr read_byte
+    sep #$20
+    .a8
+    ldx a:GI
+    sta WIDTHS, x
+    inc a:GI
+    bra @copy
+@starts:
+    lda #$00
+    sta STARTS
+    lda WIDTHS
+    sta STARTS+1
+    clc
+    adc WIDTHS+1
+    sta STARTS+2
+    rts
+.endproc
+
+.proc load_events
+    sep #$30
+    .a8
+    .i8
+    jsr read_byte
+    sep #$20
+    .a8
+    cmp #$00
+    beq @tag_ok
+    jmp pad_fault
+@tag_ok:
+    jsr read_byte
+    sep #$20
+    .a8
+    cmp #65
+    bcc @len_ok
+    jmp pad_fault
+@len_ok:
+    sta a:EC
+    stz a:GI
+@copy:
+    lda a:GI
+    cmp a:EC
+    beq @done
+    jsr read_byte
+    sep #$20
+    .a8
+    ldx a:GI
+    sta EVENTS, x
+    inc a:GI
+    bra @copy
+@done:
+    rts
+.endproc
+
+.proc width_now
+    sep #$30
+    .a8
+    .i8
+    ldx a:CUR_R
+    lda WIDTHS, x
+    rts
+.endproc
+
+.proc clamp_col
+    sep #$30
+    .a8
+    .i8
+    jsr width_now
+    sep #$20
+    .a8
+    sta a:WID
+    lda a:CUR_C
+    cmp a:WID
+    bcc @ok
+    lda a:WID
+    beq @ok
+    dec a
+    sta a:CUR_C
+@ok:
+    rts
+.endproc
+
+.proc apply
+    sep #$30
+    .a8
+    .i8
+    stz a:CUR_R
+    stz a:CUR_C
+    stz a:PLEN
+    stz a:EI
+@loop:
+    lda a:EI
+    cmp a:EC
+    bne @open
+    jmp @done
+@open:
+    ldx a:EI
+    lda EVENTS, x
+    cmp #0
+    bne @not_right
+    jmp @right
+@not_right:
+    cmp #1
+    bne @not_left
+    jmp @left
+@not_left:
+    cmp #2
+    bne @not_down
+    jmp @down
+@not_down:
+    cmp #3
+    bne @not_up
+    jmp @up
+@not_up:
+    cmp #4
+    bne @bad
+    jmp @commit
+@bad:
+    jmp pad_fault
+@right:
+    jsr width_now
+    sep #$20
+    .a8
+    sta a:WID
+    lda a:CUR_C
+    clc
+    adc #1
+    cmp a:WID
+    bcc @right_ok
+    jmp @step
+@right_ok:
+    sta a:CUR_C
+    jmp @step
+@left:
+    lda a:CUR_C
+    bne @left_ok
+    jmp @step
+@left_ok:
+    dec a:CUR_C
+    jmp @step
+@down:
+    lda a:CUR_R
+    cmp #2
+    bcc @down_ok
+    jmp @step
+@down_ok:
+    inc a:CUR_R
+    jsr clamp_col
+    jmp @step
+@up:
+    lda a:CUR_R
+    bne @up_ok
+    jmp @step
+@up_ok:
+    dec a:CUR_R
+    jsr clamp_col
+    jmp @step
+@commit:
+    lda a:PLEN
+    cmp #CAP
+    bcc @commit_ok
+    jmp @step
+@commit_ok:
+    ldx a:CUR_R
+    lda STARTS, x
+    clc
+    adc a:CUR_C
+    tax
+    lda KEYS, x
+    ldx a:PLEN
+    sta PROMPT, x
+    inc a:PLEN
+@step:
+    inc a:EI
+    jmp @loop
+@done:
+    rts
+.endproc
+
+.proc plot
+    rep #$30
+    .a16
+    .i16
+    lda a:ROW
+    and #$00ff
+    asl a
+    asl a
+    asl a
+    asl a
+    asl a
+    sta a:OFF
+    lda a:COL
+    and #$00ff
+    clc
+    adc a:OFF
+    asl a
+    tax
+    sep #$20
+    .a8
+    lda a:TILE
+    sta MAP, x
+    lda a:PAL
+    bne @amber
+    lda #$00
+    bra @store
+@amber:
+    lda #$04
+@store:
+    sta MAP+1, x
+    sep #$30
+    .a8
+    .i8
+    rts
+.endproc
+
+.proc put_tile
+    sep #$30
+    .a8
+    .i8
+    sta a:TILE
+    lda #$00
+    sta a:PAL
+    jsr plot
+    sep #$30
+    .a8
+    .i8
+    inc a:COL
+    rts
+.endproc
+
+.proc draw_fixed
+    sep #$30
+    .a8
+    .i8
+    lda #1
+    sta a:ROW
+    lda #1
+    sta a:COL
+    lda #1
+    jsr put_tile
+    lda #7
+    jsr put_tile
+    lda #5
+    jsr put_tile
+    lda #14
+    jsr put_tile
+    lda #20
+    jsr put_tile
+    lda #13
+    sta a:ROW
+    lda #1
+    sta a:COL
+    lda #19
+    jsr put_tile
+    lda #3
+    jsr put_tile
+    lda #18
+    jsr put_tile
+    lda #9
+    jsr put_tile
+    lda #16
+    jsr put_tile
+    lda #20
+    jsr put_tile
+    lda #15
+    sta a:ROW
+    lda #1
+    sta a:COL
+    lda #14
+    jsr put_tile
+    lda #15
+    jsr put_tile
+    lda #0
+    jsr put_tile
+    lda #13
+    jsr put_tile
+    lda #15
+    jsr put_tile
+    lda #4
+    jsr put_tile
+    lda #5
+    jsr put_tile
+    lda #12
+    jsr put_tile
+    lda #17
+    sta a:ROW
+    lda #1
+    sta a:COL
+    lda #14
+    jsr put_tile
+    lda #15
+    jsr put_tile
+    lda #0
+    jsr put_tile
+    lda #20
+    jsr put_tile
+    lda #9
+    jsr put_tile
+    lda #13
+    jsr put_tile
+    lda #5
+    jsr put_tile
+    rts
+.endproc
+
+.proc draw_prompt
+    sep #$30
+    .a8
+    .i8
+    lda #3
+    sta a:ROW
+    lda #1
+    sta a:COL
+    stz a:TMP
+@next:
+    lda a:TMP
+    cmp a:PLEN
+    beq @done
+    ldx a:TMP
+    lda PROMPT, x
+    jsr put_tile
+    sep #$30
+    .a8
+    .i8
+    inc a:TMP
+    bra @next
+@done:
+    rts
+.endproc
+
+.proc draw_keys
+    sep #$30
+    .a8
+    .i8
+    stz a:GI
+@row:
+    lda a:GI
+    cmp #ROW_N
+    beq @done
+    ldx a:GI
+    lda WIDTHS, x
+    sta a:WID
+    lda a:GI
+    asl a
+    clc
+    adc #6
+    sta a:ROW
+    lda #2
+    sta a:COL
+    stz a:CI
+@col:
+    lda a:CI
+    cmp a:WID
+    beq @next_row
+    ldx a:GI
+    lda STARTS, x
+    clc
+    adc a:CI
+    tax
+    lda KEYS, x
+    sta a:TILE
+    lda #$00
+    sta a:PAL
+    lda a:GI
+    cmp a:CUR_R
+    bne @paint
+    lda a:CI
+    cmp a:CUR_C
+    bne @paint
+    lda #1
+    sta a:PAL
+@paint:
+    jsr plot
+    sep #$30
+    .a8
+    .i8
+    inc a:CI
+    lda a:CI
+    asl a
+    clc
+    adc #2
+    sta a:COL
+    bra @col
+@next_row:
+    inc a:GI
+    bra @row
+@done:
+    rts
+.endproc
+
+.proc upload_map
+    rep #$10
+    .i16
+    sep #$20
+    .a8
+    ldx #$0000
+@word:
+    cpx #$0800
+    beq @done
+    lda MAP, x
+    sta VMDATAL
+    inx
+    lda MAP, x
+    sta VMDATAL+1
+    inx
+    bra @word
+@done:
+    sep #$30
+    .a8
+    .i8
+    rts
+.endproc
+
+.proc upload_tiles
+    rep #$10
+    .i16
+    sep #$20
+    .a8
+    ldx #$0000
+@word:
+    cpx #(GLYPHS * 16)
+    beq @done
+    lda TILES, x
+    sta VMDATAL
+    inx
+    lda TILES, x
+    sta VMDATAL+1
+    inx
+    bra @word
+@done:
+    sep #$30
+    .a8
+    .i8
+    rts
+.endproc
+
+.proc upload_palette
+    rep #$10
+    .i16
+    sep #$20
+    .a8
+    ldx #$0000
+@byte:
+    cpx #16
+    beq @done
+    lda PALETTE, x
+    sta CGDATA
+    inx
+    bra @byte
+@done:
+    sep #$30
+    .a8
+    .i8
+    rts
+.endproc
+
+.proc program_ppu
+    sep #$30
+    .a8
+    .i8
+    lda #$8f
+    sta INIDISP
+    sta a:$0417
+    stz NMITIMEN
+    stz HDMAEN
+    stz MEMSEL
+    lda #$01
+    sta BGMODE
+    sta a:$0412
+    lda #$00
+    sta BG1SC
+    sta a:$0414
+    lda #$01
+    sta BG12NBA
+    sta a:$0415
+    stz BG1HOFS
+    stz BG1HOFS
+    lda #$ff
+    sta BG1VOFS
+    sta BG1VOFS
+    lda #$80
+    sta VMAIN
+    sta a:$0416
+    stz VMADD
+    stz VMADD+1
+    jsr upload_map
+    sep #$30
+    .a8
+    .i8
+    lda #$00
+    sta VMADD
+    lda #$10
+    sta VMADD+1
+    jsr upload_tiles
+    sep #$30
+    .a8
+    .i8
+    stz CGADD
+    jsr upload_palette
+    sep #$30
+    .a8
+    .i8
+    lda #$01
+    sta TM
+    sta a:$0413
+    stz TS
+    lda #$0f
+    sta INIDISP
+    sta a:$0411
+    lda MPYL
+    sta a:$040e
+    lda MPYM
+    sta a:$040f
+    lda MPYH
+    sta a:$0410
+    rts
+.endproc
+
+.proc crc_prompt
+    sep #$30
+    .a8
+    .i8
+    jsr crc_init
+    sep #$30
+    .a8
+    .i8
+    stz a:TMP
+@next:
+    lda a:TMP
+    cmp a:PLEN
+    beq @store
+    ldx a:TMP
+    lda PROMPT, x
+    jsr crc_byte
+    sep #$30
+    .a8
+    .i8
+    lda #$00
+    jsr crc_byte
+    sep #$30
+    .a8
+    .i8
+    inc a:TMP
+    bra @next
+@store:
+    rep #$20
+    .a16
+    lda a:$0000
+    sta a:$040c
+    sep #$20
+    .a8
+    rts
+.endproc
+
+.proc save_meta
+    sep #$30
+    .a8
+    .i8
+    lda #$00
+    sta a:$0400
+    lda a:CUR_R
+    sta a:$0401
+    lda a:CUR_C
+    sta a:$0402
+    lda a:PLEN
+    sta a:$0403
+    ldx #$00
+@copy:
+    cpx #8
+    beq @done
+    lda PROMPT, x
+    sta $0404, x
+    inx
+    bra @copy
+@done:
+    rts
+.endproc
+
+.proc reset
+    sei
+    clc
+    xce
+    cld
+    rep #$30
+    .a16
+    .i16
+    ldx #$01ff
+    txs
+    ldx #$00ff
+    lda #0
+    tcd
+    sep #$30
+    .a8
+    .i8
+    phk
+    plb
+    rep #$20
+    .a16
+    lda #script
+    sta a:SCRIPT
+    jmp bench_main
+.endproc
+
+bench_main:
+    jsr clear_work
+    jsr make_palette
+    jsr load_glyphs
+    jsr load_keys
+    jsr load_widths
+    jsr load_events
+    jsr apply
+    jsr draw_fixed
+    jsr draw_prompt
+    jsr draw_keys
+    jsr program_ppu
+    jsr crc_prompt
+    jsr save_meta
+    sep #$20
+    .a8
+    lda #$01
+    sta a:$0010
+bench_forever:
+    bra bench_forever
+
+pad_fault:
+    rep #$30
+    .a16
+    .i16
+    ldx #$01ff
+    txs
+    sep #$20
+    .a8
+    lda #2
+    sta a:$0400
+    rep #$10
+    .i16
+    ldx #$0401
+    ldy #31
+@clear:
+    lda #$00
+    sta a:$0000, x
+    inx
+    dey
+    bne @clear
+    sep #$30
+    .a8
+    .i8
+    lda #$01
+    sta a:$0010
+    bra bench_forever
+
+; The marker and each table are one data line. The auditor judges the first
+; instruction on a data line and does not read a later instruction in those
+; bytes. Keep each glyph and each table on one line.
+marker:
+    .byte "5A22LM-PADSCREEN", 0
+script:
+    .byte 27
+    ; Tile 0 is blank. Tiles 1..26 are A..Z. Plane 0 holds a 3x5 glyph.
+    .byte $00, $10, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $40, $00, $a0, $00, $e0, $00, $a0, $00, $a0, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $c0, $00, $a0, $00, $c0, $00, $a0, $00, $c0, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $60, $00, $80, $00, $80, $00, $80, $00, $60, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $c0, $00, $a0, $00, $a0, $00, $a0, $00, $c0, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $e0, $00, $80, $00, $c0, $00, $80, $00, $e0, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $e0, $00, $80, $00, $c0, $00, $80, $00, $80, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $60, $00, $80, $00, $a0, $00, $a0, $00, $60, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $a0, $00, $a0, $00, $e0, $00, $a0, $00, $a0, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $e0, $00, $40, $00, $40, $00, $40, $00, $e0, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $20, $00, $20, $00, $20, $00, $a0, $00, $40, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $a0, $00, $a0, $00, $c0, $00, $a0, $00, $a0, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $80, $00, $80, $00, $80, $00, $80, $00, $e0, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $a0, $00, $e0, $00, $a0, $00, $a0, $00, $a0, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $a0, $00, $e0, $00, $e0, $00, $a0, $00, $a0, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $40, $00, $a0, $00, $a0, $00, $a0, $00, $40, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $c0, $00, $a0, $00, $c0, $00, $80, $00, $80, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $40, $00, $a0, $00, $a0, $00, $e0, $00, $60, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $c0, $00, $a0, $00, $c0, $00, $a0, $00, $a0, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $60, $00, $80, $00, $40, $00, $20, $00, $c0, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $e0, $00, $40, $00, $40, $00, $40, $00, $40, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $a0, $00, $a0, $00, $a0, $00, $a0, $00, $40, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $a0, $00, $a0, $00, $a0, $00, $40, $00, $40, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $a0, $00, $a0, $00, $a0, $00, $e0, $00, $a0, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $a0, $00, $a0, $00, $40, $00, $a0, $00, $a0, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $a0, $00, $a0, $00, $40, $00, $40, $00, $40, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $e0, $00, $20, $00, $40, $00, $80, $00, $e0, $00, $00, $00, $00, $00, $00, $00
+    ; QWERTY rows, then widths, then the button script.
+    ; Left, up, nine rights, commit, down, eight lefts, commit,
+    ; two rights, commit, two downs, ten rights, commit.
+    .byte $00, $1a, 17, 23, 5, 18, 20, 25, 21, 9, 15, 16, 1, 19, 4, 6, 7, 8, 10, 11, 12, 26, 24, 3, 22, 2, 14, 13
+    .byte $00, $03, 10, 9, 7
+    .byte $00, $26, 1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 2, 1, 1, 1, 1, 1, 1, 1, 1, 4, 0, 0, 4, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4
+
+.segment "HEADER"
+title:
+    .byte "PAD SCREEN"
+    .res 21 - (* - title), $20
+    .byte $20, $00, $05, $00, $01, $00, $00
+    .word $0000
+    .word $0000
+
+.segment "VECTORS"
+    .word $0000, $0000
+    .word rti_stub, rti_stub, rti_stub, rti_stub
+    .word $0000, rti_stub
+    .word $0000, $0000
+    .word rti_stub, $0000, rti_stub, rti_stub
+    .word reset, rti_stub

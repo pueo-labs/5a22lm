@@ -1,0 +1,458 @@
+//! Scripted pad screen. The 65816 composes a nametable from a ROM script.
+//! The host composes the same nametable from those bytes. The core does not
+//! draw the PPU, and it does not publish a console time.
+
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use crate::cpu::{Cpu, RunOptions};
+
+const MARKER: &[u8] = b"5A22LM-PADSCREEN\0";
+const GLYPHS: usize = 27;
+const KEYS_N: usize = 26;
+const ROW_N: usize = 3;
+const CAP: usize = 3;
+const MAP: usize = 0x0800;
+const TILES: usize = 0x1000;
+const PALETTE: usize = 0x0480;
+const REC: usize = 0x0400;
+const GUARD: usize = 0x1300;
+
+const KEYS: [u8; KEYS_N] = [
+    17, 23, 5, 18, 20, 25, 21, 9, 15, 16, 1, 19, 4, 6, 7, 8, 10, 11, 12, 26, 24, 3, 22, 2, 14,
+    13,
+];
+const WIDTHS: [u8; ROW_N] = [10, 9, 7];
+const EVENTS: [u8; 38] = [
+    1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 2, 1, 1, 1, 1, 1, 1, 1, 1, 4, 0, 0, 4, 2, 2, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 4,
+];
+
+pub fn check(repo: &Path) -> Result<String, String> {
+    let rom = link_bench(repo)?;
+    crate::sfc::inspect(&rom)?;
+    let cpu = Cpu::run(
+        &rom,
+        &RunOptions {
+            fast: false,
+            nmi_at: None,
+            bad_nmi: false,
+        },
+    )?;
+    if cpu.wram[0x0010] != 1 {
+        return Err("pad screen did not set the done flag".to_string());
+    }
+    if cpu.wram[0x000E] != 0 || cpu.wram[0x000F] != 0 {
+        return Err("pad screen wrote the fast or NMI mailbox".to_string());
+    }
+    if cpu.wram[GUARD] != 0 || cpu.wram[GUARD + 1] != 0 {
+        return Err("pad screen wrote past the work RAM picture".to_string());
+    }
+    let script = parse_script(&rom)?;
+    expect_script(&script)?;
+    let frame = compose(&script)?;
+    expect_frame(&frame)?;
+    compare_machine(&cpu.wram, &script, &frame)?;
+    let crc = frame.crc;
+    Ok(format!(
+        "pad-screen: {GLYPHS} glyphs, {KEYS_N} keys, {} scripted buttons. The cursor clamps. The prompt is PAD. Token CRC-16 is {crc:04X}. The cursor rests on M in amber $7E42. The other keys are phosphor green $1743 on black. The multiplier product is 0. This is a cartridge trace of a scripted pad. It is not a live controller. It is not a model trace. It is not a console time. The core does not draw the picture. The H/V latch is not in this run.",
+        EVENTS.len()
+    ))
+}
+
+struct Script {
+    glyphs: Vec<[u8; 16]>,
+    keys: Vec<u8>,
+    widths: Vec<u8>,
+    events: Vec<u8>,
+}
+
+struct Frame {
+    map: Vec<u8>,
+    palette: [u8; 16],
+    prompt: [u8; 8],
+    plen: u8,
+    cur_r: u8,
+    cur_c: u8,
+    crc: u16,
+}
+
+fn glyph(rows: [u8; 5]) -> [u8; 16] {
+    let mut out = [0; 16];
+    for (i, row) in rows.iter().enumerate() {
+        out[i * 2] = *row;
+    }
+    out
+}
+
+fn golden_glyphs() -> Vec<[u8; 16]> {
+    let mut out = vec![glyph([0, 0, 0, 0, 0])];
+    let rows = [
+        [0x40, 0xA0, 0xE0, 0xA0, 0xA0],
+        [0xC0, 0xA0, 0xC0, 0xA0, 0xC0],
+        [0x60, 0x80, 0x80, 0x80, 0x60],
+        [0xC0, 0xA0, 0xA0, 0xA0, 0xC0],
+        [0xE0, 0x80, 0xC0, 0x80, 0xE0],
+        [0xE0, 0x80, 0xC0, 0x80, 0x80],
+        [0x60, 0x80, 0xA0, 0xA0, 0x60],
+        [0xA0, 0xA0, 0xE0, 0xA0, 0xA0],
+        [0xE0, 0x40, 0x40, 0x40, 0xE0],
+        [0x20, 0x20, 0x20, 0xA0, 0x40],
+        [0xA0, 0xA0, 0xC0, 0xA0, 0xA0],
+        [0x80, 0x80, 0x80, 0x80, 0xE0],
+        [0xA0, 0xE0, 0xA0, 0xA0, 0xA0],
+        [0xA0, 0xE0, 0xE0, 0xA0, 0xA0],
+        [0x40, 0xA0, 0xA0, 0xA0, 0x40],
+        [0xC0, 0xA0, 0xC0, 0x80, 0x80],
+        [0x40, 0xA0, 0xA0, 0xE0, 0x60],
+        [0xC0, 0xA0, 0xC0, 0xA0, 0xA0],
+        [0x60, 0x80, 0x40, 0x20, 0xC0],
+        [0xE0, 0x40, 0x40, 0x40, 0x40],
+        [0xA0, 0xA0, 0xA0, 0xA0, 0x40],
+        [0xA0, 0xA0, 0xA0, 0x40, 0x40],
+        [0xA0, 0xA0, 0xA0, 0xE0, 0xA0],
+        [0xA0, 0xA0, 0x40, 0xA0, 0xA0],
+        [0xA0, 0xA0, 0x40, 0x40, 0x40],
+        [0xE0, 0x20, 0x40, 0x80, 0xE0],
+    ];
+    for row in rows {
+        out.push(glyph(row));
+    }
+    out
+}
+
+fn expect_script(script: &Script) -> Result<(), String> {
+    let golden = golden_glyphs();
+    if script.glyphs.len() != golden.len() {
+        return Err(format!(
+            "pad font has {} glyphs, expected {}",
+            script.glyphs.len(),
+            golden.len()
+        ));
+    }
+    for (i, (got, want)) in script.glyphs.iter().zip(golden.iter()).enumerate() {
+        if got != want {
+            return Err(format!("pad glyph {i} does not match the reference picture"));
+        }
+    }
+    if script.keys != KEYS {
+        return Err("pad key table does not match the reference".to_string());
+    }
+    if script.widths != WIDTHS {
+        return Err("pad row widths do not match the reference".to_string());
+    }
+    if script.events != EVENTS {
+        return Err("pad button script does not match the reference".to_string());
+    }
+    Ok(())
+}
+
+fn compose(script: &Script) -> Result<Frame, String> {
+    if script.widths.len() != ROW_N {
+        return Err("pad row table is not 3 rows".to_string());
+    }
+    let mut starts = [0_usize; ROW_N];
+    let mut acc = 0_usize;
+    for (i, width) in script.widths.iter().enumerate() {
+        starts[i] = acc;
+        acc += usize::from(*width);
+    }
+    if acc != script.keys.len() {
+        return Err("pad keys do not cover the rows".to_string());
+    }
+    let mut cur_r = 0_u8;
+    let mut cur_c = 0_u8;
+    let mut prompt = [0_u8; 8];
+    let mut plen = 0_u8;
+    for event in &script.events {
+        match event {
+            0 => {
+                if u16::from(cur_c) + 1 < u16::from(script.widths[usize::from(cur_r)]) {
+                    cur_c += 1;
+                }
+            }
+            1 => cur_c = cur_c.saturating_sub(1),
+            2 => {
+                if cur_r + 1 < ROW_N as u8 {
+                    cur_r += 1;
+                    clamp_col(&mut cur_c, script.widths[usize::from(cur_r)]);
+                }
+            }
+            3 => {
+                if cur_r > 0 {
+                    cur_r -= 1;
+                    clamp_col(&mut cur_c, script.widths[usize::from(cur_r)]);
+                }
+            }
+            4 => {
+                if usize::from(plen) < CAP {
+                    let at = starts[usize::from(cur_r)] + usize::from(cur_c);
+                    let Some(tile) = script.keys.get(at).copied() else {
+                        return Err("pad commit landed off the keyboard".to_string());
+                    };
+                    prompt[usize::from(plen)] = tile;
+                    plen += 1;
+                }
+            }
+            other => return Err(format!("pad button {other} is not in the script")),
+        }
+    }
+    let mut map = vec![0_u8; 32 * 32 * 2];
+    paint(&mut map, 1, 1, &[1, 7, 5, 14, 20], 0);
+    paint(&mut map, 13, 1, &[19, 3, 18, 9, 16, 20], 0);
+    paint(&mut map, 15, 1, &[14, 15, 0, 13, 15, 4, 5, 12], 0);
+    paint(&mut map, 17, 1, &[14, 15, 0, 20, 9, 13, 5], 0);
+    paint(&mut map, 3, 1, &prompt[..usize::from(plen)], 0);
+    for (row, width) in script.widths.iter().enumerate() {
+        for col in 0..usize::from(*width) {
+            let tile = script.keys[starts[row] + col];
+            let pal = u8::from(row == usize::from(cur_r) && col == usize::from(cur_c));
+            put(&mut map, 6 + row * 2, 2 + col * 2, tile, pal);
+        }
+    }
+    let tokens: Vec<usize> = prompt[..usize::from(plen)].iter().map(|b| usize::from(*b)).collect();
+    let crc = crate::agent::token_crc(&tokens)?;
+    let mut palette = [0_u8; 16];
+    palette[2] = 0x43;
+    palette[3] = 0x17;
+    palette[10] = 0x42;
+    palette[11] = 0x7E;
+    Ok(Frame {
+        map,
+        palette,
+        prompt,
+        plen,
+        cur_r,
+        cur_c,
+        crc,
+    })
+}
+
+fn clamp_col(col: &mut u8, width: u8) {
+    if *col >= width && width > 0 {
+        *col = width - 1;
+    }
+}
+
+fn paint(map: &mut [u8], row: usize, col: usize, tiles: &[u8], pal: u8) {
+    for (i, tile) in tiles.iter().enumerate() {
+        put(map, row, col + i, *tile, pal);
+    }
+}
+
+fn put(map: &mut [u8], row: usize, col: usize, tile: u8, pal: u8) {
+    let at = (row * 32 + col) * 2;
+    map[at] = tile;
+    map[at + 1] = if pal == 0 { 0 } else { 4 };
+}
+
+fn expect_frame(frame: &Frame) -> Result<(), String> {
+    if frame.plen != 3 || frame.prompt[0] != 16 || frame.prompt[1] != 1 || frame.prompt[2] != 4 {
+        return Err(format!(
+            "pad prompt is {:02X} {:02X} {:02X} length {}, expected PAD",
+            frame.prompt[0], frame.prompt[1], frame.prompt[2], frame.plen
+        ));
+    }
+    if frame.cur_r != 2 || frame.cur_c != 6 {
+        return Err(format!(
+            "pad cursor is {}, {}, expected row 2 col 6",
+            frame.cur_r, frame.cur_c
+        ));
+    }
+    let (tile, pal) = cell(&frame.map, 10, 14);
+    if tile != 13 || pal != 4 {
+        return Err(format!("pad cursor cell is tile {tile} palette {pal}"));
+    }
+    let (tile, pal) = cell(&frame.map, 6, 2);
+    if tile != 17 || pal != 0 {
+        return Err(format!("pad Q cell is tile {tile} palette {pal}"));
+    }
+    let (tile, pal) = cell(&frame.map, 1, 1);
+    if tile != 1 || pal != 0 {
+        return Err("pad title is not AGENT".to_string());
+    }
+    let (tile, _) = cell(&frame.map, 15, 1);
+    if tile != 14 {
+        return Err("pad status is not NO MODEL".to_string());
+    }
+    if frame.palette[2] != 0x43 || frame.palette[3] != 0x17 || frame.palette[10] != 0x42 || frame.palette[11] != 0x7E
+    {
+        return Err("pad palette is not phosphor green and amber on black".to_string());
+    }
+    Ok(())
+}
+
+fn cell(map: &[u8], row: usize, col: usize) -> (u8, u8) {
+    let at = (row * 32 + col) * 2;
+    (map[at], map[at + 1])
+}
+
+fn compare_machine(wram: &[u8], script: &Script, frame: &Frame) -> Result<(), String> {
+    if wram[REC] != 0 {
+        return Err(format!("pad status is {}, expected 0", wram[REC]));
+    }
+    if wram[REC + 1] != frame.cur_r || wram[REC + 2] != frame.cur_c || wram[REC + 3] != frame.plen {
+        return Err("pad record cursor does not match the reference".to_string());
+    }
+    if wram[REC + 4..REC + 12] != frame.prompt {
+        return Err("pad record prompt does not match the reference".to_string());
+    }
+    let crc = u16::from_le_bytes([wram[REC + 12], wram[REC + 13]]);
+    if crc != frame.crc {
+        return Err(format!("pad CRC {crc:04X}, reference {:04X}", frame.crc));
+    }
+    if wram[REC + 14] != 0 || wram[REC + 15] != 0 || wram[REC + 16] != 0 {
+        return Err("pad multiplier product is not 0".to_string());
+    }
+    let regs = [
+        (17, 0x0F_u8, "screen"),
+        (18, 0x01, "mode"),
+        (19, 0x01, "main screen"),
+        (20, 0x00, "tilemap"),
+        (21, 0x01, "characters"),
+        (22, 0x80, "VRAM step"),
+        (23, 0x8F, "blank"),
+    ];
+    for (off, want, name) in regs {
+        if wram[REC + off] != want {
+            return Err(format!(
+                "pad {name} register record is ${:02X}, expected ${want:02X}",
+                wram[REC + off]
+            ));
+        }
+    }
+    if wram[PALETTE..PALETTE + 16] != frame.palette {
+        return Err("pad work RAM palette does not match the reference".to_string());
+    }
+    if wram[MAP..MAP + frame.map.len()] != frame.map {
+        return Err("pad nametable does not match the reference".to_string());
+    }
+    for (i, glyph) in script.glyphs.iter().enumerate() {
+        let at = TILES + i * 16;
+        if wram[at..at + 16] != *glyph {
+            return Err(format!("pad tile {i} in work RAM does not match the ROM"));
+        }
+    }
+    Ok(())
+}
+
+fn parse_script(rom: &[u8]) -> Result<Script, String> {
+    let hits = rom.windows(MARKER.len()).filter(|w| *w == MARKER).count();
+    if hits != 1 {
+        return Err(format!("pad screen marker appears {hits} times"));
+    }
+    let at = rom
+        .windows(MARKER.len())
+        .position(|w| w == MARKER)
+        .ok_or("pad screen marker missing")?;
+    let mut rest = &rom[at + MARKER.len()..];
+    let count = usize::from(take(&mut rest)?);
+    if count != GLYPHS {
+        return Err(format!("pad font count is {count}, expected {GLYPHS}"));
+    }
+    let mut glyphs = Vec::with_capacity(count);
+    for _ in 0..count {
+        let bytes = take_blob(&mut rest)?;
+        if bytes.len() != 16 {
+            return Err(format!("pad glyph length is {}, expected 16", bytes.len()));
+        }
+        let mut glyph = [0; 16];
+        glyph.copy_from_slice(&bytes);
+        glyphs.push(glyph);
+    }
+    let keys = take_blob(&mut rest)?;
+    let widths = take_blob(&mut rest)?;
+    let events = take_blob(&mut rest)?;
+    Ok(Script {
+        glyphs,
+        keys,
+        widths,
+        events,
+    })
+}
+
+fn take_blob(rest: &mut &[u8]) -> Result<Vec<u8>, String> {
+    let tag = take(rest)?;
+    if tag != 0 {
+        return Err(format!("pad table tag is {tag}, expected 0"));
+    }
+    let len = usize::from(take(rest)?);
+    let mut out = Vec::with_capacity(len);
+    for _ in 0..len {
+        out.push(take(rest)?);
+    }
+    Ok(out)
+}
+
+fn take(rest: &mut &[u8]) -> Result<u8, String> {
+    if rest.is_empty() {
+        return Err("pad screen script truncated".to_string());
+    }
+    let byte = rest[0];
+    *rest = &rest[1..];
+    Ok(byte)
+}
+
+fn link_bench(repo: &Path) -> Result<Vec<u8>, String> {
+    let ca65 = crate::audit::find_tool("ca65")?;
+    let ld65 = crate::audit::find_tool("ld65")?;
+    let scratch = std::env::temp_dir().join(format!("a22lm-pad-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&scratch);
+    fs::create_dir_all(&scratch).map_err(|err| format!("scratch dir: {err}"))?;
+    let src = repo.join("src/bench_pad.s");
+    let obj = scratch.join("bench_pad.o");
+    let linked = scratch.join("bench.sfc");
+    let src_s = src.to_str().ok_or("source path is not UTF-8")?;
+    let obj_s = obj.to_str().ok_or("object path is not UTF-8")?;
+    let cfg_s = repo
+        .join("cfg/lorom32.cfg")
+        .to_str()
+        .ok_or("cfg path is not UTF-8")?
+        .to_string();
+    let inc = repo.join("src");
+    let inc_s = inc.to_str().ok_or("src path is not UTF-8")?;
+    run_tool(&ca65, &["--cpu", "65816", "-I", inc_s, "-o", obj_s, src_s])?;
+    let link_s = linked.to_str().ok_or("link path is not UTF-8")?;
+    run_tool(&ld65, &["-C", &cfg_s, "-o", link_s, obj_s])?;
+    let mut rom = fs::read(&linked).map_err(|err| format!("read linked bench: {err}"))?;
+    let _ = fs::remove_dir_all(&scratch);
+    if !rom.windows(MARKER.len()).any(|window| window == MARKER) {
+        return Err("linked bench ROM is missing the 5A22LM-PADSCREEN marker".to_string());
+    }
+    crate::sfc::fix_lorom_checksum(&mut rom)?;
+    Ok(rom)
+}
+
+fn run_tool(bin: &Path, args: &[&str]) -> Result<(), String> {
+    let out = Command::new(bin)
+        .args(args)
+        .output()
+        .map_err(|err| format!("spawn {}: {err}", bin.display()))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let err = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    Err(format!("{} failed:\n{stdout}{err}", bin.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rombuild::repo_root_from_manifest;
+
+    #[test]
+    fn scripted_pad_matches_the_reference() {
+        let repo = repo_root_from_manifest();
+        let msg = check(&repo).expect("pad screen");
+        assert!(msg.contains("38 scripted buttons"));
+        assert!(msg.contains("prompt is PAD"));
+        assert!(msg.contains("cartridge trace of a scripted pad"));
+        assert!(msg.contains("not a live controller"));
+        assert!(msg.contains("not a model trace"));
+        assert!(msg.contains("not a console time"));
+        assert!(msg.contains("does not draw the picture"));
+        assert!(msg.contains("H/V latch is not in this run"));
+    }
+}

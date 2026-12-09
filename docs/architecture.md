@@ -140,7 +140,9 @@ The assistant cartridge keeps a benchmark mode beside the pad session. A round i
 
 The host `agent` verb runs the same 3 rounds on the integer reference. `all` runs the model-free copy: one fixed script, 3 times, and the rounds agree, including that token CRC. The model receipt stays out of CI. The measured gaps, lengths, and CRCs are in [feature-parity.md](feature-parity.md). The host milliseconds there are a host time. They are not a console time and not a seconds-per-token figure.
 
-The same model-free rule also runs as 65816 instructions. `all` assembles that script and checks the core's records against `agent::run`: the 3-round agreement, the step cap, a context miss, a turn that keeps its tail, a newer turn that fills the room, a negative gap, and a second round that must diverge. That run is a cartridge trace of the script. The model is not on that cartridge. The core's bus clocks are not read. The pad screen and the H/V latch are still not built.
+The same model-free rule also runs as 65816 instructions. `all` assembles that script and checks the core's records against `agent::run`: the 3-round agreement, the step cap, a context miss, a turn that keeps its tail, a newer turn that fills the room, a negative gap, and a second round that must diverge. That run is a cartridge trace of the script. The model is not on that cartridge. The core's bus clocks are not read. The H/V latch is still not built.
+
+The pad screen is a separate ROM in `all`. It is 27 glyphs, 26 keys, and 38 scripted buttons. The cursor clamps. The prompt is PAD, CRC-16 AEE4. The current key is amber `$7E42`, and the other keys are phosphor green `$1743` on black. The cartridge writes that nametable to the VRAM ports while the screen is blank, writes the BG1 scroll pair once, and does not write `$211B-$2120`. The multiplier product reads as 0. The core does not draw the picture. The buttons are the script, not a live controller. That run is a cartridge trace of the script. It is not a model trace and not a console time. The H/V latch is not in that run.
 
 ## 7. How the two open choices plug in
 
