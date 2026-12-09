@@ -1,6 +1,7 @@
 //! Offline host CLI for 5a22lm. Verbs: doctor, audit, hygiene, build,
 //! rom-check, mac-check, convert, t3, t0, fixup, and all.
 
+mod attnbench;
 mod audit;
 mod convert;
 mod cpu;
@@ -339,7 +340,8 @@ VERBS:
             BPE tokenizer, and a 512-logit sampler scan must match the integer
             reference. The scan walks every logit. The kept top-k list is at most 8.
             A short-row rescale after the textbook PPU dot must match too.
-            Rows are at most 4. This does not choose the packed-ROM multiply form
+            Rows are at most 4. One attention head at positions 1, 50, and 255
+            must match too. This does not choose the packed-ROM multiply form
             or a ROM bank map.
   convert   [--model <path>] [--tokenizer <path>] [--out <dir>] [--dry-run]
             [--allow-custom-hashes] [--json]

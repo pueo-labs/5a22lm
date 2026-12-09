@@ -30,8 +30,9 @@ pub fn check(repo: &Path) -> Result<String, String> {
     let tok = crate::tokbench::check(repo)?;
     let scan = crate::scanbench::check(repo)?;
     let rescale = crate::rescalebench::check(repo)?;
+    let attn = crate::attnbench::check(repo)?;
     Ok(format!(
-        "t0-check: {n} kernel results match the integer reference on the 65816 core (CRC-16, LFSR-16, argmax)\n{math}\n{tok}\n{scan}\n{rescale}"
+        "t0-check: {n} kernel results match the integer reference on the 65816 core (CRC-16, LFSR-16, argmax)\n{math}\n{tok}\n{scan}\n{rescale}\n{attn}"
     ))
 }
 
@@ -254,5 +255,6 @@ mod tests {
         assert!(msg.contains("tok-check:"), "{msg}");
         assert!(msg.contains("scan-check:"), "{msg}");
         assert!(msg.contains("rescale-check:"), "{msg}");
+        assert!(msg.contains("attn-check:"), "{msg}");
     }
 }

@@ -209,6 +209,115 @@ pub fn rescale_acc(
     clamp_i16(val, sat_counter)
 }
 
+/// Q6 attention score for one length-8 query-key dot.
+///
+/// `m_sc` is the combined mantissa times 181, the same round-half-up
+/// shift the forward pass uses. A zero mantissa is a zero score.
+pub fn qk_score_q6(dot: i64, mq: u8, eq: u8, mk: u8, ek: u8, sat: &mut usize) -> i16 {
+    if mq == 0 || mk == 0 {
+        return 0;
+    }
+    let m_qk = (i64::from(mq) * i64::from(mk) + 128) >> 8;
+    let m_sc = (m_qk * 181 + 128) >> 8;
+    let sh_sc = i32::from(eq) + i32::from(ek) - 13;
+    clamp_i16(rshift_round_signed(dot * m_sc, sh_sc), sat)
+}
+
+/// Weight applied to one V byte. `pt` is a softmax probability, 0 to 255.
+/// The shift lines V up with the smallest live exponent. This is not an
+/// int8-by-int8 product.
+pub fn av_pw(pt: i64, mv: u8, ev: u8, min_ev: u8) -> i64 {
+    if pt == 0 || mv == 0 {
+        return 0;
+    }
+    let ediff = i32::from(ev) - i32::from(min_ev);
+    if ediff < 16 {
+        ((pt * i64::from(mv)) + (1_i64 << (ediff + 7))) >> (ediff + 8)
+    } else {
+        0
+    }
+}
+
+pub fn softmax_u8_lut(scores_q6: &[i16], exp_lut: &[u16]) -> Vec<u8> {
+    let max_s = i32::from(*scores_q6.iter().max().unwrap_or(&0));
+    let mut weights = Vec::with_capacity(scores_q6.len());
+    let mut z = 0_u32;
+    for &s in scores_q6 {
+        let delta = max_s - i32::from(s);
+        let w = if delta >= 768 {
+            0_u32
+        } else {
+            u32::from(exp_lut[delta as usize])
+        };
+        weights.push(w);
+        z += w;
+    }
+    if z == 0 {
+        return (0..scores_q6.len())
+            .map(|i| if i == 0 { 255 } else { 0 })
+            .collect();
+    }
+    let half_z = z >> 1;
+    weights
+        .into_iter()
+        .map(|w| ((w * 255 + half_z) / z).min(255) as u8)
+        .collect()
+}
+
+pub struct HeadIn<'a> {
+    pub q: &'a [i8],
+    pub mq: u8,
+    pub eq: u8,
+    pub keys: &'a [[i8; 8]],
+    pub mk: &'a [u8],
+    pub ek: &'a [u8],
+    pub vals: &'a [[i8; 8]],
+    pub mv: &'a [u8],
+    pub ev: &'a [u8],
+}
+
+/// One head: length-8 dots, Q6 scores, softmax, then the V mix.
+/// The dot is the plain integer product. The cartridge bench reconstructs
+/// the same value from the 24-bit accumulator.
+pub fn attend_head(head: &HeadIn<'_>, exp_lut: &[u16]) -> [i16; 8] {
+    let mut sat = 0_usize;
+    let mut scores = Vec::with_capacity(head.keys.len());
+    for (t, key) in head.keys.iter().enumerate() {
+        let mut dot = 0_i64;
+        for d in 0..8 {
+            dot += i64::from(head.q[d]) * i64::from(key[d]);
+        }
+        scores.push(qk_score_q6(
+            dot, head.mq, head.eq, head.mk[t], head.ek[t], &mut sat,
+        ));
+    }
+    let probs = softmax_u8_lut(&scores, exp_lut);
+    let mut min_ev = 255_u8;
+    for t in 0..head.vals.len() {
+        if head.mv[t] != 0 && head.ev[t] < min_ev {
+            min_ev = head.ev[t];
+        }
+    }
+    let mut out = [0_i16; 8];
+    if min_ev < 255 {
+        let mut acc = [0_i64; 8];
+        for (t, &p) in probs.iter().enumerate() {
+            let pw = av_pw(i64::from(p), head.mv[t], head.ev[t], min_ev);
+            if pw == 0 {
+                continue;
+            }
+            for d in 0..8 {
+                acc[d] += pw * i64::from(head.vals[t][d]);
+            }
+        }
+        let sh = i32::from(min_ev) - Q_RES;
+        for d in 0..8 {
+            out[d] = clamp_i16(rshift_round_signed(acc[d], sh), &mut sat);
+        }
+    }
+    out
+}
+
 pub fn lfsr16_next(mut state: u16) -> u16 {
     if state == 0 {
         state = 0xACE1;
@@ -934,29 +1043,7 @@ impl IntTransformer {
     }
 
     pub fn softmax_u8(&self, scores_q6: &[i16]) -> Vec<u8> {
-        let max_s = i32::from(*scores_q6.iter().max().unwrap_or(&0));
-        let mut weights = Vec::with_capacity(scores_q6.len());
-        let mut z = 0_u32;
-        for &s in scores_q6 {
-            let delta = max_s - i32::from(s);
-            let w = if delta >= 768 {
-                0_u32
-            } else {
-                u32::from(self.exp_lut[delta as usize])
-            };
-            weights.push(w);
-            z += w;
-        }
-        if z == 0 {
-            return (0..scores_q6.len())
-                .map(|i| if i == 0 { 255 } else { 0 })
-                .collect();
-        }
-        let half_z = z >> 1;
-        weights
-            .into_iter()
-            .map(|w| ((w * 255 + half_z) / z).min(255) as u8)
-            .collect()
+        softmax_u8_lut(scores_q6, &self.exp_lut)
     }
 
     pub fn swiglu_q11(&mut self, hb_q11: &[i16], hb2_q11: &[i16]) -> Vec<i16> {
@@ -1057,17 +1144,20 @@ impl IntTransformer {
                         let latch_fx = crate::mac::latch_chain_fixups(&qs, &ks);
                         self.note_fixup(8, true_fx, latch_fx, || format!("head {h} pos {t}"));
                     }
-                    let ekt = self.k_cache_e[ts] as i32;
+                    let ekt = self.k_cache_e[ts];
                     let mut dot = 0_i64;
                     let kbase = ts * 32 + kvh;
                     for d in 0..8 {
                         dot += (q_q[qh_off + d] as i64) * (self.k_cache_q[kbase + d] as i64);
                     }
-                    let m_qk = ((mq as i64) * mkt + 128) >> 8;
-                    let m_sc = (m_qk * 181 + 128) >> 8;
-                    let sh_sc = (eq as i32) + ekt - 13;
-                    let sc_val = rshift_round_signed(dot * m_sc, sh_sc);
-                    scores_q6.push(clamp_i16(sc_val, &mut self.other_sat));
+                    scores_q6.push(qk_score_q6(
+                        dot,
+                        mq,
+                        eq,
+                        self.k_cache_m[ts],
+                        ekt,
+                        &mut self.other_sat,
+                    ));
                 }
                 let probs = self.softmax_u8(&scores_q6);
                 if min_ev < 255 {
@@ -1075,17 +1165,7 @@ impl IntTransformer {
                     for (t, &p_u8) in probs.iter().enumerate() {
                         let pt = i64::from(p_u8);
                         let ts = l * MAX_POS + t;
-                        let mvt = self.v_cache_m[ts] as i64;
-                        if pt == 0 || mvt == 0 {
-                            continue;
-                        }
-                        let evt = self.v_cache_e[ts];
-                        let ediff = i32::from(evt) - i32::from(min_ev);
-                        let pw = if ediff < 16 {
-                            ((pt * mvt) + (1_i64 << (ediff + 7))) >> (ediff + 8)
-                        } else {
-                            0
-                        };
+                        let pw = av_pw(pt, self.v_cache_m[ts], self.v_cache_e[ts], min_ev);
                         if pw == 0 {
                             continue;
                         }
