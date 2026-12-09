@@ -1,8 +1,9 @@
 //! Offline host CLI for 5a22lm. Verbs: doctor, audit, hygiene, build,
-//! rom-check, mac-check, convert, t3, t0, fixup, prefill, and all.
+//! rom-check, mac-check, convert, t3, t0, fixup, prefill, context, and all.
 
 mod attnbench;
 mod audit;
+mod context;
 mod convert;
 mod cpu;
 mod fixup;
@@ -55,9 +56,10 @@ fn dispatch() -> Result<(), String> {
         "t3" => cmd_t3(&repo, &args, json),
         "fixup" => cmd_fixup(&repo, &args, json),
         "prefill" => cmd_prefill(&repo, &args, json),
+        "context" => finish("context", json, context::check()),
         "all" => cmd_all(&repo, json),
         other => Err(format!(
-            "unknown verb '{other}'. Verbs: doctor, audit, hygiene, build, rom-check, mac-check, convert, t3, t0, fixup, prefill, all"
+            "unknown verb '{other}'. Verbs: doctor, audit, hygiene, build, rom-check, mac-check, convert, t3, t0, fixup, prefill, context, all"
         )),
     }
 }
@@ -222,11 +224,14 @@ fn cmd_all(repo: &Path, json: bool) -> Result<(), String> {
     let built = format_report(&report, &out);
     let mac = macbench::check(repo)?;
     let kernels = t0::check(repo)?;
+    let context = context::check()?;
     let hygiene = hygiene::run_hygiene(repo)?;
     finish(
         "all",
         json,
-        Ok(format!("{audit}\n{built}\n{mac}\n{kernels}\n{hygiene}")),
+        Ok(format!(
+            "{audit}\n{built}\n{mac}\n{kernels}\n{context}\n{hygiene}"
+        )),
     )
 }
 
@@ -373,7 +378,10 @@ VERBS:
             and off. Prompt tokens other than the last skip final RMSNorm and
             the classifier. Host wall time is the integer reference, not a
             console time. It is not part of all. CI has no model file.
-  all       Run audit, build build/blank.sfc, mac-check, t0, and hygiene.
+  context   Check the lineage context policy: 4 sinks, a recent window at the
+            original positions, and a two-slot token-id save. No model file.
+            This is not a console resume and not the flagship budget.
+  all       Run audit, build build/blank.sfc, mac-check, t0, context, and hygiene.
             convert, t3, fixup, and prefill stay separate. CI has no model file.
 
 Later waves add t1t2, the Super cartridges, and the rest of the ricohlm

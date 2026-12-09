@@ -148,7 +148,7 @@ Each verb prints a result and returns a non-zero exit code on failure. `--json` 
 | `playtest`, `speedrun` | graph coverage and a budgeted route bench | SNES routes | 21 to 25 | negative controls fail closed |
 | `mesen-verify`, second emulator | independent lineage | MesenCE plus `ares` or `bsnes`, headless support still unverified | 5 to 6 | both agree on token ids |
 | `pack` | payload extract for a programmer | LoROM image, no copier header | 9 | round-trip hash |
-| `all` | the pipeline above | audit, blank build, `mac-check`, `t0`, hygiene. `convert`, `t3`, `fixup`, and `prefill` stay separate | 2 onward | CI |
+| `all` | the pipeline above | audit, blank build, `mac-check`, `t0`, `context`, hygiene. `convert`, `t3`, `fixup`, and `prefill` stay separate | 2 onward | CI |
 
 ### Kit ABI
 
@@ -170,7 +170,7 @@ The NES carts are 2bpp. A Super cart is the same game drawn again for this machi
 
 This is not a chat product with extra menus. The harness is the feature, and a conversation is one client of it.
 
-- Context is engineered: a visible budget, a hard cap at 256 positions, and a KV-prefix cache so a repeated prefix is not prefilled again.
+- Context is engineered: a visible budget, a hard cap at 256 positions, and a KV-prefix cache so a repeated prefix is not prefilled again. The host reference keeps 4 sinks plus a recent window at the original positions, puts the state card back after the prefix, and stores token ids in a two-slot checksummed save with no KV snapshot. That save is not a cartridge image. The flagship budget is not in this check.
 - Tools are constrained. A call outside the grammar is rejected. The 65816 keeps scores, clues, and progression.
 - Evals sit beside the games: token parity, held-out fidelity, a decoding bake-off, and the game check that MODEL ON and MODEL OFF produce the same solution and the same score.
 - Host verbs `run`, `agent`, `eval`, and `game-maker` are that harness from the keyboard side. Super Agent Studio is the same harness on the pad, with the on-cart tokenizer, the benchmark, and spoken read-aloud.

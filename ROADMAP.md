@@ -29,7 +29,7 @@ Why this order: a converter that freezes 512 KiB banks, or 2 MiB sliced banks, b
 | #38 | Open, owner decision | A rename. Links and CI stay on `5a22lm` until that decision. |
 | #16, #17 | Kernels, then preflight | The host reference, T3, the scalar T0 kernels, the host fix-up count (#35), the first `rom-check` preflight (FastROM bit, SRAM header, NMI absolute latch store, direct-page latch store read as D=$2100), the one-head attention bench (#33, CI run 48266506752), and the classifier skip on the host reference are in. The packed-ROM multiply form is not chosen. Word KV holds 173 positions and is not chosen. The 512-piece cartridge encoder, the emulator cross-check, HDMA, and the save layout are not. The prefill check's CI is green (run 48268007429) and #34 is closed. |
 | #37 | Next research pass | Manual cross-check of the timing and register sections. Not this revision. |
-| #1 to #15, #18 to #20, #24 to #27 | After Wave 6 | Games, the agent harness, and evals. |
+| #1 to #15, #18 to #20, #24 to #27 | After Wave 6 | Games, the agent harness, and evals. The lineage context policy is on the host: 4 sinks, a recent window, a state card, and a two-slot token-id save. #26 stays open. The flagship budget and a console resume are not in this check. |
 
 ## How a wave lands
 
