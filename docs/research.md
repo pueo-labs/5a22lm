@@ -169,12 +169,12 @@ The NESdev Wiki returned an access error to automated fetches, so no NES-side cl
 
 1. Real-hardware behavior of every number on this page.
 2. The reported per-MAC costs on our own matrix shapes.
-3. The 5% non-MAC overhead and the 16 KiB WRAM reserve used in [math.md](math.md).
-4. SA-1 ROM, BW-RAM and I-RAM access timing, any SA-1 throughput, and whether SA-1 BW-RAM can exceed 256 KiB.
+3. Both non-MAC overheads in [math.md](math.md), the 5% assumption and ricohlm's 15%, and the 16 KiB WRAM reserve. The two overheads are shown until a measurement replaces them.
+4. SA-1 ROM, BW-RAM and I-RAM access timing, any SA-1 throughput, whether SA-1 BW-RAM can exceed 256 KiB, and whether the S-CPU can use FastROM beside an SA-1. fullsnes and SnesLab disagree on that last point (D5, issue #36).
 5. Whether MesenCE's test runner, or `ares`, can drive headless SNES parity runs.
-6. Quality cost of int4 and post-training ternary quantization for these particular small checkpoints (see [math.md](math.md) section 6).
+6. Quality cost of int4 and post-training ternary quantization for these particular small checkpoints (see [math.md](math.md) section 5.5).
 7. Whether any open llama2.c-format checkpoint exists between 260K and 15M parameters. The llama2.c and tinyllamas listings checked here show none.
-8. The PPU multiplier's latch behavior when NMI or HDMA writes interleave (documented by SNESdev, untested here).
+8. The PPU multiplier's latch behavior on a console or an independent emulator when NMI or HDMA writes interleave. The small Rust 65816 core in `mac-check` follows the documented rule and shows that a latch write changes the dot product. That core is not the second lineage.
 
 ## 8. Optimization rules, rechecked Dec 8, 2026
 

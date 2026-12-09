@@ -2,7 +2,10 @@
 //! build (blank only), rom-check, and all. Later verbs arrive with their wave.
 
 mod audit;
+mod cpu;
 mod hygiene;
+mod mac;
+mod macbench;
 mod rombuild;
 mod sfc;
 
@@ -36,9 +39,10 @@ fn dispatch() -> Result<(), String> {
         "hygiene" => finish("hygiene", json, hygiene::run_hygiene(&repo)),
         "build" => cmd_build(&repo, &args, json),
         "rom-check" => cmd_rom_check(&args, json),
+        "mac-check" => finish("mac-check", json, macbench::check(&repo)),
         "all" => cmd_all(&repo, json),
         other => Err(format!(
-            "unknown verb '{other}'. Wave 2 verbs: doctor, audit, hygiene, build, rom-check, all"
+            "unknown verb '{other}'. Wave 2 verbs: doctor, audit, hygiene, build, rom-check, mac-check, all"
         )),
     }
 }
@@ -131,8 +135,13 @@ fn cmd_all(repo: &Path, json: bool) -> Result<(), String> {
     let out = repo.join("build/blank.sfc");
     let report = rombuild::build_blank(repo, &out, true, false)?;
     let built = format_report(&report, &out);
+    let mac = macbench::check(repo)?;
     let hygiene = hygiene::run_hygiene(repo)?;
-    finish("all", json, Ok(format!("{audit}\n{built}\n{hygiene}")))
+    finish(
+        "all",
+        json,
+        Ok(format!("{audit}\n{built}\n{mac}\n{hygiene}")),
+    )
 }
 
 fn format_report(report: &SfcReport, path: &Path) -> String {
@@ -241,7 +250,10 @@ WAVE 2 VERBS:
             Assemble the phosphor blank SlowROM LoROM and patch its checksum.
   rom-check <file.sfc> [--json]
             Check LoROM geometry, header, checksum, and the SEI/CLC/XCE reset.
-  all       Run audit, build build/blank.sfc, and hygiene.
+  mac-check Assemble the no-model matrix bench and run it on the Rust 65816
+            core. Rows must match the integer dot product. Clock totals are
+            the host bus model, not a seconds-per-token figure.
+  all       Run audit, build build/blank.sfc, mac-check, and hygiene.
 
 Later waves add convert, t0, t3, t1t2, the Super cartridges, and the rest of
 the ricohlm verb list. Pass --repo-root <dir> when the checkout is not the

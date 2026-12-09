@@ -55,22 +55,23 @@ SRAM use in the baseline: the saved story (token ids and sampler state), a versi
     seconds per token = MACs(t) x (wall master clocks per MAC) x (1 + overhead) / 21,477,273
 
 - Wall clocks per MAC: the reported PPU-multiplier figures in [research.md](research.md) section 3, bracketed by the best case (tuned, FastROM, 179.2) and a pessimistic case (textbook, SlowROM, 333.8).
-- Overhead: 5% for RMSNorm, softmax, SiLU, RoPE, sampling and activation quantization. This is an assumption; no source gives it for this machine.
+- Overhead, shown both ways until Wave 1 measures it. 5% covers RMSNorm, softmax, SiLU, RoPE, sampling and activation quantization. That 5% is an assumption; no source gives it for this machine. 15% is ricohlm's own non-MAC overhead ([source] ricohlm math.md, "Non-MAC overhead ... ~15%"). The MACs are cheaper here than on the NES, so the non-MAC share should rise. 15% is the safer planning figure until a measurement replaces both.
 - The reported per-MAC figures already include DRAM refresh because they are wall-clock measurements; the 97.07% figure in section 1 is not applied a second time.
+- Each 15% cell below is `MACs x clocks x 1.15 / 21,477,273`, rounded on its own. It is not the 5% cell scaled after rounding.
 
-| Kernel (reported clocks per MAC) | s/token at position 50 | s/token at position 255 | tokens/s at position 50 |
-| --- | ---: | ---: | ---: |
-| PPU tuned, FastROM (179.2) | 2.56 | 3.71 | 0.39 |
-| PPU tuned, SlowROM (220.5) | 3.15 | 4.56 | 0.32 |
-| 5A22 `$4202`, SlowROM (317.3) | 4.53 | 6.56 | 0.22 |
-| PPU textbook, SlowROM (333.8) | 4.76 | 6.91 | 0.21 |
-| quarter-square tables, SlowROM (570.9) | 8.15 | 11.81 | 0.12 |
+| Kernel (reported clocks per MAC) | Pos 50, 5% | Pos 50, 15% | Pos 255, 5% | Pos 255, 15% |
+| --- | ---: | ---: | ---: | ---: |
+| PPU tuned, FastROM (179.2) | 2.56 | 2.80 | 3.71 | 4.06 |
+| PPU tuned, SlowROM (220.5) | 3.15 | 3.45 | 4.56 | 5.00 |
+| 5A22 `$4202`, SlowROM (317.3) | 4.53 | 4.96 | 6.56 | 7.19 |
+| PPU textbook, SlowROM (333.8) | 4.76 | 5.22 | 6.91 | 7.56 |
+| quarter-square tables, SlowROM (570.9) | 8.15 | 8.93 | 11.81 | 12.94 |
 
-Worked example, PPU tuned, SlowROM, position 50: 291,968 x 220.5 x 1.05 / 21,477,273 = 3.15 s.
+Worked example, PPU tuned, SlowROM, position 50, 5%: 291,968 x 220.5 x 1.05 / 21,477,273 = 3.15 s. The same inputs at 15%: 291,968 x 220.5 x 1.15 / 21,477,273 = 3.45 s.
 
-**Headline: about 2.6 to 4.8 s per token at position 50 on a stock 5A22 with the PPU multiplier, roughly 0.2 to 0.4 tokens per second.** `ricohlm` measured 15.1 s/token (MMC5) to 21.9 s/token (SXROM) over a 70-token run in emulation ([source] [ricohlm harness-and-evals](https://github.com/pueo-labs/ricohlm/blob/main/docs/harness-and-evals.md)). The estimated gain is about 3x to 9x ([derived]: 15.08 / 4.76 = 3.2, 21.87 / 2.56 = 8.5), and the multiplier is most of it: the quarter-square row is the same technique `ricohlm` uses, and the PPU multiplier cuts its per-MAC cost by 2.6x on SlowROM ([derived] 570.9 / 220.5).
+**Headline, at the 5% assumption: about 2.6 to 4.8 s per token at position 50 on a stock 5A22 with the PPU multiplier, roughly 0.2 to 0.4 tokens per second.** At ricohlm's 15% the same clocks are about 2.8 to 5.2 s per token. `ricohlm` measured 15.1 s/token (MMC5) to 21.9 s/token (SXROM) over a 70-token run in emulation ([source] [ricohlm harness-and-evals](https://github.com/pueo-labs/ricohlm/blob/main/docs/harness-and-evals.md)). The estimated gain at 5% is about 3x to 9x ([derived]: 15.08 / 4.76 = 3.2, 21.87 / 2.56 = 8.5). At 15% it is about 3x to 8x ([derived]: 15.08 / 5.22 = 2.9, 21.87 / 2.80 = 7.8). The multiplier is most of it either way: the quarter-square row is the same technique `ricohlm` uses, and the PPU multiplier cuts its per-MAC cost by 2.6x on SlowROM ([derived] 570.9 / 220.5). Any other doc that quotes one of these speeds names which overhead it uses.
 
-What would make these wrong: our kernel may not reach the reported primitive costs on 64 to 172-wide matrices; the 5% overhead may be low; attention at long context is not a clean MAC count; real hardware may differ from the emulator. Wave 1 of the [roadmap](../ROADMAP.md) exists to replace this table with measurements.
+What would make these wrong: our kernel may not reach the reported primitive costs on 64 to 172-wide matrices; either overhead may be wrong; attention at long context is not a clean MAC count; real hardware may differ from the emulator. Wave 1 of the [roadmap](../ROADMAP.md) exists to replace this table with measurements. Once the kernels are measured, the measured overhead replaces both columns.
 
 ### Co-designed ternary model, for context
 
@@ -134,16 +135,18 @@ Using `ricohlm`'s 340 bytes per position for `stories260K` instead gives 337 and
 
 ### 5.4 Speed by platform
 
-Formula, as in section 4: `seconds per token = MACs(t) x clocks per MAC x 1.05 / 21,477,273`. SlowROM and FastROM clocks per MAC are the reported tuned PPU-multiplier figures (220.5 and 179.2, [research.md](research.md) section 3, [reported] by elya-snes). SA-1 has no reported per-MAC figure; 12 and 24 SA-1 cycles per MAC are assumed, and the SA-1 cycle is 1 / 10.74 MHz. Position 50 for every row. int4 and ternary change weight bytes, not the MAC count, and the unpacking cost of int4 or ternary is not included.
+Formula, as in section 4: `seconds per token = MACs(t) x clocks per MAC x (1 + overhead) / 21,477,273`. The stock columns show the 5% assumption and ricohlm's 15%. SlowROM and FastROM clocks per MAC are the reported tuned PPU-multiplier figures (220.5 and 179.2, [research.md](research.md) section 3, [reported] by elya-snes). SA-1 has no reported per-MAC figure; 12 and 24 SA-1 cycles per MAC are assumed, and the SA-1 cycle is 1 / 10.74 MHz. Those two columns are the SA-1's own multiply-sum, not an S-CPU FastROM kernel, and they do not apply the 5% or the 15% overhead. Position 50 for every row. int4 and ternary change weight bytes, not the MAC count, and the unpacking cost of int4 or ternary is not included.
 
-| Checkpoint | MACs per token | SlowROM s/tok | FastROM s/tok | SA-1 (12 cyc/MAC) s/tok | SA-1 (24 cyc/MAC) s/tok |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `stories260K` | 291,968 | 3.15 | 2.56 | 0.33 | 0.65 |
-| `stories15M` | 15,364,224 | 165.6 | 134.6 | 17.2 | 34.3 |
-| `stories42M` | 42,098,688 | 453.8 | 368.8 | 47.0 | 94.1 |
-| `stories110M` | 110,450,688 | 1,190.7 | 967.7 | 123.4 | 246.8 |
+| Checkpoint | MACs per token | SlowROM 5% | SlowROM 15% | FastROM 5% | FastROM 15% | SA-1 12 cyc | SA-1 24 cyc |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `stories260K` | 291,968 | 3.15 | 3.45 | 2.56 | 2.80 | 0.33 | 0.65 |
+| `stories15M` | 15,364,224 | 165.6 | 181.4 | 134.6 | 147.4 | 17.2 | 34.3 |
+| `stories42M` | 42,098,688 | 453.8 | 497.0 | 368.8 | 403.9 | 47.0 | 94.1 |
+| `stories110M` | 110,450,688 | 1,190.7 | 1,304.1 | 967.7 | 1,059.8 | 123.4 | 246.8 |
 
-Worked example, `stories15M`, SlowROM: 15,364,224 x 220.5 x 1.05 / 21,477,273 = 165.6 s. SA-1 at 12 cycles per MAC, without the 1.05 overhead: 15,364,224 x 12 / 10,740,000 = 17.2 s. The SA-1 columns do not apply the 1.05 overhead.
+Worked example, `stories15M`, SlowROM, 5%: 15,364,224 x 220.5 x 1.05 / 21,477,273 = 165.6 s. The same inputs at 15%: 15,364,224 x 220.5 x 1.15 / 21,477,273 = 181.4 s. SA-1 at 12 cycles per MAC, with neither overhead: 15,364,224 x 12 / 10,740,000 = 17.2 s.
+
+S-CPU work beside an SA-1 (NMI, DMA, the terminal) is priced as SlowROM until it is measured. fullsnes says the SNES CPU's FastROM mode "may not be used in combination with the SA-1" ([source] fullsnes, one document). [SnesLab's SA-1 Hardware Behavior page](https://sneslab.net/wiki/SA-1_Hardware_Behavior) (Vitor Vilela, retrieved Dec 2026) says FastROM can be enabled and that the SA-1 pauses during an actual FastROM read rather than crashing ([source]). The two disagree. [decisions.md](decisions.md) D5 records that, and issue #36 stays open. The FastROM columns above are stock-cartridge estimates. They are not an SA-1 build.
 
 ### 5.5 Quality cost of lower-bit quantization
 
@@ -154,4 +157,4 @@ Worked example, `stories15M`, SlowROM: 15,364,224 x 220.5 x 1.05 / 21,477,273 = 
 
 ### 5.6 Conclusion
 
-Only `stories260K` fits ROM, WRAM, context and speed at once, in int8, with context up to about 256 planned. `stories15M` fits ROM only at ternary and only by size, holds at most 33 to 42 positions, and takes minutes per token on the stock console and 17 to 34 s on SA-1. `stories42M` and `stories110M` are out on every count. The choice is recorded in [decisions.md](decisions.md), D4 and D10.
+Only `stories260K` fits ROM, WRAM, context and speed at once, in int8, with context up to about 256 planned. `stories15M` fits ROM only at ternary and only by size, holds at most 33 to 42 positions, and takes minutes per token on the stock console (about 135 to 166 s at the 5% assumption, about 147 to 181 s at 15%) and 17 to 34 s on the SA-1 multiply-sum estimate, which carries neither overhead. `stories42M` and `stories110M` are out on every count. The choice is recorded in [decisions.md](decisions.md), D4 and D10. Issues #21 and #23 propose other checkpoints. Their tables are not reproduced here, and they do not change this conclusion (D18).

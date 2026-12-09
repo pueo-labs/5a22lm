@@ -1,0 +1,321 @@
+; Matrix bench. No model. Three signed PPU multiply forms, width 64 and 172.
+;
+; Direct page is $2100, so z:$1B is $211B and z:$35 is $2135.
+; Latch-chain stores E first and the raw row second. The host subtracts them.
+; Textbook and zero-latch store one sum. A good NMI only sets a flag.
+; A nonzero byte at $000F makes NMI write $211B, which must change a sum.
+; A nonzero byte at $000E takes the FastROM path (bank $80, MEMSEL set).
+
+.p816
+.smart
+.include "hw.inc"
+
+.segment "CODE"
+
+.proc rti_stub
+    rti
+.endproc
+
+.proc nmi
+    php
+    phd
+    phb
+    rep #$20
+    .a16
+    pha
+    sep #$30
+    .a8
+    .i8
+    lda a:$000F
+    beq @quiet
+    lda #$7f
+    sta M7A
+@quiet:
+    lda #$01
+    sta a:$0011
+    rep #$20
+    .a16
+    pla
+    plb
+    pld
+    plp
+    rti
+.endproc
+
+.proc clear_acc
+    .a16
+    .i8
+    lda #$0000
+    sep #$20
+    .a8
+    stz a:$0012
+    stz a:$0013
+    rep #$20
+    .a16
+    rts
+.endproc
+
+; Y is the byte index into the result table at $0400.
+; Stores A, the high byte at $0012, and the fix-up count at $0013.
+.proc store_pass
+    .a16
+    .i8
+    sta a:$0400, y
+    sep #$20
+    .a8
+    lda a:$0012
+    sta a:$0402, y
+    lda a:$0013
+    sta a:$0403, y
+    rep #$20
+    .a16
+    rts
+.endproc
+
+; Entered with A=16 and V set. Adjusts the high byte from the sign of A.
+.proc fix24
+    .a16
+    .i8
+    pha
+    sep #$20
+    .a8
+    xba
+    bmi @neg
+    dec a:$0012
+    bra @join
+@neg:
+    inc a:$0012
+@join:
+    inc a:$0013
+    rep #$20
+    .a16
+    pla
+    rts
+.endproc
+
+; Design B. One byte from each vector. old carries the previous activation.
+.macro mac_b waddr, xaddr
+.local skip
+    ldx waddr
+    stx z:$1B
+    ldy xaddr
+    sty z:$1C
+    clc
+    adc z:$35
+    bvc skip
+    jsr fix24
+skip:
+.endmacro
+
+; Textbook. Sign-extend x into $211B, then the weight into $211C.
+; X and Y move the bytes. A stays the running sum.
+.macro mac_t xaddr, waddr
+.local neg, both, skip
+    ldy xaddr
+    sty z:$1B
+    bmi neg
+    ldx #$00
+    bra both
+neg:
+    ldx #$ff
+both:
+    stx z:$1B
+    ldx waddr
+    stx z:$1C
+    clc
+    adc z:$34
+    bvc skip
+    jsr fix24
+skip:
+.endmacro
+
+.macro run_latch wlab, xlab, n, ybase
+    jsr clear_acc
+    ldy xlab + (n - 1)
+    sty z:$1C
+    .repeat n, i
+        mac_b zpad + i, xlab + i
+    .endrepeat
+    ldy #ybase
+    jsr store_pass
+    jsr clear_acc
+    ldy xlab + (n - 1)
+    sty z:$1C
+    .repeat n, i
+        mac_b wlab + i, xlab + i
+    .endrepeat
+    ldy #(ybase + 4)
+    jsr store_pass
+.endmacro
+
+.macro run_text wlab, xlab, n, ybase
+    jsr clear_acc
+    .repeat n, i
+        mac_t xlab + i, wlab + i
+    .endrepeat
+    ldy #ybase
+    jsr store_pass
+.endmacro
+
+; Design A. Words are (junk, W) and (x, 0). X is 16-bit for this row only.
+.macro mac_a waddr, xaddr
+.local skip
+    ldx waddr
+    stx z:$1A
+    ldy xaddr
+    sty z:$1C
+    clc
+    adc z:$35
+    bvc skip
+    jsr fix24
+skip:
+.endmacro
+
+.proc reset
+    sei
+    clc
+    xce
+    rep #$20
+    .a16
+    sep #$10
+    .i8
+    ldx #$ff
+    txs
+    lda #$2100
+    tcd
+    sep #$20
+    .a8
+    lda a:$000E
+    beq slow_bank
+    lda #$01
+    sta MEMSEL
+    rep #$20
+    .a16
+    .byte $5c
+    .word fast_body
+    .byte $80
+slow_bank:
+    rep #$20
+    .a16
+fast_body:
+    phk
+    plb
+    cli
+
+    run_latch w64f, x64f, 64, 0
+    run_latch w172f, x172f, 172, 8
+    run_latch w64a, x64a, 64, 16
+    run_latch w64n, x64n, 64, 24
+    run_latch w64z, x64f, 64, 32
+    run_latch w172s, x172s, 172, 40
+    run_text w64f, x64f, 64, 48
+    run_text w172f, x172f, 172, 56
+
+    jsr clear_acc
+    sep #$20
+    .a8
+    stz z:$1C
+    rep #$20
+    .a16
+    rep #$10
+    .i16
+    .repeat 64, i
+        mac_a ww64 + (i * 2), xw64 + (i * 2)
+    .endrepeat
+    sep #$10
+    .i8
+    ldy #64
+    jsr store_pass
+
+    sep #$20
+    .a8
+    lda #$01
+    sta a:$0010
+forever:
+    bra forever
+.endproc
+
+zpad:
+    .res 172, $00
+
+w64f:
+    .repeat 64, i
+        .byte (i * 17 + 3) & 255
+    .endrepeat
+x64f:
+    .repeat 64, i
+        .byte (i * 29 - 11) & 255
+    .endrepeat
+w172f:
+    .repeat 172, i
+        .byte (i * 17 + 3) & 255
+    .endrepeat
+x172f:
+    .repeat 172, i
+        .byte (i * 29 - 11) & 255
+    .endrepeat
+w64a:
+    .res 64, 127
+x64a:
+    .res 64, 127
+w64n:
+    .res 64, $81
+x64n:
+    .res 64, 127
+w64z:
+    .res 64, $00
+w172s:
+    .repeat 172, i
+        .if i = 100
+            .byte 1
+        .else
+            .byte 0
+        .endif
+    .endrepeat
+x172s:
+    .repeat 172, i
+        .if i = 100
+            .byte $fb
+        .else
+            .byte 0
+        .endif
+    .endrepeat
+ww64:
+    .repeat 64, i
+        .byte 0
+        .byte (i * 17 + 3) & 255
+    .endrepeat
+xw64:
+    .repeat 64, i
+        .byte (i * 29 - 11) & 255
+        .byte 0
+    .endrepeat
+
+marker:
+    .byte "5A22LM-MACBENCH", 0
+    .byte 9
+    .byte 2, 64, 0
+    .byte 2, 172, 0
+    .byte 2, 64, 1
+    .byte 2, 64, 2
+    .byte 2, 64, 3
+    .byte 2, 172, 4
+    .byte 0, 64, 0
+    .byte 0, 172, 0
+    .byte 1, 64, 0
+
+.segment "HEADER"
+title:
+    .byte "MAC BENCH"
+    .res 21 - (* - title), $20
+    .byte $20, $00, $05, $00, $01, $00, $00
+    .word $0000
+    .word $0000
+
+.segment "VECTORS"
+    .word $0000, $0000
+    .word rti_stub, rti_stub, rti_stub, nmi
+    .word $0000, rti_stub
+    .word $0000, $0000
+    .word rti_stub, $0000, rti_stub, rti_stub
+    .word reset, rti_stub

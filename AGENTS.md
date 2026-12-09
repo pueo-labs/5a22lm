@@ -44,7 +44,7 @@ Work here may come from several agent tools, and sessions can end partway throug
 <!-- end agent-baseline v1 -->
 
 ## Verify
-Wave 2: `cargo test --manifest-path tools/5a22lm-cli/Cargo.toml` and `cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- all`. That covers the auditor and its planted failures, the blank LoROM header and checksum, and hygiene. Later waves add converter reproducibility, kernel parity, the integer-versus-float gate, layer and token parity, fail-closed pad replays, the kit, the Super games, and an independent emulator job. The author of a change does not certify it. CI does.
+Wave 2: `cargo test --manifest-path tools/5a22lm-cli/Cargo.toml` and `cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- all`. That covers the auditor and its planted failures, the blank LoROM header and checksum, `mac-check`, and hygiene. `mac-check` is the parity half of the matrix bench. It is not an emulator wall clock. Later waves add converter reproducibility, kernel parity, the integer-versus-float gate, layer and token parity, fail-closed pad replays, the kit, the Super games, and an independent emulator job. The author of a change does not certify it. CI does.
 
 ## Repository gates
 - **Language rule:** the ROM is built only from ca65 65816 assembly in `src/` and converter-produced tables. No C, no cc65 runtime library, no third-party 65816 code, no copied routines. Tooling stays in `tools/` and `test/` and is never linked into the ROM.

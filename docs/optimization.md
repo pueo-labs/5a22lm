@@ -6,8 +6,11 @@ Checked again on Dec 8, 2026 against the SNESdev pages for [Timing](https://snes
 
 ## 1. Multiply
 
-1. The inner product uses the PPU multiplier. Write the 16-bit signed factor to `$211B` low byte then high byte, write the signed 8-bit factor to `$211C`, and read `$2134-$2135` on the next instruction. There is no wait. [source] SNESdev Multiplication.
-2. One int8 times one int8 fits in 16 bits (`127 * 127 = 16129`). Put the activation, sign-extended, on the 16-bit port and the weight on the 8-bit port. The high product byte `$2136` is only the sign. [derived]
+1. The inner product uses the PPU multiplier. The product is ready on the next instruction. There is no wait. [source] SNESdev Multiplication. Three forms are exact for int8. None has been measured on a console, and none is the baseline until issues #28 and #29 decide the layout and the direct page. Bus clocks below are the host bus model in [65816-optimization.md](65816-optimization.md) section 3, not a seconds-per-token figure. `mac-check` matches all three to the integer dot product: the host latch model on 4,800 random rows, and an assembled bench of nine rows (widths 64 and 172, including the edge vectors) on the small Rust 65816 core.
+   - Textbook. Sign-extend the activation onto `$211B` (low byte, then high byte `0` or `$FF`), write the weight to `$211C`, and read the product at `$2134`. The third-party textbook figure is 333.8 master clocks per MAC on SlowROM. [reported] elya-snes.
+   - Zero-latch (Design A). Weights are 16-bit words `(junk, W)` and activations are `(x, 0)`. A 16-bit store to `$211A` writes junk and then `W`, so `M7A = W * 256 + old`. A 16-bit store to `$211C` writes `x` and then `0`, and that `0` leaves `old = 0`. The 16-bit read at `$2135` is `W * x`. About 160 bus clocks per MAC on FastROM and 196 on SlowROM. The weights double. [derived]
+   - Latch-chain (Design B). Plain bytes. One write of `W` to `$211B` leaves the previous activation in the low half of `M7A`. The error `E` depends only on the activation vector, and an all-zero weight row produces `E`. The dot product is the raw row sum minus `E`. Prime `old` with `x[n-1]` before every row, including the first. About 134 bus clocks per MAC on FastROM and 166 on SlowROM. No other write to the shared latch may happen anywhere in the matrix (rule 17). [derived]
+2. One int8 times one int8 fits in 16 bits (`127 * 127 = 16129`). The textbook form puts the activation, sign-extended, on the 16-bit port and the weight on the 8-bit port, and the high product byte `$2136` is only the sign of that one product. Zero-latch and latch-chain keep the same 16-bit product width: zero-latch reads it at `$2135`, and latch-chain reads `$2135` because the low byte holds the latched error. A long dot product still needs the software accumulator in rule 3. [derived]
 3. The row sum still needs a software accumulator. The longest dot product in this checkpoint is bounded by 2,774,188, which fits in a signed 24-bit sum (the limit is 8,388,607). [source] the bound is ricohlm's, restated in [math.md](math.md).
 4. The 5A22 unsigned multiplier at `$4202/$4203` stays a bench comparison. It needs up to 8 CPU cycles of wait, and the read instruction's own cycles count toward that wait. It is the wrong default for a signed int8 rule. [source] SNESdev Multiplication.
 5. Do not insert padding NOPs after `$211C`. The product is ready immediately. [source] same page: "way too fast for the S-CPU to ever read the result too soon."
@@ -22,7 +25,7 @@ Checked again on Dec 8, 2026 against the SNESdev pages for [Timing](https://snes
 
 ## 3. The inner loop
 
-11. In the MAC loop the accumulator is 16-bit and the index registers are 8-bit. A 16-bit index adds a cycle to indexed addressing. [source] W65C816S datasheet, the "add 1 when X=0" note on the cycle table. [reported] elya-snes measured the same choice.
+11. In the MAC loop the accumulator is 16-bit and the index registers are 8-bit. A 16-bit index adds one cycle to `abs,X`, `abs,Y`, and `(dp),Y` reads when the index registers are 16-bit (the X flag is 0) or the access crosses a page, and it adds that cycle to every indexed write. It does not add the cycle to `dp,X`. [source] W65C816S datasheet, note 4 on the cycle table. [reported] elya-snes measured the same A=16, X=8 choice.
 12. Unroll only as far as a measurement says to. The multiply itself is no longer the cost. Moving the two operands is. [reported] elya-snes: int8 did not beat their ternary kernel, because of the loads.
 13. Skip a zero weight only when a measured branch is cheaper than the load. Do not assume this checkpoint is sparse.
 14. No self-modifying stub in the baseline. ROM cannot be written. A stub copied to WRAM runs at 8 master clocks, slower than FastROM indexed code, unless a later measurement says otherwise. This is the opposite of ricohlm's RAM matvec stub.
@@ -31,7 +34,7 @@ Checked again on Dec 8, 2026 against the SNESdev pages for [Timing](https://snes
 ## 4. Interrupts, Mode 7, and the screen
 
 16. Reset enters emulation mode. The first three instructions are `SEI`, `CLC`, `XCE`, then a `SEP` or `REP` that makes the register widths known. `rom-check` rejects an image whose reset vector does not start that way.
-17. NMI and HDMA must not write `$210D-$2114` or `$211B-$2120` between the two `$211B` writes. Those addresses share the Mode 7 latch. [source] SNESdev Multiplication. The NMI handler may read the automatic joypad registers at `$4218` and set a cancel flag. The main loop finishes the current operand pair, then honors the flag. HDMA is off during inference.
+17. The shared Mode 7 `old` latch is `$210D-$210E` and `$211B-$2120`. `$210F-$2114` uses a separate BG latch. [source] fullsnes, "M7xx - Write-twice mechanism for Mode 7". The older range `$210D-$2114` together with `$211B-$2120` is broader than the hardware and stays the safe default: NMI and HDMA do not write it during inference. A latch-chain kernel is stricter. No write to the shared range may happen anywhere in the matrix, not only between the two `$211B` writes. The NMI handler may read the automatic joypad registers at `$4218` and set a cancel flag. The main loop finishes the current operand pair, then honors the flag. HDMA is off during inference.
 18. Mode 7 screens (the orbital map, the painter, the pond) are drawn only while the multiplier is idle. [decision](decisions.md) D3.
 19. Joypad serial registers are 12-clock accesses. Use the automatic read. Do not bit-bang `$4016`. [source] SNESdev Timing.
 20. Time a kernel by latching the PPU H/V counters (`$2137`, then `$213C/$213D`) and measuring the frame, not by trusting an emulator cycle counter. [source] SNESdev. [reported] elya-snes used this method.
@@ -50,7 +53,7 @@ Checked again on Dec 8, 2026 against the SNESdev pages for [Timing](https://snes
 
 A kernel change lands only with all of these:
 
-- T0 still matches the integer reference on the edge vectors (zeros, all 127, all -127, one nonzero) and on random vectors.
-- The NMI-between-operand-writes test still passes.
+- T0 still matches the integer reference on the edge vectors (zeros, all 127, all -127, one nonzero) and on random vectors, for every multiply form the cartridge builds.
+- The NMI test matches rule 17. A handler that only reads `$4218` and sets a cancel flag preserves the dot product on every form. A handler that writes the shared latch between the two `$211B` writes, or anywhere inside a latch-chain matrix, does not. `mac-check` runs both.
 - `docs/math.md` gains the new cycle count, tagged `[measured]`, with the emulator or the counter method named.
 - The parity tier is printed next to any seconds-per-token figure.

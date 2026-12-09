@@ -16,7 +16,7 @@ Each call is made from the research in [research.md](research.md) and [math.md](
 
 **Call:** The matrix-vector kernel uses `$211B/$211C` and reads `$2134-$2135`. The 5A22's `$4202/$4203` is a comparison kernel in Wave 1, not the plan.
 **Why:** It is signed, takes a 16-bit and an 8-bit operand, and needs no wait ([SNESdev](https://snes.nesdev.org/wiki/Multiplication)), so the symmetric int8 rule from D1 applies without the offset-binary correction `ricohlm` needs on MMC5. A third party reports it as the cheapest int8 primitive on the stock console, 2.6x cheaper than quarter-square tables ([reported], [math](math.md) section 3).
-**Hazards recorded as rules:** the NMI handler and any HDMA must never write `$210D-$2114` or `$211B-$2120` while a multiplier operand pair is half written; main-thread code owns those registers during inference. Mode 7 is not used during inference. Super game screens (Comet Dispatch orbital map, Prompt Painter, TURTLE pond) may draw with Mode 7 between inference steps, when the multiplier is idle ([feature-parity.md](feature-parity.md), games section).
+**Hazards recorded as rules:** the shared `old` latch is `$210D-$210E` and `$211B-$2120`. `$210F-$2114` is a separate BG latch. The broader range `$210D-$2114` plus `$211B-$2120` stays the safe default, and a latch-chain matrix forbids any write to the shared range, not only between the two `$211B` writes (optimization rule 17). Main-thread code owns those registers during inference. Mode 7 is not used during inference. Super game screens (Comet Dispatch orbital map, Prompt Painter, TURTLE pond) may draw with Mode 7 between inference steps, when the multiplier is idle ([feature-parity.md](feature-parity.md), games section).
 
 ## D4. No custom or ternary model in the baseline; no bigger checkpoint
 
@@ -26,7 +26,9 @@ Each call is made from the research in [research.md](research.md) and [math.md](
 ## D5. Coprocessors: none in the baseline; SA-1 opt-in later; Super FX out
 
 **Call:** Baseline: stock 5A22, no enhancement chip. SA-1 is allowed as a separate track (`5a22lm-sa1`, same repository, its own ROM) after the baseline passes the real-hardware proof in Wave 6, because its code is still 65816 assembly. Super FX, DSP-1 and the other fixed-function chips are out of scope.
-**Why:** The SA-1 is a 65C816 at 4x the S-CPU clock with a 40-bit multiply-sum unit ([SA-1 wiki](https://wiki.superfamicom.org/sa-1), [fullsnes](https://problemkaputt.de/fullsnes.htm)), so an estimated 0.33 to 0.65 s per token is plausible ([estimate]). But it cannot reach WRAM or the PPU multiplier, its memory timing is unverified here, it needs an SA-1 board or an FPGA flash cart, and it changes the project's central claim. The Super FX runs its own instruction set, which breaks "100% 65816 assembly on the target". **Decision for the owner:** whether to open the SA-1 track at all.
+**Why:** The SA-1 is a 65C816 at 4x the S-CPU clock with a 40-bit multiply-sum unit ([SA-1 wiki](https://wiki.superfamicom.org/sa-1), [fullsnes](https://problemkaputt.de/fullsnes.htm)), so an estimated 0.33 to 0.65 s per token is plausible ([estimate], the SA-1's own cycles, with neither the 5% nor the 15% overhead). But it cannot reach WRAM or the PPU multiplier, its memory timing is unverified here, it needs an SA-1 board or an FPGA flash cart, and it changes the project's central claim. The Super FX runs its own instruction set, which breaks "100% 65816 assembly on the target". **Decision for the owner:** whether to open the SA-1 track at all.
+
+**FastROM beside an SA-1 is unresolved (Dec 8, 2026).** fullsnes says the SNES CPU's 3.58 MHz FastROM mode "may not be used in combination with the SA-1" ([source] fullsnes, one document). [SnesLab's SA-1 Hardware Behavior page](https://sneslab.net/wiki/SA-1_Hardware_Behavior) (Vitor Vilela, retrieved Dec 2026) says FastROM can be enabled and that the SA-1 pauses during an actual FastROM read rather than crashing ([source]). Until a measurement picks one, S-CPU work on an SA-1 board (NMI, DMA, the terminal) is priced as SlowROM, and the stock FastROM kernel numbers do not apply to that board. The SA-1 multiply-sum estimate is the coprocessor's work, not the S-CPU's. Issue #36 stays open. This is not a decision to open the SA-1 track.
 
 ## D6. Context and state
 
@@ -45,13 +47,13 @@ Each call is made from the research in [research.md](research.md) and [math.md](
 
 ## D9. Docs-first repository
 
-**Call:** No CI, no code, no ROM, no weights in this repository until Wave 2. No bot, runner or release automation is configured.
-**Why:** Nothing exists to test. Adding CI before code would only test the docs' links. A tagged release is a separate decision and needs hardware evidence.
+**Call:** Until Wave 2 there was no CI, no code, and no ROM. Wave 2 landed the blank SlowROM, the Rust CLI, and GitHub-hosted CI. Weights stay out of git. No bot or release automation is configured. A tagged release is still a separate decision and needs hardware evidence.
+**Why:** Adding CI before code would only have tested the docs' links. The workflow that exists now runs the auditor, the blank ROM, `mac-check`, and hygiene. It does not run an emulator, and it is not a console receipt.
 
 ## D10. Model sizing: stay on `stories260K` int8
 
 **Call (Dec 8, 2026):** After surveying open small checkpoints from 260K to 110M parameters ([math.md](math.md) section 5), the baseline stays on `stories260K` int8.
-**Why:** It is the only candidate that fits ROM, WRAM, context and speed at once. `stories15M` ternary fits the 6 MB commercial ROM maximum by size only, holds at most 33 to 42 positions of context, and takes an estimated 135 to 166 s/token on the stock console. `stories42M` and `stories110M` do not fit. The GPT-Neo TinyStories models are a different architecture with a 50,257-token vocabulary and no stated model license.
+**Why:** It is the only candidate that fits ROM, WRAM, context and speed at once. `stories15M` ternary fits the 6 MB commercial ROM maximum by size only, holds at most 33 to 42 positions of context, and takes an estimated 135 to 166 s/token on the stock console at the 5% overhead assumption, or about 147 to 181 s at ricohlm's 15% ([math.md](math.md) section 5.4). `stories42M` and `stories110M` do not fit. The GPT-Neo TinyStories models are a different architecture with a 50,257-token vocabulary and no stated model license.
 
 ## D11. Feature parity with ricohlm, including the agent-playable and game-kit features
 
@@ -88,3 +90,11 @@ Each call is made from the research in [research.md](research.md) and [math.md](
 
 **Call (Dec 8, 2026):** The stock terminal and Super Midnight Signal stay phosphor green or amber on true black. The other Super games are redrawn for the SNES: 256x224, 4bpp backgrounds and sprites, the background mode the scene needs. Mode 7 only while inference is idle. No neon and no magenta. No NES tile stretched to 16-bit, and no Nintendo art.
 **Why:** The owner asked for the same games, rebuilt with what the SNES can show. The phosphor gate still binds the terminal and the radio. It does not flatten Turtle, the museum, or the groovebox to two colors. The model stays `stories260K`. The picture is the super part.
+
+## D18. `stories260K` stays, and the converter waits on one matrix
+
+**Call (Dec 8, 2026):** `stories260K` int8 remains the baseline. Issue #21 proposes `tiny1m` as an optional quality lane on the same tokenizer. Issue #23 proposes `tinyqwen2m` as the flagship, with `stories260K` kept as a fast lineage. The two disagree, and neither table has been reproduced by an in-repo host eval. D1, D4, and D10 are not rewritten from those issues. They stay open until that eval exists and the owner decides.
+
+The weight converter does not run until issue #22's matrix bench has chosen a layout (issue #28) and a direct-page rule (issue #29). Until then [architecture.md](architecture.md) section 2 stays the 512 KiB, 16-bank LoROM plan, and optimization rules 8 and 9 stay as written. The bench ROM may set the direct page to `$2100` because it has no hot vectors. That is a bench choice, not a change to rule 8.
+
+**Why:** Packing weights into 512 KiB banks, or into the 2 MiB bank-sliced map in the research doc, before one assembled row matches the integer dot product would freeze the wrong layout. A larger checkpoint before that measurement would do the same on a board the games cannot use yet.

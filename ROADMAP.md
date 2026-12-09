@@ -8,6 +8,28 @@ Super Midnight Signal also proves a second deliverable: a **reusable 65816 game-
 
 Order of the waves follows `ricohlm`: the platform first, then one good scene, then the small game, then the kit and the other cartridges. **Real-hardware proof (Wave 6) comes before showcase breadth (Waves 7 to 11 and the Super games).**
 
+## What is next
+
+Thirty-seven open issues landed with the optimization research in [docs/65816-optimization.md](docs/65816-optimization.md). They do not pull the Super games forward. They put a measurement in front of the converter.
+
+1. **Measure one matrix before packing weights.** Issue #22. `mac-check` now runs the textbook, zero-latch, and latch-chain forms on width 64 and 172, on a small Rust 65816 core, and checks the integer dot product including the overflow fix-up count. A flag-only NMI keeps the sum. An NMI that writes `$211B` changes it. The host bus-model clocks are not a seconds-per-token number. Two emulator lineages and the H/V-counter timing are still open, and they still gate any measured speed claim.
+2. **Then decide the layout and the direct page.** Issues #28 and #29. The 512 KiB map and direct-page rule 8 stay until that measurement. The converter does not run before the decision (D18).
+3. **`stories260K` stays the baseline.** Issues #21 and #23 propose `tiny1m` and `tinyqwen2m`. They disagree with each other, and neither table has been reproduced in this repository. D1, D4, and D10 stand until an in-repo eval and an owner decision.
+4. **Then the rest of the platform.** Converter (Wave 2 exit), integer reference and kernels (Wave 3, issues #17, #33, #34, #35), preflight (#16). Doc corrections that do not pick a kernel are in this revision: rules 11 and 17 (#30), the three multiply forms (#31), and both overheads (#32). Issue #36 stays open: fullsnes and a later hardware note disagree about FastROM beside an SA-1 (D5).
+5. **Games and the agent harness wait for Wave 6.** Issues #1 through #15, and #18 through #20, #24 through #27. The platform pieces inside them (the bench, the 65816 core, context policy once a kernel exists) are the exceptions. Dialogue carts keep authored clues and instant controls with the model off.
+
+Why this order: a converter that freezes 512 KiB banks, or 2 MiB sliced banks, before an assembled row has matched the dot product would pack the weights twice. A bigger checkpoint before that measurement would pack them twice on a board the games cannot use yet.
+
+| Issues | When | Why |
+| --- | --- | --- |
+| #22, then #28 and #29 | This measurement, then the layout | One assembled matrix before any bank map is frozen. `mac-check` is the parity half. Two emulators and the H/V counter are still open. |
+| #30, #31, #32 | This revision, docs only | Latch wording, the three forms, and both overheads. They do not pick a kernel. |
+| #36 | Stays open | fullsnes and SnesLab disagree on FastROM beside an SA-1 (D5). S-CPU work on that board is priced SlowROM until measured. |
+| #21 and #23 | Open until an in-repo eval | They disagree with each other. D1, D4, and D10 stand (D18). |
+| #16, #17, #33, #34, #35 | With the converter and the kernels | Platform. The Rust core in `mac-check` is the start of #17, not its emulator cross-check. |
+| #37 | Next research pass | Manual cross-check of the timing and register sections. Not this revision. |
+| #1 to #15, #18 to #20, #24 to #27 | After Wave 6 | Games, the agent harness, and evals. |
+
 ## How a wave lands
 
 The build contract is [docs/feature-parity.md](docs/feature-parity.md) section 7. The kernel rules are [docs/optimization.md](docs/optimization.md). A wave is on main only when all of these are true:
@@ -22,9 +44,9 @@ After the cartridge list is built, Waves 26 to 28 run the bug hunt, the security
 
 ## Baseline and engineering envelope
 
-- Nothing is built yet, so there is no baseline revision, receipt or emulator result to report. Every speed here is an **[estimate]** from [docs/math.md](docs/math.md).
+- The Wave 2 platform is on main: blank SlowROM, the Rust CLI, and CI. There is still no emulator receipt and no console run. Every speed here is an **[estimate]** from [docs/math.md](docs/math.md), at the 5% overhead assumption unless a sentence says 15%.
 - Lead with plain LoROM (SlowROM and FastROM builds) for player acceptance. There is no mapper chip to program: the cartridge decodes addresses directly. The counterpart of `ricohlm`'s SXROM and MMC5 pair is the SlowROM and FastROM pair of one LoROM image.
-- Estimated speed at position 50 for `stories260K`: about 2.6 s/token (FastROM, tuned PPU multiplier) to 4.8 s/token (SlowROM, textbook form), against `ricohlm`'s measured 15.1 to 21.9 s/token in emulation. Title and authored setup should be immediate; avoid making controls, essential clues, or progression wait for inference. Measure **confirm to useful visible fragment**, not just steady-state tokens/s.
+- Estimated speed at position 50 for `stories260K`, at the 5% overhead assumption: about 2.6 s/token (FastROM, tuned PPU multiplier) to 4.8 s/token (SlowROM, textbook form). At ricohlm's 15% the same clocks are about 2.8 to 5.2 s. ricohlm measured 15.1 to 21.9 s/token in emulation. Title and authored setup should be immediate; avoid making controls, essential clues, or progression wait for inference. Measure **confirm to useful visible fragment**, not just steady-state tokens/s.
 - RAM: 128 KiB WRAM against the NES's 2 KiB plus 32 KiB banked PRG-RAM. KV is 320 to 340 bytes per position, so 256 positions fit with room to spare ([docs/math.md](docs/math.md) section 3).
 - The NMI handler must not touch the PPU multiplier's operand registers, and neither may HDMA ([docs/decisions.md](docs/decisions.md), D3).
 - NTSC only; do not extrapolate to PAL.
@@ -34,7 +56,7 @@ After the cartridge list is built, Waves 26 to 28 run the bug hunt, the security
 Starts from: [`ricohlm` Wave 1](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md), and its [research](https://github.com/pueo-labs/ricohlm/blob/main/docs/research.md), [math](https://github.com/pueo-labs/ricohlm/blob/main/docs/math.md) and [architecture](https://github.com/pueo-labs/ricohlm/blob/main/docs/architecture.md). Pushes: the PPU signed multiplier, FastROM, WRAM, DMA.
 
 - Done: README, roadmap, principles, agent rules, [platform research](docs/research.md) with sources, [prior art](docs/prior-art.md), [math and model sizing](docs/math.md), [architecture](docs/architecture.md), [decisions](docs/decisions.md), [ricohlm review](docs/ricohlm-review.md) and [feature parity](docs/feature-parity.md).
-- Open: a bench cartridge with no model that measures wall master clocks per multiply-accumulate for quarter-square tables, 5A22 `$4202/$4203` and the PPU `$211B/$211C` (textbook and tuned), on SlowROM and FastROM, using the PPU H/V counter latch as the timer.
+- Open: wall master clocks per multiply-accumulate, on two emulator lineages, using the PPU H/V counter latch as the timer (issue #22). `mac-check` is the parity half of that bench. It is not the clock measurement.
 
 **Exit:** docs and architecture are complete, internally consistent, and every claim is tagged `[source]`, `[reported]`, `[measured]`, `[derived]` or `[estimate]`; the per-MAC table is replaced by `[measured]` numbers from two emulator lineages that agree within 1%. Decide D3 on the data.
 
@@ -43,8 +65,8 @@ Starts from: [`ricohlm` Wave 1](https://github.com/pueo-labs/ricohlm/blob/main/R
 Starts from: [`ricohlm` Wave 2](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md): the pure-6502 auditor, the converter and the blank NES 2.0 boot ROM. Pushes: 24-bit addressing and LoROM layout; Rust-only host tooling.
 
 - **65816 language-rule auditor** with planted violations. `sim65` cannot run 65816. The rules run in `5a22lm-cli audit` now, and `tools/audit/auditor.s` assembles. The pinned emulator runs that binary in Wave 5 (D14).
-- **Blank LoROM boot ROM** with a valid SNES header and checksum, booting to a phosphor title screen. `build --target blank` and `rom-check` cover it. CI on GitHub-hosted runners runs `cargo test`, clippy, and `5a22lm-cli all`.
-- **Weight and tokenizer converter** in Rust, producing SNES-layout tables, SHA-256 pins for `stories260K.bin` and `tok512.bin`, no MMC5 row-sum table. Not built yet.
+- **Blank LoROM boot ROM** with a valid SNES header and checksum, booting to a phosphor title screen. `build --target blank` and `rom-check` cover it. CI on GitHub-hosted runners runs `cargo test`, clippy, and `5a22lm-cli all`, which includes `mac-check`.
+- **Weight and tokenizer converter** in Rust, producing SNES-layout tables, SHA-256 pins for `stories260K.bin` and `tok512.bin`, no MMC5 row-sum table. Not built yet. It waits on the layout decision in issue #28 (D18).
 
 **Exit:** auditor passes on the tree and catches all planted violations (met for R1-R6); blank LoROM assembles with a valid header and checksum (met); converter manifest is byte-for-byte reproducible across two runs (open). The per-MAC bench from Wave 1 is still open and still blocks any measured speed claim.
 
@@ -71,7 +93,7 @@ Starts from: [`ricohlm` Wave 4](https://github.com/pueo-labs/ricohlm/blob/main/R
 
 Starts from: [`ricohlm` Wave 5](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md) and [`.github/workflows/ci.yml`](https://github.com/pueo-labs/ricohlm/blob/main/.github/workflows/ci.yml). Pushes: nothing hardware-specific; this is tooling.
 
-- GitHub Actions workflow on GitHub-hosted runners only, with a pinned cc65 commit, cached and hash-checked model files, a `verify` job and a separate independent-emulator job. No `cancel-in-progress`.
+- The verify half is already on main. `.github/workflows/ci.yml` runs `cargo test`, clippy, and `5a22lm-cli all` (auditor, blank ROM, `mac-check`, hygiene) on GitHub-hosted runners, with cc65 pinned. The independent-emulator job does not exist yet. Cached model files arrive with the converter. No `cancel-in-progress`.
 - ROM preflight (`rom-check`), `.sfc` inspection and payload packing, controller replay with negative controls, hygiene check, all in Rust.
 
 **Exit:** CI is green on `main` at the revision being claimed; each check has a planted failure it rejects.
@@ -147,7 +169,7 @@ These mirror `ricohlm`'s later waves. All are planned, and all start after Wave 
 | **Wave 16:** Custom-model utility (foundry) | Planned, only if the owner opens a co-designed track (D4). Starts from [`ricohlm` #2](https://github.com/pueo-labs/ricohlm/issues/2). Pushes: no hardware. |
 | **Waves 17 to 20:** independent emulator suite, 65816 performance, evals, KV-prefix cache, constrained agent | Planned. Starts from [`docs/harness-and-evals.md`](https://github.com/pueo-labs/ricohlm/blob/main/docs/harness-and-evals.md). Pushes: 128 KiB WRAM, which makes KV-prefix caching more useful. |
 | **Waves 21 to 25:** hardened runtime, power-loss-safe save, full-game emulator suite, preflight, playtest and speedrun, game-maker skill, remaining Super games | Planned. Starts from the same waves in [`ricohlm`](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md). Pushes: 32 KiB battery SRAM, DMA, SPC700, Mode 7 where a game uses it. |
-| SA-1 track | Optional and separately labeled. Starts from the stock 5A22 kernel (no ricohlm coprocessor counterpart exists). Pushes: SA-1's 10.74 MHz 65C816 and 40-bit multiply-sum. Estimate 0.33 to 0.65 s/token; SA-1 timing is unverified. Needs the owner's decision (D5). |
+| SA-1 track | Optional and separately labeled. Starts from the stock 5A22 kernel (no ricohlm coprocessor counterpart exists). Pushes: SA-1's 10.74 MHz 65C816 and 40-bit multiply-sum. Estimate 0.33 to 0.65 s/token on the SA-1's own cycles, with neither overhead. FastROM beside an SA-1 is unresolved, so S-CPU work on that board is priced SlowROM until measured (D5, issue #36). Needs the owner's decision. |
 | PAL timing | Independent compatibility work with separate receipts, not inferred from NTSC. |
 | **Wave 26: second bug hunt** | After the cartridge list builds. Replay every planted failure, add a regression for each new defect, and do not weaken a check to get green. |
 | **Wave 27: second security review** | Re-read the CLI, the CI workflow, and the ROM for the gate in "How a wave lands". Fix causes. No new crate without a stated need. |

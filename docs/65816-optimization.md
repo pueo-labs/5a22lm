@@ -2,7 +2,7 @@
 
 Deep research for the hot loops of `stories260K` int8 on the stock 5A22: matrix-vector products, attention dot products, softmax, RMSNorm, argmax and sampling. It extends the rule list in [optimization.md](optimization.md) with cycle math and a ranking. It changes no rule by itself. Anything here that should become a rule goes through [decisions.md](decisions.md) first.
 
-**Status: research, Dec 8, 2026. Nothing here is measured on this repository's kernels.** Tags are the ones in [research.md](research.md): [source] is a primary or expert document, [derived] is arithmetic or a host simulation of a documented rule, [reported] is a third party's number, [estimate] is a model, [unverified] means no source confirmed it. Seconds-per-token figures use the formula in [math.md](math.md) section 4 and are all [estimate].
+**Status: research, Dec 8, 2026. The cycle math below is not measured on a console.** `mac-check` now matches the three forms to the integer dot product on synthetic rows. That match is parity, not a clock measurement. Tags are the ones in [research.md](research.md): [source] is a primary or expert document, [derived] is arithmetic or a host simulation of a documented rule, [reported] is a third party's number, [estimate] is a model, [unverified] means no source confirmed it. Seconds-per-token figures use the formula in [math.md](math.md) section 4 and are all [estimate].
 
 Sources used throughout, with short names:
 
@@ -136,7 +136,7 @@ Both designs use X and Y as data registers, so no index register is left for the
 | Pre-packed `(x, W)` words, one 16-bit store per MAC | 136.0 FastROM lower bound, but building the pairs at runtime costs more than it saves ([reported] elya-snes footnote 2) | Out. |
 | Weights as immediates (`ldx #W`) | Saves 12 clocks per MAC on Design B (2-byte `ldx #` instead of 3-byte `ldx abs` plus a ROM byte) ([derived]) | Out under the language rule ([optimization.md](optimization.md) rule 22). |
 | Zero-activation skip | ricohlm measured 3.3% exact zeros ([source] ricohlm harness-and-evals). A per-MAC `beq` costs more than 3.3% of 134 clocks. | Out for row-major kernels. |
-| Classifier skip during prompt prefill | ricohlm skips the 512 x 64 classifier for prompt tokens with bit-identical KV state ([source] ricohlm math.md 3.1). That is 32,768 MACs, 11.2% of a position-50 token. | **In.** A pure port. |
+| Classifier skip during prompt prefill | ricohlm skips the 512 x 64 classifier for prompt tokens with bit-identical KV state ([source] ricohlm math.md section 3.3). That is 32,768 MACs, 11.2% of a position-50 token. | **In.** A pure port. |
 | `MVN` / `MVP` | 7 cycles per byte (WDC table): 3 fetches + read + write + 2 internal, about 46 clocks per byte for WRAM to WRAM from FastROM code ([derived]) | Only for WRAM to WRAM, which DMA cannot do ([source] fullsnes). |
 | General DMA | 8 clocks per byte plus channel setup; stops the CPU ([source] fullsnes) | For VRAM, CGRAM, OAM and SRAM copies, between tokens. |
 | HDMA | Runs every scanline, even in forced blank ([source] fullsnes), and steals cycles mid-line. elya-snes measured an HDMA sky at 2.33% of the model's time ([reported]). | Off during inference, as rule 17 says. Writes to `$210D-$210E` or `$211B-$2120` would also break Design B. |
@@ -160,7 +160,7 @@ These must stay bit-identical to the host integer reference that ricohlm and thi
 - **16-bit table reads.** With A=16, one `lda abs,X` (X=1, no page cross) returns a uint16 exp or rsqrt entry in 5 cycles, against two 8-bit reads and a combine on the 6502 ([source] WDC). Page-align each table so no read crosses a page ([derived] WDC note 4).
 - **Argmax over 512 logits.** Greedy decoding, which every T2 receipt uses, needs only argmax, never softmax over the vocabulary. ricohlm's `argmax_512` already works this way ([source] ricohlm `sampler.inc`). On a 16-bit compare it is about 512 x 15 cycles, about 2 ms ([estimate]).
 - **Division.** The 5A22 divider is unsigned 16 / 8 in 16 cycles ([source] fullsnes). Use it only where its truncation matches the reference exactly. ricohlm's reciprocal tables avoid division entirely, so they stay the default.
-- **The overhead factor.** [math.md](math.md) assumes 5% for all non-MAC work. ricohlm's own model uses about 15% ([source] ricohlm math.md, "Non-MAC overhead ... ~15%"). On the SNES the MACs get cheaper, so the non-MAC share should rise, not fall. Section 8 shows both.
+- **The overhead factor.** [math.md](math.md) section 4 shows 5% and ricohlm's 15% side by side. The 5% figure is an assumption. The 15% figure is ricohlm's ([source] ricohlm math.md, "Non-MAC overhead ... ~15%"). On the SNES the MACs get cheaper, so the non-MAC share should rise, not fall. 15% is the safer planning figure until a measurement replaces both. Section 8 quotes the 5% column and names the 15% pair beside it.
 
 ## 8. Ranking for this model
 
@@ -173,7 +173,7 @@ Each gain is that technique's own effect on the repo's formula at position 50, F
 | 3 | **FastROM** (`MEMSEL`, header bit, `$80+` link) | 176 to 143 wall | 2.52 to 2.10 s (-17%) | SNESdev Timing, fullsnes MEMSEL |
 | 4 | **No width changes in the hot loop**, A=16 with X=8 | avoids +36 per MAC | avoids 2.10 to 2.57 s | WDC notes 1 and 8 |
 | 5 | **Latch chain over zero-latch** (Design B over A) | 170 to 143 wall | 2.44 to 2.10 s (-14%) | section 3.2 and 3.3 |
-| 6 | **Classifier skip during prefill** | 32,768 fewer MACs per prompt token | -11% per prompt token, none while generating | ricohlm math.md 3.1 |
+| 6 | **Classifier skip during prefill** | 32,768 fewer MACs per prompt token | -11% per prompt token, none while generating | ricohlm math.md 3.3 |
 | 7 | **Page-aligned D at `$2100`** for the ports | -12 per MAC; a misaligned D would cost +18 | 2.26 to 2.10 s (-7%) | WDC note 2, fullsnes `D=2100h` note |
 | 8 | **Signed-overflow fix-up** instead of a per-MAC 24-bit add | about 2 per MAC on average, against about 30 for adding a high byte on every MAC | about -0.4 s against the naive 24-bit form | section 3.1, host simulation |
 
@@ -181,8 +181,8 @@ Combined estimate for Design B, position 50: **2.10 s per token FastROM, 2.60 s 
 
 ## 9. How these were checked, and what is not verified
 
-- **Checked on the host.** The latch-chain identity was simulated in a short script that applies fullsnes's write-twice rule literally (`M7A = new * 256 + old`, `$211C` also sets `old`, the product read as bits 8 to 23). Result: 4,800 rows exact, 1.8% fix-up rate on random data. Design B's instruction sequence was assembled with ca65 to confirm its 15-byte encoding. Neither check ran on a console or an emulator. **[unverified] on hardware.**
-- **[unverified]** That real consoles and accurate emulators implement `old` exactly as fullsnes describes for single writes to `$211B`. The SNESdev page documents the same rule ("M7A = (value << 8) | mode7_latch"), but it has not been tested here. The first Wave 1 bench should be a test ROM that runs Design B against a host-computed sum on the edge vectors.
+- **Checked on the host, and the check now lives in the repository.** `mac-check` applies fullsnes's write-twice rule (`M7A = new * 256 + old`, `$211C` also sets `old`, the product read as bits 8 to 23) and runs the textbook, zero-latch, and latch-chain forms. The latch model matches 4,800 random rows. The assembled bench ROM matches nine rows (widths 64 and 172, the edge vectors, and the fix-up counts) on the small Rust 65816 core. A flag-only NMI keeps every row. An NMI that writes `$211B` changes at least one. The fast run takes fewer host bus clocks than the slow run. Those clock totals are the host bus model, not a seconds-per-token figure, and they are not an emulator wall clock. The earlier host script's 1.8% fix-up rate on random data is still the figure in section 3.1. None of this ran on a console, on MesenCE, or on ares. **[unverified] on hardware.**
+- **[unverified]** That real consoles and accurate emulators implement `old` exactly as fullsnes describes for single writes to `$211B`. The SNESdev page documents the same rule ("M7A = (value << 8) | mode7_latch"). The Rust core follows that rule. An independent emulator has not.
 - **[unverified]** The overflow fix-up rate on real `stories260K` activations. Random data gave 1.8%.
 - **[unverified]** The per-row overhead (3 clocks per MAC) and the unrolled code size (about 101 KiB).
 - **[unverified]** Whether the 16-bit `$211A` store in Design A is harmless on hardware outside Mode 7. fullsnes describes M7SEL as a Mode 7 display setting only.
@@ -193,7 +193,7 @@ Combined estimate for Design B, position 50: **2.10 s per token FastROM, 2.60 s 
 From fullsnes "SNES Cart SA-1" ([source]):
 
 - A 65C816 at 10.74 MHz (half the master clock) that reaches memory at that rate "or less, if the SNES does simultaneously access cartridge memory".
-- **The SNES CPU's 3.58 MHz FastROM mode "may not be used in combination with the SA-1".** The SNES side of an SA-1 build is SlowROM. This is missing from [decisions.md](decisions.md) D5.
+- fullsnes says the SNES CPU's 3.58 MHz FastROM mode "may not be used in combination with the SA-1" ([source] fullsnes, one document). [SnesLab's SA-1 Hardware Behavior page](https://sneslab.net/wiki/SA-1_Hardware_Behavior) (Vitor Vilela, retrieved Dec 2026) says FastROM can be enabled and that the SA-1 pauses during an actual FastROM read rather than crashing ([source]). The two disagree. [decisions.md](decisions.md) D5 records that. S-CPU work on an SA-1 board is priced as SlowROM until it is measured. Issue #36 stays open.
 - 2 KiB I-RAM at 10.74 MHz. SA-1 DMA rates are 10.74 MHz ROM to I-RAM and 5.37 MHz for anything involving BW-RAM, which suggests BW-RAM is half speed **[unverified]** for CPU access.
 - Arithmetic unit: `$2250` mode (0 multiply, 1 divide, 2 multiply-sum, and writing mode 2 clears the sum). MA (`$2251-$2252`) is signed 16-bit and kept after a multiply. MB (`$2253-$2254`) is signed 16-bit, destroyed after use, and the write to `$2254` starts the operation. Multiply-sum takes 6 SA-1 cycles. The 40-bit sum is at `$2306-$230A`. The overflow flag only trips on 40-bit overflow.
 
@@ -209,10 +209,10 @@ A row-major multiply-sum loop: x as sign-extended words in I-RAM and W as sign-e
 
 ## 12. Corrections and gaps in the current docs
 
-1. [optimization.md](optimization.md) rule 17 names `$210D-$2114` as sharing the Mode 7 latch. fullsnes says the shared `old` latch covers `$210D-$210E` and `$211B-$2120`, while `$210F-$2114` use a separate BG latch. The rule is safe, just broader than needed. For Design B it is too weak: no write to those registers may happen anywhere in a matrix, not only between two `$211B` writes.
-2. Rule 11 says a 16-bit index "adds a cycle to indexed addressing". Per WDC note 4 that cycle applies to `abs,X`, `abs,Y` and `(dp),Y`, and to writes, but not to `dp,X`. The rule's conclusion still holds.
-3. Rules 1 and 2 describe the textbook two-write form. They are correct, but they miss both the zero-latch and the latch-chain forms (section 3), which drop a write per MAC.
-4. Rule 8 keeps the hot vectors on the direct page. Design B wants D at `$2100` and the vectors at absolute low-WRAM addresses. That is a rule change for decisions.md, not a fix.
-5. [math.md](math.md) section 4's 5% non-MAC overhead is lower than ricohlm's own 15%, with no source for the difference. It should show both until measured.
-6. [architecture.md](architecture.md) section 2 plans a 512 KiB, 16-bank LoROM. The bank-sliced layout wants 64 banks (2 MiB). That is a decision to make, not an error.
-7. D5 and the SA-1 rows miss fullsnes's note that the SNES side cannot use FastROM alongside an SA-1.
+1. Rule 17 now states the shared latch as `$210D-$210E` and `$211B-$2120`, keeps `$210D-$2114` as the broader safe default, and says a latch-chain matrix forbids any write to the shared range. Applied in [optimization.md](optimization.md). Not measured on a console.
+2. Rule 11 now limits the extra index cycle to `abs,X`, `abs,Y`, and `(dp),Y` reads when the index is 16-bit or the access crosses a page, and to indexed writes, and not to `dp,X`. Applied. The A=16, X=8 conclusion is unchanged. [source] WDC note 4.
+3. Rules 1 and 2 now name the textbook, zero-latch, and latch-chain forms, with their bus-clock counts and the condition that none is the baseline. Applied.
+4. Rule 8 keeps the hot vectors on the direct page. Design B wants D at `$2100` and the vectors at absolute low-WRAM addresses. That is issue #29, not a fix. The bench ROM sets D to `$2100` only because it has no hot vectors (D18).
+5. [math.md](math.md) section 4 and section 5 now show the 5% assumption and ricohlm's 15%. Both are still unmeasured. 15% is the safer planning figure.
+6. [architecture.md](architecture.md) section 2 plans a 512 KiB, 16-bank LoROM. The bank-sliced layout wants 64 banks (2 MiB). That is issue #28, not an error. The converter waits on it (D18).
+7. D5 now records the FastROM disagreement. fullsnes says FastROM may not be used with an SA-1. SnesLab says it can, and the SA-1 pauses on the FastROM read. Unresolved. Issue #36 stays open. S-CPU work on an SA-1 board is priced as SlowROM until measured.

@@ -11,7 +11,7 @@ The stock Ricoh 5A22 (a 65C816 core) is planned to run the unmodified TinyStorie
 ## Highlights
 
 - **Same model, same rule as ricohlm:** unmodified `stories260K`, int8 per-row scales, verified token by token against a host integer reference.
-- **Estimated speed, not measured:** about 2.6 s/token (FastROM, tuned PPU multiplier) to 4.8 s/token (SlowROM, textbook form) at position 50, against ricohlm's measured 15.1 to 21.9 s/token in emulation ([docs/math.md](docs/math.md) section 4).
+- **Estimated speed, not measured:** about 2.6 s/token (FastROM, tuned PPU multiplier) to 4.8 s/token (SlowROM, textbook form) at position 50, at the 5% overhead assumption. The same clocks at ricohlm's 15% are about 2.8 to 5.2 s. ricohlm measured 15.1 to 21.9 s/token in emulation ([docs/math.md](docs/math.md) section 4).
 - **Longer context:** 256 positions planned in 128 KiB WRAM, against 84 on the NES.
 - **Same games, SNES picture, full agent harness:** every ricohlm cartridge comes back as a Super version, redrawn with 4bpp layers and sprites. The terminal and Midnight Signal stay phosphor. The agent work is context, constrained tools, and evals, not a chat box ([docs/feature-parity.md](docs/feature-parity.md)).
 - **Honest prior art:** not the first language model on a SNES. [elya-snes](https://github.com/Scottcjn/elya-snes) runs a custom-trained ternary model at a reported several tokens per second. The question here is ricohlm's: can a standard open Llama checkpoint run as published? ([docs/prior-art.md](docs/prior-art.md))
@@ -25,7 +25,7 @@ cargo test --manifest-path tools/5a22lm-cli/Cargo.toml
 cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- all
 ```
 
-`all` audits the tree, builds `build/blank.sfc`, and runs hygiene. `stories260K.bin` and `tok512.bin` (MIT, [karpathy/tinyllamas](https://huggingface.co/karpathy/tinyllamas/tree/main/stories260K)) are the later converter inputs. `doctor --model` and `--tokenizer` check their pinned SHA-256.
+`all` audits the tree, builds `build/blank.sfc`, runs `mac-check`, and runs hygiene. `mac-check` assembles one matrix bench and matches three PPU multiply forms to the integer dot product. Its clock totals are the host bus model, not a seconds-per-token figure. `stories260K.bin` and `tok512.bin` (MIT, [karpathy/tinyllamas](https://huggingface.co/karpathy/tinyllamas/tree/main/stories260K)) are the later converter inputs. `doctor --model` and `--tokenizer` check their pinned SHA-256.
 
 ## Core Constraints
 

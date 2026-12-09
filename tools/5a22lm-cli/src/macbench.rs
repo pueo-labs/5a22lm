@@ -1,0 +1,249 @@
+//! Assemble the matrix bench and run it on the small 65816 core.
+//!
+//! The pass condition is the integer dot product, including the overflow
+//! fix-up count. Clock totals are the host bus model (each access charged at
+//! 6 or 8 master clocks). They are not an emulator measurement and they are
+//! not a seconds-per-token figure.
+
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use crate::audit::find_tool;
+use crate::cpu::{Cpu, RunOptions};
+use crate::mac::{self, decode_acc};
+use crate::sfc;
+
+const MARKER: &[u8] = b"5A22LM-MACBENCH\0";
+
+#[derive(Clone, Copy)]
+struct Case {
+    form: u8,
+    width: u8,
+    pattern: u8,
+}
+
+struct Pass {
+    value: i32,
+    fixups: u8,
+}
+
+pub fn check(repo: &Path) -> Result<String, String> {
+    let rom = link_bench(repo)?;
+    sfc::inspect(&rom)?;
+    let cases = directory(&rom)?;
+    let slow = run(&rom, false)?;
+    let fast = run(&rom, true)?;
+    if fast.clocks >= slow.clocks {
+        return Err(format!(
+            "FastROM host clocks {} are not below SlowROM {}",
+            fast.clocks, slow.clocks
+        ));
+    }
+    check_rows(&cases, &slow.wram)?;
+    check_nmi(&rom)?;
+    Ok(format!(
+        "mac-check: {} rows match the integer dot product on the 65816 core (SlowROM {} host clocks, FastROM {} host clocks, bus model only); a flag-only NMI preserved them and a latch write in NMI changed a row",
+        cases.len(),
+        slow.clocks,
+        fast.clocks
+    ))
+}
+
+fn link_bench(repo: &Path) -> Result<Vec<u8>, String> {
+    let ca65 = find_tool("ca65")?;
+    let ld65 = find_tool("ld65")?;
+    let scratch = std::env::temp_dir().join(format!("a22lm-mac-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&scratch);
+    fs::create_dir_all(&scratch).map_err(|e| format!("scratch dir: {e}"))?;
+    let src = repo.join("src/bench_mac.s");
+    let obj = scratch.join("bench_mac.o");
+    let linked = scratch.join("bench.sfc");
+    let src_s = src.to_str().ok_or("source path is not UTF-8")?;
+    let obj_s = obj.to_str().ok_or("object path is not UTF-8")?;
+    let cfg_s = repo
+        .join("cfg/lorom32.cfg")
+        .to_str()
+        .ok_or("cfg path is not UTF-8")?
+        .to_string();
+    let inc = repo.join("src");
+    let inc_s = inc.to_str().ok_or("src path is not UTF-8")?;
+    run_tool(&ca65, &["--cpu", "65816", "-I", inc_s, "-o", obj_s, src_s])?;
+    let link_s = linked.to_str().ok_or("link path is not UTF-8")?;
+    run_tool(&ld65, &["-C", &cfg_s, "-o", link_s, obj_s])?;
+    let mut rom = fs::read(&linked).map_err(|e| format!("read linked bench: {e}"))?;
+    let _ = fs::remove_dir_all(&scratch);
+    if !rom.windows(MARKER.len()).any(|w| w == MARKER) {
+        return Err("linked bench ROM is missing the 5A22LM-MACBENCH marker".to_string());
+    }
+    sfc::fix_lorom_checksum(&mut rom)?;
+    Ok(rom)
+}
+
+fn run_tool(bin: &Path, args: &[&str]) -> Result<(), String> {
+    let out = Command::new(bin)
+        .args(args)
+        .output()
+        .map_err(|e| format!("spawn {}: {e}", bin.display()))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let err = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    Err(format!("{} failed:\n{stdout}{err}", bin.display()))
+}
+
+fn directory(rom: &[u8]) -> Result<Vec<Case>, String> {
+    let at = rom
+        .windows(MARKER.len())
+        .position(|w| w == MARKER)
+        .ok_or("bench marker missing")?;
+    let rest = &rom[at + MARKER.len()..];
+    if rest.is_empty() {
+        return Err("bench directory is empty".to_string());
+    }
+    let n = rest[0] as usize;
+    let body = rest.get(1..1 + n * 3).ok_or("bench directory truncated")?;
+    let mut cases = Vec::with_capacity(n);
+    for chunk in body.chunks(3) {
+        cases.push(Case {
+            form: chunk[0],
+            width: chunk[1],
+            pattern: chunk[2],
+        });
+    }
+    if cases.is_empty() {
+        return Err("bench directory has no rows".to_string());
+    }
+    Ok(cases)
+}
+
+fn run(rom: &[u8], fast: bool) -> Result<Cpu, String> {
+    Cpu::run(
+        rom,
+        &RunOptions {
+            fast,
+            nmi_at: None,
+            bad_nmi: false,
+        },
+    )
+}
+
+fn check_rows(cases: &[Case], wram: &[u8]) -> Result<(), String> {
+    for (i, case) in cases.iter().enumerate() {
+        let (w, x) = mac::row_pattern(case.pattern, case.width as usize)?;
+        let expect = mac::dot(&w, &x);
+        let base = 0x0400 + i * 8;
+        let first = pass_at(wram, base)?;
+        let second = pass_at(wram, base + 4)?;
+        match case.form {
+            0 => {
+                let acc = mac::textbook(&w, &x);
+                expect_pass(i, "textbook", &first, acc.value(), acc.fixups)?;
+                expect_unused(i, &second)?;
+            }
+            1 => {
+                let acc = mac::zero_latch(&w, &x);
+                expect_pass(i, "zero-latch", &first, acc.value(), acc.fixups)?;
+                expect_unused(i, &second)?;
+            }
+            2 => {
+                let raw = mac::latch_chain_raw(&w, &x);
+                let err = mac::latch_chain_e(&x);
+                expect_pass(i, "latch E", &first, err.value(), err.fixups)?;
+                expect_pass(i, "latch raw", &second, raw.value(), raw.fixups)?;
+                let got = second.value - first.value;
+                if got != expect {
+                    return Err(format!("row {i} latch-chain {got} != dot product {expect}"));
+                }
+            }
+            other => return Err(format!("row {i} has unknown form {other}")),
+        }
+    }
+    Ok(())
+}
+
+fn pass_at(wram: &[u8], at: usize) -> Result<Pass, String> {
+    let bytes = wram.get(at..at + 4).ok_or("result table is outside WRAM")?;
+    Ok(Pass {
+        value: decode_acc(u16::from_le_bytes([bytes[0], bytes[1]]), bytes[2]),
+        fixups: bytes[3],
+    })
+}
+
+fn expect_pass(
+    index: usize,
+    name: &str,
+    got: &Pass,
+    value: i32,
+    fixups: u32,
+) -> Result<(), String> {
+    if got.value != value || u32::from(got.fixups) != fixups {
+        return Err(format!(
+            "row {index} {name}: core value {} fixups {}, host value {value} fixups {fixups}",
+            got.value, got.fixups
+        ));
+    }
+    Ok(())
+}
+
+fn expect_unused(index: usize, got: &Pass) -> Result<(), String> {
+    if got.value != 0 || got.fixups != 0 {
+        return Err(format!(
+            "row {index} wrote a second pass (value {} fixups {})",
+            got.value, got.fixups
+        ));
+    }
+    Ok(())
+}
+
+fn check_nmi(rom: &[u8]) -> Result<(), String> {
+    let cases = directory(rom)?;
+    let mut diverged = false;
+    for step in [400u32, 2_000, 8_000, 20_000] {
+        let good = Cpu::run(
+            rom,
+            &RunOptions {
+                fast: false,
+                nmi_at: Some(step),
+                bad_nmi: false,
+            },
+        )?;
+        check_rows(&cases, &good.wram)?;
+        let bad = Cpu::run(
+            rom,
+            &RunOptions {
+                fast: false,
+                nmi_at: Some(step),
+                bad_nmi: true,
+            },
+        )?;
+        if row_bytes(&bad.wram) != row_bytes(&good.wram) {
+            diverged = true;
+        }
+    }
+    if !diverged {
+        return Err(
+            "an NMI that writes $211B did not change any row; the latch hazard was not observed"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
+fn row_bytes(wram: &[u8]) -> &[u8] {
+    &wram[0x0400..0x0400 + 9 * 8]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rombuild::repo_root_from_manifest;
+
+    #[test]
+    fn bench_rom_matches_the_dot_product() {
+        let repo = repo_root_from_manifest();
+        let detail = check(&repo).unwrap();
+        assert!(detail.contains("9 rows"));
+    }
+}
