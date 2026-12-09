@@ -1,6 +1,6 @@
 # 5a22lm
 
-An open-weight transformer (`stories260K`, int8, no training) running on a stock SNES cartridge in 100% 65816 assembly, verified token by token against a host integer reference. See [README.md](README.md) and [ROADMAP.md](ROADMAP.md). **Status: Wave 2 logical tables and Wave 3 kernels in progress.** Blank LoROM, Rust CLI, canonical-v1 tables, the integer-versus-float gate, and the first 65816 kernels are in the tree. The cartridge has no packed weights. A vocab-length scan, the tokenizer, and the Super games are not built.
+An open-weight transformer (`stories260K`, int8, no training) running on a stock SNES cartridge in 100% 65816 assembly, verified token by token against a host integer reference. See [README.md](README.md) and [ROADMAP.md](ROADMAP.md). **Status: Wave 2 logical tables and Wave 3 kernels in progress.** Blank LoROM, Rust CLI, canonical-v1 tables, the integer-versus-float gate, and the first 65816 kernels are in the tree. The cartridge has no packed weights. A vocab-length scan, the 512-piece cartridge encoder, and the Super games are not built. The tokenizer bench matches a 12-piece vocabulary.
 
 ## Layout and seams
 - Product: `src/` and `examples/` (ca65 65816 assembly only) and `cfg/` (ld65 linker configs). `examples/` arrives with the kit.
@@ -44,7 +44,7 @@ Work here may come from several agent tools, and sessions can end partway throug
 <!-- end agent-baseline v1 -->
 
 ## Verify
-`cargo test --manifest-path tools/5a22lm-cli/Cargo.toml` and `cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- all`. `all` covers the auditor and its planted failures, the blank LoROM header and checksum, `mac-check`, `t0` (CRC-16, LFSR-16, argmax, softmax, SwiGLU, RoPE, RMSNorm, sampler), and hygiene. `mac-check` is the parity half of the matrix bench. It is not an emulator wall clock. `convert` and `t3` are separate verbs. The pinned-checkpoint tests run when `models/stories260K.bin` and `models/tok512.bin` are present and return immediately when they are absent, so CI stays green without a weight file. Later waves add kernel parity, layer and token parity, fail-closed pad replays, the kit, the Super games, and an independent emulator job. The author of a change does not certify it. CI does.
+`cargo test --manifest-path tools/5a22lm-cli/Cargo.toml` and `cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- all`. `all` covers the auditor and its planted failures, the blank LoROM header and checksum, `mac-check`, `t0` (CRC-16, LFSR-16, argmax, softmax, SwiGLU, RoPE, RMSNorm, sampler, synthetic BPE), and hygiene. `mac-check` is the parity half of the matrix bench. It is not an emulator wall clock. `convert` and `t3` are separate verbs. The pinned-checkpoint tests run when `models/stories260K.bin` and `models/tok512.bin` are present and return immediately when they are absent, so CI stays green without a weight file. Later waves add kernel parity, layer and token parity, fail-closed pad replays, the kit, the Super games, and an independent emulator job. The author of a change does not certify it. CI does.
 
 ## Repository gates
 - **Language rule:** the ROM is built only from ca65 65816 assembly in `src/` and converter-produced tables. No C, no cc65 runtime library, no third-party 65816 code, no copied routines. Tooling stays in `tools/` and `test/` and is never linked into the ROM.

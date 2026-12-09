@@ -85,7 +85,85 @@ pub fn crc16_update_token(crc: u16, token_id: u16) -> u16 {
 pub struct Tokenizer {
     pub vocab: Vec<Vec<u8>>,
     pub scores: Vec<f32>,
-    str_to_id: HashMap<Vec<u8>, usize>,
+}
+
+/// Byte-pair encode. The same routine `Tokenizer::encode` calls.
+///
+/// A repeated piece keeps the highest index. Merge ranking is a strict `f32`
+/// greater-than, so an equal score keeps the earlier pair. Byte fallback is
+/// `byte + 3` and then indexes `vocab` on the next merge, which panics when
+/// that id is outside the table. Callers that hit fallback must land inside
+/// the vocabulary, matching the llama2.c encoder this copies.
+pub fn bpe_encode(
+    vocab: &[Vec<u8>],
+    scores: &[f32],
+    text: &str,
+    bos: bool,
+    eos: bool,
+) -> Vec<usize> {
+    let mut str_to_id: HashMap<Vec<u8>, usize> = HashMap::with_capacity(vocab.len());
+    for (i, piece) in vocab.iter().enumerate() {
+        str_to_id.insert(piece.clone(), i);
+    }
+    let mut tokens = Vec::new();
+    if bos {
+        tokens.push(1);
+    }
+    if !text.is_empty() {
+        if let Some(&sp) = str_to_id.get(b" ".as_slice()) {
+            tokens.push(sp);
+        }
+        let raw = text.as_bytes();
+        let mut i = 0_usize;
+        while i < raw.len() {
+            let b0 = raw[i];
+            let clen = if b0 < 0x80 {
+                1
+            } else if (b0 & 0xE0) == 0xC0 {
+                2
+            } else if (b0 & 0xF0) == 0xE0 {
+                3
+            } else {
+                4
+            };
+            let end = (i + clen).min(raw.len());
+            let ch = &raw[i..end];
+            i = end;
+            if let Some(&tid) = str_to_id.get(ch) {
+                tokens.push(tid);
+            } else {
+                for &b in ch {
+                    tokens.push(usize::from(b) + 3);
+                }
+            }
+        }
+        loop {
+            let mut best_score = -1e10_f32;
+            let mut best_id = 0_usize;
+            let mut best_idx: Option<usize> = None;
+            for idx in 0..tokens.len().saturating_sub(1) {
+                let mut merged = vocab[tokens[idx]].clone();
+                merged.extend_from_slice(&vocab[tokens[idx + 1]]);
+                if let Some(&mid) = str_to_id.get(&merged)
+                    && scores[mid] > best_score
+                {
+                    best_score = scores[mid];
+                    best_id = mid;
+                    best_idx = Some(idx);
+                }
+            }
+            if let Some(bi) = best_idx {
+                tokens[bi] = best_id;
+                tokens.remove(bi + 1);
+            } else {
+                break;
+            }
+        }
+    }
+    if eos {
+        tokens.push(2);
+    }
+    tokens
 }
 
 impl Tokenizer {
@@ -97,7 +175,6 @@ impl Tokenizer {
         let mut pos = 4_usize;
         let mut vocab = Vec::with_capacity(VOCAB);
         let mut scores = Vec::with_capacity(VOCAB);
-        let mut str_to_id = HashMap::with_capacity(VOCAB);
         for i in 0..VOCAB {
             if pos + 8 > raw.len() {
                 return Err(format!("tokenizer truncated at entry {i}"));
@@ -116,15 +193,10 @@ impl Tokenizer {
             }
             let piece = raw[pos..end].to_vec();
             pos = end;
-            str_to_id.insert(piece.clone(), i);
             vocab.push(piece);
             scores.push(sc);
         }
-        Ok(Self {
-            vocab,
-            scores,
-            str_to_id,
-        })
+        Ok(Self { vocab, scores })
     }
 
     pub fn decode(&self, prev_token: usize, token: usize) -> String {
@@ -158,65 +230,7 @@ impl Tokenizer {
     }
 
     pub fn encode(&self, text: &str, bos: bool, eos: bool) -> Vec<usize> {
-        let mut tokens = Vec::new();
-        if bos {
-            tokens.push(1);
-        }
-        if !text.is_empty() {
-            if let Some(&sp) = self.str_to_id.get(b" ".as_slice()) {
-                tokens.push(sp);
-            }
-            let raw = text.as_bytes();
-            let mut i = 0_usize;
-            while i < raw.len() {
-                let b0 = raw[i];
-                let clen = if b0 < 0x80 {
-                    1
-                } else if (b0 & 0xE0) == 0xC0 {
-                    2
-                } else if (b0 & 0xF0) == 0xE0 {
-                    3
-                } else {
-                    4
-                };
-                let end = (i + clen).min(raw.len());
-                let ch = &raw[i..end];
-                i = end;
-                if let Some(&tid) = self.str_to_id.get(ch) {
-                    tokens.push(tid);
-                } else {
-                    for &b in ch {
-                        tokens.push((b as usize) + 3);
-                    }
-                }
-            }
-            loop {
-                let mut best_score = -1e10_f32;
-                let mut best_id = 0_usize;
-                let mut best_idx: Option<usize> = None;
-                for idx in 0..tokens.len().saturating_sub(1) {
-                    let mut merged = self.vocab[tokens[idx]].clone();
-                    merged.extend_from_slice(&self.vocab[tokens[idx + 1]]);
-                    if let Some(&mid) = self.str_to_id.get(&merged)
-                        && self.scores[mid] > best_score
-                    {
-                        best_score = self.scores[mid];
-                        best_id = mid;
-                        best_idx = Some(idx);
-                    }
-                }
-                if let Some(bi) = best_idx {
-                    tokens[bi] = best_id;
-                    tokens.remove(bi + 1);
-                } else {
-                    break;
-                }
-            }
-        }
-        if eos {
-            tokens.push(2);
-        }
-        tokens
+        bpe_encode(&self.vocab, &self.scores, text, bos, eos)
     }
 }
 
@@ -1263,7 +1277,6 @@ mod tests {
                 b"Hi".to_vec(),
             ],
             scores: vec![0.0; 4],
-            str_to_id: HashMap::new(),
         };
         assert_eq!(tok.decode_ids(&[1, 3]), "Hi");
         assert_eq!(tok.decode(1, 3), "Hi");
