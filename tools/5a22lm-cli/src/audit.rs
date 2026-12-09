@@ -124,6 +124,19 @@ fn scan_file(path: &Path, out: &mut Vec<Violation>) -> Result<(), String> {
                 });
             }
         }
+        // ca65 joins an include name onto the source directory. "../" leaves
+        // that directory. A leading "/" is rejected so an empty include-path
+        // entry cannot open an absolute file.
+        if let Some(inc) = include_path(&code)
+            && (inc.contains("..") || inc.starts_with('/'))
+        {
+            out.push(Violation {
+                rule: "R3",
+                path: rel.clone(),
+                line: idx + 1,
+                detail: format!(".include \"{inc}\" leaves the source tree"),
+            });
+        }
         if coprocessor_operand(&lower) {
             out.push(Violation {
                 rule: "R4",
@@ -160,9 +173,21 @@ fn import_directive(lower_code: &str) -> bool {
 }
 
 fn incbin_path(code: &str) -> Option<String> {
+    directive_path(code, ".incbin")
+}
+
+fn include_path(code: &str) -> Option<String> {
+    directive_path(code, ".include")
+}
+
+fn directive_path(code: &str, directive: &str) -> Option<String> {
     let lower = code.to_ascii_lowercase();
-    let idx = lower.find(".incbin")?;
-    let rest = code[idx + ".incbin".len()..].trim();
+    let idx = lower.find(directive)?;
+    let after = idx + directive.len();
+    if after < lower.len() && lower.as_bytes()[after].is_ascii_alphanumeric() {
+        return None;
+    }
+    let rest = code[after..].trim();
     let quote = rest.chars().next()?;
     if quote != '"' && quote != '<' {
         return None;
@@ -526,6 +551,37 @@ mod tests {
             violations
                 .iter()
                 .any(|v| { v.rule == "R1" && v.detail.contains("not a regular file") }),
+            "{violations:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_include_that_leaves_the_tree_is_rejected() {
+        let dir = std::env::temp_dir().join(format!("a22lm-audit-inc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("stay.s"), ".p816\n.include \"hw.inc\"\n").unwrap();
+        std::fs::write(dir.join("leave.s"), ".p816\n.include \"../outside.s\"\n").unwrap();
+        std::fs::write(dir.join("root.s"), ".p816\n.include \"/tmp/outside.s\"\n").unwrap();
+        let mut violations = Vec::new();
+        audit_tree(&dir, &mut violations).unwrap();
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.rule == "R3" && v.detail.contains("../outside.s")),
+            "{violations:?}"
+        );
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.rule == "R3" && v.detail.contains("/tmp/outside.s")),
+            "{violations:?}"
+        );
+        assert!(
+            !violations
+                .iter()
+                .any(|v| v.path.ends_with("stay.s") && v.rule == "R3"),
             "{violations:?}"
         );
         let _ = std::fs::remove_dir_all(&dir);

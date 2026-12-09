@@ -4,6 +4,7 @@
 ;   R1  Cart source ends in .s or .inc.
 ;   R2  No .import or .importzp (no cc65 C runtime).
 ;   R3  .incbin only from tables/, and the path contains no "..".
+;       .include has no ".." and is not absolute, so it stays in the tree.
 ;   R4  No SA-1 ($2200-$23FF) or Super FX ($3000-$34FF) operands.
 ;   R5  No tracked weight or ROM image (.bin .pt .gguf .sfc .smc .nes .rom).
 ;   R6  Every cart .s file selects the 65816 (.p816 or .setcpu "65816").
