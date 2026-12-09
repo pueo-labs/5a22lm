@@ -1,6 +1,6 @@
 //! Offline host CLI for 5a22lm. Verbs: doctor, audit, hygiene, build,
 //! rom-check, mac-check, convert, t3, t0, fixup, prefill, context, tools,
-//! prefix, and all.
+//! prefix, stress, and all.
 
 mod attnbench;
 mod audit;
@@ -19,6 +19,7 @@ mod rescalebench;
 mod rombuild;
 mod scanbench;
 mod sfc;
+mod stress;
 mod t0;
 mod tokbench;
 mod tools;
@@ -62,9 +63,10 @@ fn dispatch() -> Result<(), String> {
         "context" => finish("context", json, context::check()),
         "tools" => cmd_tools(&repo, &args, json),
         "prefix" => cmd_prefix(&repo, &args, json),
+        "stress" => cmd_stress(&repo, &args, json),
         "all" => cmd_all(&repo, json),
         other => Err(format!(
-            "unknown verb '{other}'. Verbs: doctor, audit, hygiene, build, rom-check, mac-check, convert, t3, t0, fixup, prefill, context, tools, prefix, all"
+            "unknown verb '{other}'. Verbs: doctor, audit, hygiene, build, rom-check, mac-check, convert, t3, t0, fixup, prefill, context, tools, prefix, stress, all"
         )),
     }
 }
@@ -236,6 +238,13 @@ fn cmd_prefix(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
     finish("prefix", json, Ok(prefix::format_receipt(&receipt)))
 }
 
+fn cmd_stress(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
+    let model = flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
+    let tok = flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
+    let receipt = stress::measure(&model, &tok)?;
+    finish("stress", json, Ok(stress::format_receipt(&receipt)))
+}
+
 fn cmd_all(repo: &Path, json: bool) -> Result<(), String> {
     let audit = audit::audit_repo(repo)?;
     let out = repo.join("build/blank.sfc");
@@ -246,12 +255,13 @@ fn cmd_all(repo: &Path, json: bool) -> Result<(), String> {
     let context = context::check()?;
     let tools_rule = tools::check()?;
     let prefix_rule = prefix::check()?;
+    let stress_rule = stress::check()?;
     let hygiene = hygiene::run_hygiene(repo)?;
     finish(
         "all",
         json,
         Ok(format!(
-            "{audit}\n{built}\n{mac}\n{kernels}\n{context}\n{tools_rule}\n{prefix_rule}\n{hygiene}"
+            "{audit}\n{built}\n{mac}\n{kernels}\n{context}\n{tools_rule}\n{prefix_rule}\n{stress_rule}\n{hygiene}"
         )),
     )
 }
@@ -413,10 +423,16 @@ VERBS:
             time is the integer reference, not a console time. The blob is not
             a ROM bank. It is not part of all. CI has no model file. The
             flagship size and the hardware match are not in this receipt.
+  stress    [--model <path>] [--tokenizer <path>] [--json]
+            256 teacher-forced positions, then cold fill, a resident prefix
+            blob, and a token-id replay. Replay is not a warm hit. Host wall
+            time is the integer reference, not a console time. It is not part
+            of all. CI has no model file. On-cart DRY is not in this receipt.
   all       Run audit, build build/blank.sfc, mac-check, t0, context, the
-            model-free tools rule, the model-free prefix rule, and hygiene.
-            convert, t3, fixup, prefill, the tools receipt, and the prefix
-            receipt stay separate. CI has no model file.
+            model-free tools rule, the model-free prefix rule, the model-free
+            stress rule, and hygiene. convert, t3, fixup, prefill, the tools
+            receipt, the prefix receipt, and the stress receipt stay separate.
+            CI has no model file.
 
 Later waves add t1t2, the Super cartridges, and the rest of the ricohlm
 verb list. Pass --repo-root <dir> when the checkout is not the default.
