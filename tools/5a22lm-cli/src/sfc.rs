@@ -180,10 +180,12 @@ pub fn inspect(rom: &[u8]) -> Result<SfcReport, String> {
 /// and reset gate so the kernel benches keep passing. The matrix bench NMI
 /// stores to `$211B` on purpose, and this function rejects that image.
 ///
-/// A direct-page store in the NMI window is read as if D is `$2100`, the page
-/// the matrix loop uses. The scan is not a disassembler: it stops at the first
-/// `$40`. HDMA tables, bank-crossing weights, and the save layout are reported
-/// as not checked. An execution trace is issue #17.
+/// A direct-page write in the NMI window is read as if D is `$2100`, the page
+/// the matrix loop uses. Read-modify-write counts as a write: INC, DEC, ASL,
+/// LSR, ROL, ROR, TSB, and TRB, absolute or direct page. The scan is not a
+/// disassembler: it stops at the first `$40`. An indexed write is judged by
+/// its base address. HDMA tables, bank-crossing weights, and the save layout
+/// are reported as not checked. An execution trace is issue #17.
 pub fn preflight(rom: &[u8]) -> Result<Vec<String>, String> {
     let report = inspect(rom)?;
     check_fastrom_claim(rom, report.fastrom)?;
@@ -266,7 +268,7 @@ fn check_nmi_latch(rom: &[u8]) -> Result<(), String> {
             return Ok(());
         }
         let op = rom[i];
-        if dp_store(op) && latch_dp(rom[i + 1]) {
+        if writes_dp(op) && latch_dp(rom[i + 1]) {
             let off = rom[i + 1];
             let hit = 0x2100_u16 + u16::from(off);
             return Err(format!(
@@ -275,10 +277,9 @@ fn check_nmi_latch(rom: &[u8]) -> Result<(), String> {
             ));
         }
         let addr = u16::from_le_bytes([rom[i + 1], rom[i + 2]]);
-        // 9C is STZ absolute. 8C/8D/8E are STY/STA/STX. 99/9D/9E are the
-        // indexed forms. The base address is what this scan can see.
-        let store = matches!(op, 0x8C | 0x8D | 0x8E | 0x9C | 0x99 | 0x9D | 0x9E);
-        if store && latch_addr(addr) {
+        // The base address is what this scan can see. Indexed forms are
+        // included when that base is itself a latch address.
+        if writes_abs(op) && latch_addr(addr) {
             return Err(format!(
                 "NMI ${vec:04X} at $00:FFEA stores ${addr:04X} at {}",
                 bus_of_file(i)
@@ -300,8 +301,24 @@ fn latch_addr(addr: u16) -> bool {
     matches!(addr, 0x210D | 0x210E | 0x211B..=0x2120)
 }
 
-fn dp_store(op: u8) -> bool {
-    matches!(op, 0x64 | 0x74 | 0x84 | 0x85 | 0x86 | 0x94 | 0x95 | 0x96)
+/// Absolute stores and read-modify-write. The base is the address operand.
+/// STY/STA/STX/STZ and their indexed forms, plus TSB, TRB, ASL, ROL, LSR,
+/// ROR, DEC, and INC.
+fn writes_abs(op: u8) -> bool {
+    matches!(
+        op,
+        0x0C | 0x0E | 0x1C | 0x1E | 0x2E | 0x3E | 0x4E | 0x5E | 0x6E | 0x7E | 0x8C | 0x8D | 0x8E
+            | 0x99 | 0x9C | 0x9D | 0x9E | 0xCE | 0xDE | 0xEE | 0xFE
+    )
+}
+
+/// Direct-page stores and read-modify-write. Same groups as `writes_abs`.
+fn writes_dp(op: u8) -> bool {
+    matches!(
+        op,
+        0x04 | 0x06 | 0x14 | 0x16 | 0x26 | 0x36 | 0x46 | 0x56 | 0x64 | 0x66 | 0x74 | 0x76 | 0x84
+            | 0x85 | 0x86 | 0x94 | 0x95 | 0x96 | 0xC6 | 0xD6 | 0xE6 | 0xF6
+    )
 }
 
 fn latch_dp(off: u8) -> bool {
@@ -506,6 +523,40 @@ mod tests {
         rom[0x7FEB] = 0x81;
         fix_lorom_checksum(&mut rom).unwrap();
         let err = preflight(&rom).unwrap_err();
+        assert!(err.contains("$211B"), "{err}");
+    }
+
+    #[test]
+    fn preflight_rejects_an_nmi_inc_absolute_of_the_multiplier() {
+        let mut rom = base_rom();
+        // INC absolute of $211B, then RTI. A non-latch target still passes.
+        rom[0x100] = 0xEE;
+        rom[0x101] = 0x1B;
+        rom[0x102] = 0x21;
+        rom[0x103] = 0x40;
+        rom[0x7FEA] = 0x00;
+        rom[0x7FEB] = 0x81;
+        fix_lorom_checksum(&mut rom).unwrap();
+        let err = preflight(&rom).unwrap_err();
+        assert!(err.contains("$211B"), "{err}");
+        rom[0x101] = 0x00;
+        rom[0x102] = 0x02;
+        fix_lorom_checksum(&mut rom).unwrap();
+        assert!(preflight(&rom).is_ok());
+    }
+
+    #[test]
+    fn preflight_rejects_an_nmi_dec_direct_page_of_the_multiplier() {
+        let mut rom = base_rom();
+        // DEC direct page $1B. With D=$2100 that is $211B.
+        rom[0x100] = 0xC6;
+        rom[0x101] = 0x1B;
+        rom[0x102] = 0x40;
+        rom[0x7FEA] = 0x00;
+        rom[0x7FEB] = 0x81;
+        fix_lorom_checksum(&mut rom).unwrap();
+        let err = preflight(&rom).unwrap_err();
+        assert!(err.contains("direct page $1B"), "{err}");
         assert!(err.contains("$211B"), "{err}");
     }
 
