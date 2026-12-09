@@ -1,7 +1,6 @@
 //! Repository policy checks. The scanner sees tracked files and untracked
 //! files that git is not ignoring, so a failure shows up before the commit.
 
-use std::fs;
 use std::path::Path;
 use std::process::Command;
 
@@ -10,6 +9,7 @@ use crate::audit::forbidden_tracked;
 const TEXT_EXT: &[&str] = &[
     "md", "s", "inc", "cfg", "rs", "toml", "yml", "yaml", "txt", "json",
 ];
+const TEXT_CAP: usize = 2 * 1024 * 1024;
 
 pub fn run_hygiene(repo: &Path) -> Result<String, String> {
     let files = git_visible(repo)?;
@@ -28,14 +28,11 @@ pub fn run_hygiene(repo: &Path) -> Result<String, String> {
             continue;
         }
         let full = repo.join(rel);
-        let meta = match fs::metadata(&full) {
-            Ok(m) => m,
-            Err(_) => continue,
+        let bytes = match crate::sfc::read_capped(&full, TEXT_CAP) {
+            Ok(bytes) => bytes,
+            Err(err) if skip_unreadable(&err) => continue,
+            Err(err) => return Err(format!("read {rel}: {err}")),
         };
-        if !meta.is_file() || meta.len() > 2 * 1024 * 1024 {
-            continue;
-        }
-        let bytes = fs::read(&full).map_err(|e| format!("read {rel}: {e}"))?;
         let text = match String::from_utf8(bytes) {
             Ok(t) => t,
             Err(_) => {
@@ -71,6 +68,12 @@ pub fn policy_hits(rel: &str, content: &str) -> Vec<String> {
         }
     }
     errors
+}
+
+fn skip_unreadable(err: &str) -> bool {
+    err.contains("not a regular file")
+        || err.contains("byte cap")
+        || err.contains("No such file")
 }
 
 fn is_emoji(ch: char) -> bool {
@@ -113,5 +116,33 @@ mod tests {
         assert!(!policy_hits(".github/workflows/ci.yml", "cancel-in-progress: true").is_empty());
         assert!(!policy_hits(".github/workflows/ci.yml", "runs-on: self-hosted").is_empty());
         assert!(policy_hits("docs/a.md", "self-hosted is a word here").is_empty());
+    }
+
+    #[test]
+    fn an_oversize_text_file_is_not_read_and_a_small_dash_still_fails() {
+        let dir = std::env::temp_dir().join(format!("a22lm-hyg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let init = Command::new("git")
+            .arg("init")
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(init.status.success());
+        let big = dir.join("big.md");
+        {
+            let mut file = std::fs::File::create(&big).unwrap();
+            use std::io::Write;
+            file.write_all("\u{2014}".as_bytes()).unwrap();
+            file.set_len((TEXT_CAP as u64) + 1).unwrap();
+        }
+        let passed = run_hygiene(&dir).unwrap();
+        assert!(passed.contains("passed"), "{passed}");
+        std::fs::write(dir.join("note.md"), "a \u{2014} b").unwrap();
+        let err = run_hygiene(&dir).unwrap_err();
+        assert!(err.contains("em dash"), "{err}");
+        std::fs::remove_file(dir.join("note.md")).unwrap();
+        assert!(run_hygiene(&dir).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

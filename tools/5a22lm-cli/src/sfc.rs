@@ -275,14 +275,17 @@ fn check_nmi_latch(rom: &[u8]) -> Result<(), String> {
             ));
         }
         let addr = u16::from_le_bytes([rom[i + 1], rom[i + 2]]);
-        let store = matches!(op, 0x8C | 0x8D | 0x8E | 0x99 | 0x9D | 0x9E);
+        // 9C is STZ absolute. 8C/8D/8E are STY/STA/STX. 99/9D/9E are the
+        // indexed forms. The base address is what this scan can see.
+        let store = matches!(op, 0x8C | 0x8D | 0x8E | 0x9C | 0x99 | 0x9D | 0x9E);
         if store && latch_addr(addr) {
             return Err(format!(
                 "NMI ${vec:04X} at $00:FFEA stores ${addr:04X} at {}",
                 bus_of_file(i)
             ));
         }
-        if op == 0x8F && i + 3 < end && rom[i + 3] == 0 && latch_addr(addr) {
+        // 8F is STA long. 9F is STA long,X. Bank zero is the register file.
+        if matches!(op, 0x8F | 0x9F) && i + 3 < end && rom[i + 3] == 0 && latch_addr(addr) {
             return Err(format!(
                 "NMI ${vec:04X} at $00:FFEA stores ${addr:04X} at {}",
                 bus_of_file(i)
@@ -490,6 +493,38 @@ mod tests {
         let err = preflight(&rom).unwrap_err();
         assert!(err.contains("$211B"), "{err}");
         assert!(err.contains("$00:FFEA"), "{err}");
+    }
+
+    #[test]
+    fn preflight_rejects_an_nmi_stz_absolute_of_the_multiplier() {
+        let mut rom = base_rom();
+        rom[0x100] = 0x9C;
+        rom[0x101] = 0x1B;
+        rom[0x102] = 0x21;
+        rom[0x103] = 0x40;
+        rom[0x7FEA] = 0x00;
+        rom[0x7FEB] = 0x81;
+        fix_lorom_checksum(&mut rom).unwrap();
+        let err = preflight(&rom).unwrap_err();
+        assert!(err.contains("$211B"), "{err}");
+    }
+
+    #[test]
+    fn preflight_rejects_an_nmi_long_indexed_store_into_bank_zero() {
+        let mut rom = base_rom();
+        rom[0x100] = 0x9F;
+        rom[0x101] = 0x1B;
+        rom[0x102] = 0x21;
+        rom[0x103] = 0x00;
+        rom[0x104] = 0x40;
+        rom[0x7FEA] = 0x00;
+        rom[0x7FEB] = 0x81;
+        fix_lorom_checksum(&mut rom).unwrap();
+        let err = preflight(&rom).unwrap_err();
+        assert!(err.contains("$211B"), "{err}");
+        rom[0x103] = 0x7E;
+        fix_lorom_checksum(&mut rom).unwrap();
+        assert!(preflight(&rom).is_ok());
     }
 
     #[test]
