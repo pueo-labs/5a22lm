@@ -9,6 +9,7 @@ mod mac;
 mod macbench;
 mod mathbench;
 mod ref_model;
+mod rescalebench;
 mod rombuild;
 mod scanbench;
 mod sfc;
@@ -322,7 +323,9 @@ VERBS:
             softmax, SwiGLU, RoPE, RMSNorm, the short-row sampler, a synthetic
             BPE tokenizer, and a 512-logit sampler scan must match the integer
             reference. The scan walks every logit. The kept top-k list is at most 8.
-            This does not choose a ROM bank map.
+            A short-row rescale after the textbook PPU dot must match too.
+            Rows are at most 4. This does not choose the packed-ROM multiply form
+            or a ROM bank map.
   convert   [--model <path>] [--tokenizer <path>] [--out <dir>] [--dry-run]
             [--allow-custom-hashes] [--json]
             Write canonical-v1 signed int8 tables. This does not choose a ROM

@@ -65,6 +65,36 @@ pub fn rshift_round_signed(val: i64, shift: i32) -> i64 {
     }
 }
 
+/// One row of `matvec_rescale`: combined mantissa, round-half-up shift, sign, clamp.
+pub fn rescale_acc(
+    acc: i64,
+    m_x: u8,
+    e_x: u8,
+    m_w: u8,
+    e_w: u8,
+    out_q: i32,
+    sat_counter: &mut usize,
+) -> i16 {
+    if m_x == 0 || m_w == 0 || acc == 0 {
+        return 0;
+    }
+    let m_comb = (i64::from(m_x) * i64::from(m_w) + 128) >> 8;
+    let shift = i32::from(e_x) + i32::from(e_w) - 8 - out_q;
+    let neg = acc < 0;
+    let prod = acc.abs() * m_comb;
+    let mut val = if shift > 0 {
+        (prod + (1_i64 << (shift - 1))) >> shift
+    } else if shift < 0 {
+        prod << (-shift)
+    } else {
+        prod
+    };
+    if neg {
+        val = -val;
+    }
+    clamp_i16(val, sat_counter)
+}
+
 pub fn lfsr16_next(mut state: u16) -> u16 {
     if state == 0 {
         state = 0xACE1;
@@ -618,27 +648,15 @@ impl IntTransformer {
                     acc += xj * (qj as i64);
                 }
             }
-            let mw = m.sm[i] as i64;
-            if mw == 0 || acc == 0 {
-                out.push(0);
-                continue;
-            }
-            let m_comb = ((m_x as i64) * mw + 128) >> 8;
-            let shift = (e_x as i32) + (m.se[i] as i32) - 8 - out_q;
-            let neg = acc < 0;
-            let mag = acc.abs();
-            let prod = mag * m_comb;
-            let mut val = if shift > 0 {
-                (prod + (1_i64 << (shift - 1))) >> shift
-            } else if shift < 0 {
-                prod << (-shift)
-            } else {
-                prod
-            };
-            if neg {
-                val = -val;
-            }
-            out.push(clamp_i16(val, sat_counter));
+            out.push(rescale_acc(
+                acc,
+                m_x,
+                e_x,
+                m.sm[i],
+                m.se[i],
+                out_q,
+                sat_counter,
+            ));
         }
         out
     }
