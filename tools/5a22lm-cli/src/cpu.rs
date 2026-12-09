@@ -1,4 +1,4 @@
-//! Enough of a 65816 to run the matrix bench.
+//! Enough of a 65816 to run the matrix bench and the T0 kernel bench.
 //!
 //! Native mode, the width flags, a LoROM window, the low WRAM mirror, and the
 //! PPU multiply latch. Unimplemented opcodes fail the run. This is the T0
@@ -346,6 +346,125 @@ impl Cpu {
         Ok(())
     }
 
+    fn fetch_m(&mut self) -> Result<u16, String> {
+        if self.m8() {
+            Ok(u16::from(self.fetch()?))
+        } else {
+            self.fetch16()
+        }
+    }
+
+    fn fetch_x(&mut self) -> Result<u16, String> {
+        if self.x8() {
+            Ok(u16::from(self.fetch()?))
+        } else {
+            self.fetch16()
+        }
+    }
+
+    fn indexed(&self, base: u16, index: u16) -> u16 {
+        let idx = if self.x8() { index & 0xFF } else { index };
+        base.wrapping_add(idx)
+    }
+
+    fn logic(&mut self, value: u16, kind: u8) {
+        let eight = self.m8();
+        let mask = if eight { 0x00FFu16 } else { 0xFFFF };
+        let a = self.a & mask;
+        let v = value & mask;
+        let new = match kind {
+            0 => a & v,
+            1 => a | v,
+            _ => a ^ v,
+        };
+        if eight {
+            self.a = (self.a & 0xFF00) | (new & 0xFF);
+        } else {
+            self.a = new;
+        }
+        self.set_nz_width(new, eight);
+    }
+
+    fn shift_a(&mut self, left: bool) {
+        let eight = self.m8();
+        if eight {
+            let b = self.a as u8;
+            let (new, carry) = if left {
+                (b << 1, b & 0x80 != 0)
+            } else {
+                (b >> 1, b & 0x01 != 0)
+            };
+            self.a = (self.a & 0xFF00) | u16::from(new);
+            self.set_flag(FLAG_C, carry);
+            self.set_nz_width(u16::from(new), true);
+        } else {
+            let (new, carry) = if left {
+                (self.a << 1, self.a & 0x8000 != 0)
+            } else {
+                (self.a >> 1, self.a & 0x0001 != 0)
+            };
+            self.a = new;
+            self.set_flag(FLAG_C, carry);
+            self.set_nz_width(new, false);
+        }
+    }
+
+    fn sbc(&mut self, value: u16) -> Result<(), String> {
+        let mask = if self.m8() { 0x00FFu16 } else { 0xFFFF };
+        self.adc(value ^ mask)
+    }
+
+    fn cmp_index(&mut self, reg: u16, imm: u16) {
+        let eight = self.x8();
+        let mask = if eight { 0x00FFu16 } else { 0xFFFF };
+        let a = reg & mask;
+        let m = imm & mask;
+        let diff = a.wrapping_sub(m);
+        self.set_flag(FLAG_C, a >= m);
+        self.set_flag(FLAG_Z, diff & mask == 0);
+        let sign = if eight { 0x0080u16 } else { 0x8000 };
+        self.set_flag(FLAG_N, diff & sign != 0);
+    }
+
+    fn bump_index(&mut self, reg: u16, down: bool) -> u16 {
+        if self.x8() {
+            let new = if down {
+                (reg as u8).wrapping_sub(1)
+            } else {
+                (reg as u8).wrapping_add(1)
+            };
+            self.set_nz_width(u16::from(new), true);
+            u16::from(new)
+        } else {
+            let new = if down {
+                reg.wrapping_sub(1)
+            } else {
+                reg.wrapping_add(1)
+            };
+            self.set_nz_width(new, false);
+            new
+        }
+    }
+
+    fn bump_a(&mut self, down: bool) {
+        if self.m8() {
+            let new = if down {
+                (self.a as u8).wrapping_sub(1)
+            } else {
+                (self.a as u8).wrapping_add(1)
+            };
+            self.a = (self.a & 0xFF00) | u16::from(new);
+            self.set_nz_width(u16::from(new), true);
+        } else {
+            self.a = if down {
+                self.a.wrapping_sub(1)
+            } else {
+                self.a.wrapping_add(1)
+            };
+            self.set_nz_width(self.a, false);
+        }
+    }
+
     /// Increment or decrement an absolute cell. A is preserved. Flags follow
     /// the value that was written.
     fn rmw_abs(&mut self, inc: bool) -> Result<(), String> {
@@ -566,6 +685,79 @@ impl Cpu {
                 self.pbr = bank;
                 self.pc = addr;
             }
+            0x0A => self.shift_a(true),
+            0x4A => self.shift_a(false),
+            0x29 => {
+                let value = self.fetch_m()?;
+                self.logic(value, 0);
+            }
+            0x09 => {
+                let value = self.fetch_m()?;
+                self.logic(value, 1);
+            }
+            0x49 => {
+                let value = self.fetch_m()?;
+                self.logic(value, 2);
+            }
+            0x4D => {
+                let addr = self.fetch16()?;
+                let value = self.read_m(self.dbr, addr)?;
+                self.logic(value, 2);
+            }
+            0xE9 => {
+                let value = self.fetch_m()?;
+                self.sbc(value)?;
+            }
+            0xED => {
+                let addr = self.fetch16()?;
+                let value = self.read_m(self.dbr, addr)?;
+                self.sbc(value)?;
+            }
+            0xE5 => {
+                let off = self.fetch()?;
+                let addr = self.dp(off);
+                let value = self.read_m(0, addr)?;
+                self.sbc(value)?;
+            }
+            0xBD => {
+                let base = self.fetch16()?;
+                let addr = self.indexed(base, self.x);
+                let value = self.read_m(self.dbr, addr)?;
+                self.load_a(value);
+            }
+            0xB9 => {
+                let base = self.fetch16()?;
+                let addr = self.indexed(base, self.y);
+                let value = self.read_m(self.dbr, addr)?;
+                self.load_a(value);
+            }
+            0x9D => {
+                let base = self.fetch16()?;
+                let addr = self.indexed(base, self.x);
+                self.write_m(self.dbr, addr)?;
+            }
+            0x8E => {
+                let addr = self.fetch16()?;
+                self.write_xy(self.dbr, addr, self.x)?;
+            }
+            0xAA => self.load_x(self.a),
+            0x8A => self.load_a(self.x),
+            0xA8 => self.load_y(self.a),
+            0x98 => self.load_a(self.y),
+            0xE8 => self.x = self.bump_index(self.x, false),
+            0xCA => self.x = self.bump_index(self.x, true),
+            0xC8 => self.y = self.bump_index(self.y, false),
+            0x88 => self.y = self.bump_index(self.y, true),
+            0xE0 => {
+                let imm = self.fetch_x()?;
+                self.cmp_index(self.x, imm);
+            }
+            0xC0 => {
+                let imm = self.fetch_x()?;
+                self.cmp_index(self.y, imm);
+            }
+            0x1A => self.bump_a(false),
+            0x3A => self.bump_a(true),
             0x80 => self.branch(true)?,
             0x90 => self.branch(!self.flag(FLAG_C))?,
             0xB0 => self.branch(self.flag(FLAG_C))?,

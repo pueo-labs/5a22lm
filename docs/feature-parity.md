@@ -6,7 +6,7 @@ This document lists every feature `ricohlm` has and the SNES counterpart planned
 
 **Live NES tree.** Re-read at `226f112` on Dec 8, 2026. That commit is still `origin/main`. It is the inventory below: 17 build targets, the Rust CLI verbs in section 7, and the kit ABI. ricohlm's own roadmap calls waves 1 through 25 done in emulation. Physical NES proof is still issue #3. This repo does not start its Super games until its own Wave 6 receipt exists.
 
-**This revision.** Wave 2 platform is in the tree: blank SlowROM LoROM, header and checksum, Rust rules R1-R6 with a planted self-test, `tools/audit/auditor.s` assembling, hygiene, and GitHub-hosted CI. `mac-check` assembles one matrix bench and matches three PPU multiply forms to the integer dot product on a small Rust 65816 core. That is the parity half of issue #22. It is not an emulator receipt, and it does not choose a kernel. `convert` writes canonical-v1 logical tables and does not place them in a ROM bank, because the layout (issue #28) and the direct-page rule (issue #29) are not decided (D18). The float and integer host references and the T3 gate are in `t3`. The production kernels and every cartridge below are not built yet. The kernel rules they must follow are in [optimization.md](optimization.md).
+**This revision.** Wave 2 platform is in the tree: blank SlowROM LoROM, header and checksum, Rust rules R1-R6 with a planted self-test, `tools/audit/auditor.s` assembling, hygiene, and GitHub-hosted CI. `mac-check` assembles one matrix bench and matches three PPU multiply forms to the integer dot product on a small Rust 65816 core. That is the parity half of issue #22. It is not an emulator receipt, and it does not choose a kernel. `convert` writes canonical-v1 logical tables and does not place them in a ROM bank, because the layout (issue #28) and the direct-page rule (issue #29) are not decided (D18). The float and integer host references and the T3 gate are in `t3`. `t0` matches CRC-16, LFSR-16, and signed argmax. The rest of the production kernels, and every cartridge below, are not built yet. The kernel rules they must follow are in [optimization.md](optimization.md).
 
 ## 1. Repository structure and documents
 
@@ -132,7 +132,7 @@ Each verb prints a result and returns a non-zero exit code on failure. `--json` 
 | `mac-check` | no NES counterpart; the Wave 1 per-MAC measurement | three PPU forms, widths 64 and 172, edge vectors, NMI latch hazard, on the small Rust 65816 core | 1, parity half | the integer dot product matches, including fix-up counts. Two emulator lineages and the H/V counter are still open (#22). Clock totals are the host bus model |
 | `convert` | per-row int8, tokenizer, LUTs, byte-identical across two runs | canonical-v1 signed row-major tables. No MMC5 row-sum table, no quarter-square table, and no ROM bank map (D18) | 2 | two runs, same manifest hash, on a synthetic checkpoint in CI. The pinned checkpoint runs when `models/` is present |
 | `build` of both stock terminals | story terminal and model inspector | SlowROM and FastROM of one LoROM, 256-position context, DMA text | 4 | T1 and T2 in two emulators |
-| `t0` | each kernel bit-exact, including edge vectors | PPU-multiplier matvec instead of quarter-square and MMC5 | 3 | CI, and the NMI-between-operands test |
+| `t0` | each kernel bit-exact, including edge vectors | CRC-16, LFSR-16, and signed argmax on the Rust 65816 core. No bank map. RMSNorm, RoPE, softmax, SwiGLU, the sampler, and the tokenizer are still open. The dot product is `mac-check` | 3 | CI for the three kernels. NMI-between-operands is `mac-check` |
 | `t3` | top-1, KL, logit gap, zero residual saturation | same gates, same prompts, host reference | 3 | the pinned checkpoint when `models/` is present. Not inside `all`, because CI has no weight file |
 | `t1t2` | layer digests and token ids plus CRC-16 | dumped from the SNES harness | 4 | both speed builds |
 | `build-all` | all present targets | the Super list in section 5, as each wave adds one | 4 to 25 | every target that exists |
@@ -148,7 +148,7 @@ Each verb prints a result and returns a non-zero exit code on failure. `--json` 
 | `playtest`, `speedrun` | graph coverage and a budgeted route bench | SNES routes | 21 to 25 | negative controls fail closed |
 | `mesen-verify`, second emulator | independent lineage | MesenCE plus `ares` or `bsnes`, headless support still unverified | 5 to 6 | both agree on token ids |
 | `pack` | payload extract for a programmer | LoROM image, no copier header | 9 | round-trip hash |
-| `all` | the pipeline above | audit, blank build, `mac-check`, hygiene. `convert` and `t3` stay separate | 2 onward | CI |
+| `all` | the pipeline above | audit, blank build, `mac-check`, `t0`, hygiene. `convert` and `t3` stay separate | 2 onward | CI |
 
 ### Kit ABI
 

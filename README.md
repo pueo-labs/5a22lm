@@ -25,7 +25,7 @@ cargo test --manifest-path tools/5a22lm-cli/Cargo.toml
 cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- all
 ```
 
-`all` audits the tree, builds `build/blank.sfc`, runs `mac-check`, and runs hygiene. It does not need the model. `mac-check` assembles one matrix bench and matches three PPU multiply forms to the integer dot product. Its clock totals are the host bus model, not a seconds-per-token figure. `stories260K.bin` and `tok512.bin` (MIT, [karpathy/tinyllamas](https://huggingface.co/karpathy/tinyllamas/tree/main/stories260K)) are the inputs to `convert` and `t3`. Those verbs write and check canonical-v1 tables ([docs/math.md](docs/math.md) section 2.1). They are not part of `all`, and their pinned-checkpoint tests skip when the files are absent. `doctor --model` and `--tokenizer` check their pinned SHA-256. The tables are not a ROM bank map.
+`all` audits the tree, builds `build/blank.sfc`, runs `mac-check`, runs `t0`, and runs hygiene. It does not need the model. `t0` matches CRC-16, the LFSR, and signed argmax to the integer reference. `mac-check` assembles one matrix bench and matches three PPU multiply forms to the integer dot product. Its clock totals are the host bus model, not a seconds-per-token figure. `stories260K.bin` and `tok512.bin` (MIT, [karpathy/tinyllamas](https://huggingface.co/karpathy/tinyllamas/tree/main/stories260K)) are the inputs to `convert` and `t3`. Those verbs write and check canonical-v1 tables ([docs/math.md](docs/math.md) section 2.1). They are not part of `all`, and their pinned-checkpoint tests skip when the files are absent. `doctor --model` and `--tokenizer` check their pinned SHA-256. The tables are not a ROM bank map.
 
 ## Core Constraints
 

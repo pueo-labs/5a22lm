@@ -1,5 +1,5 @@
 //! Offline host CLI for 5a22lm. Verbs: doctor, audit, hygiene, build,
-//! rom-check, mac-check, convert, t3, and all.
+//! rom-check, mac-check, convert, t3, t0, and all.
 
 mod audit;
 mod convert;
@@ -10,6 +10,7 @@ mod macbench;
 mod ref_model;
 mod rombuild;
 mod sfc;
+mod t0;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -42,11 +43,12 @@ fn dispatch() -> Result<(), String> {
         "build" => cmd_build(&repo, &args, json),
         "rom-check" => cmd_rom_check(&args, json),
         "mac-check" => finish("mac-check", json, macbench::check(&repo)),
+        "t0" => finish("t0", json, t0::check(&repo)),
         "convert" => cmd_convert(&repo, &args, json),
         "t3" => cmd_t3(&repo, &args, json),
         "all" => cmd_all(&repo, json),
         other => Err(format!(
-            "unknown verb '{other}'. Verbs: doctor, audit, hygiene, build, rom-check, mac-check, convert, t3, all"
+            "unknown verb '{other}'. Verbs: doctor, audit, hygiene, build, rom-check, mac-check, convert, t3, t0, all"
         )),
     }
 }
@@ -194,11 +196,12 @@ fn cmd_all(repo: &Path, json: bool) -> Result<(), String> {
     let report = rombuild::build_blank(repo, &out, true, false)?;
     let built = format_report(&report, &out);
     let mac = macbench::check(repo)?;
+    let kernels = t0::check(repo)?;
     let hygiene = hygiene::run_hygiene(repo)?;
     finish(
         "all",
         json,
-        Ok(format!("{audit}\n{built}\n{mac}\n{hygiene}")),
+        Ok(format!("{audit}\n{built}\n{mac}\n{kernels}\n{hygiene}")),
     )
 }
 
@@ -311,6 +314,9 @@ VERBS:
   mac-check Assemble the no-model matrix bench and run it on the Rust 65816
             core. Rows must match the integer dot product. Clock totals are
             the host bus model, not a seconds-per-token figure.
+  t0        Assemble the no-model kernel bench and run it on the Rust 65816
+            core. CRC-16, LFSR-16, and signed argmax must match the integer
+            reference. This does not choose a ROM bank map.
   convert   [--model <path>] [--tokenizer <path>] [--out <dir>] [--dry-run]
             [--allow-custom-hashes] [--json]
             Write canonical-v1 signed int8 tables. This does not choose a ROM
@@ -321,7 +327,7 @@ VERBS:
             Integer-versus-float fidelity gate on the canonical tables.
             The gate is top-1 >= 92%, mean KL <= 0.05, max KL <= 0.50,
             residual saturation 0. Default steps is 48.
-  all       Run audit, build build/blank.sfc, mac-check, and hygiene.
+  all       Run audit, build build/blank.sfc, mac-check, t0, and hygiene.
             convert and t3 stay separate. CI has no model file.
 
 Later waves add t0, t1t2, the Super cartridges, and the rest of the ricohlm
