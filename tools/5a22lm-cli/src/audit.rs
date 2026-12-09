@@ -8,6 +8,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+const SOURCE_READ_CAP: usize = 2 * 1024 * 1024;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Violation {
     pub rule: &'static str,
@@ -66,7 +68,10 @@ fn scan_file(path: &Path, out: &mut Vec<Violation>) -> Result<(), String> {
         });
         return Ok(());
     }
-    let text = fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let bytes = crate::sfc::read_capped(path, SOURCE_READ_CAP)
+        .map_err(|e| format!("read {}: {e}", path.display()))?;
+    let text = String::from_utf8(bytes)
+        .map_err(|_| format!("read {}: source is not UTF-8", path.display()))?;
     if ext == "s" && !selects_65816(&text) {
         out.push(Violation {
             rule: "R6",
@@ -438,6 +443,27 @@ mod tests {
     fn planted_rules_fire() {
         let msg = planted_self_test().unwrap();
         assert!(msg.contains("planted"));
+    }
+
+    #[test]
+    fn an_oversize_source_file_is_rejected() {
+        let dir = std::env::temp_dir().join(format!("a22lm-audit-cap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let big = dir.join("big.s");
+        {
+            let mut file = std::fs::File::create(&big).unwrap();
+            use std::io::Write;
+            file.write_all(b".p816\n").unwrap();
+            file.set_len((SOURCE_READ_CAP as u64) + 1).unwrap();
+        }
+        let err = audit_tree(&dir, &mut Vec::new()).unwrap_err();
+        assert!(err.contains("byte cap"), "{err}");
+        std::fs::write(&big, ".p816\nlda $10\n").unwrap();
+        let mut violations = Vec::new();
+        audit_tree(&dir, &mut violations).unwrap();
+        assert!(violations.is_empty(), "{violations:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
