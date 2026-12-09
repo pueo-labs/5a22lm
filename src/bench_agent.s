@@ -8,8 +8,10 @@
 ; Around the first round of the first case it reads $2137, then $213C and
 ; $213D twice each. The inner pair is at WRAM $07E8 and brackets run_round.
 ; The first step is split at $07D0, $07D4, and $07D8 into the preamble, the
-; append, the assemble, and the note. Step marks at $07E0 and $07E4 are the
-; ends of its first two steps. The outer pair is at WRAM $07F0 and includes
+; append, the assemble, and the note. The preamble is split at $07C0 and
+; $07C4 into the BUILD clear, the proposal load, and the tool choice.
+; Step marks at $07E0 and $07E4 are the ends of its first two steps. The
+; outer pair is at WRAM $07F0 and includes
 ; the calls around the procedure.
 ; That round is the script, not the five-station model round.
 ; The host core returns 0 for those registers. Those zeros are not a latch
@@ -53,6 +55,8 @@ KEPT     = $0A40
 BUILD    = $0C00
 IMAGE    = $0E00
 REC0     = $0400
+HV_ZERO  = $07C0
+HV_LOAD  = $07C4
 HV_PRE   = $07D0
 HV_APP   = $07D4
 HV_ASM   = $07D8
@@ -758,6 +762,7 @@ DONE_T   = 4
     sta a:$0096
     lda #2
     sta a:STOP
+    jsr latch_zero
 @props:
     rep #$20
     .a16
@@ -800,6 +805,7 @@ DONE_T   = 4
     bcc @phrase_ok
     jmp @bad
 @phrase_ok:
+    jsr latch_load
     lda a:GAP
     bmi @phrase
     cmp #HALF
@@ -926,6 +932,60 @@ DONE_T   = 4
     lda #1
     sta a:DIVERGED
 @same:
+    rts
+.endproc
+
+; Direct page is $0000, so the counter registers are absolute. The first
+; read strobes the latch and is discarded. Only case 0 round 0 step 0 stores.
+.proc latch_zero
+    rep #$20
+    .a16
+    lda a:CASE_I
+    bne @skip
+    lda a:ROUND
+    bne @skip
+    lda a:NSTEPS
+    bne @skip
+    sep #$20
+    .a8
+    lda a:SLHV
+    lda a:OPHCT
+    sta a:HV_ZERO
+    lda a:OPHCT
+    sta a:HV_ZERO+1
+    lda a:OPVCT
+    sta a:HV_ZERO+2
+    lda a:OPVCT
+    sta a:HV_ZERO+3
+@skip:
+    rep #$20
+    .a16
+    rts
+.endproc
+
+.proc latch_load
+    rep #$20
+    .a16
+    lda a:CASE_I
+    bne @skip
+    lda a:ROUND
+    bne @skip
+    lda a:NSTEPS
+    bne @skip
+    sep #$20
+    .a8
+    lda a:SLHV
+    lda a:OPHCT
+    sta a:HV_LOAD
+    lda a:OPHCT
+    sta a:HV_LOAD+1
+    lda a:OPVCT
+    sta a:HV_LOAD+2
+    lda a:OPVCT
+    sta a:HV_LOAD+3
+@skip:
+    rep #$20
+    .a16
     rts
 .endproc
 
