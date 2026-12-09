@@ -3,6 +3,7 @@
 //! prefix, stress, agent, emu, and all.
 
 mod agent;
+mod agentbench;
 mod attnbench;
 mod audit;
 mod context;
@@ -267,12 +268,13 @@ fn cmd_all(repo: &Path, json: bool) -> Result<(), String> {
     let prefix_rule = prefix::check()?;
     let stress_rule = stress::check()?;
     let agent_rule = agent::check()?;
+    let agent_loop = agentbench::check(repo)?;
     let hygiene = hygiene::run_hygiene(repo)?;
     finish(
         "all",
         json,
         Ok(format!(
-            "{audit}\n{built}\n{mac}\n{kernels}\n{context}\n{tools_rule}\n{prefix_rule}\n{stress_rule}\n{agent_rule}\n{hygiene}"
+            "{audit}\n{built}\n{mac}\n{kernels}\n{context}\n{tools_rule}\n{prefix_rule}\n{stress_rule}\n{agent_rule}\n{agent_loop}\n{hygiene}"
         )),
     )
 }
@@ -507,7 +509,9 @@ VERBS:
             keeps the first token. A smaller gap keeps the phrase. The
             observation is appended inside the 256 budget. Host integer
             reference, not a console time. It is not part of all. CI has no
-            model file. Not a cartridge trace.
+            model file. Not a cartridge trace. The model-free loop on the
+            65816 is inside all. That run is a cartridge trace of the script.
+            It is not a model trace and not a console time.
   emu       Run the matrix bench and the blank ROM on installed libretro
             cores. Mesen-S and bsnes are the two lineages. The result table
             must match the host core. The blank ROM must show phosphor green
@@ -515,7 +519,8 @@ VERBS:
             part of all. The GitHub runner has no cores. Issue #22 stays open.
   all       Run audit, build build/blank.sfc, mac-check, t0, context, the
             model-free tools rule, the model-free prefix rule, the model-free
-            stress rule, the model-free agent rule, and hygiene. convert, t3,
+            stress rule, the model-free agent rule, the same rule on the 65816,
+            and hygiene. convert, t3,
             fixup, prefill, the tools receipt, the prefix receipt, the stress
             receipt, the agent receipt, and emu stay separate.
             CI has no model file.

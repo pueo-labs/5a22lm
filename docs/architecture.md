@@ -140,6 +140,8 @@ The assistant cartridge keeps a benchmark mode beside the pad session. A round i
 
 The host `agent` verb runs the same 3 rounds on the integer reference. `all` runs the model-free copy: one fixed script, 3 times, and the rounds agree, including that token CRC. The model receipt stays out of CI. The measured gaps, lengths, and CRCs are in [feature-parity.md](feature-parity.md). The host milliseconds there are a host time. They are not a console time and not a seconds-per-token figure.
 
+The same model-free rule also runs as 65816 instructions. `all` assembles that script and checks the core's records against `agent::run`: the 3-round agreement, the step cap, a context miss, a turn that keeps its tail, a newer turn that fills the room, a negative gap, and a second round that must diverge. That run is a cartridge trace of the script. The model is not on that cartridge. The core's bus clocks are not read. The pad screen and the H/V latch are still not built.
+
 ## 7. How the two open choices plug in
 
 | Open issue | What it may change | What it has to keep |
