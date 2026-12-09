@@ -689,6 +689,35 @@ pub(crate) struct KvSnapshot {
     v_e: Vec<u8>,
 }
 
+fn push_slot(out: &mut Vec<u8>, q: &[i8], scale_m: &[u8], scale_e: &[u8], slot: usize) {
+    let base = slot * 32;
+    for &b in &q[base..base + 32] {
+        out.push(b as u8);
+    }
+    out.push(scale_m[slot]);
+    out.push(scale_e[slot]);
+}
+
+fn pull_slot(
+    packed: &[u8],
+    off: usize,
+    q: &mut [i8],
+    scale_m: &mut [u8],
+    scale_e: &mut [u8],
+    slot: usize,
+) -> Result<usize, String> {
+    if off + 34 > packed.len() {
+        return Err("prefix KV ended inside a slot".to_string());
+    }
+    let base = slot * 32;
+    for i in 0..32 {
+        q[base + i] = packed[off + i] as i8;
+    }
+    scale_m[slot] = packed[off + 32];
+    scale_e[slot] = packed[off + 33];
+    Ok(off + 34)
+}
+
 fn copy_kv<T: Copy>(name: &str, dst: &mut [T], src: &[T]) -> Result<(), String> {
     if dst.len() != src.len() {
         return Err(format!(
@@ -868,6 +897,59 @@ impl IntTransformer {
         copy_kv("v_m", &mut self.v_cache_m, &snap.v_m)?;
         copy_kv("v_e", &mut self.v_cache_e, &snap.v_e)?;
         Ok(())
+    }
+
+    /// Positions `0..len`, layer major inside each position. 32 K bytes, K
+    /// scale, K exponent, 32 V bytes, V scale, V exponent, five layers.
+    pub(crate) fn pack_prefix_kv(&self, len: usize) -> Result<Vec<u8>, String> {
+        if len == 0 || len > MAX_POS {
+            return Err(format!("prefix length {len} is outside 1 to {MAX_POS}"));
+        }
+        let mut out = Vec::with_capacity(len * N_LAYERS * 68);
+        for pos in 0..len {
+            for layer in 0..N_LAYERS {
+                let slot = layer * MAX_POS + pos;
+                push_slot(&mut out, &self.k_cache_q, &self.k_cache_m, &self.k_cache_e, slot);
+                push_slot(&mut out, &self.v_cache_q, &self.v_cache_m, &self.v_cache_e, slot);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Clears the cache, then writes a packed prefix. Later positions stay zero.
+    pub(crate) fn unpack_prefix_kv(&mut self, packed: &[u8]) -> Result<usize, String> {
+        let stride = N_LAYERS * 68;
+        if packed.is_empty() || !packed.len().is_multiple_of(stride) {
+            return Err("prefix KV length is not a whole number of positions".to_string());
+        }
+        let len = packed.len() / stride;
+        if len == 0 || len > MAX_POS {
+            return Err(format!("prefix length {len} is outside 1 to {MAX_POS}"));
+        }
+        self.reset_cache();
+        let mut off = 0_usize;
+        for pos in 0..len {
+            for layer in 0..N_LAYERS {
+                let slot = layer * MAX_POS + pos;
+                off = pull_slot(
+                    packed,
+                    off,
+                    &mut self.k_cache_q,
+                    &mut self.k_cache_m,
+                    &mut self.k_cache_e,
+                    slot,
+                )?;
+                off = pull_slot(
+                    packed,
+                    off,
+                    &mut self.v_cache_q,
+                    &mut self.v_cache_m,
+                    &mut self.v_cache_e,
+                    slot,
+                )?;
+            }
+        }
+        Ok(len)
     }
 
     /// CRC-16/CCITT of the packed int8 KV cache, scales included, init 0xFFFF.

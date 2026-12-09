@@ -1,6 +1,6 @@
 //! Offline host CLI for 5a22lm. Verbs: doctor, audit, hygiene, build,
 //! rom-check, mac-check, convert, t3, t0, fixup, prefill, context, tools,
-//! and all.
+//! prefix, and all.
 
 mod attnbench;
 mod audit;
@@ -13,6 +13,7 @@ mod mac;
 mod macbench;
 mod mathbench;
 mod prefill;
+mod prefix;
 mod ref_model;
 mod rescalebench;
 mod rombuild;
@@ -60,9 +61,10 @@ fn dispatch() -> Result<(), String> {
         "prefill" => cmd_prefill(&repo, &args, json),
         "context" => finish("context", json, context::check()),
         "tools" => cmd_tools(&repo, &args, json),
+        "prefix" => cmd_prefix(&repo, &args, json),
         "all" => cmd_all(&repo, json),
         other => Err(format!(
-            "unknown verb '{other}'. Verbs: doctor, audit, hygiene, build, rom-check, mac-check, convert, t3, t0, fixup, prefill, context, tools, all"
+            "unknown verb '{other}'. Verbs: doctor, audit, hygiene, build, rom-check, mac-check, convert, t3, t0, fixup, prefill, context, tools, prefix, all"
         )),
     }
 }
@@ -227,6 +229,13 @@ fn cmd_tools(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
     finish("tools", json, Ok(tools::format_receipt(&receipt)))
 }
 
+fn cmd_prefix(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
+    let model = flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
+    let tok = flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
+    let receipt = prefix::measure(&model, &tok)?;
+    finish("prefix", json, Ok(prefix::format_receipt(&receipt)))
+}
+
 fn cmd_all(repo: &Path, json: bool) -> Result<(), String> {
     let audit = audit::audit_repo(repo)?;
     let out = repo.join("build/blank.sfc");
@@ -236,12 +245,13 @@ fn cmd_all(repo: &Path, json: bool) -> Result<(), String> {
     let kernels = t0::check(repo)?;
     let context = context::check()?;
     let tools_rule = tools::check()?;
+    let prefix_rule = prefix::check()?;
     let hygiene = hygiene::run_hygiene(repo)?;
     finish(
         "all",
         json,
         Ok(format!(
-            "{audit}\n{built}\n{mac}\n{kernels}\n{context}\n{tools_rule}\n{hygiene}"
+            "{audit}\n{built}\n{mac}\n{kernels}\n{context}\n{tools_rule}\n{prefix_rule}\n{hygiene}"
         )),
     )
 }
@@ -397,9 +407,16 @@ VERBS:
             full-phrase scoring. Host wall time is the integer reference, not
             a console time. It is not part of all. CI has no model file. The
             flagship mode and MODEL ON versus MODEL OFF are not in this receipt.
+  prefix    [--model <path>] [--tokenizer <path>] [--json]
+            Lineage KV prefix blob: three prefixes, 32 greedy tokens, KV CRC.
+            Resume copies the blob and runs the last prefix token. Host wall
+            time is the integer reference, not a console time. The blob is not
+            a ROM bank. It is not part of all. CI has no model file. The
+            flagship size and the hardware match are not in this receipt.
   all       Run audit, build build/blank.sfc, mac-check, t0, context, the
-            model-free tools rule, and hygiene. convert, t3, fixup, prefill,
-            and the tools receipt stay separate. CI has no model file.
+            model-free tools rule, the model-free prefix rule, and hygiene.
+            convert, t3, fixup, prefill, the tools receipt, and the prefix
+            receipt stay separate. CI has no model file.
 
 Later waves add t1t2, the Super cartridges, and the rest of the ricohlm
 verb list. Pass --repo-root <dir> when the checkout is not the default.
