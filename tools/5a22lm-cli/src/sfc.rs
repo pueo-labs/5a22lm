@@ -195,9 +195,10 @@ pub fn inspect(rom: &[u8]) -> Result<SfcReport, String> {
 /// accumulator is not tracked through any other instruction. The last
 /// straight-line write to `$420D` is the one that counts. `STZ`, a
 /// read-modify-write, or a long store clears it. `JML` and `JSL` count only
-/// as opcodes, and only into bank `$80-$FF`. A `JML` ends the path. A `JSL`
-/// returns, so the walk continues. An RTI opcode ends that path too. The
-/// same bytes later in the image do not count. HDMA
+/// as opcodes, and only into bank `$80-$FF`. A `JML` ends the path. So do
+/// `JMP`, `BRA`, `BRL`, `RTS`, `RTL`, and an indirect jump. The target is
+/// not followed. A `JSL` returns, so the walk continues. An RTI opcode ends
+/// that path too. The same bytes later in the image do not count. HDMA
 /// tables, bank-crossing weights, and the save layout are reported as not
 /// checked. An execution trace is issue #17.
 pub fn preflight(rom: &[u8]) -> Result<Vec<String>, String> {
@@ -250,8 +251,9 @@ fn check_fastrom_claim(rom: &[u8], fastrom: bool) -> Result<(), String> {
 }
 
 /// Walk the reset path as instructions. M and X start 8-bit.
-/// An RTI opcode ends the walk, and so does `JML`, which does not return.
-/// `JSL` returns, so the walk continues and the later bank byte wins.
+/// An RTI opcode ends the walk. So does `JML`, `JMP`, `BRA`, `BRL`, `RTS`,
+/// `RTL`, and an indirect jump. The target is not followed. `JSL` returns,
+/// so the walk continues and the later bank byte wins.
 /// `STA $420D` is opcode `$8D` only, and only when the previous instruction
 /// was `LDA #` with bit 0 set. A later `STZ`, read-modify-write, indexed
 /// store, or bank-0 long store clears that claim. The accumulator is not
@@ -265,7 +267,11 @@ fn fastrom_path(path: &[u8]) -> (bool, bool) {
     let mut loaded_bit0 = false;
     while i < path.len() {
         let op = path[i];
-        if op == 0x40 {
+        // These transfers do not fall through. The target is not followed.
+        if matches!(
+            op,
+            0x40 | 0x4C | 0x60 | 0x6B | 0x6C | 0x7C | 0x80 | 0x82 | 0xDC
+        ) {
             break;
         }
         let len = op_len(op, m16, x16);
@@ -1112,6 +1118,31 @@ mod tests {
         for plant in plants {
             let notes = preflight(&rom_with_fastrom_plant(plant)).unwrap();
             assert_eq!(notes.len(), 3);
+        }
+    }
+
+    #[test]
+    fn preflight_rejects_a_fastrom_proof_that_is_not_fetched() {
+        // LDA #$00 / STA, then a transfer. The later LDA #$01 / STA / JML is
+        // still inside the window and is not fetched. JMP, BRA, and JML indirect.
+        let plants: &[&[u8]] = &[
+            &[
+                0xA9, 0x00, 0x8D, 0x0D, 0x42, 0x4C, 0x00, 0x80, 0xA9, 0x01, 0x8D, 0x0D, 0x42, 0x5C,
+                0x00, 0x80, 0x80, 0x40,
+            ],
+            &[
+                0xA9, 0x00, 0x8D, 0x0D, 0x42, 0x80, 0x00, 0xA9, 0x01, 0x8D, 0x0D, 0x42, 0x5C, 0x00,
+                0x80, 0x80, 0x40,
+            ],
+            &[
+                0xA9, 0x00, 0x8D, 0x0D, 0x42, 0xDC, 0x00, 0x20, 0xA9, 0x01, 0x8D, 0x0D, 0x42, 0x5C,
+                0x00, 0x80, 0x80, 0x40,
+            ],
+        ];
+        for plant in plants {
+            let err = preflight(&rom_with_fastrom_plant(plant)).unwrap_err();
+            assert!(err.contains("bit 0"), "{err}");
+            assert!(err.contains("no JML"), "{err}");
         }
     }
 
