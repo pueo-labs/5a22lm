@@ -5,21 +5,23 @@
 ; reads that same byte stream.
 ;
 ; Division, the 16-by-16 product, and the round-half-up shift are software.
-; They prove softmax, SwiGLU, and RoPE. They are not the production matrix
-; product. That stays the PPU multiplier in the matrix bench.
+; They prove softmax, SwiGLU, RoPE, and RMSNorm. They are not the production
+; matrix product. That stays the PPU multiplier in the matrix bench.
 ;
 ; LUT bytes are produced by the host converter and included from a temp file.
-; Offsets match luts.bin: exp at 2048, sigmoid at 3584, RoPE cos at 5632,
-; RoPE sin at 9728.
+; Offsets match luts.bin: squares at 0, rsqrt at 512, exp at 2048, sigmoid
+; at 3584, RoPE cos at 5632, RoPE sin at 9728, recip and scale pairs at 13824.
 
 .p816
 .smart
 .include "hw.inc"
 
+RSQRT_OFF = 512
 EXP_OFF = 2048
 SIG_OFF = 3584
 COS_OFF = 5632
 SIN_OFF = 9728
+RECIP_OFF = 13824
 
 .segment "CODE"
 
@@ -1275,6 +1277,649 @@ SIN_OFF = 9728
     rts
 .endproc
 
+; Absolute value of count Y words at absolute base X. The peak is a u16 at $50.
+; 0x8000 stays 0x8000. Vectors in this bench are at most 8 words.
+.proc max_abs_at
+    sep #$30
+    .a8
+    .i8
+    stz a:$0050
+    stz a:$0051
+@loop:
+    cpy #0
+    beq @done
+    rep #$20
+    .a16
+    lda a:$0000, x
+    bpl @pos
+    eor #$ffff
+    inc a
+@pos:
+    .a16
+    cmp a:$0050
+    bcc @keep
+    sta a:$0050
+@keep:
+    sep #$20
+    .a8
+    inx
+    inx
+    dey
+    bra @loop
+@done:
+    sep #$20
+    .a8
+    rts
+.endproc
+
+; n zero q bytes, then mantissa 0 and exponent 0. Each q byte is a zero-extended word.
+.proc store_q_zeros
+    sep #$30
+    .a8
+    .i8
+    ldy a:$001e
+@z:
+    cpy #0
+    beq @scale
+    rep #$20
+    .a16
+    lda #0
+    jsr store16
+    sep #$20
+    .a8
+    dey
+    bra @z
+@scale:
+    rep #$20
+    .a16
+    lda #0
+    jsr store16
+    rep #$20
+    .a16
+    lda #0
+    jsr store16
+    sep #$20
+    .a8
+    rts
+.endproc
+
+; sh_u for rmsnorm_quant. max_abs is at $50. The signed shift byte is left at $1A.
+; 8-bit inc and dec, so $1B stays untouched. Stop the left shift when sh_u is -8.
+.proc find_sh_u
+    sep #$30
+    .a8
+    .i8
+    stz a:$001a
+@ge:
+    rep #$20
+    .a16
+    lda a:$0050
+    cmp #128
+    bcc @lt
+    lsr a
+    sta a:$0050
+    sep #$20
+    .a8
+    inc a:$001a
+    jmp @ge
+@lt:
+    sep #$20
+    .a8
+@small:
+    rep #$20
+    .a16
+    lda a:$0050
+    cmp #64
+    bcs @done
+    sep #$20
+    .a8
+    lda a:$001a
+    clc
+    adc #8
+    beq @done
+    bmi @done
+    rep #$20
+    .a16
+    lda a:$0050
+    asl a
+    sta a:$0050
+    sep #$20
+    .a8
+    dec a:$001a
+    jmp @small
+@done:
+    sep #$20
+    .a8
+    rts
+.endproc
+
+; The i16 at $24/$25 becomes an i32. High bytes are the sign.
+.proc sext_24
+    sep #$20
+    .a8
+    lda a:$0025
+    bpl @pos
+    lda #$ff
+    sta a:$0026
+    sta a:$0027
+    rts
+@pos:
+    .a8
+    stz a:$0026
+    stz a:$0027
+    rts
+.endproc
+
+; i32 at $24 clamped to -127..127. -128 becomes -127. The byte is returned in A.
+.proc clamp_q7
+    sep #$30
+    .a8
+    .i8
+    lda a:$0027
+    bmi @neg
+    lda a:$0025
+    ora a:$0026
+    ora a:$0027
+    bne @satpos
+    lda a:$0024
+    cmp #128
+    bcs @satpos
+    rts
+@satpos:
+    lda #127
+    rts
+@neg:
+    lda a:$0025
+    and a:$0026
+    and a:$0027
+    cmp #$ff
+    bne @satneg
+    lda a:$0024
+    cmp #$81
+    bcc @satneg
+    rts
+@satneg:
+    lda #$81
+    rts
+.endproc
+
+; Write the clamped byte at $1F as an i16 at $80 plus the offset in $16.
+.proc store_u
+    sep #$30
+    .a8
+    .i8
+    ldx a:$0016
+    lda a:$001f
+    sta a:$0080, x
+    bpl @hi
+    lda #$ff
+    bra @st
+@hi:
+    lda #0
+@st:
+    sta a:$0081, x
+    rts
+.endproc
+
+; sq256[abs(u)] added into the u32 at $60. abs(u) is 0..127, so the byte index fits in X.
+.proc add_square
+    sep #$30
+    .a8
+    .i8
+    lda a:$001f
+    bpl @pos
+    eor #$ff
+    clc
+    adc #1
+@pos:
+    asl a
+    tax
+    rep #$20
+    .a16
+    lda luts, x
+    clc
+    adc a:$0060
+    sta a:$0060
+    lda a:$0062
+    adc #0
+    sta a:$0062
+    sep #$20
+    .a8
+    rts
+.endproc
+
+; Bring the sum at $60 into [256, 1023] by shifts of 2. k, a signed byte, is left at $1D.
+.proc scale_sum
+    sep #$30
+    .a8
+    .i8
+    stz a:$001d
+@ge:
+    lda a:$0062
+    ora a:$0063
+    bne @shr
+    rep #$20
+    .a16
+    lda a:$0060
+    cmp #1024
+    sep #$20
+    .a8
+    bcc @lt
+@shr:
+    ldx #2
+@bit:
+    lda a:$0063
+    lsr a
+    sta a:$0063
+    lda a:$0062
+    ror a
+    sta a:$0062
+    lda a:$0061
+    ror a
+    sta a:$0061
+    lda a:$0060
+    ror a
+    sta a:$0060
+    dex
+    bne @bit
+    inc a:$001d
+    jmp @ge
+@lt:
+    lda a:$0061
+    ora a:$0062
+    ora a:$0063
+    bne @done
+    ldx #2
+@lbit:
+    lda a:$0060
+    asl a
+    sta a:$0060
+    lda a:$0061
+    rol a
+    sta a:$0061
+    lda a:$0062
+    rol a
+    sta a:$0062
+    lda a:$0063
+    rol a
+    sta a:$0063
+    dex
+    bne @lbit
+    dec a:$001d
+    jmp @lt
+@done:
+    rts
+.endproc
+
+; rsqrt[m - 256] as a u16 at $54. m is the scaled sum, in 256..1023.
+.proc load_rsqrt
+    rep #$20
+    .a16
+    lda a:$0060
+    sec
+    sbc #256
+    asl a
+    rep #$10
+    .i16
+    tax
+    lda luts + RSQRT_OFF, x
+    sta a:$0054
+    sep #$30
+    .a8
+    .i8
+    rts
+.endproc
+
+; i32 at $24 clamped to i16 and stored at $B0 plus the offset in $16.
+.proc clamp_i16_at_x
+    sep #$10
+    .i8
+    ldx a:$0016
+    rep #$20
+    .a16
+    lda a:$0026
+    beq @pos
+    cmp #$ffff
+    beq @negfit
+    lda a:$0026
+    bmi @satneg
+    bra @satpos
+@pos:
+    .a16
+    lda a:$0024
+    cmp #$8000
+    bcs @satpos
+    sta a:$00b0, x
+    sep #$20
+    .a8
+    rts
+@negfit:
+    .a16
+    lda a:$0024
+    cmp #$8000
+    bcc @satneg
+    sta a:$00b0, x
+    sep #$20
+    .a8
+    rts
+@satpos:
+    .a16
+    lda #32767
+    sta a:$00b0, x
+    sep #$20
+    .a8
+    rts
+@satneg:
+    .a16
+    lda #$8000
+    sta a:$00b0, x
+    sep #$20
+    .a8
+    rts
+.endproc
+
+; One RMSNorm row of y values at $B0. u is at $80, gains at $90, r at $54, k at $1D.
+.proc norm_row
+    sep #$30
+    .a8
+    .i8
+    stz a:$0016
+    ldy a:$001e
+@el:
+    cpy #0
+    beq @done
+    ldx a:$0016
+    rep #$20
+    .a16
+    lda a:$0080, x
+    sta a:$0020
+    lda a:$0054
+    sta a:$0022
+    sep #$20
+    .a8
+    jsr mul_i16
+    lda a:$001d
+    clc
+    adc #1
+    sta a:$001a
+    jsr rshift_round
+    ldx a:$0016
+    rep #$20
+    .a16
+    lda a:$0024
+    sta a:$0020
+    lda a:$0090, x
+    sta a:$0022
+    sep #$20
+    .a8
+    jsr mul_i16
+    lda #11
+    sta a:$001a
+    jsr rshift_round
+    jsr clamp_i16_at_x
+    inc a:$0016
+    inc a:$0016
+    dey
+    jmp @el
+@done:
+    rts
+.endproc
+
+; Quantize shift. max_abs at $50 ends in 128..255. The signed shift byte is at $1A.
+.proc find_sh_q
+    sep #$30
+    .a8
+    .i8
+    stz a:$001a
+@ge:
+    rep #$20
+    .a16
+    lda a:$0050
+    cmp #256
+    bcc @lt
+    lsr a
+    sta a:$0050
+    sep #$20
+    .a8
+    inc a:$001a
+    jmp @ge
+@lt:
+    sep #$20
+    .a8
+@small:
+    rep #$20
+    .a16
+    lda a:$0050
+    cmp #128
+    bcs @done
+    asl a
+    sta a:$0050
+    sep #$20
+    .a8
+    dec a:$001a
+    jmp @small
+@done:
+    sep #$20
+    .a8
+    rts
+.endproc
+
+; recip128 and scale_m128 for idx = nm - 128. The bytes land at $52 and $54.
+.proc load_recip_scale
+    sep #$30
+    .a8
+    .i8
+    lda a:$0050
+    sec
+    sbc #128
+    asl a
+    tax
+    lda luts + RECIP_OFF, x
+    sta a:$0052
+    stz a:$0053
+    inx
+    lda luts + RECIP_OFF, x
+    sta a:$0054
+    stz a:$0055
+    rts
+.endproc
+
+; quantize_vec_i16 of the y row at $B0, with Q_RES = 11.
+; Each q byte is stored zero-extended, then the mantissa, then the exponent.
+.proc quantize_y
+    sep #$30
+    .a8
+    .i8
+    ldx #$b0
+    ldy a:$001e
+    jsr max_abs_at
+    lda a:$0050
+    ora a:$0051
+    bne @go
+    jsr store_q_zeros
+    rts
+@go:
+    jsr find_sh_q
+    jsr load_recip_scale
+    lda a:$001a
+    sta a:$001d
+    stz a:$0016
+    ldy a:$001e
+@el:
+    cpy #0
+    beq @scale
+    ldx a:$0016
+    rep #$20
+    .a16
+    lda a:$00b0, x
+    sta a:$0024
+    sep #$20
+    .a8
+    jsr sext_24
+    lda a:$001d
+    sta a:$001a
+    jsr rshift_round
+    rep #$20
+    .a16
+    lda a:$0024
+    sta a:$0020
+    lda a:$0052
+    and #$00ff
+    sta a:$0022
+    sep #$20
+    .a8
+    jsr mul_i16
+    lda #8
+    sta a:$001a
+    jsr rshift_round
+    jsr clamp_q7
+    sta a:$0020
+    stz a:$0021
+    rep #$20
+    .a16
+    lda a:$0020
+    and #$00ff
+    jsr store16
+    sep #$20
+    .a8
+    inc a:$0016
+    inc a:$0016
+    dey
+    jmp @el
+@scale:
+    lda a:$0054
+    sta a:$0020
+    stz a:$0021
+    rep #$20
+    .a16
+    lda a:$0020
+    and #$00ff
+    jsr store16
+    sep #$20
+    .a8
+    lda #18
+    sec
+    sbc a:$001d
+    sta a:$0020
+    stz a:$0021
+    rep #$20
+    .a16
+    lda a:$0020
+    and #$00ff
+    jsr store16
+    sep #$20
+    .a8
+    rts
+.endproc
+
+; One directory case. x is at $80, gains at $90, n at $1E. sh_u stays at $1A for every element.
+.proc rms_one
+    sep #$30
+    .a8
+    .i8
+    ldx #$80
+    ldy a:$001e
+    jsr max_abs_at
+    lda a:$0050
+    ora a:$0051
+    bne @go
+    jsr store_q_zeros
+    rts
+@go:
+    jsr find_sh_u
+    stz a:$0060
+    stz a:$0061
+    stz a:$0062
+    stz a:$0063
+    stz a:$0016
+    ldy a:$001e
+@u:
+    cpy #0
+    beq @sum
+    ldx a:$0016
+    rep #$20
+    .a16
+    lda a:$0080, x
+    sta a:$0024
+    sep #$20
+    .a8
+    jsr sext_24
+    jsr rshift_round
+    jsr clamp_q7
+    sta a:$001f
+    jsr store_u
+    jsr add_square
+    inc a:$0016
+    inc a:$0016
+    dey
+    jmp @u
+@sum:
+    lda a:$0060
+    ora a:$0061
+    ora a:$0062
+    ora a:$0063
+    bne @sc
+    jsr store_q_zeros
+    rts
+@sc:
+    jsr scale_sum
+    jsr load_rsqrt
+    jsr norm_row
+    jsr quantize_y
+    rts
+.endproc
+
+; Directory: count, then cases of n, n x words, n gain words. n is at most 8.
+.proc run_rms
+    sep #$30
+    .a8
+    .i8
+    lda ($12)
+    sta a:$001c
+    jsr advance
+@case:
+    lda a:$001c
+    beq @done
+    lda ($12)
+    sta a:$001e
+    jsr advance
+    ldx #0
+    ldy a:$001e
+@x:
+    cpy #0
+    beq @gains
+    jsr read_word_a
+    .a16
+    sta a:$0080, x
+    sep #$20
+    .a8
+    inx
+    inx
+    dey
+    bra @x
+@gains:
+    ldx #0
+    ldy a:$001e
+@g:
+    cpy #0
+    beq @go
+    jsr read_word_a
+    .a16
+    sta a:$0090, x
+    sep #$20
+    .a8
+    inx
+    inx
+    dey
+    bra @g
+@go:
+    jsr rms_one
+    dec a:$001c
+    bra @case
+@done:
+    rts
+.endproc
+
 .proc reset
     sei
     clc
@@ -1304,6 +1949,7 @@ SIN_OFF = 9728
     jsr run_softmax
     jsr run_swiglu
     jsr run_rope
+    jsr run_rms
     lda #$01
     sta a:$0010
 @forever:
@@ -1371,6 +2017,22 @@ dir:
     .byte 2
     .word 1, 2, 3, 4, 5, 6, 7, 8
     .word 8, 7, 6, 5, 4, 3, 2, 1
+    .byte 5
+    .byte 4
+    .word 0, 0, 0, 0
+    .word 2048, 2048, 2048, 2048
+    .byte 4
+    .word 100, $ff9c, 50, 0
+    .word 2048, 1024, 4096, 2048
+    .byte 4
+    .word 1, 2, 3, 4
+    .word 2048, 2048, 2048, 2048
+    .byte 4
+    .word 3000, $f448, 1000, 0
+    .word 2048, 2048, 2048, 2048
+    .byte 1
+    .word 100
+    .word 0
 
 .include "math_luts.inc"
 

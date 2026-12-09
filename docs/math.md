@@ -50,7 +50,7 @@ There is no MMC5 row-sum table and no quarter-square table. RoPE uses `freq = 1/
 
 The integer reference dequantizes with the combined mantissa `(m_x * m_w + 128) >> 8` and shift `e_x + e_w - 8 - out_q`, round-half-up on the magnitude. `Q_RES` is 11 and `Q_QK` is 9. The KV cache in the integer reference is packed int8 and stops at 256 positions (D6). The float reference cache stays 512 so the first positions can match the trained length. The T3 gate is teacher-forced on five prompts for 48 steps: top-1 at least 92%, mean KL at most 0.050, max KL at most 0.500, residual saturation 0. It is not part of `all`, and CI skips it when `models/stories260K.bin` is absent.
 
-The math bench inside `t0` loads these LUT bytes and checks unsigned 32-bit division, a signed 16-by-16 shift-add, round-half-up shifts, softmax, SwiGLU, and RoPE against that integer reference. The shift-add is the parity path for those scalar kernels. The production matrix product remains the PPU multiplier in `mac-check`. RMSNorm, the sampler, and the tokenizer are still open. Nothing in that bench is a measured seconds-per-token figure.
+The math bench inside `t0` loads these LUT bytes and checks unsigned 32-bit division, a signed 16-by-16 shift-add, round-half-up shifts, softmax, SwiGLU, RoPE, and RMSNorm against that integer reference. RMSNorm uses the square table and the rsqrt table, then `quantize_vec_i16` at `Q_RES` 11. Each quantized byte is stored zero-extended in -127..127, then the block-float mantissa and exponent. The shift-add is the parity path for those scalar kernels. The production matrix product remains the PPU multiplier in `mac-check`. The sampler and the tokenizer are still open. Nothing in that bench is a measured seconds-per-token figure.
 
 ## 3. RAM budget
 

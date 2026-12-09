@@ -28,14 +28,21 @@ pub fn check(repo: &Path) -> Result<String, String> {
     )?;
     let n = check_results(&rom, &cpu.wram, &luts)?;
     Ok(format!(
-        "math-check: {n} kernel results match the integer reference on the 65816 core (div, mul, rshift, softmax, SwiGLU, RoPE)"
+        "math-check: {n} kernel results match the integer reference on the 65816 core (div, mul, rshift, softmax, SwiGLU, RoPE, RMSNorm)"
     ))
+}
+
+fn scratch_dir() -> std::path::PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("a22lm-math-{}-{n}", std::process::id()))
 }
 
 fn link_bench(repo: &Path, luts: &[u8]) -> Result<Vec<u8>, String> {
     let ca65 = crate::audit::find_tool("ca65")?;
     let ld65 = crate::audit::find_tool("ld65")?;
-    let scratch = std::env::temp_dir().join(format!("a22lm-math-{}", std::process::id()));
+    let scratch = scratch_dir();
     let _ = fs::remove_dir_all(&scratch);
     fs::create_dir_all(&scratch).map_err(|e| format!("scratch dir: {e}"))?;
     fs::write(scratch.join("luts.bin"), luts).map_err(|e| format!("write luts: {e}"))?;
@@ -159,6 +166,31 @@ fn check_results(rom: &[u8], wram: &[u8], luts: &[u8]) -> Result<usize, String> 
         for v in vec {
             expect.push(v as u16);
         }
+    }
+    let n_rms = take(&mut rest)?;
+    for _ in 0..n_rms {
+        let n = usize::from(take(&mut rest)?);
+        if n > 8 {
+            return Err("rms directory vector is longer than 8".to_string());
+        }
+        let mut x = Vec::with_capacity(n);
+        let mut gain = Vec::with_capacity(n);
+        for _ in 0..n {
+            x.push(take16(&mut rest)? as i16);
+        }
+        for _ in 0..n {
+            gain.push(take16(&mut rest)? as i16);
+        }
+        model.other_sat = 0;
+        let (q, m, e) = model.rmsnorm_quant(&x, &gain);
+        if q.len() != n {
+            return Err("rmsnorm length mismatch".to_string());
+        }
+        for byte in q {
+            expect.push(u16::from(byte as u8));
+        }
+        expect.push(u16::from(m));
+        expect.push(u16::from(e));
     }
     if expect.is_empty() {
         return Err("math directory has no results".to_string());
@@ -355,5 +387,6 @@ mod tests {
         let msg = check(&repo).unwrap();
         assert!(msg.contains("math-check:"), "{msg}");
         assert!(msg.contains("SwiGLU"), "{msg}");
+        assert!(msg.contains("RMSNorm"), "{msg}");
     }
 }
