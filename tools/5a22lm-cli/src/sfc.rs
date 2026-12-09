@@ -196,9 +196,10 @@ pub fn inspect(rom: &[u8]) -> Result<SfcReport, String> {
 /// straight-line write to `$420D` is the one that counts. `STZ`, a
 /// read-modify-write, or a long store clears it. `JML` and `JSL` count only
 /// as opcodes, and only into bank `$80-$FF`. A `JML` ends the path. So do
-/// `JMP`, `BRA`, `BRL`, `RTS`, `RTL`, and an indirect jump. The target is
-/// not followed. A `JSL` returns, so the walk continues. An RTI opcode ends
-/// that path too. The same bytes later in the image do not count. HDMA
+/// `JMP`, `BRA`, `BRL`, a conditional branch, `RTS`, `RTL`, `BRK`, `COP`,
+/// `STP`, and an indirect jump. The flags are not tracked, and the target
+/// is not followed. A `JSL` returns, so the walk continues. An RTI opcode
+/// ends that path too. The same bytes later in the image do not count. HDMA
 /// tables, bank-crossing weights, and the save layout are reported as not
 /// checked. An execution trace is issue #17.
 pub fn preflight(rom: &[u8]) -> Result<Vec<String>, String> {
@@ -251,9 +252,10 @@ fn check_fastrom_claim(rom: &[u8], fastrom: bool) -> Result<(), String> {
 }
 
 /// Walk the reset path as instructions. M and X start 8-bit.
-/// An RTI opcode ends the walk. So does `JML`, `JMP`, `BRA`, `BRL`, `RTS`,
-/// `RTL`, and an indirect jump. The target is not followed. `JSL` returns,
-/// so the walk continues and the later bank byte wins.
+/// An RTI opcode ends the walk. So does `JML`, `JMP`, `BRA`, `BRL`, a
+/// conditional branch, `RTS`, `RTL`, `BRK`, `COP`, `STP`, and an indirect
+/// jump. The flags are not tracked, and the target is not followed. `JSL`
+/// returns, so the walk continues and the later bank byte wins.
 /// `STA $420D` is opcode `$8D` only, and only when the previous instruction
 /// was `LDA #` with bit 0 set. A later `STZ`, read-modify-write, indexed
 /// store, or bank-0 long store clears that claim. The accumulator is not
@@ -267,11 +269,10 @@ fn fastrom_path(path: &[u8]) -> (bool, bool) {
     let mut loaded_bit0 = false;
     while i < path.len() {
         let op = path[i];
-        // These transfers do not fall through. The target is not followed.
-        if matches!(
-            op,
-            0x40 | 0x4C | 0x60 | 0x6B | 0x6C | 0x7C | 0x80 | 0x82 | 0xDC
-        ) {
+        // The next fetch is not known. A branch may be taken, and BRK, COP,
+        // and STP do not fall through. The flags are not tracked, and the
+        // target is not followed.
+        if ends_fastrom_path(op) {
             break;
         }
         let len = op_len(op, m16, x16);
@@ -306,6 +307,15 @@ fn fastrom_path(path: &[u8]) -> (bool, bool) {
         }
     }
     (memsel, high)
+}
+
+/// Opcodes after which the next byte in the window may not be fetched.
+fn ends_fastrom_path(op: u8) -> bool {
+    matches!(
+        op,
+        0x00 | 0x02 | 0x10 | 0x30 | 0x40 | 0x4C | 0x50 | 0x60 | 0x6B | 0x6C | 0x70 | 0x7C
+            | 0x80 | 0x82 | 0x90 | 0xB0 | 0xD0 | 0xDB | 0xDC | 0xF0
+    )
 }
 
 fn check_sram_header(rom: &[u8]) -> Result<(), String> {
@@ -1137,6 +1147,35 @@ mod tests {
             &[
                 0xA9, 0x00, 0x8D, 0x0D, 0x42, 0xDC, 0x00, 0x20, 0xA9, 0x01, 0x8D, 0x0D, 0x42, 0x5C,
                 0x00, 0x80, 0x80, 0x40,
+            ],
+        ];
+        for plant in plants {
+            let err = preflight(&rom_with_fastrom_plant(plant)).unwrap_err();
+            assert!(err.contains("bit 0"), "{err}");
+            assert!(err.contains("no JML"), "{err}");
+        }
+    }
+
+    #[test]
+    fn preflight_rejects_a_fastrom_proof_after_a_branch_or_brk() {
+        // The flags are not tracked, so a conditional branch ends the path.
+        // BRK, COP, and STP do not fall through either.
+        let plants: &[&[u8]] = &[
+            &[
+                0xA9, 0x00, 0x8D, 0x0D, 0x42, 0xF0, 0x00, 0xA9, 0x01, 0x8D, 0x0D, 0x42, 0x5C, 0x00,
+                0x80, 0x80, 0x40,
+            ],
+            &[
+                0xA9, 0x00, 0x8D, 0x0D, 0x42, 0x00, 0x00, 0xA9, 0x01, 0x8D, 0x0D, 0x42, 0x5C, 0x00,
+                0x80, 0x80, 0x40,
+            ],
+            &[
+                0xA9, 0x00, 0x8D, 0x0D, 0x42, 0x02, 0x00, 0xA9, 0x01, 0x8D, 0x0D, 0x42, 0x5C, 0x00,
+                0x80, 0x80, 0x40,
+            ],
+            &[
+                0xA9, 0x00, 0x8D, 0x0D, 0x42, 0xDB, 0xA9, 0x01, 0x8D, 0x0D, 0x42, 0x5C, 0x00, 0x80,
+                0x80, 0x40,
             ],
         ];
         for plant in plants {

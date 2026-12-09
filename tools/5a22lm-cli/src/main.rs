@@ -451,8 +451,9 @@ VERBS:
             store or a high-bank call. The store counts when the previous
             instruction is LDA # with bit 0 set. The last straight-line write
             to $420D is the one that counts. Those bytes count only as
-            instructions. A JML ends that path. So do JMP, BRA, BRL, RTS, RTL,
-            and an indirect jump. The target is not followed. A JSL returns,
+            instructions. A JML ends that path. So do JMP, BRA, BRL, a
+            conditional branch, RTS, RTL, BRK, COP, STP, and an indirect jump.
+            The flags are not tracked, and the target is not followed. A JSL returns,
             so the walk continues. An RTI opcode ends that path too. An operand that looks
             like STA $420D or like JML does not count. Bytes later in the
             image do not count.
