@@ -8,6 +8,18 @@ Super Midnight Signal also proves a second deliverable: a **reusable 65816 game-
 
 Order of the waves follows `ricohlm`: the platform first, then one good scene, then the small game, then the kit and the other cartridges. **Real-hardware proof (Wave 6) comes before showcase breadth (Waves 7 to 11 and the Super games).**
 
+## How a wave lands
+
+The build contract is [docs/feature-parity.md](docs/feature-parity.md) section 7. The kernel rules are [docs/optimization.md](docs/optimization.md). A wave is on main only when all of these are true:
+
+1. Its acceptance checks are in CI and that CI is green. New tests are judged by CI, not by the author.
+2. A bug-hunt pass on the wave added a regression test for each defect. Planted failures stay planted.
+3. A security pass: no shell-string commands, no symlink walks out of the source tree, capped reads, SHA-256 before a model is trusted, crates limited to `sha2` and `flate2`, GitHub-hosted runners, no `cancel-in-progress`.
+4. Docs changed by the wave land in the same commit. A math or table change updates [docs/math.md](docs/math.md). A cycle count follows the kernel acceptance rule in the playbook.
+5. The next wave does not start against a red main.
+
+After the cartridge list is built, Waves 26 to 28 run the bug hunt, the security review, and the measured optimization pass a second time. One pass inside each feature wave is not the last pass.
+
 ## Baseline and engineering envelope
 
 - Nothing is built yet, so there is no baseline revision, receipt or emulator result to report. Every speed here is an **[estimate]** from [docs/math.md](docs/math.md).
@@ -26,15 +38,15 @@ Starts from: [`ricohlm` Wave 1](https://github.com/pueo-labs/ricohlm/blob/main/R
 
 **Exit:** docs and architecture are complete, internally consistent, and every claim is tagged `[source]`, `[reported]`, `[measured]`, `[derived]` or `[estimate]`; the per-MAC table is replaced by `[measured]` numbers from two emulator lineages that agree within 1%. Decide D3 on the data.
 
-## Wave 2 (Stage 1): language-rule auditor, converter and blank boot ROM [PLANNED]
+## Wave 2 (Stage 1): language-rule auditor, converter and blank boot ROM [platform in CI; converter still open]
 
 Starts from: [`ricohlm` Wave 2](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md): the pure-6502 auditor, the converter and the blank NES 2.0 boot ROM. Pushes: 24-bit addressing and LoROM layout; Rust-only host tooling.
 
-- **65816 language-rule auditor** with planted violations. `ricohlm`'s auditor is 6502 assembly run under `sim65`; `sim65` cannot run 65816, so the auditor here runs on an emulator that supports 65816, chosen and recorded first (D7).
-- **Weight and tokenizer converter** in Rust, producing SNES-layout tables, SHA-256 pins for `stories260K.bin` and `tok512.bin`, no MMC5 row-sum table.
-- **Blank LoROM boot ROM** with a valid SNES header and checksum, booting to a phosphor title screen.
+- **65816 language-rule auditor** with planted violations. `sim65` cannot run 65816. The rules run in `5a22lm-cli audit` now, and `tools/audit/auditor.s` assembles. The pinned emulator runs that binary in Wave 5 (D14).
+- **Blank LoROM boot ROM** with a valid SNES header and checksum, booting to a phosphor title screen. `build --target blank` and `rom-check` cover it. CI on GitHub-hosted runners runs `cargo test`, clippy, and `5a22lm-cli all`.
+- **Weight and tokenizer converter** in Rust, producing SNES-layout tables, SHA-256 pins for `stories260K.bin` and `tok512.bin`, no MMC5 row-sum table. Not built yet.
 
-**Exit:** auditor passes on the tree and catches all planted violations; blank LoROM ROM assembles with a valid header and checksum; converter manifest is byte-for-byte reproducible across two runs.
+**Exit:** auditor passes on the tree and catches all planted violations (met for R1-R6); blank LoROM assembles with a valid header and checksum (met); converter manifest is byte-for-byte reproducible across two runs (open). The per-MAC bench from Wave 1 is still open and still blocks any measured speed claim.
 
 ## Wave 3 (Stages 2 and 3): T3 integer reference and T0 65816 kernels [PLANNED]
 
@@ -137,6 +149,9 @@ These mirror `ricohlm`'s later waves. All are planned, and all start after Wave 
 | **Waves 21 to 25:** hardened runtime, power-loss-safe save, full-game emulator suite, preflight, playtest and speedrun, game-maker skill, remaining Super games | Planned. Starts from the same waves in [`ricohlm`](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md). Pushes: 32 KiB battery SRAM, DMA, SPC700, Mode 7 where a game uses it. |
 | SA-1 track | Optional and separately labeled. Starts from the stock 5A22 kernel (no ricohlm coprocessor counterpart exists). Pushes: SA-1's 10.74 MHz 65C816 and 40-bit multiply-sum. Estimate 0.33 to 0.65 s/token; SA-1 timing is unverified. Needs the owner's decision (D5). |
 | PAL timing | Independent compatibility work with separate receipts, not inferred from NTSC. |
+| **Wave 26: second bug hunt** | After the cartridge list builds. Replay every planted failure, add a regression for each new defect, and do not weaken a check to get green. |
+| **Wave 27: second security review** | Re-read the CLI, the CI workflow, and the ROM for the gate in "How a wave lands". Fix causes. No new crate without a stated need. |
+| **Wave 28: measured optimization** | Run the playbook in [docs/optimization.md](docs/optimization.md) against the real kernels. Replace estimate rows in [docs/math.md](docs/math.md) with measured clocks. Keep the parity tier beside every speed. |
 
 ## The parity ladder
 
@@ -149,4 +164,4 @@ The float reference (`FloatTransformer`) and integer reference (`IntTransformer`
 
 **No speed number without its parity status next to it.** **No real-hardware claim without a real-hardware run.**
 
-**CI.** Because this repository is public, GitHub Actions CI will run on GitHub-hosted runners (`ubuntu-latest`) with no self-hosted runners, building the pinned cc65 toolchain from source or cache and never needing Nintendo ROMs or commercial firmware. There is no CI workflow yet.
+**CI.** Because this repository is public, GitHub Actions CI runs on GitHub-hosted runners (`ubuntu-latest`) with no self-hosted runners, building pinned cc65 V2.19 from source or cache and never needing Nintendo ROMs or commercial firmware. The workflow is `.github/workflows/ci.yml`. It runs the Rust tests, clippy, and `5a22lm-cli all`. There is no `cancel-in-progress`.

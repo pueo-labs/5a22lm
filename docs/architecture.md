@@ -44,7 +44,7 @@ Battery-backed settings, dual-slot power-loss-safe saves, game receipts and worl
 4. **Optional SPC700 telemetry audio:** key click, layer tick, end chime, muted by default.
 5. **Battery-backed session persistence and boot self-test:** settings and last receipt CRC in a checksummed SRAM header; ROM manifest CRC on cold boot.
 
-Super upgrades: DMA for text and display copies, more colors and background layers for the terminal, 256-position context.
+Super upgrades: DMA for text and display copies, 256-position context, and a real SNES picture. The stock terminal and Super Midnight Signal stay phosphor green or amber on true black. Every other Super game is redrawn with 4bpp backgrounds and sprites, not a widened NES tile. Mode 7 is used only while the multiplier is idle. The agent surface is the harness in [feature-parity.md](feature-parity.md): context budget, KV-prefix cache, constrained tools, and evals. A chat cart is one consumer of that harness.
 
 ## 5. Verification Seams (T0, T1, T2, T3)
 

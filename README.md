@@ -4,7 +4,7 @@
 
 The stock Ricoh 5A22 (a 65C816 core) is planned to run the unmodified TinyStories `stories260K` checkpoint in int8 on a plain LoROM cartridge (SlowROM or FastROM), with no cloud API, no MCU, and no FPGA coprocessor. `5a22lm` is the SNES sibling of [`ricohlm`](https://github.com/pueo-labs/ricohlm), which runs the same checkpoint on a NES, and starts from it: same checkpoint, same quantization rule, same parity ladder, same structure. The SNES adds a signed hardware multiplier in the PPU, 128 KiB of work RAM, DMA and HDMA, and plain cartridge ROM mapping with no bank-switching hardware.
 
-> **Status: docs and research only.** There is no code, no ROM, no emulator run and no measured number in this repository yet. Every speed figure below is an estimate with its arithmetic shown in [docs/math.md](docs/math.md). Nothing has run on a real console.
+> **Status: Wave 2 platform.** A blank SlowROM LoROM, the Rust CLI, and CI are in the tree. The model, the kernels, and the games are not. Every speed figure below is an estimate with its arithmetic shown in [docs/math.md](docs/math.md). Nothing has run on a real console.
 
 > **Independent homebrew, made with love for the SNES.** SNES and Super Famicom describe compatibility only; 5a22lm is not affiliated with or endorsed by Nintendo. Build locally from source and verified inputs; no Nintendo ROMs, firmware, logos, or assets are needed.
 
@@ -13,12 +13,19 @@ The stock Ricoh 5A22 (a 65C816 core) is planned to run the unmodified TinyStorie
 - **Same model, same rule as ricohlm:** unmodified `stories260K`, int8 per-row scales, verified token by token against a host integer reference.
 - **Estimated speed, not measured:** about 2.6 s/token (FastROM, tuned PPU multiplier) to 4.8 s/token (SlowROM, textbook form) at position 50, against ricohlm's measured 15.1 to 21.9 s/token in emulation ([docs/math.md](docs/math.md) section 4).
 - **Longer context:** 256 positions planned in 128 KiB WRAM, against 84 on the NES.
-- **Feature parity and Super games:** every ricohlm feature, cartridge and game has a planned SNES counterpart, with super upgrades where the hardware supports them ([docs/feature-parity.md](docs/feature-parity.md)).
+- **Same games, SNES picture, full agent harness:** every ricohlm cartridge comes back as a Super version, redrawn with 4bpp layers and sprites. The terminal and Midnight Signal stay phosphor. The agent work is context, constrained tools, and evals, not a chat box ([docs/feature-parity.md](docs/feature-parity.md)).
 - **Honest prior art:** not the first language model on a SNES. [elya-snes](https://github.com/Scottcjn/elya-snes) runs a custom-trained ternary model at a reported several tokens per second. The question here is ricohlm's: can a standard open Llama checkpoint run as published? ([docs/prior-art.md](docs/prior-art.md))
 
 ## Quickstart
 
-Nothing to build yet. The planned toolchain mirrors ricohlm: `ca65`/`ld65` (cc65), `cargo` (Rust), and local copies of `stories260K.bin` + `tok512.bin` (MIT, [karpathy/tinyllamas](https://huggingface.co/karpathy/tinyllamas/tree/main/stories260K)).
+Requires `ca65`/`ld65` from cc65 V2.19 and `cargo`. The model files are not needed for the blank ROM.
+
+```bash
+cargo test --manifest-path tools/5a22lm-cli/Cargo.toml
+cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- all
+```
+
+`all` audits the tree, builds `build/blank.sfc`, and runs hygiene. `stories260K.bin` and `tok512.bin` (MIT, [karpathy/tinyllamas](https://huggingface.co/karpathy/tinyllamas/tree/main/stories260K)) are the later converter inputs. `doctor --model` and `--tokenizer` check their pinned SHA-256.
 
 ## Core Constraints
 
@@ -29,7 +36,8 @@ Nothing to build yet. The planned toolchain mirrors ricohlm: `ca65`/`ld65` (cc65
 
 ## Documentation
 
-- [Feature Parity with ricohlm](docs/feature-parity.md) - every ricohlm feature and cartridge, its SNES counterpart, Super games, and forced differences
+- [Feature Parity with ricohlm](docs/feature-parity.md) - every ricohlm feature, the Super picture, and the agent harness
+- [Optimization](docs/optimization.md) - kernel rules for the 5A22 and the PPU multiplier
 - [Architecture](docs/architecture.md) | [Math](docs/math.md) | [Research](docs/research.md) | [Prior Art](docs/prior-art.md) | [Roadmap](ROADMAP.md) | [Principles](PRINCIPLES.md)
 - [Decisions](docs/decisions.md) | [ricohlm review](docs/ricohlm-review.md)
 

@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Rust host and 65816 blank LoROM
+    runs-on: ubuntu-latest
+    env:
+      CC65_COMMIT: 555282497c3ecf8b313d87d5973093af19c35bd5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust stable when the runner has none
+        run: |
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          fi
+          if command -v rustup >/dev/null 2>&1; then
+            rustup component add clippy
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Cache Rust cargo dependencies
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            tools/5a22lm-cli/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('tools/5a22lm-cli/Cargo.lock') }}
+
+      - name: Cache pinned cc65 toolchain
+        id: cc65-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.local/cc65
+          key: cc65-${{ runner.os }}-${{ env.CC65_COMMIT }}
+
+      - name: Build pinned cc65 V2.19 on cache miss
+        if: steps.cc65-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone https://github.com/cc65/cc65.git /tmp/cc65-src
+          git -C /tmp/cc65-src checkout "${CC65_COMMIT}"
+          make -C /tmp/cc65-src -j"$(nproc)" ca65 ld65
+          mkdir -p ~/.local/cc65/bin
+          cp /tmp/cc65-src/bin/ca65 /tmp/cc65-src/bin/ld65 ~/.local/cc65/bin/
+
+      - name: Put pinned cc65 on PATH
+        run: |
+          echo "$HOME/.local/cc65/bin" >> "$GITHUB_PATH"
+          ~/.local/cc65/bin/ca65 --version
+          ~/.local/cc65/bin/ld65 --version
+
+      - name: Test, lint, and run the Wave 2 pipeline
+        run: |
+          cargo test --manifest-path tools/5a22lm-cli/Cargo.toml
+          cargo clippy --manifest-path tools/5a22lm-cli/Cargo.toml --all-targets -- -D warnings
+          cargo build --release --manifest-path tools/5a22lm-cli/Cargo.toml
+          tools/5a22lm-cli/target/release/5a22lm-cli all
+          tools/5a22lm-cli/target/release/5a22lm-cli rom-check build/blank.sfc

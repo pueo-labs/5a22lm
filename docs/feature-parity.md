@@ -2,9 +2,11 @@
 
 This document lists every feature `ricohlm` has and the SNES counterpart planned here. It inventories [`pueo-labs/ricohlm` at `226f112`](https://github.com/pueo-labs/ricohlm/tree/226f112c595388775720f1a1ff604cc18ac45b4d) (main, Dec 8 2026, 1:48 PM PT), read locally.
 
-**Rule.** Every component starts from its `ricohlm` counterpart and then uses the SNES hardware as fully as possible: super everything. Same structure, with "super" upgrades wherever the hardware supports them. Every speed figure stays labeled: nothing here has been measured on a SNES.
+**Rule.** Every component starts from its `ricohlm` counterpart and then uses the SNES hardware as fully as possible: super everything. Same checkpoint, same int8 rule, same parity ladder, same cartridges, same Rust verbs. The SNES changes the machine under them: signed PPU multiply, 128 KiB WRAM, DMA, FastROM, layers, Mode 7, and SPC700. A row is done only when its acceptance check in section 7 is green in CI.
 
-**Status** is *planned* for every row: this repository has docs only. Wave numbers refer to [ROADMAP.md](../ROADMAP.md). "Differs" means the SNES forces a different shape; the reason is in the last column.
+**Live NES tree.** Re-read at `226f112` on Dec 8, 2026. That commit is still `origin/main`. It is the inventory below: 17 build targets, the Rust CLI verbs in section 7, and the kit ABI. ricohlm's own roadmap calls waves 1 through 25 done in emulation. Physical NES proof is still issue #3. This repo does not start its Super games until its own Wave 6 receipt exists.
+
+**This revision.** Wave 2 platform is in the tree: blank SlowROM LoROM, header and checksum, Rust rules R1-R6 with a planted self-test, `tools/audit/auditor.s` assembling, hygiene, and GitHub-hosted CI. The converter, the integer reference, the kernels, and every cartridge below that are not built yet. The kernel rules they must follow are in [optimization.md](optimization.md).
 
 ## 1. Repository structure and documents
 
@@ -111,3 +113,97 @@ ricohlm ships 17 build targets. The five stock and Midnight Signal targets are b
 | MMC5 multiplier | No MMC5 exists on SNES; the PPU multiplier replaces it and is signed. |
 | Mapper bank switching | Plain LoROM decoding; no bank registers. |
 | Python-to-Rust cutover (ricohlm Wave 12) | Not needed: host tooling is Rust from the start. |
+
+## 7. Acceptance, so a row can turn done
+
+Wave numbers are the same ones as [ROADMAP.md](../ROADMAP.md). "Super" on a game means the hardware in the games table, not a bigger model. The model stays `stories260K` on every row.
+
+### CLI verbs
+
+Each verb prints a result and returns a non-zero exit code on failure. `--json` is one object. `--repo-root` selects the checkout.
+
+| Verb | NES behavior this must match | Super or forced difference | Wave | Done when |
+| --- | --- | --- | --- | --- |
+| `doctor` | tools present, pinned SHA-256 of `stories260K.bin` and `tok512.bin` | ca65 and ld65, no sim65 | 2 | CI runs it. Model hashes are checked when the files are passed. |
+| `audit` | rules R1-R5, planted failures, auditor binary runs | R6 requires `.p816`. The binary assembles now and runs under the pinned emulator in Wave 5 (D14). SA-1 and Super FX operands are rejected on the stock tree | 2, executed in 5 | Planted R1-R6 fail, the real tree passes, `auditor.s` assembles |
+| `hygiene` | no weights, ROMs, Python, em dash, en dash, emoji, `cancel-in-progress` | also rejects `.sfc` and `.smc`, and a self-hosted runner | 2 | CI |
+| `build --target blank` | ricohlm's first boot ROM, retargeted | 32 KiB SlowROM LoROM, phosphor "5A22LM", checksum, `SEI/CLC/XCE` reset | 2 | `rom-check` passes in CI |
+| `rom-check` | header, vectors, digests, no clobber of a bad image | LoROM geometry, checksum identity, reset contract, 8 MiB cap | 2 | rejects a flipped byte and a 512-byte copier header |
+| `convert` | per-row int8, tokenizer, LUTs, byte-identical across two runs | no MMC5 row-sum table and no quarter-square table | 2 | two runs, same manifest hash |
+| `build` of both stock terminals | story terminal and model inspector | SlowROM and FastROM of one LoROM, 256-position context, DMA text | 4 | T1 and T2 in two emulators |
+| `t0` | each kernel bit-exact, including edge vectors | PPU-multiplier matvec instead of quarter-square and MMC5 | 3 | CI, and the NMI-between-operands test |
+| `t3` | top-1, KL, logit gap, zero residual saturation | same gates, same prompts | 3 | CI |
+| `t1t2` | layer digests and token ids plus CRC-16 | dumped from the SNES harness | 4 | both speed builds |
+| `build-all` | all present targets | the Super list in section 5, as each wave adds one | 4 to 25 | every target that exists |
+| `replay` | fail-closed pad replay and negative controls | SNES pad | 6 | a planted false pass is rejected |
+| `midnight` | Act 1, two endings, cancel, `MODEL: OFF`, EN and JA | shorter waits, SRAM, SPC700 | 7 to 9 | the replay suite |
+| `kit` | Notice Board, Museum, Comet Dispatch | Mode 7 map on Comet Dispatch only, outside inference | 10 to 11 | solutions and scores identical with MODEL ON and OFF |
+| `research` | Desk, Painter, Voice, then the later carts the NES CLI folds in | SPC700 speech, 4bpp tiles | 13 to 25 | each cart's own replay |
+| `eval` | held-out PPL, long-context stress, decoding bake-off, top-k parity | stress runs use the 256-position cap | 17 to 20 | receipt file, parity tier on every speed |
+| `run` | host integer generation, KV prefix save and load | prefix lives in the WRAM-sized cache | 17 to 20 | token ids match `t2` |
+| `agent` | constrained tool agent inside the context cap | cap is 256, still not the trained 512 | 17 to 20 | invalid tool calls rejected |
+| `foundry` | `prepare`, `smoke-export`, `eval`, custom hashes explicit | only if the owner opens the co-designed track (D4) | 16 | smoke export refuses a silent hash change |
+| `game-maker` | `scaffold`, `tokenize`, `verify`, `create`, `prompt` | scaffolds 65816 and the kit ABI | 21 to 25 | scaffold verifies with no network in the default provider |
+| `playtest`, `speedrun` | graph coverage and a budgeted route bench | SNES routes | 21 to 25 | negative controls fail closed |
+| `mesen-verify`, second emulator | independent lineage | MesenCE plus `ares` or `bsnes`, headless support still unverified | 5 to 6 | both agree on token ids |
+| `pack` | payload extract for a programmer | LoROM image, no copier header | 9 | round-trip hash |
+| `all` | the pipeline above | grows as verbs land. Wave 2 runs audit, blank build, hygiene | 2 onward | CI |
+
+### Kit ABI
+
+The NES runtime exports `RICOHLM_ABI_VER = $01` with `rt_init`, `rt_begin_job`, `rt_step`, `rt_get_fragment`, and `rt_cancel`. States are not-init, ready, busy, fragment, done, cancel, context-full, and error. Refusals return carry set and do not clobber the in-flight job. Fragments are read once. Cancel is checked at every layer boundary.
+
+The SNES ABI keeps those calls, those states, and those refusal rules. `RT_MAX_CONTEXT` becomes 256. Cancel is still checked at layer boundaries, and the NMI path only sets the flag (optimization rule 17), because the PPU multiplier latch replaces the NES "NMI must not touch the mapper" rule. Zero page is not the NES map. The direct page holds the ABI words. The low 8 KiB mirror holds activations. The KV array is one block in WRAM. The first consumer is Super Village Notice Board, with no Midnight Signal code copied. Acceptance is the same lifecycle suite ricohlm runs under `sim65`: not-ready, bad argument, context full, busy preserved, read-once, cancel, and epoch wrap. Here it runs on the Wave 5 emulator.
+
+### Picture
+
+The NES carts are 2bpp. A Super cart is the same game drawn again for this machine, at 256x224.
+
+- Backgrounds default to Mode 1: two 4bpp layers and one 2bpp layer. A scene may use another mode when it needs it.
+- Sprites are 4bpp, 8x8 and 16x16, on the sprite layer, inside the per-line limit.
+- The stock terminal and Super Midnight Signal stay phosphor green or amber on true black.
+- The other games use real SNES palettes. No neon, no magenta, no stretched NES tile, no Nintendo art.
+- Mode 7 (orbital map, painter turn, pond) runs only while the multiplier is idle (D3, D17).
+
+### Agent stack
+
+This is not a chat product with extra menus. The harness is the feature, and a conversation is one client of it.
+
+- Context is engineered: a visible budget, a hard cap at 256 positions, and a KV-prefix cache so a repeated prefix is not prefilled again.
+- Tools are constrained. A call outside the grammar is rejected. The 65816 keeps scores, clues, and progression.
+- Evals sit beside the games: token parity, held-out fidelity, a decoding bake-off, and the game check that MODEL ON and MODEL OFF produce the same solution and the same score.
+- Host verbs `run`, `agent`, `eval`, and `game-maker` are that harness from the keyboard side. Super Agent Studio is the same harness on the pad, with the on-cart tokenizer, the benchmark, and spoken read-aloud.
+- Midnight Desk and Signal Voice are two carts that talk. They do not define the agent work.
+
+### Games, and what super means for each
+
+The behavior contract does not change. The model never owns clues, scores, or progression. `MODEL: OFF` shows only authored text. `B` cancels at a layer boundary and leaves no stale tokens. Saves survive a power cut at any byte: the old slot or the new slot is valid. The picture follows the section above.
+
+| Super cartridge | Must still do | What the SNES adds | Wave |
+| --- | --- | --- | --- |
+| Stock terminal, SlowROM and FastROM | presets, pad keyboard, on-cart tokenizer, greedy default, temperature, top-k, repetition penalty, inspector, phosphor green or amber | 256-position context, DMA text, more layers | 4 |
+| Super Midnight Signal, EN and JA | Act 1 choice, two endings, separate seeds, dual-slot save | battery SRAM via DMA, background layers, SPC700 radio | 7 to 9 |
+| Super Village Notice Board | three boards, bounded live burst, instant model-off | WRAM workspace, DMA copies | 10 |
+| Super Museum of Missing Things | puzzle answers identical with the model on or off | more colors, SRAM receipt | 11 |
+| Super Comet Dispatch | 60 Hz routing, identical score with the model on or off | Mode 7 orbital map between inference steps | 11 |
+| Super Midnight Desk | original character, motif, visible context budget, cancel | longer context, SPC700 motif | 13 |
+| Super Prompt Painter | authored tiles, grammar, repeat-seed identical picture | 4bpp tiles, Mode 7 only while idle | 14 |
+| Super Signal Voice | speaks a generated line, and a control that does not | SPC700 samples instead of 2A03 formants | 15 |
+| Super Intermission Club | two rooms, isolated state | layers, SPC700 | 21 to 25 |
+| Super Low Water Village | remembered consequence | larger maps, battery SRAM | 21 to 25 |
+| Super Nowhere AM | new show each boot, repro counter, spoken lines | SPC700 speech, dual-slot counter | 21 to 25 |
+| Super TURTLE | multi-day pond, the pace is the point | Mode 7 water between steps, SRAM | 21 to 25 |
+| Super PULSE DECK | groove keeps running while the model thinks | SPC700 8-voice samples instead of four 2A03 channels | 21 to 25 |
+| Super Agent Studio | on-screen keyboard, tok512 encode, benchmark tab | H/V-counter benchmark, SPC700 read-aloud | 21 to 25 |
+
+### Review gate on every wave
+
+Before a wave is pushed to main:
+
+1. CI on that revision is green. The author does not certify their own new tests. CI does.
+2. Bug hunt: each defect found in the wave gets a regression test. Planted failures stay planted.
+3. Security: the CLI does not build shell strings, does not follow symlinks while scanning source, caps the bytes it reads, pins model hashes before trusting them, and adds no crate beyond `sha2` and `flate2`. Workflows stay on GitHub-hosted runners with no `cancel-in-progress`.
+4. A number-format or table change updates [math.md](math.md) in the same commit. A cycle-count change follows section 7 of [optimization.md](optimization.md).
+5. Speed text keeps its parity tier. Hardware text waits for Wave 6.
+
+Waves 26, 27, and 28 in the roadmap are a second bug hunt, a second security pass, and a measured pass over the playbook, after the cartridge list exists. One pass during each wave is not the last pass.

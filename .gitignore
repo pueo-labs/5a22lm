@@ -1,5 +1,6 @@
 # Build output
 /build/
+/tools/5a22lm-cli/target/
 /tools/ricohlm-cli/target/
 *.o
 *.lst

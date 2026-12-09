@@ -175,3 +175,7 @@ The NESdev Wiki returned an access error to automated fetches, so no NES-side cl
 6. Quality cost of int4 and post-training ternary quantization for these particular small checkpoints (see [math.md](math.md) section 6).
 7. Whether any open llama2.c-format checkpoint exists between 260K and 15M parameters. The llama2.c and tinyllamas listings checked here show none.
 8. The PPU multiplier's latch behavior when NMI or HDMA writes interleave (documented by SNESdev, untested here).
+
+## 8. Optimization rules, rechecked Dec 8, 2026
+
+The kernel and cartridge rules are in [optimization.md](optimization.md). They restate the timing and multiply pages above as instructions: FastROM code, weights streamed from ROM, hot state in the low WRAM mirror, 16-bit accumulator with 8-bit index, no self-modifying stub, NMI limited to a cancel flag. The SNESdev Timing page was revised May 14, 2026 and the Multiplication page Mar 3, 2026. Nothing in those revisions changes the clocks in section 1 or the multiply behavior in section 3. The assembler pin is cc65 V2.19, commit `555282497c3ecf8b313d87d5973093af19c35bd5` (decision D16). Its version string reads `V2.18 - Git 5552824`.

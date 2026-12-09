@@ -1,0 +1,250 @@
+//! Offline host CLI for 5a22lm. Wave 2 verbs are doctor, audit, hygiene,
+//! build (blank only), rom-check, and all. Later verbs arrive with their wave.
+
+mod audit;
+mod hygiene;
+mod rombuild;
+mod sfc;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use sfc::SfcReport;
+
+fn main() -> ExitCode {
+    match dispatch() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("{err}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn dispatch() -> Result<(), String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
+        print_help();
+        return Ok(());
+    }
+    let json = args.iter().any(|a| a == "--json");
+    let repo = repo_flag(&args)?;
+    match args[0].as_str() {
+        "doctor" => cmd_doctor(&repo, &args, json),
+        "audit" => finish("audit", json, audit::audit_repo(&repo)),
+        "hygiene" => finish("hygiene", json, hygiene::run_hygiene(&repo)),
+        "build" => cmd_build(&repo, &args, json),
+        "rom-check" => cmd_rom_check(&args, json),
+        "all" => cmd_all(&repo, json),
+        other => Err(format!(
+            "unknown verb '{other}'. Wave 2 verbs: doctor, audit, hygiene, build, rom-check, all"
+        )),
+    }
+}
+
+fn cmd_doctor(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
+    let ca65 = rombuild::tool_version("ca65")?;
+    let ld65 = rombuild::tool_version("ld65")?;
+    let mut detail = format!("ca65: {ca65}\nld65: {ld65}");
+    let model = flag_path(args, "--model");
+    let tok = flag_path(args, "--tokenizer");
+    let allow = args.iter().any(|a| a == "--allow-custom-hashes");
+    if let Some(path) = model {
+        detail.push_str(&check_hash(
+            repo,
+            &path,
+            "model",
+            sfc::EXPECTED_MODEL_SHA256,
+            allow,
+        )?);
+    }
+    if let Some(path) = tok {
+        detail.push_str(&check_hash(
+            repo,
+            &path,
+            "tokenizer",
+            sfc::EXPECTED_TOK_SHA256,
+            allow,
+        )?);
+    }
+    finish("doctor", json, Ok(detail))
+}
+
+fn check_hash(
+    repo: &Path,
+    path: &Path,
+    label: &str,
+    expected: &str,
+    allow: bool,
+) -> Result<String, String> {
+    let full = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        repo.join(path)
+    };
+    let bytes = read_capped(&full, 16 * 1024 * 1024)?;
+    let got = sfc::sha256_hex(&bytes);
+    if !allow && got != expected {
+        return Err(format!(
+            "{label} SHA-256 mismatch for {}\n  expected: {expected}\n  actual:   {got}",
+            full.display()
+        ));
+    }
+    Ok(format!("\n{label}: {got}"))
+}
+
+fn cmd_build(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
+    let target = flag_value(args, "--target").unwrap_or_else(|| "blank".to_string());
+    if target != "blank" {
+        return Err(format!(
+            "target '{target}' is a later wave. Wave 2 builds only 'blank'"
+        ));
+    }
+    let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/blank.sfc"));
+    let force = args.iter().any(|a| a == "--force");
+    let dry = args.iter().any(|a| a == "--dry-run");
+    let report = rombuild::build_blank(repo, &out, force, dry)?;
+    let detail = if dry {
+        format!("dry-run blank -> {}", out.display())
+    } else {
+        format_report(&report, &out)
+    };
+    finish("build", json, Ok(detail))
+}
+
+fn cmd_rom_check(args: &[String], json: bool) -> Result<(), String> {
+    let Some(path) = args.iter().skip(1).find(|s| !s.starts_with('-')) else {
+        return Err("rom-check needs a .sfc path".to_string());
+    };
+    let bytes = read_capped(Path::new(path), sfc::MAX_ROM)?;
+    let report = sfc::inspect(&bytes)?;
+    finish(
+        "rom-check",
+        json,
+        Ok(format_report(&report, Path::new(path))),
+    )
+}
+
+fn cmd_all(repo: &Path, json: bool) -> Result<(), String> {
+    let audit = audit::audit_repo(repo)?;
+    let out = repo.join("build/blank.sfc");
+    let report = rombuild::build_blank(repo, &out, true, false)?;
+    let built = format_report(&report, &out);
+    let hygiene = hygiene::run_hygiene(repo)?;
+    finish("all", json, Ok(format!("{audit}\n{built}\n{hygiene}")))
+}
+
+fn format_report(report: &SfcReport, path: &Path) -> String {
+    format!(
+        "{}: title \"{}\" map ${:02X} {} {} bytes checksum ${:04X} reset ${:04X}",
+        path.display(),
+        report.title,
+        report.map_mode,
+        if report.fastrom { "FastROM" } else { "SlowROM" },
+        report.bytes,
+        report.checksum,
+        report.reset
+    )
+}
+
+fn finish(verb: &str, json: bool, result: Result<String, String>) -> Result<(), String> {
+    match result {
+        Ok(detail) => {
+            if json {
+                println!(
+                    "{{\"ok\":true,\"verb\":\"{}\",\"detail\":\"{}\"}}",
+                    verb,
+                    json_escape(&detail)
+                );
+            } else {
+                println!("{detail}");
+            }
+            Ok(())
+        }
+        Err(err) => {
+            if json {
+                println!(
+                    "{{\"ok\":false,\"verb\":\"{}\",\"detail\":\"{}\"}}",
+                    verb,
+                    json_escape(&err)
+                );
+            }
+            Err(err)
+        }
+    }
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::new();
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn flag_value(args: &[String], name: &str) -> Option<String> {
+    args.iter()
+        .position(|a| a == name)
+        .and_then(|i| args.get(i + 1))
+        .cloned()
+}
+
+fn flag_path(args: &[String], name: &str) -> Option<PathBuf> {
+    flag_value(args, name).map(PathBuf::from)
+}
+
+fn repo_flag(args: &[String]) -> Result<PathBuf, String> {
+    if let Some(p) = flag_path(args, "--repo-root") {
+        return p.canonicalize().map_err(|e| format!("repo root: {e}"));
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .map_err(|e| format!("repo root: {e}"))
+}
+
+fn read_capped(path: &Path, cap: usize) -> Result<Vec<u8>, String> {
+    let meta = fs::metadata(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    if meta.len() as usize > cap {
+        return Err(format!(
+            "{} is {} bytes, over the {} byte cap",
+            path.display(),
+            meta.len(),
+            cap
+        ));
+    }
+    fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))
+}
+
+fn print_help() {
+    println!(
+        "5a22lm-cli 0.1.0 - offline Rust developer CLI for 5a22lm
+
+USAGE:
+  5a22lm-cli <VERB> [OPTIONS]
+
+WAVE 2 VERBS:
+  doctor    [--model <path>] [--tokenizer <path>] [--allow-custom-hashes] [--json]
+            Check ca65 and ld65. With --model and --tokenizer, check the pinned SHA-256.
+  audit     Assemble tools/audit/auditor.s and scan src/ for rules R1-R6,
+            including the planted self-test.
+  hygiene   Reject tracked weights, ROM images, Python, em dashes, en dashes,
+            emoji, cancel-in-progress, and self-hosted runners.
+  build     --target blank [--out <file.sfc>] [--force] [--dry-run] [--json]
+            Assemble the phosphor blank SlowROM LoROM and patch its checksum.
+  rom-check <file.sfc> [--json]
+            Check LoROM geometry, header, checksum, and the SEI/CLC/XCE reset.
+  all       Run audit, build build/blank.sfc, and hygiene.
+
+Later waves add convert, t0, t3, t1t2, the Super cartridges, and the rest of
+the ricohlm verb list. Pass --repo-root <dir> when the checkout is not the
+default. --json prints one object and still uses the exit code."
+    );
+}

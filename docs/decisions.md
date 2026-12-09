@@ -68,3 +68,23 @@ Each call is made from the research in [research.md](research.md) and [math.md](
 **Call (Dec 8, 2026, owner requests at 7:03 and 7:05 PM PT):** Mirror ricohlm's repository structure, README sections and order, docs layout and file names, roadmap waves, principles wording, CI shape and tooling layout. Change only what SNES hardware forces, and note each difference in [feature-parity.md](feature-parity.md). Every component starts from its ricohlm counterpart, then uses the SNES hardware as fully as possible.
 **Why:** The owner asked for the SNES version to be extremely similar to the NES one, with super upgrades where the hardware supports them.
 **Applied:** `docs/hardware-budget.md` became `docs/research.md` (platform facts) and `docs/math.md` (budgets, speed, sizing); `docs/sources.md` was merged into `docs/research.md` section 6; `docs/lessons-from-ricohlm.md` became `docs/ricohlm-review.md`; `.gitignore`, `.gitattributes`, `CLAUDE.md` and `AGENTS.md` follow ricohlm's.
+
+## D14. The language auditor runs in Rust until a 65816 emulator is pinned
+
+**Call (Dec 8, 2026):** `5a22lm-cli audit` enforces rules R1-R6 and a planted self-test. `tools/audit/auditor.s` states the same rules and must assemble. Wave 5 runs that binary on the pinned headless emulator, and the two results must agree.
+**Why:** `sim65` executes 6502 and 65C02 only. Shipping a 65816 file that nothing runs would hide a rotten auditor. Shipping only the Rust scanner would drop the "the rules live in 65816" half of the language rule. Both exist, and the Rust half is the one CI can execute today.
+
+## D15. Kernel shape follows the optimization playbook
+
+**Call:** FastROM code, weights streamed from ROM, hot vectors in the low 8 KiB WRAM mirror, KV cache in the rest of WRAM, 16-bit accumulator and 8-bit index in the MAC loop, no self-modifying stub, NMI limited to the joypad and a cancel flag. The full list is [optimization.md](optimization.md).
+**Why:** Operand movement dominates the PPU multiply on this machine. The NES habits that do not survive the move are the RAM code stub, the unsigned multiply correction, and mapper banking inside the inner loop.
+
+## D16. Assembler pin
+
+**Call:** ca65 and ld65 are cc65 V2.19, commit `555282497c3ecf8b313d87d5973093af19c35bd5`. CI builds that commit from source. The binaries report `V2.18 - Git 5552824`, which is the version string that release publishes.
+**Why:** V2.19 is the latest stable cc65 release and it assembles 65816, including `.p816` and `.smart` register-width tracking. A newer snapshot is not the stable pin.
+
+## D17. Picture: phosphor for the terminal and the radio, 16-bit for the other games
+
+**Call (Dec 8, 2026):** The stock terminal and Super Midnight Signal stay phosphor green or amber on true black. The other Super games are redrawn for the SNES: 256x224, 4bpp backgrounds and sprites, the background mode the scene needs. Mode 7 only while inference is idle. No neon and no magenta. No NES tile stretched to 16-bit, and no Nintendo art.
+**Why:** The owner asked for the same games, rebuilt with what the SNES can show. The phosphor gate still binds the terminal and the radio. It does not flatten Turtle, the museum, or the groovebox to two colors. The model stays `stories260K`. The picture is the super part.

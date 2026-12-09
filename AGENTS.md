@@ -1,10 +1,10 @@
 # 5a22lm
 
-An open-weight transformer (`stories260K`, int8, no training) running on a stock SNES cartridge in 100% 65816 assembly, verified token by token against a host integer reference. See [README.md](README.md) and [ROADMAP.md](ROADMAP.md). **Status: docs and research only.** There is no code, ROM or CI in this repository yet.
+An open-weight transformer (`stories260K`, int8, no training) running on a stock SNES cartridge in 100% 65816 assembly, verified token by token against a host integer reference. See [README.md](README.md) and [ROADMAP.md](ROADMAP.md). **Status: Wave 2 platform.** Blank LoROM, Rust CLI, and CI are in the tree. The model, kernels, and Super games are not.
 
 ## Layout and seams
-- Product (planned): `src/` and `examples/` (ca65 65816 assembly only) and `cfg/` (ld65 linker configs).
-- Tooling, never linked into the ROM (planned): `tools/5a22lm-cli/` (all maintained host utilities, converter, float and integer references, kernel parity driver, controller replay suites and hygiene checker, in Rust), `tools/audit/auditor.s` (language-rule auditor, 65816), and `test/emu/` (emulator verification scripts).
+- Product: `src/` and `examples/` (ca65 65816 assembly only) and `cfg/` (ld65 linker configs). `examples/` arrives with the kit.
+- Tooling, never linked into the ROM: `tools/5a22lm-cli/` (Rust host CLI) and `tools/audit/auditor.s` (65816 auditor source). `test/emu/` arrives with the emulator job.
 - Sources of truth: `README.md`, `ROADMAP.md`, `docs/math.md`, `docs/research.md`, `docs/verification.md`. Source, tests and linker configs outrank prose.
 - All maintained host utility code and tests use Rust. The repository is 65816 on cart and Rust on host, with no Python or other in-repo host fallback. This does not change the 65816 cartridge rule.
 - Start every component from its `ricohlm` counterpart, then use the SNES hardware as fully as possible ([docs/feature-parity.md](docs/feature-parity.md)).
@@ -44,7 +44,7 @@ Work here may come from several agent tools, and sessions can end partway throug
 <!-- end agent-baseline v1 -->
 
 ## Verify
-Nothing to verify yet. Once the Rust host CLI exists, the plan mirrors `ricohlm`: `cargo test` plus `cargo run --release -- all`, covering the 65816 language-rule auditor, converter reproducibility, ROM builds with header checks, kernel parity, the integer-versus-float fidelity gate, layer and token parity, fail-closed pad replays, kit and game cartridges, and repository hygiene, with an independent emulator job beside it.
+Wave 2: `cargo test --manifest-path tools/5a22lm-cli/Cargo.toml` and `cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- all`. That covers the auditor and its planted failures, the blank LoROM header and checksum, and hygiene. Later waves add converter reproducibility, kernel parity, the integer-versus-float gate, layer and token parity, fail-closed pad replays, the kit, the Super games, and an independent emulator job. The author of a change does not certify it. CI does.
 
 ## Repository gates
 - **Language rule:** the ROM is built only from ca65 65816 assembly in `src/` and converter-produced tables. No C, no cc65 runtime library, no third-party 65816 code, no copied routines. Tooling stays in `tools/` and `test/` and is never linked into the ROM.
