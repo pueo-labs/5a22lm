@@ -23,10 +23,19 @@ pub fn run_hygiene(repo: &Path) -> Result<String, String> {
             continue;
         }
         let full = repo.join(rel);
+        // Classify before opening. A symlink would be followed by the read,
+        // a fifo would block, and an oversize file used to be skipped, which
+        // hid an em dash or a cancel-in-progress line past the cap.
+        if let Err(reason) = text_file_reason(&full) {
+            errors.push(format!("{reason}: {rel}"));
+            continue;
+        }
         let bytes = match crate::sfc::read_capped(&full, TEXT_CAP) {
             Ok(bytes) => bytes,
-            Err(err) if skip_unreadable(&err) => continue,
-            Err(err) => return Err(format!("read {rel}: {err}")),
+            Err(err) => {
+                errors.push(format!("read {rel}: {err}"));
+                continue;
+            }
         };
         let text = match String::from_utf8(bytes) {
             Ok(t) => t,
@@ -65,10 +74,21 @@ pub fn policy_hits(rel: &str, content: &str) -> Vec<String> {
     errors
 }
 
-fn skip_unreadable(err: &str) -> bool {
-    err.contains("not a regular file")
-        || err.contains("byte cap")
-        || err.contains("No such file")
+/// Why this path must not be opened. `Ok(())` means it is a regular file
+/// inside the read cap.
+fn text_file_reason(path: &Path) -> Result<(), String> {
+    let meta = std::fs::symlink_metadata(path)
+        .map_err(|e| format!("tracked text file is missing ({e})"))?;
+    if meta.file_type().is_symlink() {
+        return Err("tracked text file is a symlink".to_string());
+    }
+    if !meta.file_type().is_file() {
+        return Err("tracked text file is not a regular file".to_string());
+    }
+    if meta.len() > TEXT_CAP as u64 {
+        return Err(format!("tracked text file is over the {TEXT_CAP} byte cap"));
+    }
+    Ok(())
 }
 
 fn is_emoji(ch: char) -> bool {
@@ -94,7 +114,7 @@ mod tests {
     }
 
     #[test]
-    fn an_oversize_text_file_is_not_read_and_a_small_dash_still_fails() {
+    fn an_oversize_text_file_is_rejected_and_a_small_dash_still_fails() {
         let dir = std::env::temp_dir().join(format!("a22lm-hyg-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -111,12 +131,64 @@ mod tests {
             file.write_all("\u{2014}".as_bytes()).unwrap();
             file.set_len((TEXT_CAP as u64) + 1).unwrap();
         }
-        let passed = run_hygiene(&dir).unwrap();
-        assert!(passed.contains("passed"), "{passed}");
+        let err = run_hygiene(&dir).unwrap_err();
+        assert!(err.contains("byte cap"), "{err}");
+        assert!(!err.contains("em dash"), "{err}");
+        std::fs::remove_file(&big).unwrap();
         std::fs::write(dir.join("note.md"), "a \u{2014} b").unwrap();
         let err = run_hygiene(&dir).unwrap_err();
         assert!(err.contains("em dash"), "{err}");
         std::fs::remove_file(dir.join("note.md")).unwrap();
+        assert!(run_hygiene(&dir).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_text_symlink_or_fifo_is_rejected_without_opening() {
+        let dir = std::env::temp_dir().join(format!("a22lm-hyg-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let init = std::process::Command::new("git")
+            .arg("init")
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(init.status.success());
+        let link = dir.join("note.md");
+        std::os::unix::fs::symlink("/no/such/5a22lm-hygiene-target", &link).unwrap();
+        let err = run_hygiene(&dir).unwrap_err();
+        assert!(err.contains("symlink"), "{err}");
+        assert!(!err.contains("No such file"), "{err}");
+        std::fs::remove_file(&link).unwrap();
+        // Git does not list an untracked fifo. A cached path whose worktree
+        // inode was replaced with one is still listed, and opening it blocks.
+        let tracked = dir.join("pipe.md");
+        std::fs::write(&tracked, b"plain\n").unwrap();
+        let added = std::process::Command::new("git")
+            .args(["add", "pipe.md"])
+            .current_dir(&dir)
+            .status()
+            .unwrap();
+        assert!(added.success());
+        std::fs::remove_file(&tracked).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(&tracked)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let err = run_hygiene(&dir).unwrap_err();
+        assert!(err.contains("not a regular file"), "{err}");
+        std::fs::remove_file(&tracked).unwrap();
+        let removed = std::process::Command::new("git")
+            .args(["rm", "-f", "--cached", "-q", "pipe.md"])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(
+            removed.status.success(),
+            "{}",
+            String::from_utf8_lossy(&removed.stderr)
+        );
         assert!(run_hygiene(&dir).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
     }

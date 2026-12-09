@@ -68,6 +68,16 @@ fn scan_file(path: &Path, out: &mut Vec<Violation>) -> Result<(), String> {
         });
         return Ok(());
     }
+    // A fifo or device would block or hang if it were opened.
+    if !meta.file_type().is_file() {
+        out.push(Violation {
+            rule: "R1",
+            path: path.display().to_string(),
+            line: 0,
+            detail: "cartridge source is not a regular file".to_string(),
+        });
+        return Ok(());
+    }
     let ext = ext_of(path);
     let rel = path.display().to_string();
     if ext != "s" && ext != "inc" {
@@ -368,7 +378,9 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>, depth: u32) -> Result<(), String> {
         }
         if meta.is_dir() {
             walk(&path, out, depth + 1)?;
-        } else if meta.is_file() {
+        } else {
+            // A fifo, socket, or device is recorded too. scan_file rejects
+            // it without opening it.
             out.push(path);
         }
     }
@@ -492,6 +504,28 @@ mod tests {
             violations
                 .iter()
                 .any(|v| v.rule == "R1" && v.detail.contains("symlink")),
+            "{violations:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_fifo_is_rejected_and_not_opened() {
+        let dir = std::env::temp_dir().join(format!("a22lm-audit-fifo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let fifo = dir.join("pipe.s");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let mut violations = Vec::new();
+        audit_tree(&dir, &mut violations).unwrap();
+        assert!(
+            violations
+                .iter()
+                .any(|v| { v.rule == "R1" && v.detail.contains("not a regular file") }),
             "{violations:?}"
         );
         let _ = std::fs::remove_dir_all(&dir);

@@ -37,7 +37,7 @@ The build contract is [docs/feature-parity.md](docs/feature-parity.md) section 7
 
 1. Its acceptance checks are in CI and that CI is green. New tests are judged by CI, not by the author.
 2. A bug-hunt pass on the wave added a regression test for each defect. Planted failures stay planted.
-3. A security pass: no shell-string commands, no symlink walks out of the source tree, capped reads, SHA-256 before a model is trusted, crates limited to `sha2` and `flate2`, GitHub-hosted runners, no `cancel-in-progress`.
+3. A security pass: no shell-string commands, no symlink walks out of the source tree or out of a tracked text file, no skipped oversize text file, capped reads, SHA-256 before a model is trusted, crates limited to `sha2` and `flate2`, GitHub-hosted runners, no `cancel-in-progress`.
 4. Docs changed by the wave land in the same commit. A math or table change updates [docs/math.md](docs/math.md). A cycle count follows the kernel acceptance rule in the playbook.
 5. The next wave does not start against a red main.
 
