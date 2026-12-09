@@ -134,6 +134,12 @@ Each refusal is a slower idea on this bus.
 - Weights encoded as immediate operands are generated code. The language rule is hand-written assembly plus data tables (rule 22).
 - A framebuffer in WRAM duplicates VRAM. The CPU keeps one nametable row and lets the PPU hold the screen.
 
+### 6.5 Benchmark mode
+
+The assistant cartridge keeps a benchmark mode beside the pad session. A round is the five stations, one step each, inside the 256-token budget. The mode runs 3 rounds. Each station records the gap, whether the phrase was scored, the tool, the context length, and the CRC-16/CCITT of the token ids, low byte first, init `$FFFF`. The rounds must match. That match is the proof the loop repeats. The console clock is an H/V latch around one round. This revision does not have that latch.
+
+The host `agent` verb runs the same 3 rounds on the integer reference. `all` runs the model-free copy: one fixed script, 3 times, and the rounds agree, including that token CRC. The model receipt stays out of CI. The measured gaps, lengths, and CRCs are in [feature-parity.md](feature-parity.md). The host milliseconds there are a host time. They are not a console time and not a seconds-per-token figure.
+
 ## 7. How the two open choices plug in
 
 | Open issue | What it may change | What it has to keep |

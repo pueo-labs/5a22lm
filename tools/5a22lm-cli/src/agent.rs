@@ -12,6 +12,9 @@ use crate::tools::{DONE_TOOL, HALF_NAT_Q9, TOOL_COUNT};
 
 pub const BUDGET: usize = 256;
 pub const STEP_CAP: usize = 4;
+/// The assistant benchmark runs the same script this many times.
+/// The rounds must agree. Three is enough to catch a leak between runs.
+pub const ROUNDS: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stop {
@@ -126,6 +129,39 @@ fn assemble(
     context::assemble(prefix, card, &refs, budget)
 }
 
+/// CRC-16/CCITT of the token ids, low byte first, init `0xFFFF`.
+/// The cartridge benchmark stores this beside the tool and the length.
+pub fn token_crc(tokens: &[usize]) -> Result<u16, String> {
+    let mut crc = 0xFFFF_u16;
+    for &id in tokens {
+        let id = u16::try_from(id).map_err(|_| format!("token id {id} does not fit in u16"))?;
+        crc = crate::ref_model::crc16_update_token(crc, id);
+    }
+    Ok(crc)
+}
+
+/// Every round must stop the same way, choose the same tools, and keep the same tokens.
+pub fn require_same(rounds: &[Trace]) -> Result<(), String> {
+    if rounds.len() < 2 {
+        return Err("a benchmark needs at least two rounds".to_string());
+    }
+    let first = &rounds[0];
+    for (i, round) in rounds.iter().enumerate().skip(1) {
+        if round.stop != first.stop
+            || round.tokens != first.tokens
+            || round.steps.len() != first.steps.len()
+        {
+            return Err(format!("round {i} diverged from round 0"));
+        }
+        for (n, (a, b)) in first.steps.iter().zip(round.steps.iter()).enumerate() {
+            if a.tool != b.tool || a.gap != b.gap || a.by_phrase != b.by_phrase || a.len != b.len {
+                return Err(format!("round {i} step {n} diverged"));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn check() -> Result<String, String> {
     let prefix = vec![1, 2, 3];
     let card = vec![9];
@@ -153,13 +189,19 @@ pub fn check() -> Result<String, String> {
         phrase: 1,
         observation: vec![14],
     };
-    let trace = run(
-        &prefix,
-        &card,
-        &[wide.clone(), narrow.clone(), done, ignored],
-        BUDGET,
-        STEP_CAP,
-    )?;
+    let mut rounds = Vec::with_capacity(ROUNDS);
+    for _ in 0..ROUNDS {
+        rounds.push(run(
+            &prefix,
+            &card,
+            &[wide.clone(), narrow.clone(), done.clone(), ignored.clone()],
+            BUDGET,
+            STEP_CAP,
+        )?);
+    }
+    require_same(&rounds)?;
+    let trace = &rounds[0];
+    let crc = token_crc(&trace.tokens)?;
     if trace.stop != Stop::Done || trace.steps.len() != 3 {
         return Err(format!(
             "done stop took {} steps ({:?})",
@@ -200,7 +242,7 @@ pub fn check() -> Result<String, String> {
         return Err("context full did not keep the prefix".to_string());
     }
     Ok(format!(
-        "agent-check: budget {BUDGET}, step cap {STEP_CAP}, {} tools. A gap of {HALF_NAT_Q9} keeps the first token. A smaller gap keeps the phrase. The done tool stops the loop. An observation that cannot sit beside the prefix and the card is not appended. This is not a cartridge trace. MODEL ON versus MODEL OFF is not in this check.",
+        "agent-check: budget {BUDGET}, step cap {STEP_CAP}, {} tools, {ROUNDS} rounds. A gap of {HALF_NAT_Q9} keeps the first token. A smaller gap keeps the phrase. The done tool stops the loop. An observation that cannot sit beside the prefix and the card is not appended. The rounds agree. Token CRC-16 is {crc:04X}. This is not a cartridge trace. MODEL ON versus MODEL OFF is not in this check.",
         TOOL_COUNT
     ))
 }
@@ -213,6 +255,29 @@ mod tests {
     fn the_loop_stops_on_done_and_on_the_budget() {
         let detail = check().expect("agent rule");
         assert!(detail.contains("256"));
+        assert!(detail.contains("3 rounds"));
         assert!(detail.contains("not a cartridge trace"));
+    }
+
+    #[test]
+    fn a_second_round_that_differs_is_rejected() {
+        let prefix = vec![1];
+        let card = vec![2];
+        let keep = Proposal {
+            gap: HALF_NAT_Q9,
+            first: 0,
+            phrase: 1,
+            observation: vec![3],
+        };
+        let flip = Proposal {
+            gap: HALF_NAT_Q9,
+            first: 1,
+            phrase: 1,
+            observation: vec![3],
+        };
+        let first = run(&prefix, &card, &[keep], BUDGET, STEP_CAP).expect("round");
+        let second = run(&prefix, &card, &[flip], BUDGET, STEP_CAP).expect("round");
+        let err = require_same(&[first, second]).expect_err("diverged");
+        assert!(err.contains("diverged"));
     }
 }

@@ -622,15 +622,74 @@ fn trace_stations(tables: &Path, tok_path: &Path) -> Result<String, String> {
         return Err(format!("state card is {} tokens", card.len()));
     }
     let mut model = IntTransformer::load(tables)?;
+    let started = Instant::now();
+    let mut rounds = Vec::with_capacity(crate::agent::ROUNDS);
+    for _ in 0..crate::agent::ROUNDS {
+        rounds.push(one_round(
+            &mut model,
+            &tok,
+            &phrases,
+            &dispatch,
+            &observations,
+            &card,
+        )?);
+    }
+    let elapsed = started.elapsed();
+    for (i, round) in rounds.iter().enumerate().skip(1) {
+        if round != &rounds[0] {
+            return Err(format!("benchmark round {i} diverged from round 0"));
+        }
+    }
     let mut lines = Vec::new();
-    for (group, station) in TOOLS.iter().enumerate() {
+    for (station, mark) in TOOLS.iter().zip(rounds[0].iter()) {
+        let how = if mark.by_phrase { "phrase" } else { "first" };
+        lines.push(format!(
+            "{} gap {} {how} {} len {} crc {:04X}",
+            station.name,
+            mark.gap,
+            TOOLS[mark.tool].name,
+            mark.len,
+            mark.crc
+        ));
+    }
+    let ms = elapsed.as_secs_f64() * 1000.0;
+    let secs = elapsed.as_secs_f64();
+    Ok(format!(
+        "agent: {} stations, {} rounds, budget {}, one step. Rounds agree. {}. Half a nat is {HALF_NAT_Q9} at Q6.9. Host integer reference, {ms:.2} ms for {} rounds ({secs:.5} s). Not a console time. Not a cartridge trace. The cartridge benchmark stores these records and latches H/V around a round. That latch is not in this receipt. MODEL ON versus MODEL OFF is not in this receipt.",
+        lines.len(),
+        crate::agent::ROUNDS,
+        crate::agent::BUDGET,
+        lines.join("; "),
+        crate::agent::ROUNDS
+    ))
+}
+
+#[derive(PartialEq, Eq)]
+struct StationMark {
+    gap: i32,
+    by_phrase: bool,
+    tool: usize,
+    len: usize,
+    crc: u16,
+}
+
+fn one_round(
+    model: &mut IntTransformer,
+    tok: &Tokenizer,
+    phrases: &[Vec<usize>],
+    dispatch: &[usize; 5],
+    observations: &[Vec<usize>],
+    card: &[usize],
+) -> Result<Vec<StationMark>, String> {
+    let mut marks = Vec::with_capacity(TOOLS.len());
+    for group in 0..TOOLS.len() {
         let index = group * CUES[0].len() * NAMES.len();
         let text = scripted_prefix(index)?;
         let ids = tok.encode(&text, true, false);
-        let (logits, pos) = prefill(&mut model, &ids)?;
+        let (logits, pos) = prefill(model, &ids)?;
         let snap = model.snapshot_kv();
-        let phrase = best_phrase(&mut model, &snap, &logits, &phrases, pos)?;
-        let (first, gap) = rank_dispatch(&logits, &dispatch)?;
+        let phrase = best_phrase(model, &snap, &logits, phrases, pos)?;
+        let (first, gap) = rank_dispatch(&logits, dispatch)?;
         let (tool, by_phrase) = crate::agent::choose(gap, first, phrase)?;
         if by_phrase != (gap < HALF_NAT_Q9) || tool >= TOOL_COUNT {
             return Err(format!("{text}: choose broke the gap rule"));
@@ -641,27 +700,23 @@ fn trace_stations(tables: &Path, tok_path: &Path) -> Result<String, String> {
             phrase,
             observation: observations[tool].clone(),
         };
-        let trace = crate::agent::run(&ids, &card, &[proposal], crate::agent::BUDGET, 1)?;
+        let trace = crate::agent::run(&ids, card, &[proposal], crate::agent::BUDGET, 1)?;
         if trace.steps.len() != 1 || trace.steps[0].tool != tool {
             return Err(format!("{text}: the loop did not keep the chosen tool"));
         }
         if trace.tokens.len() > crate::agent::BUDGET {
             return Err(format!("{text}: context is {} tokens", trace.tokens.len()));
         }
-        let how = if by_phrase { "phrase" } else { "first" };
-        lines.push(format!(
-            "{} gap {gap} {how} {} len {}",
-            station.name,
-            TOOLS[tool].name,
-            trace.tokens.len()
-        ));
+        let crc = crate::agent::token_crc(&trace.tokens)?;
+        marks.push(StationMark {
+            gap,
+            by_phrase,
+            tool,
+            len: trace.tokens.len(),
+            crc,
+        });
     }
-    Ok(format!(
-        "agent: {} stations, budget {}, one step. {}. Half a nat is {HALF_NAT_Q9} at Q6.9. Host integer reference, not a console time. Not a cartridge trace. MODEL ON versus MODEL OFF is not in this receipt.",
-        lines.len(),
-        crate::agent::BUDGET,
-        lines.join("; ")
-    ))
+    Ok(marks)
 }
 
 fn scratch_dir() -> PathBuf {
