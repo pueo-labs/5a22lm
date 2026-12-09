@@ -1,12 +1,14 @@
 //! Offline host CLI for 5a22lm. Verbs: doctor, audit, hygiene, build,
 //! rom-check, mac-check, convert, t3, t0, fixup, prefill, context, tools,
-//! prefix, stress, and all.
+//! prefix, stress, agent, emu, and all.
 
+mod agent;
 mod attnbench;
 mod audit;
 mod context;
 mod convert;
 mod cpu;
+mod emu;
 mod fixup;
 mod hygiene;
 mod mac;
@@ -63,9 +65,11 @@ fn dispatch() -> Result<(), String> {
         "tools" => cmd_tools(&repo, &args, json),
         "prefix" => cmd_prefix(&repo, &args, json),
         "stress" => cmd_stress(&repo, &args, json),
+        "agent" => cmd_agent(&repo, &args, json),
+        "emu" => finish("emu", json, emu::check(&repo)),
         "all" => cmd_all(&repo, json),
         other => Err(format!(
-            "unknown verb '{other}'. Verbs: doctor, audit, hygiene, build, rom-check, mac-check, convert, t3, t0, fixup, prefill, context, tools, prefix, stress, all"
+            "unknown verb '{other}'. Verbs: doctor, audit, hygiene, build, rom-check, mac-check, convert, t3, t0, fixup, prefill, context, tools, prefix, stress, agent, emu, all"
         )),
     }
 }
@@ -244,6 +248,13 @@ fn cmd_stress(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
     finish("stress", json, Ok(stress::format_receipt(&receipt)))
 }
 
+fn cmd_agent(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
+    let model = flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
+    let tok = flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
+    let receipt = tools::measure_loop(&model, &tok)?;
+    finish("agent", json, Ok(receipt))
+}
+
 fn cmd_all(repo: &Path, json: bool) -> Result<(), String> {
     let audit = audit::audit_repo(repo)?;
     let out = repo.join("build/blank.sfc");
@@ -255,12 +266,13 @@ fn cmd_all(repo: &Path, json: bool) -> Result<(), String> {
     let tools_rule = tools::check()?;
     let prefix_rule = prefix::check()?;
     let stress_rule = stress::check()?;
+    let agent_rule = agent::check()?;
     let hygiene = hygiene::run_hygiene(repo)?;
     finish(
         "all",
         json,
         Ok(format!(
-            "{audit}\n{built}\n{mac}\n{kernels}\n{context}\n{tools_rule}\n{prefix_rule}\n{stress_rule}\n{hygiene}"
+            "{audit}\n{built}\n{mac}\n{kernels}\n{context}\n{tools_rule}\n{prefix_rule}\n{stress_rule}\n{agent_rule}\n{hygiene}"
         )),
     )
 }
@@ -487,10 +499,22 @@ VERBS:
             CI has no model file. The model read stops at 2 MiB and the
             tokenizer read stops at 1 MiB, and a non-file is rejected.
             On-cart DRY is not in this receipt.
+  agent     [--model <path>] [--tokenizer <path>] [--json]
+            One step of the tool loop on five stations. A gap of half a nat
+            keeps the first token. A smaller gap keeps the phrase. The
+            observation is appended inside the 256 budget. Host integer
+            reference, not a console time. It is not part of all. CI has no
+            model file. Not a cartridge trace.
+  emu       Run the matrix bench and the blank ROM on installed libretro
+            cores. Mesen-S and bsnes are the two lineages. The result table
+            must match the host core. The blank ROM must show phosphor green
+            on black. H/V clocks are the latch, not a console time. It is not
+            part of all. The GitHub runner has no cores. Issue #22 stays open.
   all       Run audit, build build/blank.sfc, mac-check, t0, context, the
             model-free tools rule, the model-free prefix rule, the model-free
-            stress rule, and hygiene. convert, t3, fixup, prefill, the tools
-            receipt, the prefix receipt, and the stress receipt stay separate.
+            stress rule, the model-free agent rule, and hygiene. convert, t3,
+            fixup, prefill, the tools receipt, the prefix receipt, the stress
+            receipt, the agent receipt, and emu stay separate.
             CI has no model file.
 
 Later waves add t1t2, the Super cartridges, and the rest of the ricohlm

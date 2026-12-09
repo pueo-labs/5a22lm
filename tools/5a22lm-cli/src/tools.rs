@@ -29,6 +29,9 @@ use crate::ref_model::{IntTransformer, MAX_POS, Q_QK, Tokenizer, softmax_f64};
 pub const HALF_NAT_Q9: i32 = 1 << (Q_QK - 1);
 pub const OBSERVATION_CAP: usize = 6;
 pub const POINT_COUNT: usize = 200;
+pub const TOOL_COUNT: usize = 5;
+/// The WANT phrase. Its observation is the loop's done mark.
+pub const DONE_TOOL: usize = 4;
 
 struct Tool {
     name: &'static str,
@@ -157,6 +160,9 @@ pub fn check() -> Result<String, String> {
             return Err(format!("scripted prefix {i} is empty or repeated"));
         }
         seen.push(text);
+    }
+    if TOOLS.len() != TOOL_COUNT || DONE_TOOL + 1 != TOOL_COUNT {
+        return Err("tool count and the done tool drifted".to_string());
     }
     if HALF_NAT_Q9 != 256 {
         return Err(format!("half a nat at Q6.9 is {HALF_NAT_Q9}, expected 256"));
@@ -576,6 +582,86 @@ fn scripted_prefix(index: usize) -> Result<String, String> {
     let cue = rest / NAMES.len();
     let name = rest % NAMES.len();
     Ok(format!("{}{}", CUES[group][cue], NAMES[name]))
+}
+
+pub fn measure_loop(model_path: &Path, tok_path: &Path) -> Result<String, String> {
+    let dir = scratch_dir();
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).map_err(|e| format!("agent scratch: {e}"))?;
+    let outcome = (|| {
+        convert_stock(model_path, tok_path, &dir, false, false)?;
+        trace_stations(&dir, tok_path)
+    })();
+    let _ = fs::remove_dir_all(&dir);
+    outcome
+}
+
+fn trace_stations(tables: &Path, tok_path: &Path) -> Result<String, String> {
+    let tok = Tokenizer::load(tok_path)?;
+    let space = space_id(&tok)?;
+    let mut phrases = Vec::with_capacity(TOOLS.len());
+    let mut dispatch = [0_usize; 5];
+    let mut observations = Vec::with_capacity(TOOLS.len());
+    for (i, tool) in TOOLS.iter().enumerate() {
+        let ids = tok.encode(tool.phrase, false, false);
+        dispatch[i] = dispatch_id(&ids, space).map_err(|e| format!("{}: {e}", tool.name))?;
+        phrases.push(ids);
+        let obs = tok.encode(tool.observation, false, false);
+        if !observation_len_ok(obs.len()) {
+            return Err(format!(
+                "{} observation is {} tokens",
+                tool.name,
+                obs.len()
+            ));
+        }
+        observations.push(obs);
+    }
+    require_distinct(&dispatch)?;
+    let card = tok.encode(" The lamp is on.", false, false);
+    if card.is_empty() || card.len() > 24 {
+        return Err(format!("state card is {} tokens", card.len()));
+    }
+    let mut model = IntTransformer::load(tables)?;
+    let mut lines = Vec::new();
+    for (group, station) in TOOLS.iter().enumerate() {
+        let index = group * CUES[0].len() * NAMES.len();
+        let text = scripted_prefix(index)?;
+        let ids = tok.encode(&text, true, false);
+        let (logits, pos) = prefill(&mut model, &ids)?;
+        let snap = model.snapshot_kv();
+        let phrase = best_phrase(&mut model, &snap, &logits, &phrases, pos)?;
+        let (first, gap) = rank_dispatch(&logits, &dispatch)?;
+        let (tool, by_phrase) = crate::agent::choose(gap, first, phrase)?;
+        if by_phrase != (gap < HALF_NAT_Q9) || tool >= TOOL_COUNT {
+            return Err(format!("{text}: choose broke the gap rule"));
+        }
+        let proposal = crate::agent::Proposal {
+            gap,
+            first,
+            phrase,
+            observation: observations[tool].clone(),
+        };
+        let trace = crate::agent::run(&ids, &card, &[proposal], crate::agent::BUDGET, 1)?;
+        if trace.steps.len() != 1 || trace.steps[0].tool != tool {
+            return Err(format!("{text}: the loop did not keep the chosen tool"));
+        }
+        if trace.tokens.len() > crate::agent::BUDGET {
+            return Err(format!("{text}: context is {} tokens", trace.tokens.len()));
+        }
+        let how = if by_phrase { "phrase" } else { "first" };
+        lines.push(format!(
+            "{} gap {gap} {how} {} len {}",
+            station.name,
+            TOOLS[tool].name,
+            trace.tokens.len()
+        ));
+    }
+    Ok(format!(
+        "agent: {} stations, budget {}, one step. {}. Half a nat is {HALF_NAT_Q9} at Q6.9. Host integer reference, not a console time. Not a cartridge trace. MODEL ON versus MODEL OFF is not in this receipt.",
+        lines.len(),
+        crate::agent::BUDGET,
+        lines.join("; ")
+    ))
 }
 
 fn scratch_dir() -> PathBuf {

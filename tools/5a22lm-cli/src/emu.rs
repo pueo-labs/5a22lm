@@ -1,0 +1,808 @@
+//! Run a linked ROM on installed libretro cores and compare it to the host.
+//!
+//! Mesen-S and bsnes are the two lineages named for issue #22. Snes9x is a
+//! third pass when that core is installed. This is not part of `all`: the
+//! GitHub runner does not have the cores. A missing core is an error only
+//! when this verb is the one being run. Clock bytes are the PPU H/V latch.
+//! They are not a console measurement and not a seconds-per-token figure.
+
+use std::ffi::{CStr, CString, c_char, c_void};
+use std::fs;
+use std::path::Path;
+use std::ptr;
+use std::sync::Mutex;
+
+use crate::cpu::{Cpu, RunOptions};
+use crate::macbench;
+use crate::rombuild;
+
+const RTLD_NOW: i32 = 2;
+const SYSTEM_RAM: u32 = 2;
+const DEVICE_JOYPAD: u32 = 1;
+
+const ENV_GET_CAN_DUPE: u32 = 3;
+const ENV_SET_PIXEL_FORMAT: u32 = 10;
+const ENV_GET_SYSTEM_DIRECTORY: u32 = 9;
+const ENV_GET_VARIABLE: u32 = 15;
+const ENV_SET_VARIABLES: u32 = 16;
+const ENV_GET_VARIABLE_UPDATE: u32 = 17;
+const ENV_GET_LOG_INTERFACE: u32 = 27;
+const ENV_GET_SAVE_DIRECTORY: u32 = 31;
+const ENV_SET_SYSTEM_AV_INFO: u32 = 32;
+const ENV_SET_SUBSYSTEM_INFO: u32 = 34;
+const ENV_SET_CONTROLLER_INFO: u32 = 35;
+const ENV_SET_MEMORY_MAPS: u32 = 36;
+const ENV_SET_GEOMETRY: u32 = 37;
+const ENV_GET_LANGUAGE: u32 = 39;
+const ENV_GET_INPUT_BITMASKS: u32 = 51;
+const ENV_GET_CORE_OPTIONS_VERSION: u32 = 52;
+const ENV_SET_CORE_OPTIONS: u32 = 53;
+const ENV_SET_CORE_OPTIONS_INTL: u32 = 54;
+const ENV_SET_CORE_OPTIONS_V2: u32 = 67;
+const ENV_SET_CORE_OPTIONS_V2_INTL: u32 = 68;
+
+const CORES: &[(&str, &str)] = &[
+    ("mesen-s", "/usr/lib/libretro/mesen-s_libretro.so"),
+    ("bsnes", "/usr/lib/libretro/bsnes_libretro.so"),
+    ("snes9x", "/usr/lib/libretro/snes9x_libretro.so"),
+];
+
+/// Offsets of the nine 4-byte result records inside the $0400 table.
+/// The bench does not write the bytes between records.
+const RECORD_AT: [usize; 9] = [0, 8, 16, 24, 32, 40, 48, 56, 64];
+
+struct HostState {
+    system_dir: CString,
+    save_dir: CString,
+    pixels: Vec<u8>,
+    width: u32,
+    height: u32,
+    format: u32,
+    log: Vec<String>,
+}
+
+static HOST: Mutex<Option<HostState>> = Mutex::new(None);
+
+#[repr(C)]
+struct RetroSystemInfo {
+    library_name: *const c_char,
+    library_version: *const c_char,
+    valid_extensions: *const c_char,
+    need_fullpath: bool,
+    block_extract: bool,
+}
+
+#[repr(C)]
+struct RetroGameInfo {
+    path: *const c_char,
+    data: *const u8,
+    size: usize,
+    meta: *const c_char,
+}
+
+#[repr(C)]
+struct RetroVariable {
+    key: *const c_char,
+    value: *const c_char,
+}
+
+#[repr(C)]
+struct RetroLogCallback {
+    log: Option<unsafe extern "C" fn(u32, *const c_char)>,
+}
+
+#[link(name = "dl")]
+unsafe extern "C" {
+    fn dlopen(filename: *const c_char, flags: i32) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    fn dlclose(handle: *mut c_void) -> i32;
+    fn dlerror() -> *mut c_char;
+}
+
+type RetroInit = unsafe extern "C" fn();
+type RetroDeinit = unsafe extern "C" fn();
+type RetroApiVersion = unsafe extern "C" fn() -> u32;
+type RetroGetSystemInfo = unsafe extern "C" fn(*mut RetroSystemInfo);
+type RetroSetEnvironment = unsafe extern "C" fn(Option<unsafe extern "C" fn(u32, *mut c_void) -> bool>);
+type RetroSetVideo = unsafe extern "C" fn(Option<unsafe extern "C" fn(*const c_void, u32, u32, usize)>);
+type RetroSetAudio = unsafe extern "C" fn(Option<unsafe extern "C" fn(i16, i16)>);
+type RetroSetAudioBatch = unsafe extern "C" fn(Option<unsafe extern "C" fn(*const i16, usize) -> usize>);
+type RetroSetInputPoll = unsafe extern "C" fn(Option<unsafe extern "C" fn()>);
+type RetroSetInputState = unsafe extern "C" fn(Option<unsafe extern "C" fn(u32, u32, u32, u32) -> i16>);
+type RetroLoadGame = unsafe extern "C" fn(*const RetroGameInfo) -> bool;
+type RetroUnload = unsafe extern "C" fn();
+type RetroRun = unsafe extern "C" fn();
+type RetroSetPort = unsafe extern "C" fn(u32, u32);
+type RetroGetMemoryData = unsafe extern "C" fn(u32) -> *mut c_void;
+type RetroGetMemorySize = unsafe extern "C" fn(u32) -> usize;
+
+struct CoreFns {
+    init: RetroInit,
+    deinit: RetroDeinit,
+    get_system_info: RetroGetSystemInfo,
+    set_environment: RetroSetEnvironment,
+    set_video: RetroSetVideo,
+    set_audio: RetroSetAudio,
+    set_audio_batch: RetroSetAudioBatch,
+    set_input_poll: RetroSetInputPoll,
+    set_input_state: RetroSetInputState,
+    load_game: RetroLoadGame,
+    unload: RetroUnload,
+    run: RetroRun,
+    set_port: RetroSetPort,
+    memory_data: RetroGetMemoryData,
+    memory_size: RetroGetMemorySize,
+}
+
+pub struct EmuFrame {
+    pub width: u32,
+    pub height: u32,
+    pub rgb: Vec<[u8; 3]>,
+}
+
+pub struct EmuRun {
+    pub frames: u32,
+    pub wram: Vec<u8>,
+    pub frame: Option<EmuFrame>,
+}
+
+/// Master clocks from one PPU latch, using 1364 clocks per scanline and 4 per dot.
+/// `bytes` is H low, H high, V low, V high. Bit 8 of each counter is the low bit
+/// of the high byte. A counter outside 0..=339 by 0..=261 is not a latch.
+pub fn hv_clocks(bytes: &[u8]) -> Option<u64> {
+    if bytes.len() < 4 {
+        return None;
+    }
+    let h = u16::from(bytes[0]) | (u16::from(bytes[1] & 1) << 8);
+    let v = u16::from(bytes[2]) | (u16::from(bytes[3] & 1) << 8);
+    if h > 339 || v > 261 {
+        return None;
+    }
+    Some(u64::from(v) * 1364 + u64::from(h) * 4)
+}
+
+/// Clocks from the start latch to the end latch.
+/// When the end counter is earlier in the frame, one frame of 262 scanlines is added.
+/// A second wrap is not visible in the two latches, so this is only the in-frame delta.
+pub fn hv_span(start: &[u8], end: &[u8]) -> Option<u64> {
+    let a = hv_clocks(start)?;
+    let b = hv_clocks(end)?;
+    let frame = 262 * 1364;
+    Some(if b >= a { b - a } else { frame - a + b })
+}
+
+/// Phosphor green on black. Green must show, and most of the frame must be near black.
+pub fn picture_ok(frame: &EmuFrame) -> Result<(), String> {
+    if frame.width < 256 || frame.height < 224 {
+        return Err(format!(
+            "frame is {}x{}, expected at least 256x224",
+            frame.width, frame.height
+        ));
+    }
+    if frame.rgb.len() != (frame.width as usize) * (frame.height as usize) {
+        return Err("frame buffer length does not match its size".to_string());
+    }
+    let mut black = 0_usize;
+    let mut green = 0_usize;
+    for px in &frame.rgb {
+        if px[0] < 16 && px[1] < 16 && px[2] < 16 {
+            black += 1;
+        }
+        if px[1] > 40 && px[1] > px[0].saturating_add(20) && px[1] > px[2].saturating_add(20) {
+            green += 1;
+        }
+    }
+    let n = frame.rgb.len();
+    if green < 20 {
+        return Err(format!("phosphor pixels are {green}, expected at least 20"));
+    }
+    if black * 2 < n {
+        return Err(format!("near-black pixels are {black} of {n}"));
+    }
+    Ok(())
+}
+
+pub fn check(repo: &Path) -> Result<String, String> {
+    let present: Vec<(&str, &str)> = CORES
+        .iter()
+        .copied()
+        .filter(|(_, path)| Path::new(path).is_file())
+        .collect();
+    if present.len() < 2 {
+        return Err(
+            "need two libretro cores at /usr/lib/libretro (mesen-s and bsnes). This verb is local."
+                .to_string(),
+        );
+    }
+    let mac = macbench::linked_rom(repo)?;
+    let host = Cpu::run(
+        &mac,
+        &RunOptions {
+            fast: false,
+            nmi_at: None,
+            bad_nmi: false,
+        },
+    )?;
+    if host.wram[0x0010] != 1 {
+        return Err("host matrix bench did not set the done flag".to_string());
+    }
+    let expect = host.wram[0x0400..0x0444].to_vec();
+    let mut lines = Vec::new();
+    let mut matched = 0_usize;
+    for (name, path) in &present {
+        // Snes9x fills work RAM with $55 unless the harness clears it. Mesen-S
+        // loses the system-RAM pointer if it is touched before the first frame,
+        // so only Snes9x is cleared here. The "All 0s" option covers Mesen-S.
+        let clear = *name == "snes9x";
+        let run = run_core(Path::new(path), &mac, 0x0010, 1, 600, clear)?;
+        if run.wram.len() < 0x0444 {
+            lines.push(format!(
+                "{name} does not publish system RAM. The result table was not read."
+            ));
+            continue;
+        }
+        let got = &run.wram[0x0400..0x0444];
+        if !records_match(&expect, got) {
+            return Err(format!(
+                "{name} matrix result differs from the host core after {} frames. {}",
+                run.frames,
+                mismatch(&expect, got, &run.wram)
+            ));
+        }
+        let start = &run.wram[0x0020..0x0024];
+        let end = &run.wram[0x0024..0x0028];
+        let clocks = match hv_span(start, end) {
+            Some(n) => format!("{n} master clocks from the H/V latch"),
+            None => "H/V latch was not a counter".to_string(),
+        };
+        let bank = if run.wram[0x000E] == 0 {
+            "slow path"
+        } else {
+            "fast path"
+        };
+        matched += 1;
+        lines.push(format!(
+            "{name} matched the host result records in {} frames on the {bank} ({clocks}; start {} end {})",
+            run.frames,
+            hex_bytes(start),
+            hex_bytes(end)
+        ));
+    }
+    if matched < 2 {
+        return Err(format!(
+            "need two cores that publish system RAM\n{}",
+            lines.join("\n")
+        ));
+    }
+    let blank = rombuild::build_blank(repo, &repo.join("build/blank.sfc"), true, false)?;
+    let image = fs::read(repo.join("build/blank.sfc")).map_err(|e| format!("read blank rom: {e}"))?;
+    let _ = blank;
+    for (name, path) in &present {
+        let run = run_frames(Path::new(path), &image, 180)?;
+        let frame = run.frame.ok_or_else(|| format!("{name} drew no frame"))?;
+        picture_ok(&frame).map_err(|e| format!("{name} blank ROM: {e}"))?;
+        lines.push(format!(
+            "{name} blank ROM is phosphor on black at {}x{}",
+            frame.width, frame.height
+        ));
+    }
+    Ok(format!(
+        "emu: {} cores, {matched} published the result table and matched the host integer rows. A core that returns no system RAM is not a result. The blank ROM shows phosphor green on black. H/V clocks are the latch, not a console time and not a seconds-per-token figure. Issue #22 stays open.\n{}",
+        present.len(),
+        lines.join("\n")
+    ))
+}
+
+fn records_match(expect: &[u8], got: &[u8]) -> bool {
+    RECORD_AT.iter().all(|&at| expect.get(at..at + 4) == got.get(at..at + 4))
+}
+
+fn mismatch(expect: &[u8], got: &[u8], wram: &[u8]) -> String {
+    let mut at = Vec::new();
+    for base in RECORD_AT {
+        let Some(row_e) = expect.get(base..base + 4) else {
+            continue;
+        };
+        let Some(row_g) = got.get(base..base + 4) else {
+            continue;
+        };
+        for (i, (a, b)) in row_e.iter().zip(row_g.iter()).enumerate() {
+            if a != b && at.len() < 6 {
+                at.push(format!("${:04X} host {a:02X} core {b:02X}", 0x0400 + base + i));
+            }
+        }
+    }
+    let mail = wram.get(0x0E..0x28).unwrap_or(&[]);
+    let mut hex = String::new();
+    for byte in mail {
+        hex.push_str(&format!("{byte:02X}"));
+    }
+    format!("{} mailbox {hex}", at.join(", "))
+}
+
+fn run_core(
+    core: &Path,
+    rom: &[u8],
+    done: usize,
+    value: u8,
+    max_frames: u32,
+    clear_wram: bool,
+) -> Result<EmuRun, String> {
+    drive(core, rom, Some((done, value)), max_frames, clear_wram)
+}
+
+fn run_frames(core: &Path, rom: &[u8], frames: u32) -> Result<EmuRun, String> {
+    drive(core, rom, None, frames, false)
+}
+
+fn drive(
+    core_path: &Path,
+    rom: &[u8],
+    done: Option<(usize, u8)>,
+    max_frames: u32,
+    clear_wram: bool,
+) -> Result<EmuRun, String> {
+    let scratch = std::env::temp_dir().join(format!("a22lm-emu-{}", std::process::id()));
+    fs::create_dir_all(&scratch).map_err(|e| format!("emu scratch: {e}"))?;
+    let rom_path = scratch.join("rom.sfc");
+    fs::write(&rom_path, rom).map_err(|e| format!("write rom: {e}"))?;
+    let system = CString::new(scratch.to_str().ok_or("scratch path")?).map_err(|_| "dir")?;
+    let save = system.clone();
+    {
+        let mut host = HOST.lock().map_err(|_| "emu lock")?;
+        *host = Some(HostState {
+            system_dir: system,
+            save_dir: save,
+            pixels: Vec::new(),
+            width: 0,
+            height: 0,
+            format: 0,
+            log: Vec::new(),
+        });
+    }
+    let loaded = load_core(core_path)?;
+    let outcome = unsafe { execute(&loaded, &rom_path, rom, done, max_frames, clear_wram) };
+    unsafe { (loaded.fns.deinit)() };
+    unsafe { dlclose(loaded.handle) };
+    outcome
+}
+
+struct Loaded {
+    handle: *mut c_void,
+    fns: CoreFns,
+}
+
+fn load_core(path: &Path) -> Result<Loaded, String> {
+    let c_path = CString::new(path.to_str().ok_or("core path")?).map_err(|_| "core path")?;
+    // The core stays mapped until execute returns. Symbols are used only inside that window.
+    let handle = unsafe { dlopen(c_path.as_ptr(), RTLD_NOW) };
+    if handle.is_null() {
+        return Err(format!("dlopen {}: {}", path.display(), last_dlerror()));
+    }
+    let fns = unsafe {
+        CoreFns {
+            init: sym(handle, "retro_init")?,
+            deinit: sym(handle, "retro_deinit")?,
+            get_system_info: sym(handle, "retro_get_system_info")?,
+            set_environment: sym(handle, "retro_set_environment")?,
+            set_video: sym(handle, "retro_set_video_refresh")?,
+            set_audio: sym(handle, "retro_set_audio_sample")?,
+            set_audio_batch: sym(handle, "retro_set_audio_sample_batch")?,
+            set_input_poll: sym(handle, "retro_set_input_poll")?,
+            set_input_state: sym(handle, "retro_set_input_state")?,
+            load_game: sym(handle, "retro_load_game")?,
+            unload: sym(handle, "retro_unload_game")?,
+            run: sym(handle, "retro_run")?,
+            set_port: sym(handle, "retro_set_controller_port_device")?,
+            memory_data: sym(handle, "retro_get_memory_data")?,
+            memory_size: sym(handle, "retro_get_memory_size")?,
+        }
+    };
+    let version: RetroApiVersion = unsafe { sym(handle, "retro_api_version")? };
+    let api = unsafe { version() };
+    if api != 1 {
+        unsafe { dlclose(handle) };
+        return Err(format!("libretro api {api} from {}", path.display()));
+    }
+    Ok(Loaded { handle, fns })
+}
+
+unsafe fn sym<T>(handle: *mut c_void, name: &str) -> Result<T, String> {
+    let c_name = CString::new(name).map_err(|_| "symbol")?;
+    let ptr = unsafe { dlsym(handle, c_name.as_ptr()) };
+    if ptr.is_null() {
+        return Err(format!("missing {name}: {}", last_dlerror()));
+    }
+    Ok(unsafe { std::mem::transmute_copy(&ptr) })
+}
+
+fn last_dlerror() -> String {
+    let msg = unsafe { dlerror() };
+    if msg.is_null() {
+        return "unknown dlerror".to_string();
+    }
+    unsafe { CStr::from_ptr(msg) }.to_string_lossy().into_owned()
+}
+
+unsafe fn execute(
+    loaded: &Loaded,
+    rom_path: &Path,
+    rom: &[u8],
+    done: Option<(usize, u8)>,
+    max_frames: u32,
+    clear_wram: bool,
+) -> Result<EmuRun, String> {
+    unsafe {
+        // Mesen-S stores the refresh callback on an object created in retro_init.
+        // The environment callback is set first so init can ask for directories.
+        (loaded.fns.set_environment)(Some(environment));
+        (loaded.fns.init)();
+        (loaded.fns.set_video)(Some(video));
+        (loaded.fns.set_audio)(Some(audio));
+        (loaded.fns.set_audio_batch)(Some(audio_batch));
+        (loaded.fns.set_input_poll)(Some(poll_input));
+        (loaded.fns.set_input_state)(Some(input_state));
+    }
+    let mut info = RetroSystemInfo {
+        library_name: ptr::null(),
+        library_version: ptr::null(),
+        valid_extensions: ptr::null(),
+        need_fullpath: false,
+        block_extract: false,
+    };
+    unsafe { (loaded.fns.get_system_info)(&mut info) };
+    let path = CString::new(rom_path.to_str().ok_or("rom path")?).map_err(|_| "rom path")?;
+    let game = RetroGameInfo {
+        path: path.as_ptr(),
+        data: if info.need_fullpath { ptr::null() } else { rom.as_ptr() },
+        size: if info.need_fullpath { 0 } else { rom.len() },
+        meta: ptr::null(),
+    };
+    let loaded_ok = unsafe { (loaded.fns.load_game)(&game) };
+    if !loaded_ok {
+        return Err(format!("core rejected the ROM ({})", tail_log()));
+    }
+    let outcome = run_loaded(loaded, done, max_frames, clear_wram);
+    unsafe { (loaded.fns.unload)() };
+    outcome
+}
+
+fn run_loaded(
+    loaded: &Loaded,
+    done: Option<(usize, u8)>,
+    max_frames: u32,
+    clear_wram: bool,
+) -> Result<EmuRun, String> {
+    unsafe { (loaded.fns.set_port)(0, DEVICE_JOYPAD) };
+    // Do not ask Mesen-S for system RAM before the first frame. That call makes
+    // later queries stay at size 0. Snes9x fills work RAM with $55 at load, and
+    // the pointer is already live, so the clear below runs only for that core.
+    if clear_wram {
+        wipe_wram(loaded);
+    }
+    let mut frames = 0_u32;
+    while frames < max_frames {
+        unsafe { (loaded.fns.run)() };
+        frames += 1;
+        if let Some((addr, value)) = done {
+            match copy_wram(loaded) {
+                Ok(wram) => {
+                    if wram.get(addr).copied() == Some(value) {
+                        return Ok(finish(frames, wram));
+                    }
+                }
+                Err(_) if frames == 1 => return Ok(finish(frames, Vec::new())),
+                Err(err) => return Err(err),
+            }
+        }
+    }
+    if done.is_some() {
+        return Err(format!(
+            "done flag was not set after {max_frames} frames ({})",
+            tail_log()
+        ));
+    }
+    let wram = copy_wram(loaded).unwrap_or_default();
+    Ok(finish(frames, wram))
+}
+
+fn finish(frames: u32, wram: Vec<u8>) -> EmuRun {
+    let frame = HOST.lock().ok().and_then(|guard| {
+        let host = guard.as_ref()?;
+        if host.width == 0 || host.pixels.is_empty() {
+            return None;
+        }
+        Some(EmuFrame {
+            width: host.width,
+            height: host.height,
+            rgb: decode_pixels(host.format, host.width, host.height, &host.pixels),
+        })
+    });
+    EmuRun { frames, wram, frame }
+}
+
+/// Power-on WRAM is not defined. Mesen-S defaults to random bytes, which
+/// selects the FastROM mailbox and leaves the unwritten result gaps dirty.
+/// These are the core-option values that ask for zeros. The strings are the
+/// ones each core compares in `GET_VARIABLE`.
+fn variable(data: *mut c_void) -> bool {
+    if data.is_null() {
+        return false;
+    }
+    let var = unsafe { &mut *data.cast::<RetroVariable>() };
+    if var.key.is_null() {
+        return false;
+    }
+    let key = unsafe { CStr::from_ptr(var.key) };
+    let value: &'static [u8] = match key.to_bytes() {
+        b"mesen-s_ramstate" => b"All 0s\0",
+        b"bsnes_entropy" => b"None\0",
+        b"snes9x_randomize_memory" => b"disabled\0",
+        _ => return false,
+    };
+    var.value = value.as_ptr().cast();
+    true
+}
+
+fn wipe_wram(loaded: &Loaded) {
+    let data = unsafe { (loaded.fns.memory_data)(SYSTEM_RAM) };
+    let size = unsafe { (loaded.fns.memory_size)(SYSTEM_RAM) };
+    if data.is_null() || size < 128 * 1024 {
+        return;
+    }
+    unsafe { ptr::write_bytes(data.cast::<u8>(), 0, size) };
+}
+
+fn hex_bytes(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02X}")).collect()
+}
+
+fn copy_wram(loaded: &Loaded) -> Result<Vec<u8>, String> {
+    let data = unsafe { (loaded.fns.memory_data)(SYSTEM_RAM) };
+    let size = unsafe { (loaded.fns.memory_size)(SYSTEM_RAM) };
+    if data.is_null() || size < 0x0444 {
+        return Err(format!("system RAM is unavailable ({size} bytes)"));
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(data as *const u8, size) };
+    Ok(bytes.to_vec())
+}
+
+fn decode_pixels(format: u32, width: u32, height: u32, pixels: &[u8]) -> Vec<[u8; 3]> {
+    let n = (width as usize) * (height as usize);
+    let mut out = Vec::with_capacity(n);
+    match format {
+        1 => {
+            let (rows, _) = pixels.as_chunks::<4>();
+            for px in rows.iter().take(n) {
+                out.push([px[2], px[1], px[0]]);
+            }
+        }
+        2 => {
+            let (rows, _) = pixels.as_chunks::<2>();
+            for px in rows.iter().take(n) {
+                let v = u16::from_le_bytes(*px);
+                out.push(rgb565(v));
+            }
+        }
+        _ => {
+            let (rows, _) = pixels.as_chunks::<2>();
+            for px in rows.iter().take(n) {
+                let v = u16::from_le_bytes(*px);
+                out.push(rgb1555(v));
+            }
+        }
+    }
+    out
+}
+
+fn rgb565(v: u16) -> [u8; 3] {
+    let r = ((v >> 11) & 0x1F) as u8;
+    let g = ((v >> 5) & 0x3F) as u8;
+    let b = (v & 0x1F) as u8;
+    [scale5(r), scale6(g), scale5(b)]
+}
+
+fn rgb1555(v: u16) -> [u8; 3] {
+    let r = ((v >> 10) & 0x1F) as u8;
+    let g = ((v >> 5) & 0x1F) as u8;
+    let b = (v & 0x1F) as u8;
+    [scale5(r), scale5(g), scale5(b)]
+}
+
+fn scale5(v: u8) -> u8 {
+    (u16::from(v) * 255 / 31) as u8
+}
+
+fn scale6(v: u8) -> u8 {
+    (u16::from(v) * 255 / 63) as u8
+}
+
+fn tail_log() -> String {
+    HOST.lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|h| h.log.join(" | ")))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "no core log".to_string())
+}
+
+unsafe extern "C" fn environment(cmd: u32, data: *mut c_void) -> bool {
+    match cmd {
+        ENV_GET_CAN_DUPE => {
+            if !data.is_null() {
+                unsafe { *data.cast::<bool>() = true };
+            }
+            true
+        }
+        ENV_SET_PIXEL_FORMAT => {
+            if data.is_null() {
+                return false;
+            }
+            let fmt = unsafe { *data.cast::<u32>() };
+            if fmt > 2 {
+                return false;
+            }
+            if let Ok(mut host) = HOST.lock()
+                && let Some(state) = host.as_mut()
+            {
+                state.format = fmt;
+            }
+            true
+        }
+        ENV_GET_SYSTEM_DIRECTORY | ENV_GET_SAVE_DIRECTORY => {
+            if data.is_null() {
+                return false;
+            }
+            let Ok(host) = HOST.lock() else {
+                return false;
+            };
+            let Some(state) = host.as_ref() else {
+                return false;
+            };
+            let ptr = if cmd == ENV_GET_SYSTEM_DIRECTORY {
+                state.system_dir.as_ptr()
+            } else {
+                state.save_dir.as_ptr()
+            };
+            unsafe { *data.cast::<*const c_char>() = ptr };
+            true
+        }
+        ENV_GET_LOG_INTERFACE => {
+            if data.is_null() {
+                return false;
+            }
+            unsafe {
+                *data.cast::<RetroLogCallback>() = RetroLogCallback { log: Some(core_log) };
+            }
+            true
+        }
+        ENV_GET_VARIABLE_UPDATE => {
+            if !data.is_null() {
+                unsafe { *data.cast::<bool>() = false };
+            }
+            true
+        }
+        ENV_GET_LANGUAGE => {
+            if !data.is_null() {
+                unsafe { *data.cast::<u32>() = 0 };
+            }
+            true
+        }
+        ENV_GET_CORE_OPTIONS_VERSION => {
+            if !data.is_null() {
+                unsafe { *data.cast::<u32>() = 2 };
+            }
+            true
+        }
+        ENV_SET_VARIABLES
+        | ENV_SET_CORE_OPTIONS
+        | ENV_SET_CORE_OPTIONS_INTL
+        | ENV_SET_CORE_OPTIONS_V2
+        | ENV_SET_CORE_OPTIONS_V2_INTL
+        | ENV_SET_SYSTEM_AV_INFO
+        | ENV_SET_GEOMETRY
+        | ENV_SET_MEMORY_MAPS
+        | ENV_SET_CONTROLLER_INFO
+        | ENV_SET_SUBSYSTEM_INFO
+        | ENV_GET_INPUT_BITMASKS => true,
+        ENV_GET_VARIABLE => variable(data),
+        _ => false,
+    }
+}
+
+unsafe extern "C" fn core_log(_level: u32, msg: *const c_char) {
+    if msg.is_null() {
+        return;
+    }
+    let text = unsafe { CStr::from_ptr(msg) }.to_string_lossy().trim().to_string();
+    if text.is_empty() {
+        return;
+    }
+    if let Ok(mut host) = HOST.lock()
+        && let Some(state) = host.as_mut()
+        && state.log.len() < 12
+    {
+        state.log.push(text);
+    }
+}
+
+unsafe extern "C" fn video(data: *const c_void, width: u32, height: u32, pitch: usize) {
+    if data.is_null() || width == 0 || height == 0 {
+        return;
+    }
+    let Ok(mut host) = HOST.lock() else {
+        return;
+    };
+    let Some(state) = host.as_mut() else {
+        return;
+    };
+    let bpp = if state.format == 1 { 4 } else { 2 };
+    let row = (width as usize).saturating_mul(bpp);
+    if row == 0 || pitch < row {
+        return;
+    }
+    let total = row.saturating_mul(height as usize);
+    if total == 0 {
+        return;
+    }
+    let mut out = vec![0_u8; total];
+    for y in 0..height as usize {
+        unsafe {
+            ptr::copy_nonoverlapping(
+                data.cast::<u8>().add(y * pitch),
+                out.as_mut_ptr().add(y * row),
+                row,
+            );
+        }
+    }
+    state.pixels = out;
+    state.width = width;
+    state.height = height;
+}
+
+unsafe extern "C" fn audio(_left: i16, _right: i16) {}
+
+unsafe extern "C" fn audio_batch(_data: *const i16, frames: usize) -> usize {
+    frames
+}
+
+unsafe extern "C" fn poll_input() {}
+
+unsafe extern "C" fn input_state(_port: u32, _device: u32, _index: u32, _id: u32) -> i16 {
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hv_span_counts_one_scanline_and_a_wrap() {
+        let start = [0, 0, 0, 0];
+        let end = [1, 0, 0, 0];
+        assert_eq!(hv_span(&start, &end), Some(4));
+        let wrapped = hv_span(&[0, 0, 10, 0], &[0, 0, 0, 0]);
+        assert_eq!(wrapped, Some((262 - 10) * 1364));
+        assert_eq!(hv_clocks(&[0x54, 1, 0, 0]), None);
+    }
+
+    #[test]
+    fn phosphor_on_black_passes_and_a_flat_frame_does_not() {
+        let mut rgb = vec![[0, 0, 0]; 256 * 224];
+        for px in rgb.iter_mut().take(30) {
+            *px = [24, 214, 41];
+        }
+        picture_ok(&EmuFrame {
+            width: 256,
+            height: 224,
+            rgb: rgb.clone(),
+        })
+        .expect("green on black");
+        rgb.fill([0, 0, 0]);
+        assert!(picture_ok(&EmuFrame {
+            width: 256,
+            height: 224,
+            rgb,
+        })
+        .is_err());
+    }
+}

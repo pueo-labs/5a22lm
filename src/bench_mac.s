@@ -5,6 +5,8 @@
 ; Textbook and zero-latch store one sum. A good NMI only sets a flag.
 ; A nonzero byte at $000F makes NMI write $211B, which must change a sum.
 ; A nonzero byte at $000E takes the FastROM path (bank $80, MEMSEL set).
+; $0020 holds the starting H/V latch and $0024 the ending latch.
+; Each is H low, H high, V low, V high. The host core reads the counters as 0.
 
 .p816
 .smart
@@ -205,6 +207,22 @@ fast_body:
     plb
     cli
 
+    ; Bookend the PPU counters. Direct page is $2100, so z:$37 is $2137.
+    ; The stores are absolute: a direct-page store would hit the latch.
+    sep #$20
+    .a8
+    lda z:$37
+    lda z:$3C
+    sta a:$0020
+    lda z:$3C
+    sta a:$0021
+    lda z:$3D
+    sta a:$0022
+    lda z:$3D
+    sta a:$0023
+    rep #$20
+    .a16
+
     run_latch w64f, x64f, 64, 0
     run_latch w172f, x172f, 172, 8
     run_latch w64a, x64a, 64, 16
@@ -232,6 +250,15 @@ fast_body:
 
     sep #$20
     .a8
+    lda z:$37
+    lda z:$3C
+    sta a:$0024
+    lda z:$3C
+    sta a:$0025
+    lda z:$3D
+    sta a:$0026
+    lda z:$3D
+    sta a:$0027
     lda #$01
     sta a:$0010
 forever:

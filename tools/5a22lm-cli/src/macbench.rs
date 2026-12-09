@@ -56,6 +56,10 @@ pub fn check(repo: &Path) -> Result<String, String> {
     ))
 }
 
+pub(crate) fn linked_rom(repo: &Path) -> Result<Vec<u8>, String> {
+    link_bench(repo)
+}
+
 fn link_bench(repo: &Path) -> Result<Vec<u8>, String> {
     let ca65 = find_tool("ca65")?;
     let ld65 = find_tool("ld65")?;
