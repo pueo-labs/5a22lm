@@ -13,6 +13,8 @@
 ;       from that line on. A same-directory quoted include is folded in order.
 ;       A .repeat index is tried when the count is a literal up to 4096.
 ;       A wider count that uses the index is rejected.
+;       A .macro, .mac, or parenthesized .define argument is substituted
+;       from the call.
 ;       $7E3000 is a different bank and is not this window.
 ;   R5  No tracked weight or ROM image (.bin .pt .gguf .sfc .smc .nes .rom).
 ;   R6  Every cart .s file selects the 65816 (.p816 or .setcpu "65816").

@@ -4,6 +4,7 @@
 //! what CI runs. The 65816 file is assembled here so it cannot rot, and a
 //! headless emulator runs that binary in a later wave (decision D14).
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -245,8 +246,10 @@ fn directive_path(code: &str, directive: &str) -> Option<PathArg> {
 /// `base = $2FFF` / `lda base+1` is still `$3000`. A name assigned more than
 /// once, or removed with `.undef`, is rejected. `.charmap` applies from that
 /// line on. An unknown symbol stops the fold. A `.repeat` index is substituted
-/// when the count is a literal up to 4096. `vmadd = $2116` /
-/// `stz vmadd+1` is `$2117`. `$7E3000` is a different bank.
+/// when the count is a literal up to 4096. A `.macro` or `.mac` argument, and
+/// a parenthesized `.define` argument, is substituted from the call, so a
+/// literal passed into `.repeat` or an address is still `$3000`.
+/// `vmadd = $2116` / `stz vmadd+1` is `$2117`. `$7E3000` is a different bank.
 #[cfg(test)]
 fn coprocessor_operand(lower_code: &str) -> bool {
     let known = HashMap::new();
@@ -801,6 +804,12 @@ fn apply_charmap(update: Charmap, charmap: &mut [u8; 256], opaque: &mut bool) {
 /// when the body uses the index, so a long range cannot hide `$3000`.
 const REPEAT_CAP: i64 = 4096;
 
+/// Nested calls past this are rejected. The bench macros nest once.
+const MACRO_DEPTH: u32 = 8;
+
+/// Body lines judged while expanding one source line. Past this, reject.
+const MACRO_BUDGET: i32 = 16384;
+
 enum RepCount {
     Value(i64),
     /// The count is outside the cap, or it is not a pure expression.
@@ -814,8 +823,18 @@ struct Frame {
     count: RepCount,
 }
 
+struct Check<'a> {
+    env: &'a ConstEnv,
+    defs: &'a HashMap<String, MacroDef>,
+    charmap: &'a [u8; 256],
+    opaque: bool,
+    depth: u32,
+    budget: &'a Cell<i32>,
+}
+
 fn r4_hits(steps: &[Step]) -> Vec<bool> {
     let env = const_env(steps);
+    let defs = collect_macros(steps);
     let mut charmap = identity_map();
     let mut opaque = false;
     let mut hits = Vec::with_capacity(steps.len());
@@ -831,11 +850,20 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
         if is_endrepeat(&step.lower) {
             stack.pop();
         }
-        let (mut hit, update) = judge_line(&step.lower, &env, &charmap, opaque);
-        if !hit {
-            hit = repeat_index_hits(&step.lower, &stack, &env, &charmap, opaque);
-        }
+        let budget = Cell::new(MACRO_BUDGET);
+        let hit = {
+            let check = Check {
+                env: &env,
+                defs: &defs,
+                charmap: &charmap,
+                opaque,
+                depth: 0,
+                budget: &budget,
+            };
+            stacked_hits(&step.lower, &stack, &check)
+        };
         hits.push(hit);
+        let (_, update) = judge_line(&step.lower, &env, &charmap, opaque);
         apply_charmap(update, &mut charmap, &mut opaque);
     }
     hits
@@ -891,13 +919,10 @@ fn split_repeat(rest: &str) -> (String, Option<String>, bool) {
     (rest.trim().to_string(), None, false)
 }
 
-fn repeat_index_hits(
-    line: &str,
-    stack: &[Frame],
-    env: &ConstEnv,
-    charmap: &[u8; 256],
-    opaque: bool,
-) -> bool {
+fn stacked_hits(line: &str, stack: &[Frame], check: &Check<'_>) -> bool {
+    if judge_line(line, check.env, check.charmap, check.opaque).0 {
+        return true;
+    }
     for frame in stack {
         if matches!(frame.count, RepCount::Wide)
             && frame
@@ -916,7 +941,7 @@ fn repeat_index_hits(
         })
         .collect();
     if valued.is_empty() || !valued.iter().any(|(name, _)| contains_ident(line, name)) {
-        return false;
+        return expand_call(line, check);
     }
     let mut product = 1i64;
     for (_, count) in &valued {
@@ -926,7 +951,7 @@ fn repeat_index_hits(
         }
     }
     let mut bound = HashMap::new();
-    search_repeat(&valued, 0, &mut bound, line, env, charmap, opaque)
+    search_repeat(&valued, 0, &mut bound, line, check)
 }
 
 fn search_repeat(
@@ -934,18 +959,19 @@ fn search_repeat(
     depth: usize,
     bound: &mut HashMap<String, i64>,
     line: &str,
-    env: &ConstEnv,
-    charmap: &[u8; 256],
-    opaque: bool,
+    check: &Check<'_>,
 ) -> bool {
+    if check.budget.get() <= 0 {
+        return true;
+    }
     if depth == valued.len() {
         let substituted = apply_bindings(line, bound);
-        return judge_line(&substituted, env, charmap, opaque).0;
+        return content_hits(&substituted, check);
     }
     let (name, count) = &valued[depth];
     for value in 0..*count {
         bound.insert(name.clone(), value);
-        if search_repeat(valued, depth + 1, bound, line, env, charmap, opaque) {
+        if search_repeat(valued, depth + 1, bound, line, check) {
             return true;
         }
     }
@@ -953,7 +979,22 @@ fn search_repeat(
     false
 }
 
+fn content_hits(line: &str, check: &Check<'_>) -> bool {
+    if judge_line(line, check.env, check.charmap, check.opaque).0 {
+        return true;
+    }
+    expand_call(line, check)
+}
+
 fn apply_bindings(line: &str, bound: &HashMap<String, i64>) -> String {
+    let text: HashMap<String, String> = bound
+        .iter()
+        .map(|(name, value)| (name.clone(), value.to_string()))
+        .collect();
+    apply_text(line, &text)
+}
+
+fn apply_text(line: &str, bound: &HashMap<String, String>) -> String {
     let bytes = line.as_bytes();
     let mut out = String::with_capacity(line.len());
     let mut i = 0;
@@ -978,7 +1019,7 @@ fn apply_bindings(line: &str, bound: &HashMap<String, i64>) -> String {
         if !in_string
             && let Some((name, value)) = bound.iter().find(|(name, _)| ident_at(bytes, i, name))
         {
-            out.push_str(&value.to_string());
+            out.push_str(value);
             i += name.len();
             continue;
         }
@@ -1018,6 +1059,366 @@ fn ident_at(bytes: &[u8], i: usize, name: &str) -> bool {
 
 fn is_ident_byte(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'
+}
+
+struct MacroDef {
+    params: Vec<String>,
+    body: Vec<String>,
+    /// Redefined, nested, unclosed, or not a parameter list. A call is rejected.
+    bad: bool,
+}
+
+fn collect_macros(steps: &[Step]) -> HashMap<String, MacroDef> {
+    let mut out = HashMap::new();
+    let mut current_name: Option<String> = None;
+    let mut current: Option<MacroDef> = None;
+    let mut depth = 0u32;
+    for step in steps {
+        let line = step.lower.trim();
+        if let Some((name, params, header_bad)) = macro_header(line) {
+            if depth == 0 {
+                current_name = Some(name);
+                current = Some(MacroDef {
+                    params,
+                    body: Vec::new(),
+                    bad: header_bad,
+                });
+                depth = 1;
+            } else if let Some(def) = current.as_mut() {
+                def.bad = true;
+                def.body.push(step.lower.clone());
+                depth += 1;
+            }
+            continue;
+        }
+        if let Some(end_bad) = endmacro_trailing(line) {
+            if depth == 0 {
+                continue;
+            }
+            depth -= 1;
+            if depth == 0 {
+                if let (Some(name), Some(mut def)) = (current_name.take(), current.take()) {
+                    if end_bad {
+                        def.bad = true;
+                    }
+                    insert_macro(&mut out, name, def);
+                }
+            } else if let Some(def) = current.as_mut() {
+                def.bad = true;
+                def.body.push(step.lower.clone());
+            }
+            continue;
+        }
+        if depth > 0 {
+            if let Some(def) = current.as_mut() {
+                def.body.push(step.lower.clone());
+            }
+            continue;
+        }
+        if let Some((name, params, body, header_bad)) = define_macro(line) {
+            insert_macro(
+                &mut out,
+                name,
+                MacroDef {
+                    params,
+                    body: vec![body],
+                    bad: header_bad,
+                },
+            );
+        }
+    }
+    if let (Some(name), Some(mut def)) = (current_name, current) {
+        def.bad = true;
+        insert_macro(&mut out, name, def);
+    }
+    out
+}
+
+fn insert_macro(out: &mut HashMap<String, MacroDef>, name: String, def: MacroDef) {
+    match out.entry(name) {
+        std::collections::hash_map::Entry::Occupied(mut slot) => {
+            slot.get_mut().bad = true;
+        }
+        std::collections::hash_map::Entry::Vacant(slot) => {
+            slot.insert(def);
+        }
+    }
+}
+
+/// `.macro` and `.mac`. `.macpack` does not match `.mac`.
+fn macro_header(line: &str) -> Option<(String, Vec<String>, bool)> {
+    let rest = if let Some(rest) = strip_word(line, ".macro") {
+        rest
+    } else {
+        strip_word(line, ".mac")?
+    };
+    let (name, after) = take_name(rest)?;
+    let after = after.trim();
+    if after.is_empty() {
+        return Some((name, Vec::new(), false));
+    }
+    let mut params = Vec::new();
+    let mut bad = false;
+    let mut seen = HashSet::new();
+    for part in after.split(',') {
+        let part = part.trim();
+        let Some((param, tail)) = take_name(part) else {
+            bad = true;
+            continue;
+        };
+        if !tail.trim().is_empty() || !seen.insert(param.clone()) {
+            bad = true;
+        }
+        params.push(param);
+    }
+    Some((name, params, bad))
+}
+
+/// `Some(trailing junk)` when the line closes a macro.
+fn endmacro_trailing(line: &str) -> Option<bool> {
+    let rest = if let Some(rest) = strip_word(line, ".endmacro") {
+        rest
+    } else {
+        strip_word(line, ".endmac")?
+    };
+    Some(!rest.is_empty())
+}
+
+/// `.define name(args) replacement`, including a space before the paren.
+/// A plain `.define name value` stays an equate.
+fn define_macro(line: &str) -> Option<(String, Vec<String>, String, bool)> {
+    let rest = strip_word(line, ".define")?;
+    let (name, after) = take_name(rest)?;
+    let after = after.trim_start();
+    if !after.starts_with('(') {
+        return None;
+    }
+    let bytes = after.as_bytes();
+    let mut depth = 0i32;
+    let mut end = None;
+    for (i, c) in bytes.iter().enumerate() {
+        if *c == b'(' {
+            depth += 1;
+        } else if *c == b')' {
+            depth -= 1;
+            if depth == 0 {
+                end = Some(i);
+                break;
+            }
+        }
+    }
+    let end = end?;
+    let inside = &after[1..end];
+    let body = after[end + 1..].trim().to_string();
+    let mut params = Vec::new();
+    let mut bad = body.is_empty();
+    let mut seen = HashSet::new();
+    if !inside.trim().is_empty() {
+        for part in inside.split(',') {
+            let part = part.trim();
+            let Some((param, tail)) = take_name(part) else {
+                bad = true;
+                continue;
+            };
+            if !tail.trim().is_empty() || !seen.insert(param.clone()) {
+                bad = true;
+            }
+            params.push(param);
+        }
+    }
+    Some((name, params, body, bad))
+}
+
+enum Class {
+    No,
+    Bad,
+    Call(String, Vec<String>),
+}
+
+fn classify_call(line: &str, defs: &HashMap<String, MacroDef>) -> Class {
+    let mut rest = line.trim_start();
+    loop {
+        let Some((name, after)) = take_name(rest) else {
+            return Class::No;
+        };
+        let after = after.trim_start();
+        if let Some(next) = after.strip_prefix(':') {
+            rest = next.trim_start();
+            continue;
+        }
+        if !defs.contains_key(&name) {
+            return Class::No;
+        }
+        if after.starts_with('=') || strip_word(after, ".set").is_some() {
+            return Class::No;
+        }
+        let Some(args) = split_args(after) else {
+            return Class::Bad;
+        };
+        return Class::Call(name, args);
+    }
+}
+
+fn split_args(text: &str) -> Option<Vec<String>> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Some(Vec::new());
+    }
+    let bytes = text.as_bytes();
+    let mut spans = Vec::new();
+    let mut start = 0usize;
+    let mut paren = 0i32;
+    let mut brace = 0i32;
+    let mut in_string = false;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if in_string {
+            if c == b'"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        if c == b'"' {
+            in_string = true;
+            i += 1;
+            continue;
+        }
+        if c == b'\'' && i + 2 < bytes.len() && bytes[i + 1] != b'\'' && bytes[i + 2] == b'\'' {
+            i += 3;
+            continue;
+        }
+        if c == b'(' {
+            paren += 1;
+        } else if c == b')' {
+            paren -= 1;
+            if paren < 0 {
+                return None;
+            }
+        } else if c == b'{' {
+            brace += 1;
+        } else if c == b'}' {
+            brace -= 1;
+            if brace < 0 {
+                return None;
+            }
+        } else if c == b',' && paren == 0 && brace == 0 {
+            spans.push((start, i));
+            start = i + 1;
+        }
+        i += 1;
+    }
+    if in_string || paren != 0 || brace != 0 {
+        return None;
+    }
+    spans.push((start, text.len()));
+    Some(
+        spans
+            .into_iter()
+            .map(|(from, to)| unwrap_arg(&text[from..to]))
+            .collect(),
+    )
+}
+
+fn unwrap_arg(text: &str) -> String {
+    let text = text.trim();
+    if text.len() >= 2 && text.starts_with('{') && text.ends_with('}') {
+        return text[1..text.len() - 1].trim().to_string();
+    }
+    text.to_string()
+}
+
+fn expand_call(line: &str, check: &Check<'_>) -> bool {
+    let (name, args) = match classify_call(line, check.defs) {
+        Class::No => return false,
+        Class::Bad => return true,
+        Class::Call(name, args) => (name, args),
+    };
+    let Some(def) = check.defs.get(&name) else {
+        return false;
+    };
+    if def.bad || check.depth >= MACRO_DEPTH || args.len() != def.params.len() {
+        return true;
+    }
+    if check.budget.get() <= 0 {
+        return true;
+    }
+    let bound: HashMap<String, String> = def
+        .params
+        .iter()
+        .zip(args.iter())
+        .map(|(param, arg)| (param.clone(), arg.clone()))
+        .collect();
+    let body: Vec<String> = def
+        .body
+        .iter()
+        .map(|body_line| apply_text(body_line, &bound))
+        .collect();
+    let local = env_with_body(check.env, &body);
+    let nested = Check {
+        env: &local,
+        defs: check.defs,
+        charmap: check.charmap,
+        opaque: check.opaque,
+        depth: check.depth + 1,
+        budget: check.budget,
+    };
+    region_hits(&body, &nested)
+}
+
+fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
+    let mut charmap = *check.charmap;
+    let mut opaque = check.opaque;
+    let mut stack: Vec<Frame> = Vec::new();
+    for line in lines {
+        if check.budget.get() <= 0 {
+            return true;
+        }
+        check.budget.set(check.budget.get() - 1);
+        if let Some(frame) = repeat_header(line, check.env, &charmap, opaque) {
+            let (hit, update) = judge_line(line, check.env, &charmap, opaque);
+            apply_charmap(update, &mut charmap, &mut opaque);
+            stack.push(frame);
+            if hit {
+                return true;
+            }
+            continue;
+        }
+        if is_endrepeat(line) {
+            stack.pop();
+        }
+        let hit = {
+            let here = Check {
+                env: check.env,
+                defs: check.defs,
+                charmap: &charmap,
+                opaque,
+                depth: check.depth,
+                budget: check.budget,
+            };
+            stacked_hits(line, &stack, &here)
+        };
+        if hit {
+            return true;
+        }
+        let (_, update) = judge_line(line, check.env, &charmap, opaque);
+        apply_charmap(update, &mut charmap, &mut opaque);
+    }
+    false
+}
+
+/// Equates inside an expanded body see the caller's literals. `addr = $2FFF+n`
+/// is folded after `n` has been replaced.
+fn env_with_body(outer: &ConstEnv, body: &[String]) -> ConstEnv {
+    let steps: Vec<Step> = body
+        .iter()
+        .map(|lower| Step {
+            report: None,
+            lower: lower.clone(),
+        })
+        .collect();
+    const_env_from(&steps, &outer.known, &outer.poison)
 }
 
 fn expand_steps(
@@ -1079,9 +1480,17 @@ fn same_dir_include_name(name: &str) -> bool {
 }
 
 fn const_env(steps: &[Step]) -> ConstEnv {
+    const_env_from(steps, &HashMap::new(), &HashSet::new())
+}
+
+fn const_env_from(
+    steps: &[Step],
+    seed: &HashMap<String, i64>,
+    seed_poison: &HashSet<String>,
+) -> ConstEnv {
     let lines: Vec<&str> = steps.iter().map(|step| step.lower.as_str()).collect();
-    let mut resolved = HashMap::new();
-    let mut poison = HashSet::new();
+    let mut resolved = seed.clone();
+    let mut poison = seed_poison.clone();
     let mut counts: HashMap<String, u32> = HashMap::new();
     let mut done = vec![false; lines.len()];
     for _ in 0..64 {
@@ -1712,6 +2121,51 @@ mod tests {
         assert!(!hit(".repeat 16\n.byte $00\n.endrepeat"));
         assert!(!hit(".repeat 4097, i\n.byte $00\n.endrepeat"));
         assert!(!hit(".repeat n, i\nlda base+i\n.endrepeat"));
+        assert!(hit(
+            "base = $2fff\n.macro hide n\n.repeat n, i\nlda base+i\n.endrepeat\n.endmacro\nhide 2"
+        ));
+        assert!(hit(
+            "base = $2fff\n.macro plus n\nlda base+n\n.endmacro\nplus 1"
+        ));
+        assert!(hit(
+            "base = $2fff\n.macro inner n\n.repeat n, i\nlda base+i\n.endrepeat\n.endmacro\n.macro outer n\ninner n\n.endmacro\nouter 2"
+        ));
+        assert!(hit(
+            "base = $2fff\n.macro twice n\n.repeat n+0, i\nlda base+i\n.endrepeat\n.endmacro\ntwice 2"
+        ));
+        assert!(hit(".macro expr n\nlda n+1\n.endmacro\nexpr $2fff"));
+        assert!(hit(
+            ".macro hide n\nlda n+1\n.endmacro\nhide {$2ffe+1}"
+        ));
+        assert!(hit(
+            "base = $2fff\n.macro hide n\n.repeat n, i\nlda base+i\n.endrepeat\n.endmacro\nhide 1+1"
+        ));
+        assert!(hit(
+            ".macro hide n\nlda addr\naddr = $2fff+n\n.endmacro\nhide 1"
+        ));
+        assert!(hit("base = $2fff\n.define plus(n) lda base+n\nplus 1"));
+        assert!(hit("base = $2fff\n.define plus (n) lda base+n\nplus 1"));
+        assert!(hit(
+            "base = $2fff\n.macro one n\nlda base+n\n.endmacro\n.repeat 2, i\none i\n.endrepeat"
+        ));
+        assert!(hit(
+            ".charmap 'A', $30\n.macro hide n\nlda n<<8\n.endmacro\nhide 'A'"
+        ));
+        assert!(hit(
+            "base = $2fff\n.mac plus n\nlda base+n\n.endmac\nplus 1"
+        ));
+        assert!(hit(
+            "base = $2fff\n.macro hide n\n.repeat n, i\nlda base+i\n.endrepeat\n.endmacro\nhide 4097"
+        ));
+        assert!(!hit(
+            "base = $2fff\n.macro hide n\n.repeat n, i\nlda base+i\n.endrepeat\n.endmacro\nhide 0"
+        ));
+        assert!(!hit(
+            ".macro run_latch wlab, xlab, n, ybase\n.repeat n, i\nmac_b zpad + i, xlab + i\n.endrepeat\nldy #ybase\n.endmacro\n.macro mac_b waddr, xaddr\nldx waddr\nstx z:$1b\n.endmacro\nrun_latch w64f, x64f, 64, 0"
+        ));
+        assert!(!hit(
+            ".macro lfsr_run seed, steps\nlda #seed\ncpx #steps\n.endmacro\nlfsr_run $0000, 1\nlfsr_run $0001, 8"
+        ));
         assert!(!hit("vmadd = $2116\nstz vmadd+1"));
         assert!(!hit("exp_off = 2048\nlda luts + exp_off, y"));
         assert!(!hit("len = m_zero - m_empty\nlda len"));

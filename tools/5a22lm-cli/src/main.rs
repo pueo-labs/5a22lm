@@ -373,7 +373,8 @@ VERBS:
             rejected. A .charmap applies from that line on. A same-directory
             quoted include is folded in source order. A .repeat index is tried
             when the count is a literal up to 4096. A wider count that uses
-            the index is rejected. $7E3000 is a different bank.
+            the index is rejected. A .macro, .mac, or parenthesized .define
+            argument is substituted from the call. $7E3000 is a different bank.
   hygiene   Reject tracked weights, ROM images, Python, em dashes, en dashes,
             emoji, cancel-in-progress, and self-hosted runners. Names are raw
             git paths, so a newline in a name cannot hide a file. A trailing
