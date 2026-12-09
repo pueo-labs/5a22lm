@@ -8,6 +8,9 @@
 ;   R4  No SA-1 ($2200-$23FF) or Super FX ($3000-$34FF) operands.
 ;       A leading zero, an underscore, or a literal expression does not
 ;       hide that address. A character constant is a literal.
+;       A same-file .define, equate, or .set of a literal is folded too.
+;       A name assigned again, or .undef, is rejected. A .charmap applies
+;       from that line on. A same-directory quoted include is folded in order.
 ;       $7E3000 is a different bank and is not this window.
 ;   R5  No tracked weight or ROM image (.bin .pt .gguf .sfc .smc .nes .rom).
 ;   R6  Every cart .s file selects the 65816 (.p816 or .setcpu "65816").

@@ -4,6 +4,7 @@
 //! what CI runs. The 65816 file is assembled here so it cannot rot, and a
 //! headless emulator runs that binary in a later wave (decision D14).
 
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -162,15 +163,8 @@ fn scan_file(path: &Path, out: &mut Vec<Violation>) -> Result<(), String> {
             }
             _ => {}
         }
-        if coprocessor_operand(&lower) {
-            out.push(Violation {
-                rule: "R4",
-                path: rel.clone(),
-                line: idx + 1,
-                detail: "SA-1 or Super FX register operand".to_string(),
-            });
-        }
     }
+    flag_coprocessor(path, &text, &rel, out);
     Ok(())
 }
 
@@ -246,13 +240,33 @@ fn directive_path(code: &str, directive: &str) -> Option<PathArg> {
 /// `12288`, `%0011000000000000`, `12_288`, `$2FFF+1+1`, `$1800<<1`,
 /// `$1800*2`, `$6000/2`, `~$CFFF&$FFFF`, `>$013000<<8`, and `'0'<<8` to
 /// `lda $3000`. A literal expression uses ca65 precedence, including the
-/// byte operators `<`, `>`, and `^` and a character constant. A symbol stops
-/// the fold, so `stz vmadd+1` stays clean. `$7E3000` is a different bank.
+/// byte operators `<`, `>`, and `^` and a character constant. A same-file
+/// `.define`, equate, or `.set` built from those literals is folded too, so
+/// `base = $2FFF` / `lda base+1` is still `$3000`. A name assigned more than
+/// once, or removed with `.undef`, is rejected. `.charmap` applies from that
+/// line on. An unknown symbol stops the fold. `vmadd = $2116` /
+/// `stz vmadd+1` is `$2117`. `$7E3000` is a different bank.
+#[cfg(test)]
 fn coprocessor_operand(lower_code: &str) -> bool {
+    let known = HashMap::new();
+    let poison = HashSet::new();
+    let charmap = identity_map();
+    coprocessor_parts(lower_code, &known, &poison, &charmap, false)
+}
+
+fn coprocessor_parts(
+    lower_code: &str,
+    known: &HashMap<String, i64>,
+    poison: &HashSet<String>,
+    charmap: &[u8; 256],
+    charmap_opaque: bool,
+) -> bool {
     let b = lower_code.as_bytes();
     let mut i = 0;
     while i < b.len() {
-        if starts_expr(b, i) && expr_in_window(&lower_code[i..]) {
+        if starts_expr(b, i)
+            && expr_in_window(&lower_code[i..], known, poison, charmap, charmap_opaque)
+        {
             return true;
         }
         i += 1;
@@ -281,6 +295,7 @@ fn starts_expr(bytes: &[u8], i: usize) -> bool {
         || bytes[i] == b'('
         || bytes[i] == b'^'
         || bytes[i] == b'\''
+        || starts_ident(bytes, i)
     {
         return true;
     }
@@ -295,6 +310,22 @@ fn starts_expr(bytes: &[u8], i: usize) -> bool {
             || dot_word_at(bytes, i, b"lobyte")
             || dot_word_at(bytes, i, b"hibyte")
             || dot_word_at(bytes, i, b"bankbyte"))
+}
+
+fn starts_ident(bytes: &[u8], i: usize) -> bool {
+    let c = bytes[i];
+    if !(c.is_ascii_alphabetic() || c == b'_') {
+        return false;
+    }
+    if i == 0 {
+        return true;
+    }
+    let prev = bytes[i - 1];
+    !(prev.is_ascii_alphanumeric()
+        || prev == b'_'
+        || prev == b'$'
+        || prev == b'%'
+        || prev == b'\'')
 }
 
 /// `<<`, `>>`, `<=`, `>=`, and `<>` are not the one-byte operators.
@@ -318,13 +349,30 @@ fn in_coprocessor_window(addr: i64) -> bool {
     (0x2200..=0x23FF).contains(&addr) || (0x3000..=0x34FF).contains(&addr)
 }
 
-fn expr_in_window(text: &str) -> bool {
-    let mut parser = Parser { text, at: 0 };
+fn expr_in_window(
+    text: &str,
+    known: &HashMap<String, i64>,
+    poison: &HashSet<String>,
+    charmap: &[u8; 256],
+    charmap_opaque: bool,
+) -> bool {
+    let mut parser = Parser {
+        text,
+        at: 0,
+        known,
+        poison,
+        charmap,
+        charmap_opaque,
+    };
     match parse_expr(&mut parser, 0) {
         Fold::Flag => true,
         Fold::Value(value) => in_coprocessor_window(value),
         Fold::None => false,
     }
+}
+
+fn identity_map() -> [u8; 256] {
+    std::array::from_fn(|i| i as u8)
 }
 
 enum Fold {
@@ -350,6 +398,10 @@ enum Bin {
 struct Parser<'a> {
     text: &'a str,
     at: usize,
+    known: &'a HashMap<String, i64>,
+    poison: &'a HashSet<String>,
+    charmap: &'a [u8; 256],
+    charmap_opaque: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -439,11 +491,37 @@ impl<'a> Parser<'a> {
     fn char_literal(&mut self) -> Fold {
         let bytes = self.rest().as_bytes();
         if bytes.len() >= 3 && bytes[0] == b'\'' && bytes[1] != b'\'' && bytes[2] == b'\'' {
-            let value = i64::from(bytes[1]);
             self.at += 3;
-            return Fold::Value(value);
+            if self.charmap_opaque {
+                return Fold::Flag;
+            }
+            // The source byte selects the slot. `.charmap` writes that slot.
+            return Fold::Value(i64::from(self.charmap[bytes[1] as usize]));
         }
         Fold::None
+    }
+
+    fn known_ident(&mut self) -> Fold {
+        self.skip_ws();
+        let rest = self.rest();
+        let bytes = rest.as_bytes();
+        if bytes.is_empty() || !(bytes[0].is_ascii_alphabetic() || bytes[0] == b'_') {
+            return Fold::None;
+        }
+        let mut n = 1;
+        while n < bytes.len() && (bytes[n].is_ascii_alphanumeric() || bytes[n] == b'_') {
+            n += 1;
+        }
+        let name = &rest[..n];
+        if self.poison.contains(name) {
+            self.at += n;
+            return Fold::Flag;
+        }
+        let Some(value) = self.known.get(name) else {
+            return Fold::None;
+        };
+        self.at += n;
+        Fold::Value(*value)
     }
 }
 
@@ -527,6 +605,10 @@ fn parse_primary(parser: &mut Parser<'_>, depth: u32) -> Fold {
         parser.skip_ws();
         let _ = parser.eat_ascii(")");
         return inner;
+    }
+    match parser.known_ident() {
+        Fold::None => {}
+        other => return other,
     }
     parser.literal()
 }
@@ -657,6 +739,355 @@ fn fold_byte(value: Fold, shift: u32) -> Fold {
         Fold::Value(n) => Fold::Value(i64::from((n as u32 >> shift) & 0xFF)),
         other => other,
     }
+}
+
+struct Step {
+    /// 1-based line in the file being scanned. Lines spliced from an include
+    /// stay `None` because that file is scanned on its own.
+    report: Option<usize>,
+    lower: String,
+}
+
+struct ConstEnv {
+    known: HashMap<String, i64>,
+    poison: HashSet<String>,
+}
+
+enum Charmap {
+    No,
+    /// A `.charmap` line that did not fold. Later character constants fail closed.
+    Opaque,
+    Set(usize, u8),
+}
+
+/// Fold literals, then walk the file in order so `.charmap` and includes
+/// apply where ca65 inserts them.
+fn flag_coprocessor(path: &Path, text: &str, rel: &str, out: &mut Vec<Violation>) {
+    let mut seen = HashSet::new();
+    if let Ok(canon) = path.canonicalize() {
+        seen.insert(canon);
+    }
+    let mut steps = Vec::new();
+    expand_steps(path, text, 0, true, &mut seen, &mut steps);
+    let env = const_env(&steps);
+    let mut charmap = identity_map();
+    let mut opaque = false;
+    for step in &steps {
+        let (hit, update) = judge_line(&step.lower, &env, &charmap, opaque);
+        if hit && let Some(line) = step.report {
+            out.push(Violation {
+                rule: "R4",
+                path: rel.to_string(),
+                line,
+                detail: "SA-1 or Super FX register operand".to_string(),
+            });
+        }
+        apply_charmap(update, &mut charmap, &mut opaque);
+    }
+}
+
+fn judge_line(line: &str, env: &ConstEnv, charmap: &[u8; 256], opaque: bool) -> (bool, Charmap) {
+    let hit = coprocessor_parts(line, &env.known, &env.poison, charmap, opaque);
+    let update = charmap_update(line, &env.known, &env.poison, charmap, opaque);
+    (hit, update)
+}
+
+fn apply_charmap(update: Charmap, charmap: &mut [u8; 256], opaque: &mut bool) {
+    match update {
+        Charmap::No => {}
+        Charmap::Opaque => *opaque = true,
+        Charmap::Set(index, value) => charmap[index] = value,
+    }
+}
+
+fn expand_steps(
+    path: &Path,
+    text: &str,
+    depth: u32,
+    report_own: bool,
+    seen: &mut HashSet<PathBuf>,
+    out: &mut Vec<Step>,
+) {
+    for (idx, line) in text.lines().enumerate() {
+        if depth < 4
+            && let Some((joined, body)) = read_same_dir_include(path, line, seen)
+        {
+            expand_steps(&joined, &body, depth + 1, false, seen, out);
+            continue;
+        }
+        out.push(Step {
+            report: if report_own { Some(idx + 1) } else { None },
+            lower: lower_code(&code_portion(line)),
+        });
+    }
+}
+
+/// A quoted include with one path component, in this file's directory.
+/// A symlink is not followed. The bytes are capped like any other source.
+fn read_same_dir_include(
+    path: &Path,
+    line: &str,
+    seen: &mut HashSet<PathBuf>,
+) -> Option<(PathBuf, String)> {
+    let code = code_portion(line);
+    let PathArg::Quoted(name) = directive_path(&code, ".include")? else {
+        return None;
+    };
+    if !same_dir_include_name(&name) {
+        return None;
+    }
+    let joined = path.parent()?.join(&name);
+    let meta = fs::symlink_metadata(&joined).ok()?;
+    if !meta.file_type().is_file() {
+        return None;
+    }
+    let canon = joined.canonicalize().ok()?;
+    if !seen.insert(canon) {
+        return None;
+    }
+    let bytes = crate::sfc::read_capped(&joined, SOURCE_READ_CAP).ok()?;
+    let body = String::from_utf8(bytes).ok()?;
+    Some((joined, body))
+}
+
+fn same_dir_include_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains("..")
+        && !name.starts_with('.')
+}
+
+fn const_env(steps: &[Step]) -> ConstEnv {
+    let lines: Vec<&str> = steps.iter().map(|step| step.lower.as_str()).collect();
+    let mut resolved = HashMap::new();
+    let mut poison = HashSet::new();
+    let mut counts: HashMap<String, u32> = HashMap::new();
+    let mut done = vec![false; lines.len()];
+    for _ in 0..64 {
+        let mut changed = false;
+        let mut sequential = HashMap::new();
+        let mut charmap = identity_map();
+        let mut opaque = false;
+        for (i, line) in lines.iter().enumerate() {
+            if !done[i] {
+                let found = equate_line(line, &resolved, &poison, &charmap, opaque);
+                if note_equate(found, &mut done[i], &mut resolved, &mut poison, &mut counts) {
+                    changed = true;
+                }
+            }
+            // Charmap indexes see only names defined earlier in the file.
+            // ca65 rejects a forward constant in `.charmap`.
+            if let Equate::Set(name, value) =
+                equate_line(line, &resolved, &poison, &charmap, opaque)
+                && !poison.contains(&name)
+                && resolved.get(&name) == Some(&value)
+            {
+                sequential.insert(name, value);
+            }
+            let update = charmap_update(line, &sequential, &poison, &charmap, opaque);
+            apply_charmap(update, &mut charmap, &mut opaque);
+        }
+        if !changed {
+            break;
+        }
+    }
+    for name in &poison {
+        resolved.remove(name);
+    }
+    ConstEnv {
+        known: resolved,
+        poison,
+    }
+}
+
+/// Returns whether the published value set changed.
+fn note_equate(
+    found: Equate,
+    done: &mut bool,
+    resolved: &mut HashMap<String, i64>,
+    poison: &mut HashSet<String>,
+    counts: &mut HashMap<String, u32>,
+) -> bool {
+    match found {
+        Equate::No => {
+            *done = true;
+            false
+        }
+        Equate::Later => false,
+        Equate::Undef(name) | Equate::Bad(name) => {
+            *done = true;
+            resolved.remove(&name);
+            poison.insert(name)
+        }
+        Equate::Set(name, value) => {
+            *done = true;
+            let n = counts.entry(name.clone()).or_insert(0);
+            *n += 1;
+            if *n > 1 || poison.contains(&name) {
+                resolved.remove(&name);
+                poison.insert(name)
+            } else if resolved.get(&name) != Some(&value) {
+                resolved.insert(name, value);
+                true
+            } else {
+                false
+            }
+        }
+    }
+}
+
+enum Equate {
+    No,
+    Later,
+    Undef(String),
+    /// The right-hand side is not a pure literal yet.
+    Bad(String),
+    Set(String, i64),
+}
+
+fn equate_line(
+    line: &str,
+    known: &HashMap<String, i64>,
+    poison: &HashSet<String>,
+    charmap: &[u8; 256],
+    charmap_opaque: bool,
+) -> Equate {
+    let line = line.trim();
+    if let Some(rest) = strip_word(line, ".undef") {
+        let Some((name, _)) = take_name(rest) else {
+            return Equate::No;
+        };
+        return Equate::Undef(name);
+    }
+    let (rest, define) = if let Some(rest) = strip_word(line, ".define") {
+        (rest, true)
+    } else {
+        (line, false)
+    };
+    let Some((name, after)) = take_name(rest) else {
+        return Equate::No;
+    };
+    let after = after.trim_start();
+    let rhs = if let Some(rhs) = after.strip_prefix(":=") {
+        rhs
+    } else if let Some(rhs) = strip_word(after, ".set") {
+        rhs
+    } else if let Some(rhs) = after.strip_prefix('=') {
+        rhs
+    } else if define {
+        after
+    } else {
+        return Equate::No;
+    };
+    let rhs = rhs.trim();
+    if rhs.is_empty() {
+        return Equate::Later;
+    }
+    let (value, rest) = eval_rest(rhs, known, poison, charmap, charmap_opaque);
+    match value {
+        Fold::Flag => Equate::Bad(name),
+        Fold::Value(value) if rest.is_empty() => Equate::Set(name, value),
+        _ => Equate::Later,
+    }
+}
+
+fn eval_rest<'a>(
+    text: &'a str,
+    known: &'a HashMap<String, i64>,
+    poison: &'a HashSet<String>,
+    charmap: &'a [u8; 256],
+    charmap_opaque: bool,
+) -> (Fold, &'a str) {
+    let mut parser = Parser {
+        text,
+        at: 0,
+        known,
+        poison,
+        charmap,
+        charmap_opaque,
+    };
+    let value = parse_expr(&mut parser, 0);
+    parser.skip_ws();
+    (value, parser.rest())
+}
+
+fn charmap_update(
+    line: &str,
+    known: &HashMap<String, i64>,
+    poison: &HashSet<String>,
+    charmap: &[u8; 256],
+    charmap_opaque: bool,
+) -> Charmap {
+    let Some(rest) = strip_word(line.trim(), ".charmap") else {
+        return Charmap::No;
+    };
+    if charmap_opaque {
+        return Charmap::Opaque;
+    }
+    let (index, after) = eval_rest(rest, known, poison, charmap, false);
+    let Some(after) = after.trim_start().strip_prefix(',') else {
+        return Charmap::Opaque;
+    };
+    let (value, after) = eval_rest(after, known, poison, charmap, false);
+    if !after.trim().is_empty() {
+        return Charmap::Opaque;
+    }
+    match (index, value) {
+        (Fold::Value(index), Fold::Value(value))
+            if (0..=255).contains(&index) && (0..=255).contains(&value) =>
+        {
+            Charmap::Set(index as usize, value as u8)
+        }
+        _ => Charmap::Opaque,
+    }
+}
+
+/// Which lines of one snippet the coprocessor rule rejects.
+#[cfg(test)]
+fn r4_by_line(text: &str) -> Vec<bool> {
+    let steps: Vec<Step> = text
+        .lines()
+        .enumerate()
+        .map(|(idx, line)| Step {
+            report: Some(idx + 1),
+            lower: lower_code(&code_portion(line)),
+        })
+        .collect();
+    let env = const_env(&steps);
+    let mut charmap = identity_map();
+    let mut opaque = false;
+    let mut hits = Vec::new();
+    for step in &steps {
+        let (hit, update) = judge_line(&step.lower, &env, &charmap, opaque);
+        hits.push(hit);
+        apply_charmap(update, &mut charmap, &mut opaque);
+    }
+    hits
+}
+
+fn strip_word<'a>(line: &'a str, word: &str) -> Option<&'a str> {
+    let rest = line.strip_prefix(word)?;
+    let boundary = rest
+        .chars()
+        .next()
+        .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_');
+    if !boundary {
+        return None;
+    }
+    Some(rest.trim_start())
+}
+
+fn take_name(text: &str) -> Option<(String, &str)> {
+    let bytes = text.as_bytes();
+    if bytes.is_empty() || !(bytes[0].is_ascii_alphabetic() || bytes[0] == b'_') {
+        return None;
+    }
+    let mut n = 1;
+    while n < bytes.len() && (bytes[n].is_ascii_alphanumeric() || bytes[n] == b'_') {
+        n += 1;
+    }
+    Some((text[..n].to_string(), &text[n..]))
 }
 
 /// Lowercase a code line, but keep a character constant's byte. `'A'+$34BE`
@@ -1032,6 +1463,83 @@ mod tests {
             directive_path(".incbin \"tables/w.bin\"", ".incbin"),
             Some(PathArg::Quoted(path)) if path == "tables/w.bin"
         ));
+    }
+
+    #[test]
+    fn a_literal_name_cannot_hide_the_window() {
+        let hit = |text: &str| r4_by_line(text).into_iter().any(|line| line);
+        assert!(hit("base = $2fff\naddr = base+1\nlda addr"));
+        assert!(hit(".define base $2fff\nlda base+1"));
+        assert!(hit("lda addr\naddr = base+1\nbase = $2fff"));
+        assert!(hit("a = $2fff\na = a+1\nlda a"));
+        assert!(hit("base .set $2fff\nlda base+1"));
+        assert!(hit("base .set $2fff\naddr .set base+1\nlda addr"));
+        assert!(hit(
+            "base .set $2fff\nlda base+1\nbase .set $10\nlda base+1"
+        ));
+        assert!(hit(
+            ".define base $2fff\nlda base+1\n.undef base\n.define base $10\nlda base+1"
+        ));
+        assert!(hit(".charmap 'A', $30\nlda 'A'<<8"));
+        assert!(hit(".charmap 'A', $30\n.define sh 'A'\nlda sh<<8"));
+        assert!(hit(".charmap 'A', $30\nsh .set 'A'<<8\nlda sh"));
+        let before = r4_by_line("lda 'A'<<8\n.charmap 'A', $30\nlda 'A'<<8");
+        assert!(!before[0], "{before:?}");
+        assert!(before[2], "{before:?}");
+        let replaced = r4_by_line(".charmap $41, $30\nlda 'A'<<8\n.charmap $41, $01\nlda 'A'<<8");
+        assert!(replaced[1], "{replaced:?}");
+        assert!(!replaced[3], "{replaced:?}");
+        assert!(!hit("vmadd = $2116\nstz vmadd+1"));
+        assert!(!hit("exp_off = 2048\nlda luts + exp_off, y"));
+        assert!(!hit("len = m_zero - m_empty\nlda len"));
+        assert!(!hit(".res 21 - (* - title), $20"));
+
+        let dir = std::env::temp_dir().join(format!("a22lm-const-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let inc = dir.join("hw.inc");
+        let src = dir.join("use.s");
+        std::fs::write(&inc, "base = $2fff\nvmadd = $2116\n").unwrap();
+        std::fs::write(&src, ".p816\n.include \"hw.inc\"\nlda base+1\nstz vmadd+1\n").unwrap();
+        let mut violations = Vec::new();
+        scan_file(&src, &mut violations).unwrap();
+        assert!(
+            violations.iter().any(|v| v.rule == "R4" && v.line == 3),
+            "{violations:?}"
+        );
+        assert!(
+            !violations.iter().any(|v| v.line == 4),
+            "{violations:?}"
+        );
+        std::fs::write(dir.join("map.inc"), ".charmap 'A', $30\n").unwrap();
+        let order = dir.join("order.s");
+        std::fs::write(
+            &order,
+            ".p816\nlda 'A'<<8\n.include \"map.inc\"\nlda 'A'<<8\n",
+        )
+        .unwrap();
+        violations.clear();
+        scan_file(&order, &mut violations).unwrap();
+        assert!(
+            !violations.iter().any(|v| v.line == 2),
+            "{violations:?}"
+        );
+        assert!(
+            violations.iter().any(|v| v.rule == "R4" && v.line == 4),
+            "{violations:?}"
+        );
+        let outside = dir.join("outside-target.inc");
+        std::fs::write(&outside, "hidden = $2fff\n").unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("hid.inc")).unwrap();
+        let via = dir.join("via.s");
+        std::fs::write(&via, ".p816\n.include \"hid.inc\"\nlda hidden+1\n").unwrap();
+        violations.clear();
+        scan_file(&via, &mut violations).unwrap();
+        assert!(
+            !violations.iter().any(|v| v.rule == "R4"),
+            "{violations:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

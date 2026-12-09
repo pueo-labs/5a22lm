@@ -367,8 +367,11 @@ VERBS:
             .forceimport, and .macpack are rejected along with .import and
             .importzp. A coprocessor address is still rejected when it is
             written with a leading zero, an underscore, or a literal
-            expression. A character constant is a literal. $7E3000 is a
-            different bank.
+            expression. A character constant is a literal. A same-file
+            .define, equate, or .set of a literal is folded, including one
+            step through a known name. A name assigned again, or .undef, is
+            rejected. A .charmap applies from that line on. A same-directory
+            quoted include is folded in source order. $7E3000 is a different bank.
   hygiene   Reject tracked weights, ROM images, Python, em dashes, en dashes,
             emoji, cancel-in-progress, and self-hosted runners. Names are raw
             git paths, so a newline in a name cannot hide a file. A trailing
