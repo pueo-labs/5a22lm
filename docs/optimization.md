@@ -17,6 +17,8 @@ Checked again on Dec 9, 2026 against the SNESdev pages for [Timing](https://snes
 
 ## 2. Where each byte lives
 
+The cartridge these rules describe is [architecture.md](architecture.md) section 6. Rules 8 and 9 stay as written until issues #28 and #29.
+
 6. Run the inner loop from FastROM: header speed bit set, `MEMSEL` (`$420D`) set, code linked in banks `$80` and up. Opcode fetch is then 6 master clocks. [source] SNESdev Timing.
 7. Stream weights from that same FastROM. Do not stage a matrix in WRAM. WRAM is 8 master clocks per byte no matter what `MEMSEL` says. [source] SNESdev Timing. ROM size is not the constraint. Operand movement is. [reported] elya-snes, and [math.md](math.md) section 2.
 8. Keep the hot vectors (the current activation, the accumulator, the direct page) in the low 8 KiB WRAM mirror at `$0000-$1FFF`. Direct-page and absolute addressing reach them without a long access. The KV cache lives in the rest of `$7E/$7F`, 256 positions planned. [source] memory map. [decision](decisions.md) D6.
