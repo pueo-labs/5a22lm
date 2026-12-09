@@ -453,7 +453,8 @@ VERBS:
             to the multiplier latch, including STZ absolute and STA long,X into
             bank zero. Read-modify-write of that latch (INC, DEC, ASL, LSR, ROL,
             ROR, TSB, TRB), absolute or direct page, is rejected too. A direct-page
-            store in that NMI is read as if D is $2100. The read stops at 8 MiB, and a non-file is rejected.
+            store in that NMI is read as if D is $2100. A $40 ends that scan only
+            when it is the opcode. The read stops at 8 MiB, and a non-file is rejected.
             HDMA, bank-crossing weights, and the save layout are not checked.
   mac-check Assemble the no-model matrix bench and run it on the Rust 65816
             core. Rows must match the integer dot product. Clock totals are
