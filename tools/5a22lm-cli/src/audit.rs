@@ -244,7 +244,8 @@ fn directive_path(code: &str, directive: &str) -> Option<PathArg> {
 /// `.define`, equate, or `.set` built from those literals is folded too, so
 /// `base = $2FFF` / `lda base+1` is still `$3000`. A name assigned more than
 /// once, or removed with `.undef`, is rejected. `.charmap` applies from that
-/// line on. An unknown symbol stops the fold. `vmadd = $2116` /
+/// line on. An unknown symbol stops the fold. A `.repeat` index is substituted
+/// when the count is a literal up to 4096. `vmadd = $2116` /
 /// `stz vmadd+1` is `$2117`. `$7E3000` is a different bank.
 #[cfg(test)]
 fn coprocessor_operand(lower_code: &str) -> bool {
@@ -769,11 +770,7 @@ fn flag_coprocessor(path: &Path, text: &str, rel: &str, out: &mut Vec<Violation>
     }
     let mut steps = Vec::new();
     expand_steps(path, text, 0, true, &mut seen, &mut steps);
-    let env = const_env(&steps);
-    let mut charmap = identity_map();
-    let mut opaque = false;
-    for step in &steps {
-        let (hit, update) = judge_line(&step.lower, &env, &charmap, opaque);
+    for (step, hit) in steps.iter().zip(r4_hits(&steps)) {
         if hit && let Some(line) = step.report {
             out.push(Violation {
                 rule: "R4",
@@ -782,7 +779,6 @@ fn flag_coprocessor(path: &Path, text: &str, rel: &str, out: &mut Vec<Violation>
                 detail: "SA-1 or Super FX register operand".to_string(),
             });
         }
-        apply_charmap(update, &mut charmap, &mut opaque);
     }
 }
 
@@ -798,6 +794,230 @@ fn apply_charmap(update: Charmap, charmap: &mut [u8; 256], opaque: &mut bool) {
         Charmap::Opaque => *opaque = true,
         Charmap::Set(index, value) => charmap[index] = value,
     }
+}
+
+/// ca65 runs a repeat body once per index, from 0 up to the count.
+/// 4096 covers the tables in this tree. A wider literal count is rejected
+/// when the body uses the index, so a long range cannot hide `$3000`.
+const REPEAT_CAP: i64 = 4096;
+
+enum RepCount {
+    Value(i64),
+    /// The count is outside the cap, or it is not a pure expression.
+    Wide,
+    /// A name with no literal value, such as a macro parameter.
+    Unknown,
+}
+
+struct Frame {
+    index: Option<String>,
+    count: RepCount,
+}
+
+fn r4_hits(steps: &[Step]) -> Vec<bool> {
+    let env = const_env(steps);
+    let mut charmap = identity_map();
+    let mut opaque = false;
+    let mut hits = Vec::with_capacity(steps.len());
+    let mut stack: Vec<Frame> = Vec::new();
+    for step in steps {
+        if let Some(frame) = repeat_header(&step.lower, &env, &charmap, opaque) {
+            let (hit, update) = judge_line(&step.lower, &env, &charmap, opaque);
+            hits.push(hit);
+            apply_charmap(update, &mut charmap, &mut opaque);
+            stack.push(frame);
+            continue;
+        }
+        if is_endrepeat(&step.lower) {
+            stack.pop();
+        }
+        let (mut hit, update) = judge_line(&step.lower, &env, &charmap, opaque);
+        if !hit {
+            hit = repeat_index_hits(&step.lower, &stack, &env, &charmap, opaque);
+        }
+        hits.push(hit);
+        apply_charmap(update, &mut charmap, &mut opaque);
+    }
+    hits
+}
+
+fn is_endrepeat(line: &str) -> bool {
+    strip_word(line.trim(), ".endrepeat").is_some()
+}
+
+fn repeat_header(line: &str, env: &ConstEnv, charmap: &[u8; 256], opaque: bool) -> Option<Frame> {
+    let rest = strip_word(line.trim(), ".repeat")?;
+    let (count_src, index, bad) = split_repeat(rest);
+    let count = if bad || count_src.is_empty() {
+        RepCount::Wide
+    } else {
+        let (value, leftover) = eval_rest(&count_src, &env.known, &env.poison, charmap, opaque);
+        match value {
+            Fold::Value(n) if leftover.is_empty() && (0..=REPEAT_CAP).contains(&n) => {
+                RepCount::Value(n)
+            }
+            Fold::None => RepCount::Unknown,
+            _ => RepCount::Wide,
+        }
+    };
+    Some(Frame { index, count })
+}
+
+/// Split `.repeat` into the count text and the optional index name.
+/// `bad` means the remainder was not an index name.
+fn split_repeat(rest: &str) -> (String, Option<String>, bool) {
+    let rest = rest.trim_start();
+    let bytes = rest.as_bytes();
+    let mut depth = 0i32;
+    let mut in_string = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            in_string = !in_string;
+        } else if !in_string && depth == 0 && bytes[i] == b',' {
+            let count = rest[..i].trim().to_string();
+            let after = rest[i + 1..].trim_start();
+            let Some((name, tail)) = take_name(after) else {
+                return (count, None, true);
+            };
+            return (count, Some(name), !tail.trim().is_empty());
+        } else if !in_string && bytes[i] == b'(' {
+            depth += 1;
+        } else if !in_string && bytes[i] == b')' {
+            depth -= 1;
+        }
+        i += 1;
+    }
+    (rest.trim().to_string(), None, false)
+}
+
+fn repeat_index_hits(
+    line: &str,
+    stack: &[Frame],
+    env: &ConstEnv,
+    charmap: &[u8; 256],
+    opaque: bool,
+) -> bool {
+    for frame in stack {
+        if matches!(frame.count, RepCount::Wide)
+            && frame
+                .index
+                .as_ref()
+                .is_some_and(|name| contains_ident(line, name))
+        {
+            return true;
+        }
+    }
+    let valued: Vec<(String, i64)> = stack
+        .iter()
+        .filter_map(|frame| match (&frame.index, &frame.count) {
+            (Some(name), RepCount::Value(n)) if *n > 0 => Some((name.clone(), *n)),
+            _ => None,
+        })
+        .collect();
+    if valued.is_empty() || !valued.iter().any(|(name, _)| contains_ident(line, name)) {
+        return false;
+    }
+    let mut product = 1i64;
+    for (_, count) in &valued {
+        product = product.saturating_mul(*count);
+        if product > REPEAT_CAP {
+            return true;
+        }
+    }
+    let mut bound = HashMap::new();
+    search_repeat(&valued, 0, &mut bound, line, env, charmap, opaque)
+}
+
+fn search_repeat(
+    valued: &[(String, i64)],
+    depth: usize,
+    bound: &mut HashMap<String, i64>,
+    line: &str,
+    env: &ConstEnv,
+    charmap: &[u8; 256],
+    opaque: bool,
+) -> bool {
+    if depth == valued.len() {
+        let substituted = apply_bindings(line, bound);
+        return judge_line(&substituted, env, charmap, opaque).0;
+    }
+    let (name, count) = &valued[depth];
+    for value in 0..*count {
+        bound.insert(name.clone(), value);
+        if search_repeat(valued, depth + 1, bound, line, env, charmap, opaque) {
+            return true;
+        }
+    }
+    bound.remove(name);
+    false
+}
+
+fn apply_bindings(line: &str, bound: &HashMap<String, i64>) -> String {
+    let bytes = line.as_bytes();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    let mut in_string = false;
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            in_string = !in_string;
+            out.push('"');
+            i += 1;
+            continue;
+        }
+        if !in_string
+            && bytes[i] == b'\''
+            && i + 2 < bytes.len()
+            && bytes[i + 1] != b'\''
+            && bytes[i + 2] == b'\''
+        {
+            out.push_str(&line[i..i + 3]);
+            i += 3;
+            continue;
+        }
+        if !in_string
+            && let Some((name, value)) = bound.iter().find(|(name, _)| ident_at(bytes, i, name))
+        {
+            out.push_str(&value.to_string());
+            i += name.len();
+            continue;
+        }
+        let ch = line[i..].chars().next().unwrap_or('\u{FFFD}');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn contains_ident(line: &str, name: &str) -> bool {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    let mut in_string = false;
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            in_string = !in_string;
+        } else if !in_string && ident_at(bytes, i, name) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn ident_at(bytes: &[u8], i: usize, name: &str) -> bool {
+    let name = name.as_bytes();
+    if !bytes[i..].starts_with(name) {
+        return false;
+    }
+    if i > 0 && is_ident_byte(bytes[i - 1]) {
+        return false;
+    }
+    let after = i + name.len();
+    !bytes.get(after).is_some_and(|c| is_ident_byte(*c))
+}
+
+fn is_ident_byte(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'_'
 }
 
 fn expand_steps(
@@ -1054,16 +1274,7 @@ fn r4_by_line(text: &str) -> Vec<bool> {
             lower: lower_code(&code_portion(line)),
         })
         .collect();
-    let env = const_env(&steps);
-    let mut charmap = identity_map();
-    let mut opaque = false;
-    let mut hits = Vec::new();
-    for step in &steps {
-        let (hit, update) = judge_line(&step.lower, &env, &charmap, opaque);
-        hits.push(hit);
-        apply_charmap(update, &mut charmap, &mut opaque);
-    }
-    hits
+    r4_hits(&steps)
 }
 
 fn strip_word<'a>(line: &'a str, word: &str) -> Option<&'a str> {
@@ -1489,6 +1700,18 @@ mod tests {
         let replaced = r4_by_line(".charmap $41, $30\nlda 'A'<<8\n.charmap $41, $01\nlda 'A'<<8");
         assert!(replaced[1], "{replaced:?}");
         assert!(!replaced[3], "{replaced:?}");
+        assert!(hit("base = $2fff\n.repeat 2, i\nlda base+i\n.endrepeat"));
+        assert!(hit(
+            "base = $2ffe\n.repeat 2, i\n.repeat 2, j\nlda base+i+j\n.endrepeat\n.endrepeat"
+        ));
+        assert!(hit("base = $2fff\n.repeat 4097, i\nlda base+i\n.endrepeat"));
+        assert!(!hit(".repeat 4, i\n.byte (i * 17 + 3) & 255\n.endrepeat"));
+        assert!(!hit(
+            ".repeat 172, i\n.if i = 100\n.byte 1\n.else\n.byte 0\n.endif\n.endrepeat"
+        ));
+        assert!(!hit(".repeat 16\n.byte $00\n.endrepeat"));
+        assert!(!hit(".repeat 4097, i\n.byte $00\n.endrepeat"));
+        assert!(!hit(".repeat n, i\nlda base+i\n.endrepeat"));
         assert!(!hit("vmadd = $2116\nstz vmadd+1"));
         assert!(!hit("exp_off = 2048\nlda luts + exp_off, y"));
         assert!(!hit("len = m_zero - m_empty\nlda len"));

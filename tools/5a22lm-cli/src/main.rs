@@ -371,7 +371,9 @@ VERBS:
             .define, equate, or .set of a literal is folded, including one
             step through a known name. A name assigned again, or .undef, is
             rejected. A .charmap applies from that line on. A same-directory
-            quoted include is folded in source order. $7E3000 is a different bank.
+            quoted include is folded in source order. A .repeat index is tried
+            when the count is a literal up to 4096. A wider count that uses
+            the index is rejected. $7E3000 is a different bank.
   hygiene   Reject tracked weights, ROM images, Python, em dashes, en dashes,
             emoji, cancel-in-progress, and self-hosted runners. Names are raw
             git paths, so a newline in a name cannot hide a file. A trailing
