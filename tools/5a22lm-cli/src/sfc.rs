@@ -38,13 +38,15 @@ pub struct SfcReport {
 
 /// Read a regular file, and never more than `cap` bytes.
 ///
-/// The size check uses the opened file, and the read itself stops at `cap`.
-/// A directory, a device, or a pipe is rejected before the read.
+/// The type and the size are checked before the path is opened. Opening a
+/// fifo blocks, so a directory, a device, or a pipe is rejected first. A
+/// symlink to a regular file is followed. A swap between the check and the
+/// open can still race. The read stops one byte past `cap` and rejects a
+/// file that grew.
 pub fn read_capped(path: &Path, cap: usize) -> Result<Vec<u8>, String> {
-    let file = fs::File::open(path).map_err(|e| format!("read {}: {e}", path.display()))?;
-    let meta = file
-        .metadata()
-        .map_err(|e| format!("read {}: {e}", path.display()))?;
+    // Classify before opening. Opening a fifo blocks. A swap between this
+    // check and the open can still race.
+    let meta = fs::metadata(path).map_err(|e| format!("read {}: {e}", path.display()))?;
     if !meta.is_file() {
         return Err(format!("{} is not a regular file", path.display()));
     }
@@ -55,6 +57,7 @@ pub fn read_capped(path: &Path, cap: usize) -> Result<Vec<u8>, String> {
             meta.len()
         ));
     }
+    let file = fs::File::open(path).map_err(|e| format!("read {}: {e}", path.display()))?;
     let mut bytes = Vec::new();
     file.take((cap as u64).saturating_add(1))
         .read_to_end(&mut bytes)
@@ -614,6 +617,31 @@ mod tests {
         assert_eq!(read_capped(&file, 4).unwrap(), vec![1, 2, 3, 4]);
         let err = read_capped(&file, 3).unwrap_err();
         assert!(err.contains("byte cap"), "{err}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn capped_read_rejects_a_fifo_without_opening_it() {
+        let dir = std::env::temp_dir().join(format!("a22lm-cap-fifo-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let fifo = dir.join("pipe.bin");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let err = read_capped(&fifo, 16).unwrap_err();
+        assert!(err.contains("not a regular file"), "{err}");
+        let via = dir.join("pipe.link");
+        std::os::unix::fs::symlink(&fifo, &via).unwrap();
+        let err = read_capped(&via, 16).unwrap_err();
+        assert!(err.contains("not a regular file"), "{err}");
+        let file = dir.join("ok.bin");
+        fs::write(&file, [1, 2, 3, 4]).unwrap();
+        let link = dir.join("ok.link");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert_eq!(read_capped(&link, 16).unwrap(), vec![1, 2, 3, 4]);
         let _ = fs::remove_dir_all(&dir);
     }
 
