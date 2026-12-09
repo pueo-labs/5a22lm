@@ -31,6 +31,10 @@
 ;       splices. .max and .min fold two constants. .string is the decimal
 ;       of a constant, or the spelling of one name. A name with a letter
 ;       is rejected inside .xmatch and .strat.
+;       .ismnemonic and .ismnem are 1 when the name is a mnemonic for the
+;       CPU selected so far. This ca65 reports .ismnemonic(adc) as 0.
+;       .p816 and .setcpu "65816" select the 65816 set. A macro that
+;       changes the CPU is applied as the body is scanned.
 ;       $7E3000 is a different bank and is not this window.
 ;   R5  No tracked weight or ROM image (.bin .pt .gguf .sfc .smc .nes .rom).
 ;   R6  Every cart .s file selects the 65816 (.p816 or .setcpu "65816").

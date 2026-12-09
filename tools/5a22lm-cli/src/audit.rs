@@ -4,7 +4,7 @@
 //! what CI runs. The 65816 file is assembled here so it cannot rot, and a
 //! headless emulator runs that binary in a later wave (decision D14).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -267,7 +267,10 @@ fn directive_path(code: &str, directive: &str) -> Option<PathArg> {
 /// compares values, after `.concat`, `.ident`, or `.left` splices.
 /// `.max` and `.min` fold two constants. `.string` is the decimal of a
 /// constant, or the spelling of one name. A name with a letter is rejected
-/// inside `.xmatch` and `.strat`.
+/// inside `.xmatch` and `.strat`. `.ismnemonic` and `.ismnem` are 1 when
+/// the name is a mnemonic for the CPU selected so far. This ca65 reports
+/// `.ismnemonic(adc)` as 0. `.p816` and `.setcpu "65816"` select the 65816
+/// set. A macro that changes the CPU is applied as the body is scanned.
 /// `vmadd = $2116` /
 /// `stz vmadd+1` is `$2117`. `$7E3000` is a different bank.
 #[cfg(test)]
@@ -281,6 +284,7 @@ fn coprocessor_operand(lower_code: &str) -> bool {
         defined: &defined,
         sizes: &sizes,
         macros: &macros,
+        cpu: Cpu::M6502,
     };
     let charmap = identity_map();
     coprocessor_parts(lower_code, &known, &poison, &charmap, false, &facts)
@@ -368,7 +372,9 @@ fn starts_expr(bytes: &[u8], i: usize) -> bool {
             || dot_word_at(bytes, i, b"xmatch")
             || dot_word_at(bytes, i, b"match")
             || dot_word_at(bytes, i, b"max")
-            || dot_word_at(bytes, i, b"min"))
+            || dot_word_at(bytes, i, b"min")
+            || dot_word_at(bytes, i, b"ismnemonic")
+            || dot_word_at(bytes, i, b"ismnem"))
 }
 
 fn starts_ident(bytes: &[u8], i: usize) -> bool {
@@ -477,6 +483,17 @@ struct Facts<'a> {
     defined: &'a HashSet<String>,
     sizes: &'a HashMap<String, i64>,
     macros: &'a HashSet<String>,
+    /// CPU selected by `.p816`, `.p02`, or `.setcpu` on an earlier line.
+    cpu: Cpu,
+}
+
+/// ca65 starts in 6502 mode. `.ismnemonic(adc)` is 0 on this build even then.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cpu {
+    M6502,
+    M65816,
+    /// A CPU directive outside the two tabulated sets. Later checks are rejected.
+    Other,
 }
 
 struct Parser<'a> {
@@ -829,7 +846,155 @@ fn named_call(parser: &mut Parser<'_>, depth: u32) -> Option<Fold> {
     if parser.eat_dot("min") {
         return Some(extremum(parser, depth, false));
     }
+    if parser.eat_dot("ismnemonic") || parser.eat_dot("ismnem") {
+        return Some(mnemonic_value(parser));
+    }
     None
+}
+
+/// `.ismnemonic` and `.ismnem` are 1 when the name is in the current CPU's
+/// table. This ca65 answers 0 for `adc` in both tabulated modes.
+fn mnemonic_value(parser: &mut Parser<'_>) -> Fold {
+    let Some(name) = paren_ident(parser) else {
+        return Fold::Flag;
+    };
+    let name = name.to_ascii_lowercase();
+    let table: &[&str] = match parser.facts.cpu {
+        Cpu::Other => return Fold::Flag,
+        Cpu::M6502 => MNEM_6502,
+        Cpu::M65816 => MNEM_816,
+    };
+    Fold::Value(i64::from(table.binary_search(&name.as_str()).is_ok()))
+}
+
+const MNEM_6502: &[&str] = &[
+    "and", "asl", "bcc", "bcs", "beq", "bit", "bmi", "bne", "bpl", "brk", "bvc", "bvs",
+    "clc", "cld", "cli", "clv", "cmp", "cpx", "cpy", "dec", "dex", "dey", "eor", "inc",
+    "inx", "iny", "jmp", "jsr", "lda", "ldx", "ldy", "lsr", "nop", "ora", "pha", "php",
+    "pla", "plp", "rol", "ror", "rti", "rts", "sbc", "sec", "sed", "sei", "sta", "stx",
+    "sty", "tax", "tay", "tsx", "txa", "txs", "tya",
+];
+
+const MNEM_816: &[&str] = &[
+    "and", "asl", "bcc", "bcs", "beq", "bit", "bmi", "bne", "bpl", "bra", "brk", "brl",
+    "bvc", "bvs", "clc", "cld", "cli", "clv", "cmp", "cop", "cpx", "cpy", "dec", "dex",
+    "dey", "eor", "inc", "inx", "iny", "jml", "jmp", "jsl", "jsr", "lda", "ldx", "ldy",
+    "lsr", "mvn", "mvp", "nop", "ora", "pea", "pei", "per", "pha", "phb", "phd", "phk",
+    "php", "phx", "phy", "pla", "plb", "pld", "plp", "plx", "ply", "rep", "rol", "ror",
+    "rti", "rtl", "rts", "sbc", "sec", "sed", "sei", "sep", "sta", "stp", "stx", "sty",
+    "stz", "tas", "tax", "tay", "tcd", "tcs", "tdc", "trb", "tsb", "tsc", "tsx", "txa",
+    "txs", "txy", "tya", "tyx", "wai", "wdm", "xba", "xce",
+];
+
+/// The CPU this one directive selects. `.p02` does not match `.p02x`.
+/// `.setcpu` is tested before `.p02`. Anything outside the two tabulated
+/// sets, including `.pushcpu`, rejects later mnemonic checks.
+fn cpu_choice(line: &str) -> Option<Cpu> {
+    let (_, rest) = split_labels(line);
+    let line = rest.trim();
+    if strip_word(line, ".p816").is_some() {
+        return Some(Cpu::M65816);
+    }
+    if strip_word(line, ".setcpu").is_some() {
+        let rest = strip_word(line, ".setcpu").unwrap_or("").trim();
+        return Some(match rest {
+            "\"65816\"" => Cpu::M65816,
+            "\"6502\"" => Cpu::M6502,
+            _ => Cpu::Other,
+        });
+    }
+    if strip_word(line, ".p02").is_some() {
+        return Some(Cpu::M6502);
+    }
+    const OTHER: &[&str] = &[
+        ".pushcpu", ".popcpu", ".p02x", ".pc02", ".psc02", ".pwc02", ".pce02", ".p4510",
+        ".p45gs02", ".p6280", ".pm740", ".pdtv", ".psweet16",
+    ];
+    if OTHER.iter().any(|word| strip_word(line, word).is_some()) {
+        return Some(Cpu::Other);
+    }
+    None
+}
+
+/// Apply a CPU directive that actually assembles. A macro body is text until
+/// the call. A dead `.if` or `.repeat` does not switch. An unknown arm
+/// rejects later checks, because either CPU might be selected.
+fn sync_cpu(line: &str, cpu: &Cell<Cpu>, in_macro: bool, regions: &Regions) {
+    if in_macro || !region_maybe(regions) {
+        return;
+    }
+    let Some(choice) = cpu_choice(line) else {
+        return;
+    };
+    if region_sure(regions) {
+        cpu.set(choice);
+    } else {
+        cpu.set(Cpu::Other);
+    }
+}
+
+/// Equates corrected after a macro changes the CPU. The file pass already
+/// folded straight-line constants. This publishes a sure line again when
+/// expansion has selected a different CPU.
+struct LiveEq<'a> {
+    cpu: Cpu,
+    regions: &'a Regions,
+    in_macro: bool,
+    defined: &'a HashSet<String>,
+    sizes: &'a HashMap<String, i64>,
+    macros: &'a HashSet<String>,
+    charmap: &'a [u8; 256],
+    opaque: bool,
+    known: &'a RefCell<HashMap<String, i64>>,
+    poison: &'a RefCell<HashSet<String>>,
+}
+
+fn apply_line_equate(line: &str, live: &LiveEq<'_>) {
+    if live.in_macro || !region_sure(live.regions) {
+        return;
+    }
+    let facts = Facts {
+        defined: live.defined,
+        sizes: live.sizes,
+        macros: live.macros,
+        cpu: live.cpu,
+    };
+    let found = {
+        let known = live.known.borrow();
+        let poison = live.poison.borrow();
+        equate_line(
+            line,
+            &known,
+            &poison,
+            live.charmap,
+            live.opaque,
+            &facts,
+        )
+    };
+    publish_equate(
+        found,
+        &mut live.known.borrow_mut(),
+        &mut live.poison.borrow_mut(),
+    );
+}
+
+fn publish_equate(
+    found: Equate,
+    known: &mut HashMap<String, i64>,
+    poison: &mut HashSet<String>,
+) {
+    match found {
+        Equate::No | Equate::Later => {}
+        Equate::Undef(name) | Equate::Bad(name) => {
+            known.remove(&name);
+            poison.insert(name);
+        }
+        Equate::Set(name, value) => {
+            if !poison.contains(&name) {
+                known.insert(name, value);
+            }
+        }
+    }
 }
 
 /// `.max` and `.min` take exactly two constants. One side or three arguments
@@ -2388,6 +2553,10 @@ struct Check<'a> {
     sizes: &'a HashMap<String, i64>,
     /// Macro names closed by `.endmacro` or `.endmac` on an earlier line.
     macros: &'a HashSet<String>,
+    cpu: &'a Cell<Cpu>,
+    /// File equates, corrected when a macro selects a new CPU.
+    live_known: &'a RefCell<HashMap<String, i64>>,
+    live_poison: &'a RefCell<HashSet<String>>,
 }
 
 fn r4_hits(steps: &[Step]) -> Vec<bool> {
@@ -2405,16 +2574,43 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
     };
     let mut hits = Vec::with_capacity(steps.len());
     let mut stack: Vec<Frame> = Vec::new();
+    let cpu = Cell::new(Cpu::M6502);
+    let live_known = RefCell::new(env.known.clone());
+    let live_poison = RefCell::new(env.poison.clone());
     for step in steps {
+        // The directive on this line selects the CPU for this line's fold
+        // and for every later line. A `.p816` inside a macro definition
+        // stays text until the call.
+        sync_cpu(&step.lower, &cpu, !open.is_empty(), &regions);
         bind_labels(&step.lower, &mut defined);
+        apply_line_equate(
+            &step.lower,
+            &LiveEq {
+                cpu: cpu.get(),
+                regions: &regions,
+                in_macro: !open.is_empty(),
+                defined: &defined,
+                sizes: &sizes,
+                macros: &macros,
+                charmap: &charmap,
+                opaque,
+                known: &live_known,
+                poison: &live_poison,
+            },
+        );
+        let snap = ConstEnv {
+            known: live_known.borrow().clone(),
+            poison: live_poison.borrow().clone(),
+        };
         let repeated = {
             let facts = Facts {
                 defined: &defined,
                 sizes: &sizes,
                 macros: &macros,
+                cpu: cpu.get(),
             };
-            repeat_header(&step.lower, &env, &charmap, opaque, &facts).map(|frame| {
-                let (hit, update) = judge_line(&step.lower, &env, &charmap, opaque, &facts);
+            repeat_header(&step.lower, &snap, &charmap, opaque, &facts).map(|frame| {
+                let (hit, update) = judge_line(&step.lower, &snap, &charmap, opaque, &facts);
                 (frame, hit, update)
             })
         };
@@ -2426,9 +2622,9 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
                 &mut defined,
                 &mut sizes,
                 &macros,
-                &env.known,
-                &env.poison,
-                (&charmap, opaque),
+                &snap.known,
+                &snap.poison,
+                (&charmap, opaque, cpu.get()),
             );
             note_line(
                 &step.lower,
@@ -2436,10 +2632,11 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
                 &mut macros,
                 &mut regions,
                 FoldCtx {
-                    known: &env.known,
-                    poison: &env.poison,
+                    known: &snap.known,
+                    poison: &snap.poison,
                     charmap: &charmap,
                     opaque,
+                    cpu: cpu.get(),
                 },
                 &defined,
                 &sizes,
@@ -2450,10 +2647,16 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
         if is_endrepeat(&step.lower) {
             stack.pop();
         }
+        // A call in a dead region can still hide `$3000` in its body, so the
+        // body is scanned. The CPU and equates from that body do not leak,
+        // because the call itself does not assemble.
+        let saved_cpu = cpu.get();
+        let saved_known = live_known.borrow().clone();
+        let saved_poison = live_poison.borrow().clone();
         let budget = Cell::new(MACRO_BUDGET);
         let hit = {
             let check = Check {
-                env: &env,
+                env: &snap,
                 defs: &defs,
                 charmap: &charmap,
                 opaque,
@@ -2462,17 +2665,30 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
                 defined: &defined,
                 sizes: &sizes,
                 macros: &macros,
+                cpu: &cpu,
+                live_known: &live_known,
+                live_poison: &live_poison,
             };
             stacked_hits(&step.lower, &stack, &check)
         };
+        if !region_maybe(&regions) {
+            cpu.set(saved_cpu);
+            *live_known.borrow_mut() = saved_known;
+            *live_poison.borrow_mut() = saved_poison;
+        }
         hits.push(hit);
+        let after = ConstEnv {
+            known: live_known.borrow().clone(),
+            poison: live_poison.borrow().clone(),
+        };
         let update = {
             let facts = Facts {
                 defined: &defined,
                 sizes: &sizes,
                 macros: &macros,
+                cpu: cpu.get(),
             };
-            judge_line(&step.lower, &env, &charmap, opaque, &facts).1
+            judge_line(&step.lower, &after, &charmap, opaque, &facts).1
         };
         apply_charmap(update, &mut charmap, &mut opaque);
         record_line(
@@ -2480,9 +2696,9 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
             &mut defined,
             &mut sizes,
             &macros,
-            &env.known,
-            &env.poison,
-            (&charmap, opaque),
+            &after.known,
+            &after.poison,
+            (&charmap, opaque, cpu.get()),
         );
         note_line(
             &step.lower,
@@ -2490,10 +2706,11 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
             &mut macros,
             &mut regions,
             FoldCtx {
-                known: &env.known,
-                poison: &env.poison,
+                known: &after.known,
+                poison: &after.poison,
                 charmap: &charmap,
                 opaque,
+                cpu: cpu.get(),
             },
             &defined,
             &sizes,
@@ -2633,6 +2850,7 @@ fn check_facts<'a>(check: &'a Check<'_>) -> Facts<'a> {
         defined: check.defined,
         sizes: check.sizes,
         macros: check.macros,
+        cpu: check.cpu.get(),
     }
 }
 
@@ -3005,7 +3223,14 @@ fn expand_call(line: &str, check: &Check<'_>) -> bool {
         .iter()
         .map(|body_line| apply_text(body_line, &bound))
         .collect();
-    let local = env_with_body(check.env, &body, check.defined, check.sizes, check.macros);
+    let local = env_with_body(
+        check.env,
+        &body,
+        check.defined,
+        check.sizes,
+        check.macros,
+        check.cpu.get(),
+    );
     let nested = Check {
         env: &local,
         defs: check.defs,
@@ -3016,6 +3241,9 @@ fn expand_call(line: &str, check: &Check<'_>) -> bool {
         defined: check.defined,
         sizes: check.sizes,
         macros: check.macros,
+        cpu: check.cpu,
+        live_known: check.live_known,
+        live_poison: check.live_poison,
     };
     region_hits(&body, &nested)
 }
@@ -3037,12 +3265,31 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
             return true;
         }
         check.budget.set(check.budget.get() - 1);
+        // Body lines run in order. `.p816` on this line is visible to the
+        // next line, and it remains selected after the call returns.
+        sync_cpu(line, check.cpu, !open.is_empty(), &regions);
         bind_labels(line, &mut defined);
+        apply_line_equate(
+            line,
+            &LiveEq {
+                cpu: check.cpu.get(),
+                regions: &regions,
+                in_macro: !open.is_empty(),
+                defined: &defined,
+                sizes: &sizes,
+                macros: &macros,
+                charmap: &charmap,
+                opaque,
+                known: check.live_known,
+                poison: check.live_poison,
+            },
+        );
         let repeated = {
             let facts = Facts {
                 defined: &defined,
                 sizes: &sizes,
                 macros: &macros,
+                cpu: check.cpu.get(),
             };
             repeat_header(line, check.env, &charmap, opaque, &facts).map(|frame| {
                 let (hit, update) = judge_line(line, check.env, &charmap, opaque, &facts);
@@ -3058,7 +3305,7 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
                 &macros,
                 &check.env.known,
                 &check.env.poison,
-                (&charmap, opaque),
+                (&charmap, opaque, check.cpu.get()),
             );
             note_line(
                 line,
@@ -3070,6 +3317,7 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
                     poison: &check.env.poison,
                     charmap: &charmap,
                     opaque,
+                    cpu: check.cpu.get(),
                 },
                 &defined,
                 &sizes,
@@ -3083,6 +3331,9 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
         if is_endrepeat(line) {
             stack.pop();
         }
+        let saved_cpu = check.cpu.get();
+        let saved_known = check.live_known.borrow().clone();
+        let saved_poison = check.live_poison.borrow().clone();
         let hit = {
             let here = Check {
                 env: check.env,
@@ -3094,9 +3345,17 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
                 defined: &defined,
                 sizes: &sizes,
                 macros: &macros,
+                cpu: check.cpu,
+                live_known: check.live_known,
+                live_poison: check.live_poison,
             };
             stacked_hits(line, &stack, &here)
         };
+        if !region_maybe(&regions) {
+            check.cpu.set(saved_cpu);
+            *check.live_known.borrow_mut() = saved_known;
+            *check.live_poison.borrow_mut() = saved_poison;
+        }
         if hit {
             return true;
         }
@@ -3105,6 +3364,7 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
                 defined: &defined,
                 sizes: &sizes,
                 macros: &macros,
+                cpu: check.cpu.get(),
             };
             judge_line(line, check.env, &charmap, opaque, &facts).1
         };
@@ -3116,7 +3376,7 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
             &macros,
             &check.env.known,
             &check.env.poison,
-            (&charmap, opaque),
+            (&charmap, opaque, check.cpu.get()),
         );
         note_line(
             line,
@@ -3128,6 +3388,7 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
                 poison: &check.env.poison,
                 charmap: &charmap,
                 opaque,
+                cpu: check.cpu.get(),
             },
             &defined,
             &sizes,
@@ -3144,6 +3405,7 @@ fn env_with_body(
     defined: &HashSet<String>,
     sizes: &HashMap<String, i64>,
     macros: &HashSet<String>,
+    cpu: Cpu,
 ) -> ConstEnv {
     let steps: Vec<Step> = body
         .iter()
@@ -3159,6 +3421,7 @@ fn env_with_body(
         defined,
         sizes,
         macros,
+        cpu,
     )
 }
 
@@ -3287,15 +3550,16 @@ fn record_line(
     macros: &HashSet<String>,
     known: &HashMap<String, i64>,
     poison: &HashSet<String>,
-    map: (&[u8; 256], bool),
+    map: (&[u8; 256], bool, Cpu),
 ) {
-    let (charmap, opaque) = map;
+    let (charmap, opaque, cpu) = map;
     let (labels, rest) = split_labels(line);
     let stored = {
         let facts = Facts {
             defined,
             sizes,
             macros,
+            cpu,
         };
         storage_of(rest, known, poison, charmap, opaque, &facts)
     };
@@ -3444,6 +3708,7 @@ fn note_line(
             defined,
             sizes,
             macros,
+            cpu: ctx.cpu,
         };
         update_region(line, regions, ctx, &facts);
     }
@@ -3526,6 +3791,7 @@ struct FoldCtx<'a> {
     poison: &'a HashSet<String>,
     charmap: &'a [u8; 256],
     opaque: bool,
+    cpu: Cpu,
 }
 
 fn region_maybe(regions: &Regions) -> bool {
@@ -3785,6 +4051,7 @@ fn const_env(steps: &[Step]) -> ConstEnv {
         &HashSet::new(),
         &HashMap::new(),
         &HashSet::new(),
+        Cpu::M6502,
     )
 }
 
@@ -3795,6 +4062,7 @@ fn const_env_from(
     seed_defined: &HashSet<String>,
     seed_sizes: &HashMap<String, i64>,
     seed_macros: &HashSet<String>,
+    cpu_at_start: Cpu,
 ) -> ConstEnv {
     let lines: Vec<&str> = steps.iter().map(|step| step.lower.as_str()).collect();
     let mut resolved = seed.clone();
@@ -3814,15 +4082,20 @@ fn const_env_from(
         };
         let mut charmap = identity_map();
         let mut opaque = false;
+        // Each pass replays the file from the CPU active at the start.
+        // A macro body starts at the caller's CPU, not always at 6502.
+        let cpu = Cell::new(cpu_at_start);
         for (i, line) in lines.iter().enumerate() {
             // A label on this line is defined for the rest of the line.
             // Its size, and an equate on this line, wait until the next line.
             bind_labels(line, &mut defined);
+            sync_cpu(line, &cpu, !open.is_empty(), &regions);
             let update = {
                 let facts = Facts {
                     defined: &defined,
                     sizes: &sizes,
                     macros: &macros,
+                    cpu: cpu.get(),
                 };
                 if !done[i] {
                     let found = equate_line(line, &resolved, &poison, &charmap, opaque, &facts);
@@ -3850,7 +4123,7 @@ fn const_env_from(
                 &macros,
                 &sequential,
                 &poison,
-                (&charmap, opaque),
+                (&charmap, opaque, cpu.get()),
             );
             note_line(
                 line,
@@ -3862,6 +4135,7 @@ fn const_env_from(
                     poison: &poison,
                     charmap: &charmap,
                     opaque,
+                    cpu: cpu.get(),
                 },
                 &defined,
                 &sizes,
@@ -4550,6 +4824,23 @@ mod tests {
         ));
         assert!(!coprocessor_operand("lda .max($10, 15)"));
         assert!(!coprocessor_operand("lda .min($10, 15)"));
+        assert!(MNEM_6502.is_sorted());
+        assert!(MNEM_816.is_sorted());
+        assert!(!MNEM_6502.contains(&"adc"));
+        assert!(!MNEM_816.contains(&"adc"));
+        assert!(!MNEM_6502.contains(&"stz"));
+        assert!(MNEM_816.contains(&"tas"));
+        assert!(MNEM_816.contains(&"stz"));
+        assert_eq!(MNEM_6502.len(), 55);
+        assert_eq!(MNEM_816.len(), 92);
+        assert!(coprocessor_operand("lda $2fff+.ismnemonic(lda)"));
+        assert!(coprocessor_operand("lda $2fff+.ismnem(lda)"));
+        assert!(coprocessor_operand("lda $10+.ismnemonic(1)"));
+        assert!(!coprocessor_operand("lda $2ffe+.ismnemonic(lda)"));
+        assert!(!coprocessor_operand("lda $2fff+.ismnemonic(stz)"));
+        assert!(!coprocessor_operand("lda $2fff+.ismnemonic(adc)"));
+        assert!(!coprocessor_operand("lda $2fff+.ismnemonic(nope)"));
+        assert!(!coprocessor_operand("lda $2fff+.ismnemonic(tas)"));
         assert!(!coprocessor_operand("lda .hiword($02200000)"));
         assert!(!coprocessor_operand("lda $2ffc+.strlen(\"ab\")"));
         assert!(!coprocessor_operand("lda .strat(\"ab\", 0)"));
@@ -4813,6 +5104,62 @@ mod tests {
         assert!(!hit("exp_off = 2048\nlda luts + exp_off, y"));
         assert!(!hit("len = m_zero - m_empty\nlda len"));
         assert!(!hit(".res 21 - (* - title), $20"));
+        assert!(hit(".p816\nlda $2fff+.ismnemonic(stz)"));
+        assert!(hit(".p816\nlda $2fff+.ismnem(stz)"));
+        assert!(hit(".p816\nlda $2fff+.ISMNEMONIC(stz)"));
+        assert!(!hit(".p816\nlda $2fff+.ismnemonic(adc)"));
+        assert!(!hit(".p816\n.p02\nlda $2fff+.ismnemonic(stz)"));
+        assert!(hit(".p816\n.p02\nlda $2fff+.ismnemonic(lda)"));
+        assert!(hit(".setcpu \"65816\"\nlda $2fff+.ismnemonic(bra)"));
+        assert!(!hit(".p816\n.setcpu \"6502\"\nlda $2fff+.ismnemonic(stz)"));
+        assert!(hit(".p816\nlda $2fff+.ismnemonic(tas)"));
+        assert!(hit(".setcpu \"hu6280\"\nlda $10+.ismnemonic(lda)"));
+        assert!(hit(".pushcpu\nlda $10+.ismnemonic(lda)"));
+        assert!(hit(
+            ".macro on\n.p816\n.endmacro\non\nlda $2fff+.ismnemonic(stz)"
+        ));
+        assert!(!hit(
+            ".macro on\n.p816\n.endmacro\nlda $2fff+.ismnemonic(stz)\non"
+        ));
+        assert!(hit(
+            ".macro on\n.p816\nlda $2fff+.ismnemonic(stz)\n.endmacro\non"
+        ));
+        assert!(hit(".p816\nn = .ismnemonic(stz)\nlda $2fff+n"));
+        assert!(!hit("n = .ismnemonic(stz)\nlda $2fff+n"));
+        assert!(hit(
+            ".macro on\n.p816\n.endmacro\non\nn = .ismnemonic(stz)\nlda $2fff+n"
+        ));
+        assert!(hit(
+            ".macro on\n.p816\nn = .ismnemonic(stz)\n.endmacro\non\nlda $2fff+n"
+        ));
+        assert!(hit(
+            ".p816\n.macro on\n.p02\n.endmacro\nlda $2fff+.ismnemonic(stz)"
+        ));
+        assert!(!hit(
+            ".p816\n.macro on\n.p02\n.endmacro\non\nlda $2fff+.ismnemonic(stz)"
+        ));
+        assert!(!hit(".if 0\n.p816\n.endif\nlda $2fff+.ismnemonic(stz)"));
+        assert!(hit(".if 1\n.p816\n.endif\nlda $2fff+.ismnemonic(stz)"));
+        assert!(!hit(
+            ".repeat 0\n.p816\n.endrepeat\nlda $2fff+.ismnemonic(stz)"
+        ));
+        assert!(hit(
+            ".repeat 1\n.p816\n.endrepeat\nlda $2fff+.ismnemonic(stz)"
+        ));
+        assert!(!hit(
+            ".if 0\n.macro on\n.p816\n.endmacro\non\n.endif\nlda $2fff+.ismnemonic(stz)"
+        ));
+        assert!(hit(
+            ".if later\n.p816\n.endif\nlda $10+.ismnemonic(nope)"
+        ));
+        assert!(hit("mode: .p816\nlda $2fff+.ismnemonic(stz)"));
+        assert!(hit(
+            ".if .ismnemonic(lda)\n.p816\n.endif\nlda $2fff+.ismnemonic(stz)"
+        ));
+        assert!(!hit(
+            ".if .ismnemonic(stz)\n.p816\n.endif\nlda $2fff+.ismnemonic(stz)"
+        ));
+        assert!(hit("lda ($2fff+.ismnemonic(lda))"));
 
         let dir = std::env::temp_dir().join(format!("a22lm-const-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

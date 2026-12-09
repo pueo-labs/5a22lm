@@ -391,6 +391,10 @@ VERBS:
             splices. .max and .min fold two constants. .string is the decimal
             of a constant, or the spelling of one name. A name with a letter
             is rejected inside .xmatch and .strat.
+            .ismnemonic and .ismnem are 1 when the name is a mnemonic for the
+            CPU selected so far. This ca65 reports .ismnemonic(adc) as 0.
+            .p816 and .setcpu \"65816\" select the 65816 set. A macro that
+            changes the CPU is applied as the body is scanned.
             $7E3000 is a different bank.
   hygiene   Reject tracked weights, ROM images, Python, em dashes, en dashes,
             emoji, cancel-in-progress, and self-hosted runners. Names are raw
