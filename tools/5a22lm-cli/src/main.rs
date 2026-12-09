@@ -448,7 +448,9 @@ VERBS:
             The stock chipset byte is $00, $01, or $02. A coprocessor chipset is rejected.
             The stock destination byte is $00 or $01.
             Also reject a FastROM bit whose first 96 reset bytes lack a MEMSEL
-            store or a high-bank call. Bytes later in the image do not count.
+            store or a high-bank call. Those bytes count only as instructions.
+            An RTI opcode ends that path. An operand that looks like STA $420D
+            or like JML does not count. Bytes later in the image do not count.
             Also reject a RAM chipset whose size byte is 0, and an NMI absolute store
             to the multiplier latch, including STZ absolute and STA long,X into
             bank zero. Read-modify-write of that latch (INC, DEC, ASL, LSR, ROL,

@@ -190,9 +190,11 @@ pub fn inspect(rom: &[u8]) -> Result<SfcReport, String> {
 /// disassembler. A `$40` ends the NMI scan only when it is the opcode. M and X
 /// start 8-bit, and `REP` and `SEP` update them. An indexed write is judged by
 /// its base address. The FastROM claim is the first 96 bytes at the reset
-/// vector: a `STA $420D` and a `JML` or `JSL` into bank `$80-$FF` later in
-/// the image do not count. HDMA tables, bank-crossing weights, and the save
-/// layout are reported as not checked. An execution trace is issue #17.
+/// vector, read as instructions. `STA $420D` is opcode `$8D` only. `JML` and
+/// `JSL` count only as opcodes, and only into bank `$80-$FF`. An RTI opcode
+/// ends that path. The same bytes later in the image do not count. HDMA
+/// tables, bank-crossing weights, and the save layout are reported as not
+/// checked. An execution trace is issue #17.
 pub fn preflight(rom: &[u8]) -> Result<Vec<String>, String> {
     let report = inspect(rom)?;
     check_reset_cld(rom, report.reset)?;
@@ -226,9 +228,7 @@ fn check_fastrom_claim(rom: &[u8], fastrom: bool) -> Result<(), String> {
     let reset = u16::from_le_bytes([rom[0x7FFC], rom[0x7FFD]]);
     let start = (reset - 0x8000) as usize;
     let end = (start + VECTOR_WINDOW).min(rom.len());
-    let path = &rom[start..end];
-    let memsel = path.windows(3).any(|w| w == [0x8D, 0x0D, 0x42]);
-    let high = long_call_to_high_bank(path);
+    let (memsel, high) = fastrom_path(&rom[start..end]);
     if memsel && high {
         return Ok(());
     }
@@ -244,9 +244,35 @@ fn check_fastrom_claim(rom: &[u8], fastrom: bool) -> Result<(), String> {
     ))
 }
 
-fn long_call_to_high_bank(rom: &[u8]) -> bool {
-    rom.windows(4)
-        .any(|w| (w[0] == 0x5C || w[0] == 0x22) && w[3] >= 0x80)
+/// Walk the reset path as instructions. M and X start 8-bit.
+/// An RTI opcode ends the walk. `STA $420D` is opcode `$8D` only.
+/// A long or indexed store is not this claim.
+fn fastrom_path(path: &[u8]) -> (bool, bool) {
+    let mut i = 0;
+    let mut m16 = false;
+    let mut x16 = false;
+    let mut memsel = false;
+    let mut high = false;
+    while i < path.len() {
+        let op = path[i];
+        if op == 0x40 {
+            break;
+        }
+        let len = op_len(op, m16, x16);
+        if i + len > path.len() {
+            break;
+        }
+        if op == 0x8D && path[i + 1] == 0x0D && path[i + 2] == 0x42 {
+            memsel = true;
+        } else if matches!(op, 0x22 | 0x5C) && path[i + 3] >= 0x80 {
+            high = true;
+        }
+        if matches!(op, 0xC2 | 0xE2) {
+            apply_width(op, path[i + 1], &mut m16, &mut x16);
+        }
+        i += len;
+    }
+    (memsel, high)
 }
 
 fn check_sram_header(rom: &[u8]) -> Result<(), String> {
@@ -816,17 +842,20 @@ mod tests {
 
     #[test]
     fn preflight_accepts_fastrom_when_memsel_and_a_high_bank_call_are_present() {
-        // JML ($5C) and JSL ($22) both count, inside the reset window.
+        // JML ($5C) and JSL ($22) both count, before the RTI opcode.
         for op in [0x5Cu8, 0x22] {
             let mut rom = base_rom();
             rom[LOROM_HEADER + 0x15] = 0x30;
-            rom[0x20] = 0x8D;
-            rom[0x21] = 0x0D;
-            rom[0x22] = 0x42;
-            rom[0x24] = op;
-            rom[0x25] = 0x00;
-            rom[0x26] = 0x80;
-            rom[0x27] = 0x80;
+            rom[4] = 0x8D;
+            rom[5] = 0x0D;
+            rom[6] = 0x42;
+            rom[7] = op;
+            rom[8] = 0x00;
+            rom[9] = 0x80;
+            rom[10] = 0x80;
+            rom[11] = 0x40;
+            rom[0x7FEA] = 0x0B;
+            rom[0x7FEB] = 0x80;
             fix_lorom_checksum(&mut rom).unwrap();
             let notes = preflight(&rom).unwrap();
             assert_eq!(notes.len(), 3);
@@ -856,16 +885,87 @@ mod tests {
     fn preflight_rejects_fastrom_that_stores_memsel_but_never_leaves_the_low_banks() {
         let mut rom = base_rom();
         rom[LOROM_HEADER + 0x15] = 0x30;
-        rom[0x20] = 0x8D;
-        rom[0x21] = 0x0D;
-        rom[0x22] = 0x42;
-        rom[0x24] = 0x5C;
-        rom[0x25] = 0x00;
-        rom[0x26] = 0x80;
-        rom[0x27] = 0x7F;
+        rom[4] = 0x8D;
+        rom[5] = 0x0D;
+        rom[6] = 0x42;
+        rom[7] = 0x5C;
+        rom[8] = 0x00;
+        rom[9] = 0x80;
+        rom[10] = 0x7F;
+        rom[11] = 0x40;
+        rom[0x7FEA] = 0x0B;
+        rom[0x7FEB] = 0x80;
         fix_lorom_checksum(&mut rom).unwrap();
         let err = preflight(&rom).unwrap_err();
         assert!(err.contains("no JML or JSL"), "{err}");
+        assert!(!err.contains("no STA"), "{err}");
+    }
+
+    #[test]
+    fn preflight_rejects_fastrom_bytes_after_an_rti_opcode() {
+        let mut rom = base_rom();
+        rom[LOROM_HEADER + 0x15] = 0x30;
+        // The base image RTI is at file offset 4. These bytes are inside the
+        // 96-byte window and after that opcode.
+        rom[5] = 0x8D;
+        rom[6] = 0x0D;
+        rom[7] = 0x42;
+        rom[8] = 0x5C;
+        rom[9] = 0x00;
+        rom[10] = 0x80;
+        rom[11] = 0x80;
+        fix_lorom_checksum(&mut rom).unwrap();
+        let err = preflight(&rom).unwrap_err();
+        assert!(err.contains("reset path"), "{err}");
+        assert!(err.contains("no STA $420D"), "{err}");
+        assert!(err.contains("no JML or JSL"), "{err}");
+    }
+
+    #[test]
+    fn preflight_rejects_an_operand_that_looks_like_sta_420d() {
+        let mut rom = base_rom();
+        rom[LOROM_HEADER + 0x15] = 0x30;
+        // LDA #$8D, ORA $0042, JML $80:8000, RTI. Bytes 8D 0D 42 are the
+        // immediate and the next opcode, not STA $420D.
+        rom[4] = 0xA9;
+        rom[5] = 0x8D;
+        rom[6] = 0x0D;
+        rom[7] = 0x42;
+        rom[8] = 0x00;
+        rom[9] = 0x5C;
+        rom[10] = 0x00;
+        rom[11] = 0x80;
+        rom[12] = 0x80;
+        rom[13] = 0x40;
+        rom[0x7FEA] = 0x0D;
+        rom[0x7FEB] = 0x80;
+        fix_lorom_checksum(&mut rom).unwrap();
+        let err = preflight(&rom).unwrap_err();
+        assert!(err.contains("no STA $420D"), "{err}");
+        assert!(!err.contains("no JML"), "{err}");
+    }
+
+    #[test]
+    fn preflight_rejects_an_operand_that_looks_like_a_high_bank_call() {
+        let mut rom = base_rom();
+        rom[LOROM_HEADER + 0x15] = 0x30;
+        // STA $420D, JMP $805C, LDA #$80, RTI. Bytes 5C 80 A9 80 are a JMP
+        // operand and the next immediate, not JML.
+        rom[4] = 0x8D;
+        rom[5] = 0x0D;
+        rom[6] = 0x42;
+        rom[7] = 0x4C;
+        rom[8] = 0x5C;
+        rom[9] = 0x80;
+        rom[10] = 0xA9;
+        rom[11] = 0x80;
+        rom[12] = 0x40;
+        rom[0x7FEA] = 0x0C;
+        rom[0x7FEB] = 0x80;
+        fix_lorom_checksum(&mut rom).unwrap();
+        let err = preflight(&rom).unwrap_err();
+        assert!(err.contains("no JML or JSL"), "{err}");
+        assert!(!err.contains("no STA"), "{err}");
     }
 
     #[test]
