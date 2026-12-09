@@ -1,7 +1,8 @@
 ; Blank SlowROM LoROM. Boots to phosphor green "5A22LM" on black.
-; No model, no multiply, no NMI work. Reset still enters emulation mode;
-; CLC / XCE switches to native mode and SEP #$30 makes A, X and Y 8-bit
-; before any sized store.
+; No model, no multiply, no NMI work. Reset still enters emulation mode.
+; CLC / XCE switches to native mode. CLD clears decimal mode. The stack is
+; set with a 16-bit index, then A, X and Y return to 8 bits before any I/O
+; write. Direct page is 0 and the data bank is the program bank.
 
 .p816
 .smart
@@ -17,25 +18,103 @@
     sei
     clc
     xce
-    sep #$30
-    ldx #$ff
+    cld
+    ; 16-bit index: TXS writes both stack bytes. $01FF sits above direct page.
+    rep #$30
+    .a16
+    .i16
+    ldx #$01ff
     txs
+    ldx #$00ff
+    lda #0
+    tcd
+    sep #$30
+    .a8
+    .i8
+    phk
+    plb
 
+    stz NMITIMEN
+    stz HDMAEN
     lda #$8f
     sta INIDISP
-    stz NMITIMEN
     stz MEMSEL
+    lda #$ff
+    sta WRIO
+
+    ; OBJ stays out of TM and TS, so OAM is left alone.
+    stz OBJSEL
+    stz OAMADDL
+    stz OAMADDH
 
     stz BGMODE
+    stz MOSAIC
     stz BG1SC
+    stz BG2SC
+    stz BG3SC
+    stz BG4SC
     lda #$01
     sta BG12NBA
+    stz BG34NBA
 
-    ; Two writes: the scroll registers share the Mode 7 latch.
+    ; Two writes: the scroll registers share a write-twice latch.
+    ; Vertical $FF is the displayed offset 0.
     stz BG1HOFS
     stz BG1HOFS
-    stz BG1VOFS
-    stz BG1VOFS
+    lda #$ff
+    sta BG1VOFS
+    sta BG1VOFS
+    stz BG2HOFS
+    stz BG2HOFS
+    sta BG2VOFS
+    sta BG2VOFS
+    stz BG3HOFS
+    stz BG3HOFS
+    sta BG3VOFS
+    sta BG3VOFS
+    stz BG4HOFS
+    stz BG4HOFS
+    sta BG4VOFS
+    sta BG4VOFS
+
+    lda #$80
+    sta VMAIN
+    stz M7SEL
+    stz M7A
+    lda #$01
+    sta M7A
+    stz M7B
+    stz M7B
+    stz M7C
+    stz M7C
+    stz M7D
+    lda #$01
+    sta M7D
+    stz M7X
+    stz M7X
+    stz M7Y
+    stz M7Y
+
+    stz W12SEL
+    stz W34SEL
+    stz WOBJSEL
+    stz WH0
+    stz WH1
+    stz WH2
+    stz WH3
+    stz WBGLOG
+    stz WOBJLOG
+
+    stz TM
+    stz TS
+    stz TMW
+    stz TSW
+    lda #$30
+    sta CGWSEL
+    stz CGADSUB
+    lda #$e0
+    sta COLDATA
+    stz SETINI
 
     stz CGADD
     stz CGDATA
@@ -47,7 +126,7 @@
     sta CGDATA
 
     lda #$80
-    sta $2115
+    sta VMAIN
     stz VMADD
     stz VMADD+1
     rep #$10

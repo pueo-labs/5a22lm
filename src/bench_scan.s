@@ -1131,15 +1131,18 @@ EXP_OFF = 2048
     sei
     clc
     xce
-    rep #$20
+    cld
+    rep #$30
     .a16
+    .i16
+    ldx #$01ff
+    txs
+    ldx #$00ff
     lda #0
     tcd
     sep #$30
     .a8
     .i8
-    ldx #$ff
-    txs
     phk
     plb
     stz a:$0010

@@ -557,6 +557,8 @@ impl Cpu {
             0x38 => self.set_flag(FLAG_C, true),
             0x58 => self.set_flag(FLAG_I, false),
             0x78 => self.set_flag(FLAG_I, true),
+            // The benches execute CLD. ADC and SBC in this core stay binary.
+            0xD8 => self.set_flag(FLAG_D, false),
             0xC2 => {
                 let mask = self.fetch()?;
                 self.p &= !mask;

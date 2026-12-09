@@ -175,12 +175,15 @@ skip:
     sei
     clc
     xce
-    rep #$20
+    cld
+    rep #$30
     .a16
+    .i16
+    ldx #$01ff
+    txs
+    ldx #$00ff
     sep #$10
     .i8
-    ldx #$ff
-    txs
     lda #$2100
     tcd
     sep #$20

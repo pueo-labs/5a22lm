@@ -2,7 +2,7 @@
 
 Deep research for the hot loops of `stories260K` int8 on the stock 5A22: matrix-vector products, attention dot products, softmax, RMSNorm, argmax and sampling. It extends the rule list in [optimization.md](optimization.md) with cycle math and a ranking. It changes no rule by itself. Anything here that should become a rule goes through [decisions.md](decisions.md) first.
 
-**Status: research, Dec 8, 2026. The cycle math below is not measured on a console.** `mac-check` now matches the three forms to the integer dot product on synthetic rows. That match is parity, not a clock measurement. Tags are the ones in [research.md](research.md): [source] is a primary or expert document, [derived] is arithmetic or a host simulation of a documented rule, [reported] is a third party's number, [estimate] is a model, [unverified] means no source confirmed it. Seconds-per-token figures use the formula in [math.md](math.md) section 4 and are all [estimate].
+**Status: research, Dec 9, 2026. The cycle math below is not measured on a console.** A re-read of the SNESdev Timing page (last edited May 14, 2026) and Multiplication page (current revision 3 September 2025) does not change the bus model or the three multiply forms. `mac-check` now matches the three forms to the integer dot product on synthetic rows. That match is parity, not a clock measurement. Tags are the ones in [research.md](research.md): [source] is a primary or expert document, [derived] is arithmetic or a host simulation of a documented rule, [reported] is a third party's number, [estimate] is a model, [unverified] means no source confirmed it. Seconds-per-token figures use the formula in [math.md](math.md) section 4 and are all [estimate].
 
 Sources used throughout, with short names:
 
