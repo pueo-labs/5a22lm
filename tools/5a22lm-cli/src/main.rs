@@ -444,6 +444,7 @@ VERBS:
   rom-check <file.sfc> [--json]
             Check LoROM geometry, header, checksum, and the SEI/CLC/XCE reset.
             The stock map byte is $20 or $30. A low nibble of 0 is not enough.
+            The stock chipset byte is $00, $01, or $02. A coprocessor chipset is rejected.
             Also reject a FastROM bit with no MEMSEL store and no high-bank
             call, a RAM chipset whose size byte is 0, and an NMI absolute store
             to the multiplier latch, including STZ absolute and STA long,X into

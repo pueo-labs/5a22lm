@@ -229,8 +229,11 @@ fn long_call_to_high_bank(rom: &[u8]) -> bool {
 fn check_sram_header(rom: &[u8]) -> Result<(), String> {
     let chip = rom[LOROM_HEADER + 0x16];
     let ram = rom[LOROM_HEADER + 0x18];
+    // SNESdev: $00 ROM, $01 ROM+RAM, $02 ROM+RAM+battery. Above that is a coprocessor.
     if chip > 0x02 {
-        return Ok(());
+        return Err(format!(
+            "chipset ${chip:02X} at $00:FFD6 (file 0x7FD6) is not stock ROM, RAM, or battery; coprocessor boards are a later lane"
+        ));
     }
     if ram > 7 {
         return Err(format!(
@@ -470,6 +473,32 @@ mod tests {
         let err = preflight(&rom).unwrap_err();
         assert!(err.contains("$00:FFD5"), "{err}");
         assert!(err.contains("8D 0D 42"), "{err}");
+    }
+
+    #[test]
+    fn preflight_rejects_a_coprocessor_chipset() {
+        for chip in [0x03u8, 0x13, 0x35, 0xF0] {
+            let mut rom = base_rom();
+            rom[LOROM_HEADER + 0x16] = chip;
+            fix_lorom_checksum(&mut rom).unwrap();
+            let err = preflight(&rom).unwrap_err();
+            assert!(err.contains(&format!("chipset ${chip:02X}")), "{err}");
+            assert!(err.contains("$00:FFD6"), "{err}");
+            assert!(err.contains("coprocessor"), "{err}");
+        }
+    }
+
+    #[test]
+    fn preflight_accepts_stock_ram_and_battery_chipsets() {
+        for (chip, ram) in [(0x01u8, 1u8), (0x02, 5)] {
+            let mut rom = base_rom();
+            rom[LOROM_HEADER + 0x16] = chip;
+            rom[LOROM_HEADER + 0x18] = ram;
+            fix_lorom_checksum(&mut rom).unwrap();
+            let notes = preflight(&rom).unwrap();
+            assert_eq!(notes.len(), 3);
+            assert!(notes.iter().all(|n| n.contains("not checked")));
+        }
     }
 
     #[test]

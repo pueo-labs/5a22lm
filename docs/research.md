@@ -55,7 +55,7 @@ Instruction cycle counts used in this repo come from the [W65C816S datasheet, Ta
 
 The sources disagree slightly on the LoROM ceiling (2 MiB plain, 4 MiB with the high banks mapped twice). It does not matter for this project: the baseline ROM is well under 1 MiB.
 
-Header: title and map mode at `$FFC0-$FFD5`, chipset at `$FFD6`, ROM size at `$FFD7` as `1 << n` KiB, RAM size at `$FFD8` as `1 << n` KiB, checksum and complement at `$FFDC-$FFDF`. In the ROM file it sits at `$7FC0` (LoROM), `$FFC0` (HiROM) or `$40FFC0` (ExHiROM) ([source] [SNESdev: ROM header](https://snes.nesdev.org/wiki/ROM_header), [fullsnes](https://problemkaputt.de/fullsnes.htm) cartridge header). Byte `$FFD5` is `001smmmm`: bits 7-5 are `001`, bit 4 is the speed, and bits 3-0 are the map. Stock LoROM is `$20` or `$30`. A low nibble of 0 is not that byte ([source] same SNESdev page).
+Header: title and map mode at `$FFC0-$FFD5`, chipset at `$FFD6`, ROM size at `$FFD7` as `1 << n` KiB, RAM size at `$FFD8` as `1 << n` KiB, checksum and complement at `$FFDC-$FFDF`. In the ROM file it sits at `$7FC0` (LoROM), `$FFC0` (HiROM) or `$40FFC0` (ExHiROM) ([source] [SNESdev: ROM header](https://snes.nesdev.org/wiki/ROM_header), [fullsnes](https://problemkaputt.de/fullsnes.htm) cartridge header). Byte `$FFD5` is `001smmmm`: bits 7-5 are `001`, bit 4 is the speed, and bits 3-0 are the map. Stock LoROM is `$20` or `$30`. A low nibble of 0 is not that byte ([source] same SNESdev page). Stock chipset bytes at `$FFD6` are `$00` (ROM), `$01` (ROM and RAM), and `$02` (ROM, RAM, and battery). A byte above `$02` names a coprocessor ([source] same page).
 
 ### 2.3 Cartridge SRAM
 
