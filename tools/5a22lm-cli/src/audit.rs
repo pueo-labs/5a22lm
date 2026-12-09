@@ -286,11 +286,14 @@ fn directive_path(code: &str, directive: &str) -> Option<PathArg> {
 /// change.
 /// `vmadd = $2116` /
 /// `stz vmadd+1` is `$2117`. A `.byte`, `.byt`, `.word`, `.addr`,
-/// `.dbyt`, `.faraddr`, or `.dword` is read as 65816 code from its first
-/// byte. An absolute or long operand of that instruction is rejected when
-/// the address is in the window. A later byte in the same directive is not
-/// read as an instruction. A long address uses all 24 bits. `$7E3000` is a
-/// different bank.
+/// `.dbyt`, `.faraddr`, `.dword`, or `.res` is read as 65816 code.
+/// Leading one-byte opcodes are skipped, and the next instruction is the
+/// one that is judged. An absolute or long operand in the window is
+/// rejected. A relocatable byte inside that operand is rejected. The
+/// instruction may finish on the next data line or `.res`. A later
+/// instruction in the same bytes is not read. A long address uses all 24
+/// bits. A long address whose bank byte is a concrete non-zero value is
+/// outside the window. `$7E3000` is a different bank.
 #[cfg(test)]
 fn coprocessor_operand(lower_code: &str) -> bool {
     let known = HashMap::new();
@@ -3276,10 +3279,13 @@ struct Emit<'a> {
     facts: &'a Facts<'a>,
 }
 
-/// One data directive whose first instruction addresses the coprocessor window.
-/// A later byte in that directive is not decoded. A name, a relocatable byte,
-/// or a string under an unknown charmap is not concrete. An out-of-range item
-/// does not assemble, and it is not a hit by itself.
+/// Concrete prefix of one data directive, judged as 65816 code.
+/// Leading one-byte opcodes are skipped. The next instruction is the one
+/// that counts. A later instruction in those bytes is not decoded, so a
+/// math table whose second opcode lands in the window stays clean.
+/// A relocatable item ends the prefix. The stream walker judges that
+/// unfinished operand, including one that finishes on a later data line.
+/// An out-of-range item does not assemble, and it is not a hit by itself.
 fn emitted_operand(
     line: &str,
     known: &HashMap<String, i64>,
@@ -3299,10 +3305,10 @@ fn emitted_operand(
         opaque,
         facts,
     };
-    let Some(bytes) = emit_bytes(args, width, big, &emit) else {
+    let Some((bytes, hole)) = emit_bytes(args, width, big, &emit) else {
         return false;
     };
-    first_window(&bytes)
+    judge_fresh(&bytes, hole.is_some()).0
 }
 
 fn emit_head(line: &str) -> Option<(i64, bool, &str)> {
@@ -3325,7 +3331,14 @@ fn emit_head(line: &str) -> Option<(i64, bool, &str)> {
     None
 }
 
-fn emit_bytes(args: &str, width: i64, big: bool, emit: &Emit<'_>) -> Option<Vec<u8>> {
+/// Concrete bytes, then the width of the first item that did not fold.
+/// Items after that hole are not read.
+fn emit_bytes(
+    args: &str,
+    width: i64,
+    big: bool,
+    emit: &Emit<'_>,
+) -> Option<(Vec<u8>, Option<usize>)> {
     let args = args.trim();
     if args.is_empty() {
         return None;
@@ -3336,9 +3349,13 @@ fn emit_bytes(args: &str, width: i64, big: bool, emit: &Emit<'_>) -> Option<Vec<
     }
     let mut bytes = Vec::new();
     for item in items {
-        bytes.extend(emit_item(item, width, big, emit)?);
+        let Some(part) = emit_item(item, width, big, emit) else {
+            let hole = usize::try_from(width).ok().filter(|n| (1..=4).contains(n))?;
+            return Some((bytes, Some(hole)));
+        };
+        bytes.extend(part);
     }
-    Some(bytes)
+    Some((bytes, None))
 }
 
 fn emit_item(item: &str, width: i64, big: bool, emit: &Emit<'_>) -> Option<Vec<u8>> {
@@ -3404,15 +3421,31 @@ fn pack_item(value: i64, width: i64, big: bool) -> Vec<u8> {
         .collect()
 }
 
-fn first_window(bytes: &[u8]) -> bool {
-    let Some(&opcode) = bytes.first() else {
-        return false;
-    };
-    let (len, class) = OP_SHAPE[usize::from(opcode)];
-    let len = usize::from(len);
-    if bytes.len() < len {
-        return false;
+/// Judge one fresh concrete prefix. The leftover is an unfinished instruction
+/// when the bytes ran out before it completed. `stopped` means a relocatable
+/// item ended the prefix: this function does not flag that hole. The stream
+/// walker does, once it knows whether a later byte proves the bank.
+fn judge_fresh(bytes: &[u8], stopped: bool) -> (bool, Vec<u8>) {
+    let mut i = 0;
+    while i < bytes.len() {
+        let (len, class) = OP_SHAPE[usize::from(bytes[i])];
+        let len = usize::from(len);
+        if len == 1 && class == 0 {
+            i += 1;
+            continue;
+        }
+        if i + len > bytes.len() {
+            if stopped {
+                return (false, Vec::new());
+            }
+            return (false, bytes[i..].to_vec());
+        }
+        return (opcode_window(&bytes[i..], len, class), Vec::new());
     }
+    (false, Vec::new())
+}
+
+fn opcode_window(bytes: &[u8], len: usize, class: u8) -> bool {
     let addr = match class {
         1 if len >= 3 => i64::from(u16::from_le_bytes([bytes[1], bytes[2]])),
         2 if len >= 4 => {
@@ -3421,6 +3454,251 @@ fn first_window(bytes: &[u8]) -> bool {
         _ => return false,
     };
     in_coprocessor_window(addr)
+}
+
+/// One unfinished data instruction. `None` is a byte that did not fold.
+enum Stream {
+    Hit,
+    /// The instruction is finished, or it cannot be a window operand.
+    Stop,
+    Keep(Vec<Option<u8>>),
+}
+
+/// Continue one unfinished data instruction into the next data line or `.res`.
+/// A control directive drops it. A finished instruction is not decoded further.
+/// A class-2 address whose bank byte is a concrete non-zero value is outside
+/// the window even when the low 16 bits are still a label.
+fn data_stream_hit(
+    line: &str,
+    emit: &Emit<'_>,
+    defs: &HashMap<String, MacroDef>,
+    pending: &RefCell<Vec<Option<u8>>>,
+) -> bool {
+    let (_, rest) = split_labels(line);
+    let rest = rest.trim();
+    if rest.is_empty() || keeps_data_pending(rest) {
+        return false;
+    }
+    if matches!(classify_call(line, defs), Class::Call(_, _)) {
+        return false;
+    }
+    if let Some((width, big, args)) = emit_head(rest) {
+        let Some((bytes, hole)) = emit_bytes(args, width, big, emit) else {
+            return drop_pending(pending);
+        };
+        return feed_pending(pending, &bytes, hole);
+    }
+    if let Some(args) = strip_word(rest, ".res") {
+        let Some((bytes, hole)) = res_bytes(args, emit) else {
+            return drop_pending(pending);
+        };
+        return feed_pending(pending, &bytes, hole);
+    }
+    drop_pending(pending)
+}
+
+/// A repeat index is substituted by the repeat walker. Treating it as a
+/// relocatable here would flag a value that can sit outside the window.
+fn line_data_hit(
+    line: &str,
+    emit: &Emit<'_>,
+    defs: &HashMap<String, MacroDef>,
+    pending: &RefCell<Vec<Option<u8>>>,
+    stack: &[Frame],
+) -> bool {
+    let (_, rest) = split_labels(line);
+    let rest = rest.trim();
+    let indexed = stack.iter().any(|frame| {
+        frame.index
+            .as_ref()
+            .is_some_and(|name| contains_ident(rest, name))
+    });
+    if indexed && (emit_head(rest).is_some() || strip_word(rest, ".res").is_some()) {
+        return drop_pending(pending);
+    }
+    data_stream_hit(line, emit, defs, pending)
+}
+
+fn keeps_data_pending(rest: &str) -> bool {
+    introduced_equate(rest).is_some()
+        || define_line(rest)
+        || [
+            ".charmap",
+            ".p816",
+            ".p02",
+            ".pushcpu",
+            ".popcpu",
+            ".p02x",
+            ".pc02",
+            ".psc02",
+            ".pwc02",
+            ".pce02",
+            ".p4510",
+            ".p45gs02",
+            ".p6280",
+            ".pm740",
+            ".pdtv",
+            ".psweet16",
+            ".a8",
+            ".a16",
+            ".i8",
+            ".i16",
+            ".smart",
+            ".feature",
+            ".include",
+            ".incbin",
+            ".import",
+            ".importzp",
+            ".export",
+            ".exportzp",
+            ".global",
+            ".globalzp",
+            ".assert",
+            ".warning",
+            ".error",
+            ".dbg",
+            ".setcpu",
+        ]
+        .iter()
+        .any(|word| strip_word(rest, word).is_some())
+}
+
+fn res_bytes(args: &str, emit: &Emit<'_>) -> Option<(Vec<u8>, Option<usize>)> {
+    let items = split_items(args)?;
+    if items.is_empty() || items.len() > 2 {
+        return None;
+    }
+    let count = fold_byte_count(items[0], emit)?;
+    let n = usize::try_from(count.min(4)).ok()?;
+    if items.len() == 2 {
+        let Some(part) = emit_item(items[1], 1, false, emit) else {
+            return Some((Vec::new(), Some(n)));
+        };
+        if part.len() != 1 {
+            return None;
+        }
+        return Some((vec![part[0]; n], None));
+    }
+    Some((vec![0; n], None))
+}
+
+fn fold_byte_count(text: &str, emit: &Emit<'_>) -> Option<i64> {
+    let (value, rest) = eval_rest(
+        text,
+        emit.known,
+        emit.poison,
+        emit.charmap,
+        emit.opaque,
+        emit.facts,
+    );
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    match value {
+        Fold::Value(n) if n >= 0 => Some(n),
+        _ => None,
+    }
+}
+
+fn feed_pending(
+    pending: &RefCell<Vec<Option<u8>>>,
+    bytes: &[u8],
+    hole: Option<usize>,
+) -> bool {
+    let mut buf = pending.borrow().clone();
+    buf.extend(bytes.iter().copied().map(Some));
+    if let Some(n) = hole {
+        buf.extend(std::iter::repeat_n(None, n));
+    }
+    match classify_stream(&buf) {
+        Stream::Hit => {
+            pending.borrow_mut().clear();
+            true
+        }
+        Stream::Stop => {
+            pending.borrow_mut().clear();
+            false
+        }
+        Stream::Keep(rest) => {
+            *pending.borrow_mut() = rest;
+            false
+        }
+    }
+}
+
+/// Stopping the stream is a hit when a hole could still be a window address.
+/// A concrete unfinished instruction is not: the bytes simply ran out.
+fn drop_pending(pending: &RefCell<Vec<Option<u8>>>) -> bool {
+    let buf = std::mem::take(&mut *pending.borrow_mut());
+    dangerous(&buf)
+}
+
+fn dangerous(slots: &[Option<u8>]) -> bool {
+    let Some(op) = slots.first().copied().flatten() else {
+        return false;
+    };
+    if slots.iter().all(|slot| slot.is_some()) {
+        return false;
+    }
+    let (_, class) = OP_SHAPE[usize::from(op)];
+    match class {
+        1 => true,
+        2 => !nonzero_bank(slots),
+        _ => false,
+    }
+}
+
+fn nonzero_bank(slots: &[Option<u8>]) -> bool {
+    matches!(slots.get(3).copied().flatten(), Some(bank) if bank != 0)
+}
+
+fn classify_stream(buf: &[Option<u8>]) -> Stream {
+    let mut i = 0;
+    while i < buf.len() {
+        let Some(op) = buf[i] else {
+            return Stream::Stop;
+        };
+        let (len, class) = OP_SHAPE[usize::from(op)];
+        let len = usize::from(len);
+        if len == 1 && class == 0 {
+            i += 1;
+            continue;
+        }
+        let slots = &buf[i..];
+        if slots.len() < len {
+            return incomplete_stream(slots, class);
+        }
+        return complete_stream(&slots[..len], class);
+    }
+    Stream::Stop
+}
+
+fn incomplete_stream(slots: &[Option<u8>], class: u8) -> Stream {
+    let hole = slots.iter().any(|slot| slot.is_none());
+    if !hole || class == 2 {
+        // The bank byte of a long operand may still arrive.
+        return Stream::Keep(slots.to_vec());
+    }
+    if class == 1 {
+        return Stream::Hit;
+    }
+    Stream::Stop
+}
+
+fn complete_stream(slots: &[Option<u8>], class: u8) -> Stream {
+    if let Some(bytes) = slots.iter().copied().collect::<Option<Vec<u8>>>() {
+        return if opcode_window(&bytes, bytes.len(), class) {
+            Stream::Hit
+        } else {
+            Stream::Stop
+        };
+    }
+    match class {
+        1 => Stream::Hit,
+        2 if nonzero_bank(slots) => Stream::Stop,
+        2 => Stream::Hit,
+        _ => Stream::Stop,
+    }
 }
 
 fn judge_line(
@@ -3487,6 +3765,9 @@ struct Check<'a> {
     /// File equates, corrected when a macro selects a new CPU.
     live_known: &'a RefCell<HashMap<String, i64>>,
     live_poison: &'a RefCell<HashSet<String>>,
+    /// Bytes of one unfinished data instruction. `None` is a byte that did not
+    /// fold. A later instruction is not kept.
+    pending: &'a RefCell<Vec<Option<u8>>>,
     uses: &'a UseSets,
     /// Record uses on this line. An equate's right-hand side is recorded
     /// by `apply_line_equate`, so the hit scan leaves this false there.
@@ -3513,6 +3794,7 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
     let width = Width::from_start(Start::stock());
     let live_known = RefCell::new(env.known.clone());
     let live_poison = RefCell::new(env.poison.clone());
+    let pending = RefCell::new(Vec::<Option<u8>>::new());
     let uses = UseSets::new();
     for step in steps {
         // The directive on this line selects the CPU for this line's fold
@@ -3575,9 +3857,23 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
             record: scan_record,
             maybe: scan_maybe,
         };
+        let stream = line_data_hit(
+            &step.lower,
+            &Emit {
+                known: &snap.known,
+                poison: &snap.poison,
+                charmap: &charmap,
+                opaque,
+                facts: &line_facts,
+            },
+            &defs,
+            &pending,
+            &stack,
+        );
         let repeated = repeat_header(&step.lower, &snap, &charmap, opaque, &line_facts).map(|frame| {
             let hit = if ref_equate {
-                equate_hit
+                stream
+                    || equate_hit
                     || literal_in_window(
                         &step.lower,
                         &snap.known,
@@ -3587,7 +3883,8 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
                         &line_facts,
                     )
             } else {
-                judge_line(&step.lower, &snap, &charmap, opaque, &line_facts).0
+                stream
+                    || judge_line(&step.lower, &snap, &charmap, opaque, &line_facts).0
                     || (sure_equate && equate_hit)
             };
             let update = charmap_update(
@@ -3645,7 +3942,8 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
         let saved_poison = live_poison.borrow().clone();
         let budget = Cell::new(MACRO_BUDGET);
         let hit = if ref_equate {
-            equate_hit
+            stream
+                || equate_hit
                 || literal_in_window(
                     &step.lower,
                     &snap.known,
@@ -3669,11 +3967,12 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
                 width: &width,
                 live_known: &live_known,
                 live_poison: &live_poison,
+                pending: &pending,
                 uses: scan_uses,
                 record: scan_record,
                 maybe: scan_maybe,
             };
-            stacked_hits(&step.lower, &stack, &check) || (sure_equate && equate_hit)
+            stream || stacked_hits(&step.lower, &stack, &check) || (sure_equate && equate_hit)
         };
         if !region_maybe(&regions) {
             cpu.set(saved_cpu);
@@ -3733,6 +4032,11 @@ fn r4_hits(steps: &[Step]) -> Vec<bool> {
             &defined,
             &sym,
         );
+    }
+    if dangerous(&pending.borrow())
+        && let Some(last) = hits.last_mut()
+    {
+        *last = true;
     }
     hits
 }
@@ -3864,8 +4168,11 @@ fn search_repeat(
         return true;
     }
     if depth == valued.len() {
+        let saved = check.pending.borrow().clone();
         let substituted = apply_bindings(line, bound);
-        return content_hits(&substituted, check);
+        let hit = content_hits(&substituted, check);
+        *check.pending.borrow_mut() = saved;
+        return hit;
     }
     let (name, count) = &valued[depth];
     for value in 0..*count {
@@ -4296,6 +4603,7 @@ fn expand_call(line: &str, check: &Check<'_>) -> bool {
         width: check.width,
         live_known: check.live_known,
         live_poison: check.live_poison,
+        pending: check.pending,
         uses: check.uses,
         record: check.record,
         maybe: check.maybe,
@@ -4367,6 +4675,32 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
         };
         let scan_record = record && !sure_equate && !ref_equate;
         let scan_maybe = maybe && !sure_equate && !ref_equate;
+        let stream = {
+            let facts = Facts {
+                defined: &defined,
+                sym: check.sym,
+                macros: &macros,
+                cpu: check.cpu.get(),
+                acc: check.width.acc.get(),
+                idx: check.width.idx.get(),
+                uses: Some(scan_uses),
+                record: scan_record,
+                maybe: scan_maybe,
+            };
+            line_data_hit(
+                line,
+                &Emit {
+                    known: &check.env.known,
+                    poison: &check.env.poison,
+                    charmap: &charmap,
+                    opaque,
+                    facts: &facts,
+                },
+                check.defs,
+                check.pending,
+                &stack,
+            )
+        };
         let repeated = {
             let facts = Facts {
                 defined: &defined,
@@ -4381,7 +4715,8 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
             };
             repeat_header(line, check.env, &charmap, opaque, &facts).map(|frame| {
                 let hit = if ref_equate {
-                    equate_hit
+                    stream
+                        || equate_hit
                         || literal_in_window(
                             line,
                             &check.env.known,
@@ -4391,7 +4726,8 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
                             &facts,
                         )
                 } else {
-                    judge_line(line, check.env, &charmap, opaque, &facts).0
+                    stream
+                        || judge_line(line, check.env, &charmap, opaque, &facts).0
                         || (sure_equate && equate_hit)
                 };
                 let quiet = Facts {
@@ -4479,7 +4815,8 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
                 maybe: scan_maybe,
             };
             if ref_equate {
-                equate_hit
+                stream
+                    || equate_hit
                     || literal_in_window(
                         line,
                         &check.env.known,
@@ -4503,11 +4840,12 @@ fn region_hits(lines: &[String], check: &Check<'_>) -> bool {
                     width: check.width,
                     live_known: check.live_known,
                     live_poison: check.live_poison,
+                    pending: check.pending,
                     uses: scan_uses,
                     record: scan_record,
                     maybe: scan_maybe,
                 };
-                stacked_hits(line, &stack, &here) || (sure_equate && equate_hit)
+                stream || stacked_hits(line, &stack, &here) || (sure_equate && equate_hit)
             }
         };
         if !region_maybe(&regions) {
@@ -7311,7 +7649,9 @@ mod tests {
         assert!(!hit(".byte $5c,$00,$30,$7e"));
         assert!(!hit(".byte $a5,$00"));
         assert!(!hit(".word 100, $ff9c, 50, 0"));
-        assert!(!hit(".byte $ea,$ad,$00,$30"));
+        assert!(!hit(".word 100, $ff9c, 50, 0\n.word 100, $ff9c, 50, 0"));
+        assert!(hit(".byte $ea,$ad,$00,$30"));
+        assert!(hit(".byte $ea,$ea,$ad,$00,$30"));
         assert!(hit(".byte $ac+1,$00,$30"));
         assert!(hit(".byte $ad,$00,$2f+1"));
         assert!(!hit(".byte 256"));
@@ -7327,16 +7667,43 @@ mod tests {
         assert!(hit("op = $ad\n.byte op,$00,$30"));
         assert!(hit(".byte $ad,$00,$30, name\nname = 0"));
         assert!(hit(".byte name,$00,$30\nname = $ad"));
-        assert!(!hit(".byte $ad,$00,$30, <name\nname:"));
-        assert!(!hit(".byte $ad,$00,name"));
+        assert!(hit(".byte $ad,$00,$30, <name\nname:"));
+        assert!(hit(".byte $ad,$00,name"));
+        assert!(hit(".byte $af,$00,$30,name\nname:"));
+        assert!(!hit(".byte $a9,name\nname:"));
+        assert!(!hit(".word label\nlabel:"));
         assert!(hit(".charmap 'A', $ad\n.byte \"A\",$00,$30"));
         assert!(!hit(".charmap later, $ad\n.byte \"A\",$00,$30"));
         assert!(hit(".if 0\n.byte $ad,$00,$30\n.endif"));
         assert!(hit("row: .byte $ad,$00,$30"));
         assert!(!hit(".a16\n.byte $a9,$00,$80,$ad,$00,$30"));
-        assert!(!hit(".byte $ad,$00\n.byte $30"));
+        assert!(!hit(".byte $a9,$00\n.byte $80,$ad,$00,$30"));
+        assert!(hit(".byte $ad,$00\n.byte $30"));
+        assert!(hit(".byte $ad,$00\n\n.byte $30"));
+        assert!(hit(".byte $ad,$00\n; tail\n.byte $30"));
+        assert!(hit(".byte $ad,$00\n.a16\n.byte $30"));
+        assert!(hit(".byte $ad,$00\n.res 1,$30"));
+        assert!(hit(".byte $ad,$00\n.res 1, $2f+1"));
+        assert!(!hit(".byte $ad,$00\n.res 1,$00"));
+        assert!(!hit(".byte $ad,$00\n.res 1"));
+        assert!(!hit(".byte $ad,$00\n.res 1,$ea"));
+        assert!(!hit(".byte $ad,$00\nnop\n.byte $30"));
+        assert!(!hit(".byte $ad,$00\n.if 0\n.byte $30\n.endif"));
+        assert!(!hit(".byte $ad,$00\n.segment \"CODE\"\n.byte $30"));
+        assert!(hit(".repeat 2\n.byte $ad,$00\n.byte $30\n.endrepeat"));
+        assert!(!hit(".byte $ad,$00\n.repeat 1\n.byte $30\n.endrepeat"));
         assert!(hit(".repeat 2, i\n.byte $ad,$00,$2f+i\n.endrepeat"));
         assert!(!hit(".repeat 1, i\n.byte $ad,$00,$2f+i\n.endrepeat"));
+        assert!(!hit(".byte $5c\n.word fast_body\n.byte $80\nfast_body:"));
+        assert!(hit(".byte $5c\n.word hidden\n.byte $00\nhidden:"));
+        assert!(hit(".byte $5c\n.word hidden\nnop\nhidden:"));
+        assert!(hit(".macro row\n.byte $ad,$00\n.byte $30\n.endmacro"));
+        assert!(hit(
+            ".macro row\n.byte $30\n.endmacro\n.byte $ad,$00\nrow"
+        ));
+        assert!(!hit(
+            ".macro row\n.byte $ad,$00\n.endmacro\n.byte $30"
+        ));
         assert!(hit(".macro row\n.byte $ad,$00,$30\n.endmacro"));
 
         let dir = std::env::temp_dir().join(format!("a22lm-const-{}", std::process::id()));
