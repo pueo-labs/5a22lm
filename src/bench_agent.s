@@ -7,8 +7,10 @@
 ;
 ; Around the first round of the first case it reads $2137, then $213C and
 ; $213D twice each. The inner pair is at WRAM $07E8 and brackets run_round.
-; Step marks at $07E0 and $07E4 are the ends of its first two steps. The
-; outer pair is at WRAM $07F0 and includes the calls around the procedure.
+; The first step is split at $07D0, $07D4, and $07D8 into the preamble, the
+; append, the assemble, and the note. Step marks at $07E0 and $07E4 are the
+; ends of its first two steps. The outer pair is at WRAM $07F0 and includes
+; the calls around the procedure.
 ; That round is the script, not the five-station model round.
 ; The host core returns 0 for those registers. Those zeros are not a latch
 ; and not a console time. A bus-clock total from that core is not a console
@@ -51,6 +53,9 @@ KEPT     = $0A40
 BUILD    = $0C00
 IMAGE    = $0E00
 REC0     = $0400
+HV_PRE   = $07D0
+HV_APP   = $07D4
+HV_ASM   = $07D8
 HV_STEP0 = $07E0
 HV_STEP1 = $07E4
 HV_BODY  = $07E8
@@ -829,10 +834,19 @@ DONE_T   = 4
     lda a:NTURNS
     cmp #8
     bcs @bad
+    lda a:CASE_I
+    bne @plain
+    lda a:ROUND
+    bne @plain
+    lda a:NSTEPS
+    bne @plain
+    jmp @marked
+@plain:
     jsr append_turn
     jsr assemble
     jsr note_step
     jsr latch_step
+@stepped:
     rep #$20
     .a16
     inc a:NSTEPS
@@ -865,6 +879,15 @@ DONE_T   = 4
     rts
 @bad:
     jmp case_fault
+@marked:
+    jsr latch_pre
+    jsr append_turn
+    jsr latch_app
+    jsr assemble
+    jsr latch_asm
+    jsr note_step
+    jsr latch_step
+    jmp @stepped
 .endproc
 
 .proc save_round0
@@ -903,6 +926,54 @@ DONE_T   = 4
     lda #1
     sta a:DIVERGED
 @same:
+    rts
+.endproc
+
+; Direct page is $0000, so the counter registers are absolute. The first
+; read strobes the latch and is discarded. Only the first step of case 0
+; round 0 reaches these three stores. Later steps take the plain path.
+.proc latch_pre
+    sep #$20
+    .a8
+    lda a:SLHV
+    lda a:OPHCT
+    sta a:HV_PRE
+    lda a:OPHCT
+    sta a:HV_PRE+1
+    lda a:OPVCT
+    sta a:HV_PRE+2
+    lda a:OPVCT
+    sta a:HV_PRE+3
+    rts
+.endproc
+
+.proc latch_app
+    sep #$20
+    .a8
+    lda a:SLHV
+    lda a:OPHCT
+    sta a:HV_APP
+    lda a:OPHCT
+    sta a:HV_APP+1
+    lda a:OPVCT
+    sta a:HV_APP+2
+    lda a:OPVCT
+    sta a:HV_APP+3
+    rts
+.endproc
+
+.proc latch_asm
+    sep #$20
+    .a8
+    lda a:SLHV
+    lda a:OPHCT
+    sta a:HV_ASM
+    lda a:OPHCT
+    sta a:HV_ASM+1
+    lda a:OPVCT
+    sta a:HV_ASM+2
+    lda a:OPVCT
+    sta a:HV_ASM+3
     rts
 .endproc
 

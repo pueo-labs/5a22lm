@@ -390,6 +390,10 @@ pub fn check(repo: &Path) -> Result<String, String> {
     if agent_host.wram[0x0010] != 1 {
         return Err("host agent loop did not set the done flag".to_string());
     }
+    let mut pres = Vec::new();
+    let mut apps = Vec::new();
+    let mut asms = Vec::new();
+    let mut notes = Vec::new();
     let mut step0s = Vec::new();
     let mut step1s = Vec::new();
     let mut rests = Vec::new();
@@ -411,25 +415,46 @@ pub fn check(repo: &Path) -> Result<String, String> {
         if run.wram[0x0700] != 0 || run.wram[0x0701] != 0 {
             return Err(format!("{name} agent loop wrote past the records"));
         }
+        let pre_b = &run.wram[0x07D0..0x07D4];
+        let app_b = &run.wram[0x07D4..0x07D8];
+        let asm_b = &run.wram[0x07D8..0x07DC];
         let open = &run.wram[0x07E8..0x07EC];
         let mark0 = &run.wram[0x07E0..0x07E4];
         let mark1 = &run.wram[0x07E4..0x07E8];
         let close = &run.wram[0x07EC..0x07F0];
         let outer_open = &run.wram[0x07F0..0x07F4];
         let outer_close = &run.wram[0x07F4..0x07F8];
+        let preamble = require_span(name, "preamble", open, pre_b)?;
+        let append = require_span(name, "append", pre_b, app_b)?;
+        let assemble = require_span(name, "assemble", app_b, asm_b)?;
+        let note = require_span(name, "note", asm_b, mark0)?;
         let step0 = require_span(name, "first step", open, mark0)?;
         let step1 = require_span(name, "second step", mark0, mark1)?;
         let rest = require_span(name, "rest of the procedure", mark1, close)?;
         let body = require_span(name, "round procedure", open, close)?;
         let outer = require_span(name, "outer pair", outer_open, outer_close)?;
+        expect_sum(name, "first step", &[preamble, append, assemble, note], step0)?;
+        expect_sum(name, "round procedure", &[step0, step1, rest], body)?;
+        pres.push(preamble);
+        apps.push(append);
+        asms.push(assemble);
+        notes.push(note);
         step0s.push(step0);
         step1s.push(step1);
         rests.push(rest);
         bodies.push(body);
         outers.push(outer);
         lines.push(format!(
-            "{name} agent loop records match the host after {} frames. Step 1 is {step0} master clocks (start {} end {}). Step 2 is {step1} (start {} end {}). The rest of the procedure is {rest} (start {} end {}). The round procedure is {body} (start {} end {}). The outer pair is {outer} (start {} end {}). That is a latch of the script, not a model trace, not a console time, and not a seconds-per-token figure.",
+            "{name} agent loop records match the host after {} frames. The preamble is {preamble} master clocks (start {} end {}). The append is {append} (start {} end {}). The assemble is {assemble} (start {} end {}). The note is {note} (start {} end {}). Step 1 is {step0} (start {} end {}). Step 2 is {step1} (start {} end {}). The rest of the procedure is {rest} (start {} end {}). The round procedure is {body} (start {} end {}). The outer pair is {outer} (start {} end {}). That is a latch of the script, not a model trace, not a console time, and not a seconds-per-token figure.",
             run.frames,
+            hex_bytes(open),
+            hex_bytes(pre_b),
+            hex_bytes(pre_b),
+            hex_bytes(app_b),
+            hex_bytes(app_b),
+            hex_bytes(asm_b),
+            hex_bytes(asm_b),
+            hex_bytes(mark0),
             hex_bytes(open),
             hex_bytes(mark0),
             hex_bytes(mark0),
@@ -449,6 +474,10 @@ pub fn check(repo: &Path) -> Result<String, String> {
         ));
     }
     let round = round_sentence(&[
+        ("the preamble", &pres),
+        ("the append", &apps),
+        ("the assemble", &asms),
+        ("the note", &notes),
         ("the first step", &step0s),
         ("the second step", &step1s),
         ("the rest of the procedure", &rests),
@@ -460,6 +489,16 @@ pub fn check(repo: &Path) -> Result<String, String> {
         present.len(),
         lines.join("\n")
     ))
+}
+
+fn expect_sum(name: &str, which: &str, parts: &[u64], total: u64) -> Result<(), String> {
+    let sum: u64 = parts.iter().copied().sum();
+    if sum != total {
+        return Err(format!(
+            "{name} agent loop {which} spans {parts:?} sum to {sum}, not {total}"
+        ));
+    }
+    Ok(())
 }
 
 fn require_span(name: &str, which: &str, start: &[u8], end: &[u8]) -> Result<u64, String> {
