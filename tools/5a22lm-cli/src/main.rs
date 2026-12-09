@@ -1,5 +1,6 @@
 //! Offline host CLI for 5a22lm. Verbs: doctor, audit, hygiene, build,
-//! rom-check, mac-check, convert, t3, t0, fixup, prefill, context, and all.
+//! rom-check, mac-check, convert, t3, t0, fixup, prefill, context, tools,
+//! and all.
 
 mod attnbench;
 mod audit;
@@ -19,6 +20,7 @@ mod scanbench;
 mod sfc;
 mod t0;
 mod tokbench;
+mod tools;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -57,9 +59,10 @@ fn dispatch() -> Result<(), String> {
         "fixup" => cmd_fixup(&repo, &args, json),
         "prefill" => cmd_prefill(&repo, &args, json),
         "context" => finish("context", json, context::check()),
+        "tools" => cmd_tools(&repo, &args, json),
         "all" => cmd_all(&repo, json),
         other => Err(format!(
-            "unknown verb '{other}'. Verbs: doctor, audit, hygiene, build, rom-check, mac-check, convert, t3, t0, fixup, prefill, context, all"
+            "unknown verb '{other}'. Verbs: doctor, audit, hygiene, build, rom-check, mac-check, convert, t3, t0, fixup, prefill, context, tools, all"
         )),
     }
 }
@@ -217,6 +220,13 @@ fn cmd_prefill(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
     finish("prefill", json, Ok(prefill::format_report(&report)))
 }
 
+fn cmd_tools(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
+    let model = flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
+    let tok = flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
+    let receipt = tools::measure(&model, &tok)?;
+    finish("tools", json, Ok(tools::format_receipt(&receipt)))
+}
+
 fn cmd_all(repo: &Path, json: bool) -> Result<(), String> {
     let audit = audit::audit_repo(repo)?;
     let out = repo.join("build/blank.sfc");
@@ -225,12 +235,13 @@ fn cmd_all(repo: &Path, json: bool) -> Result<(), String> {
     let mac = macbench::check(repo)?;
     let kernels = t0::check(repo)?;
     let context = context::check()?;
+    let tools_rule = tools::check()?;
     let hygiene = hygiene::run_hygiene(repo)?;
     finish(
         "all",
         json,
         Ok(format!(
-            "{audit}\n{built}\n{mac}\n{kernels}\n{context}\n{hygiene}"
+            "{audit}\n{built}\n{mac}\n{kernels}\n{context}\n{tools_rule}\n{hygiene}"
         )),
     )
 }
@@ -381,8 +392,14 @@ VERBS:
   context   Check the lineage context policy: 4 sinks, a recent window at the
             original positions, and a two-slot token-id save. No model file.
             This is not a console resume and not the flagship budget.
-  all       Run audit, build build/blank.sfc, mac-check, t0, context, and hygiene.
-            convert, t3, fixup, and prefill stay separate. CI has no model file.
+  tools     [--model <path>] [--tokenizer <path>] [--json]
+            Lineage receipt: 200 scripted points, first-token choice against
+            full-phrase scoring. Host wall time is the integer reference, not
+            a console time. It is not part of all. CI has no model file. The
+            flagship mode and MODEL ON versus MODEL OFF are not in this receipt.
+  all       Run audit, build build/blank.sfc, mac-check, t0, context, the
+            model-free tools rule, and hygiene. convert, t3, fixup, prefill,
+            and the tools receipt stay separate. CI has no model file.
 
 Later waves add t1t2, the Super cartridges, and the rest of the ricohlm
 verb list. Pass --repo-root <dir> when the checkout is not the default.

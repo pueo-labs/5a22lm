@@ -680,6 +680,27 @@ pub struct IntLayer {
     pub rms_ffn: [i16; DIM],
 }
 
+pub(crate) struct KvSnapshot {
+    k_q: Vec<i8>,
+    k_m: Vec<u8>,
+    k_e: Vec<u8>,
+    v_q: Vec<i8>,
+    v_m: Vec<u8>,
+    v_e: Vec<u8>,
+}
+
+fn copy_kv<T: Copy>(name: &str, dst: &mut [T], src: &[T]) -> Result<(), String> {
+    if dst.len() != src.len() {
+        return Err(format!(
+            "KV snapshot {name} has {} elements, cache has {}",
+            src.len(),
+            dst.len()
+        ));
+    }
+    dst.copy_from_slice(src);
+    Ok(())
+}
+
 pub struct IntTransformer {
     pub sq256: Vec<u16>,
     pub rsqrt: Vec<u16>,
@@ -824,6 +845,29 @@ impl IntTransformer {
         self.max_abs_res_q11 = 0;
         self.max_abs_qk_q9 = 0;
         self.logits_skipped = 0;
+    }
+
+    /// Copy of the packed KV cache. A tool-phrase score restores it so the
+    /// decision position is unchanged.
+    pub(crate) fn snapshot_kv(&self) -> KvSnapshot {
+        KvSnapshot {
+            k_q: self.k_cache_q.clone(),
+            k_m: self.k_cache_m.clone(),
+            k_e: self.k_cache_e.clone(),
+            v_q: self.v_cache_q.clone(),
+            v_m: self.v_cache_m.clone(),
+            v_e: self.v_cache_e.clone(),
+        }
+    }
+
+    pub(crate) fn restore_kv(&mut self, snap: &KvSnapshot) -> Result<(), String> {
+        copy_kv("k_q", &mut self.k_cache_q, &snap.k_q)?;
+        copy_kv("k_m", &mut self.k_cache_m, &snap.k_m)?;
+        copy_kv("k_e", &mut self.k_cache_e, &snap.k_e)?;
+        copy_kv("v_q", &mut self.v_cache_q, &snap.v_q)?;
+        copy_kv("v_m", &mut self.v_cache_m, &snap.v_m)?;
+        copy_kv("v_e", &mut self.v_cache_e, &snap.v_e)?;
+        Ok(())
     }
 
     /// CRC-16/CCITT of the packed int8 KV cache, scales included, init 0xFFFF.
