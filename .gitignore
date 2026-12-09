@@ -1,0 +1,42 @@
+# Build output
+/build/
+/tools/ricohlm-cli/target/
+*.o
+*.lst
+*.map
+*.dbg
+*.lbl
+
+# ROM and disk images are built, never committed
+*.sfc
+*.smc
+*.nes
+*.fds
+*.rom
+*.dsk
+*.unf
+*.sav
+*.ppm
+
+# Model weights and converter output never go in git
+*.bin
+*.pt
+*.gguf
+*.safetensors
+/models/
+/tables/
+
+# Emulator state and scratch
+*.mss
+*.mst
+/.agents/
+*.log
+*.tmp
+
+# Editors and OS
+.DS_Store
+.vscode/
+.idea/
+*.swp
+__pycache__/
+*.pyc

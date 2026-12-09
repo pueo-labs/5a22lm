@@ -75,7 +75,7 @@ Reviewed live on the `main` branch of [pueo-labs/ricohlm](https://github.com/pue
 | Multiply | tables, or MMC5 unsigned multiplier | signed 16x8 PPU multiplier with no wait | simpler arithmetic rule; no offset-binary correction or row sums |
 | RAM | 2 KiB plus 32 KiB in 8 KiB windows | 128 KiB flat WRAM at 8 clocks per byte | KV cache is one array; 256 positions plan; WRAM is as slow as SlowROM, so FastROM helps less than the clock suggests |
 | Bulk copy | CPU loop | DMA at 8 clocks per byte | KV and SRAM copies are cheap |
-| Kernel test | `sim65` (6502 only) | `sim65` cannot run 65816 | a new headless harness is needed first (M2) |
+| Kernel test | `sim65` (6502 only) | `sim65` cannot run 65816 | a new headless harness is needed first (Wave 2) |
 | Timer | cycle counter in simulator | console-side PPU H/V counter latch | measured on the machine itself |
 | ROM | 512 KiB in 32 banks | 512 KiB LoROM, room to spare | layout freedom; not the constraint |
 | Time to first token | 11.5 to 16.2 s | an estimated 2 to 5 s | more of the interface can wait on the model |
@@ -84,3 +84,5 @@ Reviewed live on the `main` branch of [pueo-labs/ricohlm](https://github.com/pue
 ## Keep the host tool small
 
 The first thing to avoid copying is the size of the host tool. This repo adds one thing at a time, in the order the roadmap gives, and each addition has to remove an uncertainty.
+
+**Superseded (Dec 8, 2026, 7:00 and 7:02 PM PT).** The owner asked for feature parity with ricohlm, including its host CLI, kit and agent tooling, and for Rust-only host tooling like ricohlm. The host CLI is therefore mirrored, not cut; see [decisions.md](decisions.md), D8 and D11.

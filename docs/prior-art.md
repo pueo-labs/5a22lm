@@ -23,7 +23,7 @@ We found no SNES handwritten-digit or other image-classification network on a 65
 
 ## Findings worth testing (from elya-snes, [reported])
 
-- **int8 does not beat ternary on the SNES even with a free multiplier**, because the cost is moving operands. This project's baseline is int8 anyway (D1, D4), so M1 should measure operand movement, not just the multiply.
+- **int8 does not beat ternary on the SNES even with a free multiplier**, because the cost is moving operands. This project's baseline is int8 anyway (D1, D4), so Wave 1 should measure operand movement, not just the multiply.
 - **Weights as instruction operands.** elya-snes encodes ternary weights into the operand bytes of `adc` and `sbc` instructions and reports about 33 clocks per MAC on SlowROM, 3.3x cheaper than its own data-driven ternary gather (109.2 clocks). For int8 the equivalent would be `LDA #w` then `STA $211C`: about 5 bytes per weight, so roughly 1.3 MB of code for 259,328 weights ([estimate]), which fits LoROM. It conflicts with "hand-written assembly plus data tables" (PRINCIPLES), because the code would be generated. It is an M1 experiment, not a plan, and would need a principles decision first.
 - **Measuring time on the console** by latching the PPU H/V counters (`$2137`, then `$213C/$213D`) and measuring the frame length instead of assuming it (D7).
 - **Narrow index registers and a wide accumulator** on the 65816 (8-bit index, 16-bit accumulate) because a 16-bit index costs an extra cycle on `abs,Y` ([reported]; consistent with the datasheet's addressing-mode note "add 1 cycle for indexing across page boundaries, or write, or X=0").

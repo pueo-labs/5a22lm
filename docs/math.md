@@ -1,0 +1,157 @@
+# Math on a 65816
+
+Number formats, bounds, multiply cost, memory budgets, speed estimates and model sizing. Every number carries one of the tags defined in [research.md](research.md).
+
+## 1. The model
+
+`stories260K` ([source] [karpathy/tinyllamas](https://huggingface.co/karpathy/tinyllamas/tree/main/stories260K), header values restated in `ricohlm`'s [math doc](https://github.com/pueo-labs/ricohlm/blob/main/docs/math.md)): dim 64, hidden 172, 5 layers, 8 heads, 4 KV heads, vocab 512 (tied classifier), trained context 512, 260,032 parameters of which 259,328 are matrix weights.
+
+Multiply-accumulates per token at position `t` ([derived], same derivation as `ricohlm`):
+
+    MACs(t) = 259,328 + 640 * (t + 1)
+
+| Position | MACs per token |
+| ---: | ---: |
+| 0 | 259,968 |
+| 50 | 291,968 |
+| 255 | 423,168 |
+| 511 | 587,008 |
+
+## 2. ROM budget
+
+`ricohlm` measured the converted checkpoint: 266,352 bytes of int8 weights plus 2-byte per-row scales, and 1,408 bytes of norm gains ([source] [ricohlm math.md](https://github.com/pueo-labs/ricohlm/blob/main/docs/math.md), section 2.1). Its extra 7,024-byte row-sum table exists only for the MMC5 offset-binary correction, so the SNES needs none of it.
+
+| Item | Bytes | Tag |
+| --- | ---: | --- |
+| int8 weights and per-row scales | 266,352 | [source] ricohlm |
+| RMSNorm gains | 1,408 | [source] ricohlm |
+| `tok512.bin` tokenizer | 6,227 | [source] [Hugging Face file listing](https://huggingface.co/karpathy/tinyllamas/tree/main/stories260K) |
+| **Data total** | **273,987 (267.6 KiB)** | [derived] |
+
+A 512 KiB (4 Mbit) LoROM holds the data with about 240 KiB left over for code, tables and a font. Storing weights sign-extended to 16 bits (a possible kernel layout) doubles the weights to about 520 KB and still fits in 1 MiB ([derived]). **ROM size is not the constraint on the SNES; operand movement is.**
+
+## 3. RAM budget
+
+Per position the KV cache holds K and V for every layer, 32 bytes each (4 KV heads x head size 8), int8: 2 x 32 x 5 = 320 bytes ([derived]). `ricohlm` budgets 340 bytes per position ([source] [ricohlm ROADMAP](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md)); this repo plans with 340 until its own layout fixes the number. The two figures bracket the answer, so both are shown.
+
+Assumption: 16 KiB of the 128 KiB WRAM is reserved for stack, direct page, activation vectors, token buffers and the display shadow, leaving 112 KiB (114,688 bytes) for KV ([estimate], to be replaced by a measured map).
+
+| Context | KV bytes at 320 B/pos | KV bytes at 340 B/pos | Fits in WRAM (112 KiB after reserve)? |
+| ---: | ---: | ---: | --- |
+| 84 (`ricohlm`) | 26,880 | 28,560 | yes |
+| **256 (baseline plan)** | **81,920** | **87,040 (85 KiB)** | **yes, with 27 to 32 KiB spare** |
+| 337 | 107,840 | 114,580 | the most that fits at 340 B/pos ([derived] 114,688 / 340 = 337) |
+| 358 | 114,560 | 121,720 | the most that fits at 320 B/pos ([derived] 114,688 / 320 = 358) |
+| 512 (trained context) | 163,840 | 174,080 (170 KiB) | no; needs 49 to 59 KiB beyond WRAM |
+
+Cartridge SRAM is 32 KiB on most boards ([source] [research.md](research.md) section 2.3), so WRAM plus a 32 KiB SRAM gives 144 KiB after the reserve, which holds 433 to 460 positions ([derived] 147,456 / 340 = 433, / 320 = 460). Full 512 needs 160 to 170 KiB of KV, so it would need a 64 KiB or 128 KiB SRAM board, which is rarer ([source] same). The baseline therefore caps context at 256 and treats 512 as an optional lane.
+
+SRAM use in the baseline: the saved story (token ids and sampler state), a version byte and a checksum. A KV snapshot does not fit in 32 KiB (32,768 / 340 = 96 positions). Copying 32 KiB between WRAM and SRAM by DMA is about 12 ms ([derived], [research.md](research.md) section 2.4).
+
+## 4. Speed estimates
+
+**All of this section is [estimate].** The model is:
+
+    seconds per token = MACs(t) x (wall master clocks per MAC) x (1 + overhead) / 21,477,273
+
+- Wall clocks per MAC: the reported PPU-multiplier figures in [research.md](research.md) section 3, bracketed by the best case (tuned, FastROM, 179.2) and a pessimistic case (textbook, SlowROM, 333.8).
+- Overhead: 5% for RMSNorm, softmax, SiLU, RoPE, sampling and activation quantization. This is an assumption; no source gives it for this machine.
+- The reported per-MAC figures already include DRAM refresh because they are wall-clock measurements; the 97.07% figure in section 1 is not applied a second time.
+
+| Kernel (reported clocks per MAC) | s/token at position 50 | s/token at position 255 | tokens/s at position 50 |
+| --- | ---: | ---: | ---: |
+| PPU tuned, FastROM (179.2) | 2.56 | 3.71 | 0.39 |
+| PPU tuned, SlowROM (220.5) | 3.15 | 4.56 | 0.32 |
+| 5A22 `$4202`, SlowROM (317.3) | 4.53 | 6.56 | 0.22 |
+| PPU textbook, SlowROM (333.8) | 4.76 | 6.91 | 0.21 |
+| quarter-square tables, SlowROM (570.9) | 8.15 | 11.81 | 0.12 |
+
+Worked example, PPU tuned, SlowROM, position 50: 291,968 x 220.5 x 1.05 / 21,477,273 = 3.15 s.
+
+**Headline: about 2.6 to 4.8 s per token at position 50 on a stock 5A22 with the PPU multiplier, roughly 0.2 to 0.4 tokens per second.** `ricohlm` measured 15.1 s/token (MMC5) to 21.9 s/token (SXROM) over a 70-token run in emulation ([source] [ricohlm harness-and-evals](https://github.com/pueo-labs/ricohlm/blob/main/docs/harness-and-evals.md)). The estimated gain is about 3x to 9x ([derived]: 15.08 / 4.76 = 3.2, 21.87 / 2.56 = 8.5), and the multiplier is most of it: the quarter-square row is the same technique `ricohlm` uses, and the PPU multiplier cuts its per-MAC cost by 2.6x on SlowROM ([derived] 570.9 / 220.5).
+
+What would make these wrong: our kernel may not reach the reported primitive costs on 64 to 172-wide matrices; the 5% overhead may be low; attention at long context is not a clean MAC count; real hardware may differ from the emulator. Wave 1 of the [roadmap](../ROADMAP.md) exists to replace this table with measurements.
+
+### Co-designed ternary model, for context
+
+elya-snes reports 6.88 tokens/s (SlowROM) and 7.85 (FastROM) for its custom ternary model, 102,400 ternary weights, 3 layers and 20 positions of context, in a README that also says it has never run on real hardware ([reported]; its project page quotes slightly different figures, 7.03 and 8.02). That is a different, smaller model; it shows what co-design buys (about 2x per MAC, [reported]) and what it costs (a trained model with a 20-token context). It is outside this project's baseline.
+
+## 5. Model sizing: open checkpoints and what fits
+
+All sizes below are [derived] from the config headers of the checkpoint files (read directly for the llama2.c family) and the architectures in each model card. Speeds are **[estimate]**: none has been measured here.
+
+### 5.1 Candidate checkpoints
+
+| Checkpoint | Architecture | dim | hidden | layers | heads | KV heads | vocab | trained context | parameters | license |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| [`stories260K`](https://huggingface.co/karpathy/tinyllamas/tree/main/stories260K) | Llama 2 style (RMSNorm, RoPE, SwiGLU, GQA) | 64 | 172 | 5 | 8 | 4 | 512 | 512 | 260,032 | MIT (tinyllamas and [llama2.c](https://github.com/karpathy/llama2.c)) |
+| [`stories15M`](https://huggingface.co/karpathy/tinyllamas/resolve/main/stories15M.bin) | same | 288 | 768 | 6 | 6 | 6 | 32,000 | 256 | 15,204,000 | MIT |
+| [`stories42M`](https://huggingface.co/karpathy/tinyllamas/resolve/main/stories42M.bin) | same | 512 | 1,376 | 8 | 8 | 8 | 32,000 | 1,024 | 41,755,136 | MIT |
+| [`stories110M`](https://huggingface.co/karpathy/tinyllamas/resolve/main/stories110M.bin) | same | 768 | 2,048 | 12 | 12 | 12 | 32,000 | 1,024 | 109,595,392 | MIT |
+| [TinyStories-1M](https://huggingface.co/roneneldan/TinyStories-1M) | GPT-Neo (learned positions, GELU, LayerNorm) | 64 | 256 | 8 | 16 | n/a | 50,257 | 2,048 | about 3.75 M | model card states none; the [dataset](https://huggingface.co/datasets/roneneldan/TinyStories) is CDLA-Sharing-1.0 |
+| [TinyStories-3M](https://huggingface.co/roneneldan/TinyStories-3M) | GPT-Neo | 128 | 512 | 8 | 16 | n/a | 50,257 | 2,048 | about 8.3 M | same |
+| [TinyStories-8M](https://huggingface.co/roneneldan/TinyStories-8M) | GPT-Neo | 256 | 1,024 | 8 | 16 | n/a | 50,257 | 2,048 | about 19.7 M | same |
+
+Notes on the table:
+
+- llama2.c family: the 28-byte header of each `.bin` was read directly and gives dim, hidden, layers, heads, KV heads, vocab and sequence length; the parameter counts are `(file size - 28) / 4` and agree with the [llama2.c model table](https://github.com/karpathy/llama2.c#models) and the file sizes in the tinyllamas listing. The counts include norms.
+- No open llama2.c-format checkpoint sits between 260K and 15M. The GPT-Neo TinyStories models are the nearest in size, but they are a different architecture: a 50,257-token vocabulary makes the embedding 3.2 M of TinyStories-1M's 3.75 M parameters ([derived] 50,257 x 64), their license is not stated on the model card, and they would need a GPT-Neo forward pass instead of the Llama-style one `ricohlm` verifies. They are listed for completeness and are not candidates for the baseline.
+- "TinyStories-1M" holds about 3.75 M parameters; the name is the model card's. [derived]
+
+### 5.2 ROM bytes by quantization
+
+Weight bytes are matrix weights only, with one 2-byte scale per output row, the RMSNorm gains and the tokenizer file added. Norm gains are known only for `stories260K` (1,408 bytes, from ricohlm); for the larger checkpoints they are a few KiB at most and are counted as 0. The llama2.c 32,000-token tokenizer size of 433,869 bytes is [derived] from the header layout (a 4-byte max token length plus 32,000 entries of a 4-byte score, a 4-byte length and the token bytes); it was not read from a file listing, so it is [unverified]. int8 is 8 bits per weight; int4 is 4 bits per weight (two weights per byte); ternary is 2 bits per weight as stored (four ternary weights per byte; the information content is log2(3) = 1.58 bits). Code, fonts and tables are not included.
+
+| Checkpoint | Quantization | Weight bytes | Row scales (2 B per row) | RMSNorm gains | Tokenizer | ROM data total | Fits 6 MB commercial maximum? |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `stories260K` | int8 | 259,328 | 7,024 | 1,408 | 6,227 | 273,987 (0.26 MiB) | yes |
+| | int4 | 129,664 | 7,024 | 1,408 | 6,227 | 144,323 | yes |
+| | ternary | 64,832 | 7,024 | 1,408 | 6,227 | 79,491 | yes |
+| `stories15M` | int8 | 15,187,968 | 99,712 | 0 | 433,869 | 15,721,549 (15.0 MiB) | no |
+| | int4 | 7,593,984 | 99,712 | 0 | 433,869 | 8,127,565 (7.75 MiB) | no |
+| | ternary | 3,796,992 | 99,712 | 0 | 433,869 | 4,330,573 (4.13 MiB) | yes, by size only |
+| `stories42M` | int8 | 41,680,896 | 148,992 | 0 | 433,869 | 42,263,757 | no |
+| | int4 | 20,840,448 | 148,992 | 0 | 433,869 | 21,423,309 | no |
+| | ternary | 10,420,224 | 148,992 | 0 | 433,869 | 11,003,085 | no |
+| `stories110M` | int8 | 109,510,656 | 254,464 | 0 | 433,869 | 110,198,989 | no |
+| | int4 | 54,755,328 | 254,464 | 0 | 433,869 | 55,443,661 | no |
+| | ternary | 27,377,664 | 254,464 | 0 | 433,869 | 28,065,997 | no |
+
+The 32,000-entry token embedding, which is also the classifier, is 61% of `stories15M`'s matrix weights (9,216,000 of 15,187,968). The 6 MB commercial maximum is from [research.md](research.md) section 2.2 (Tales of Phantasia and Star Ocean). SA-1 cartridges can address up to 8 MB ([source] fullsnes), which still does not fit `stories15M` at int4.
+
+### 5.3 KV cache and maximum context
+
+KV bytes per position = 2 (K and V) x layers x (KV heads x head size) x 1 byte, int8 cache. The budget is 128 KiB WRAM minus a 16 KiB reserve = 112 KiB, plus an optional 32 KiB cartridge SRAM.
+
+| Checkpoint | KV bytes per position | Max context, WRAM (112 KiB) | Max context, WRAM + 32 KiB SRAM | Trained context |
+| --- | ---: | ---: | ---: | ---: |
+| `stories260K` | 320 | 358 | 460 | 512 |
+| `stories15M` | 3,456 | 33 | 42 | 256 |
+| `stories42M` | 8,192 | 14 | 18 | 1,024 |
+| `stories110M` | 18,432 | 6 | 8 | 1,024 |
+
+Using `ricohlm`'s 340 bytes per position for `stories260K` instead gives 337 and 433.
+
+### 5.4 Speed by platform
+
+Formula, as in section 4: `seconds per token = MACs(t) x clocks per MAC x 1.05 / 21,477,273`. SlowROM and FastROM clocks per MAC are the reported tuned PPU-multiplier figures (220.5 and 179.2, [research.md](research.md) section 3, [reported] by elya-snes). SA-1 has no reported per-MAC figure; 12 and 24 SA-1 cycles per MAC are assumed, and the SA-1 cycle is 1 / 10.74 MHz. Position 50 for every row. int4 and ternary change weight bytes, not the MAC count, and the unpacking cost of int4 or ternary is not included.
+
+| Checkpoint | MACs per token | SlowROM s/tok | FastROM s/tok | SA-1 (12 cyc/MAC) s/tok | SA-1 (24 cyc/MAC) s/tok |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `stories260K` | 291,968 | 3.15 | 2.56 | 0.33 | 0.65 |
+| `stories15M` | 15,364,224 | 165.6 | 134.6 | 17.2 | 34.3 |
+| `stories42M` | 42,098,688 | 453.8 | 368.8 | 47.0 | 94.1 |
+| `stories110M` | 110,450,688 | 1,190.7 | 967.7 | 123.4 | 246.8 |
+
+Worked example, `stories15M`, SlowROM: 15,364,224 x 220.5 x 1.05 / 21,477,273 = 165.6 s. SA-1 at 12 cycles per MAC, without the 1.05 overhead: 15,364,224 x 12 / 10,740,000 = 17.2 s. The SA-1 columns do not apply the 1.05 overhead.
+
+### 5.5 Quality cost of lower-bit quantization
+
+- **int8 (`stories260K`)**: `ricohlm` measured held-out perplexity 5.707 for int8 against 5.721 for float ([source] [ricohlm harness-and-evals](https://github.com/pueo-labs/ricohlm/blob/main/docs/harness-and-evals.md) section 1). That is the baseline's format.
+- **int4**: for small models, [SLMQuant (arXiv 2511.13023)](https://arxiv.org/abs/2511.13023) reports 8-bit quantization nearly lossless and 4-bit weight quantization with a sharp degradation on SmolLM-135M and Qwen2.5-0.5B ([source] paper, section 4.1). Those models are 9 to 33 times larger than 15M. No published int4 quality number was found for the llama2.c stories family or for models of a few million parameters. **[unverified]**
+- **Ternary**: [BitNet b1.58 (arXiv 2402.17764)](https://arxiv.org/abs/2402.17764) reports ternary-weight models trained from scratch that trail FP16 LLaMA at 700M (perplexity 12.87 against 12.33) and 1.3B (11.29 against 11.25) and match at 3B (9.91 against 10.04) ([source] paper, Table 1). That is trained-from-scratch ternary on much larger models, not post-training ternarization of an open checkpoint, which PRINCIPLES lists as a non-goal. Its cost for `stories260K` is **[unverified]**.
+- **Ternary on the SNES, speed**: elya-snes reports ternary about 2x cheaper per MAC than int8 on the SNES ([reported], [research.md](research.md) section 3).
+
+### 5.6 Conclusion
+
+Only `stories260K` fits ROM, WRAM, context and speed at once, in int8, with context up to about 256 planned. `stories15M` fits ROM only at ternary and only by size, holds at most 33 to 42 positions, and takes minutes per token on the stock console and 17 to 34 s on SA-1. `stories42M` and `stories110M` are out on every count. The choice is recorded in [decisions.md](decisions.md), D4 and D10.
