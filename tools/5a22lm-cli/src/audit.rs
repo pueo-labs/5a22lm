@@ -57,6 +57,17 @@ pub fn audit_tree(dir: &Path, out: &mut Vec<Violation>) -> Result<(), String> {
 }
 
 fn scan_file(path: &Path, out: &mut Vec<Violation>) -> Result<(), String> {
+    let meta = fs::symlink_metadata(path)
+        .map_err(|e| format!("metadata {}: {e}", path.display()))?;
+    if meta.file_type().is_symlink() {
+        out.push(Violation {
+            rule: "R1",
+            path: path.display().to_string(),
+            line: 0,
+            detail: "cartridge source is a symlink".to_string(),
+        });
+        return Ok(());
+    }
     let ext = ext_of(path);
     let rel = path.display().to_string();
     if ext != "s" && ext != "inc" {
@@ -350,7 +361,9 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>, depth: u32) -> Result<(), String> {
         let entry = entry.map_err(|e| e.to_string())?;
         let path = entry.path();
         let meta = fs::symlink_metadata(&path).map_err(|e| format!("metadata: {e}"))?;
+        // Record the link and do not follow it. scan_file rejects it.
         if meta.file_type().is_symlink() {
+            out.push(path);
             continue;
         }
         if meta.is_dir() {
@@ -463,6 +476,24 @@ mod tests {
         let mut violations = Vec::new();
         audit_tree(&dir, &mut violations).unwrap();
         assert!(violations.is_empty(), "{violations:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_symlink_is_rejected_and_not_followed() {
+        let dir = std::env::temp_dir().join(format!("a22lm-audit-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let link = dir.join("gone.s");
+        std::os::unix::fs::symlink("/no/such/5a22lm-audit-target", &link).unwrap();
+        let mut violations = Vec::new();
+        audit_tree(&dir, &mut violations).unwrap();
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.rule == "R1" && v.detail.contains("symlink")),
+            "{violations:?}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

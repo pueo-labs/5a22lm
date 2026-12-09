@@ -360,6 +360,7 @@ VERBS:
             Check ca65 and ld65. With --model and --tokenizer, check the pinned SHA-256.
   audit     Assemble tools/audit/auditor.s and scan src/ for rules R1-R6,
             including the planted self-test. A source file past 2 MiB is rejected.
+            A symlink is rejected and not followed.
   hygiene   Reject tracked weights, ROM images, Python, em dashes, en dashes,
             emoji, cancel-in-progress, and self-hosted runners. Names are raw
             git paths, so a newline in a name cannot hide a file.
