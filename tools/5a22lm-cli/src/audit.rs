@@ -251,8 +251,10 @@ fn directive_path(code: &str, directive: &str) -> Option<PathArg> {
 /// literal passed into `.repeat` or an address is still `$3000`.
 /// `.ident` of a literal string, `.concat`, or `.sprintf` is the symbol
 /// with that name. A `.sprintf` width or precision above 64 is rejected
-/// and is not expanded. `vmadd = $2116` / `stz vmadd+1` is `$2117`.
-/// `$7E3000` is a different bank.
+/// and is not expanded. A comparison, `.and`, `.or`, `.xor`, `&&`, `||`,
+/// or `.not` is folded. `.not` is the lowest prefix, then `.or`, `.xor`,
+/// and `.and`. An unknown side is not a value. `vmadd = $2116` /
+/// `stz vmadd+1` is `$2117`. `$7E3000` is a different bank.
 #[cfg(test)]
 fn coprocessor_operand(lower_code: &str) -> bool {
     let known = HashMap::new();
@@ -403,6 +405,21 @@ enum Bin {
     Shr,
 }
 
+enum Logic {
+    Or,
+    Xor,
+    And,
+}
+
+enum CmpOp {
+    Eq,
+    Ne,
+    Lt,
+    Gt,
+    Le,
+    Ge,
+}
+
 struct Parser<'a> {
     text: &'a str,
     at: usize,
@@ -544,6 +561,54 @@ fn digit_value(c: u8, radix: i64) -> Option<i64> {
 }
 
 fn parse_expr(parser: &mut Parser<'_>, depth: u32) -> Fold {
+    if depth > 32 {
+        return Fold::Flag;
+    }
+    // `.not` is a prefix below `.or`. It is not a unary inside a sum:
+    // `1 + .not 0` is a syntax error on this ca65.
+    if parser.eat_dot("not") {
+        return fold_bool_not(parse_expr(parser, depth + 1));
+    }
+    parse_or(parser, depth)
+}
+
+fn parse_or(parser: &mut Parser<'_>, depth: u32) -> Fold {
+    let mut left = parse_xor(parser, depth);
+    while take_logic(parser, Logic::Or) {
+        let right = parse_xor(parser, depth);
+        left = fold_logic(left, right, Logic::Or);
+    }
+    left
+}
+
+fn parse_xor(parser: &mut Parser<'_>, depth: u32) -> Fold {
+    let mut left = parse_and(parser, depth);
+    while take_logic(parser, Logic::Xor) {
+        let right = parse_and(parser, depth);
+        left = fold_logic(left, right, Logic::Xor);
+    }
+    left
+}
+
+fn parse_and(parser: &mut Parser<'_>, depth: u32) -> Fold {
+    let mut left = parse_cmp(parser, depth);
+    while take_logic(parser, Logic::And) {
+        let right = parse_cmp(parser, depth);
+        left = fold_logic(left, right, Logic::And);
+    }
+    left
+}
+
+fn parse_cmp(parser: &mut Parser<'_>, depth: u32) -> Fold {
+    let mut left = parse_add(parser, depth);
+    while let Some(op) = take_cmp(parser) {
+        let right = parse_add(parser, depth);
+        left = fold_cmp(left, right, op);
+    }
+    left
+}
+
+fn parse_add(parser: &mut Parser<'_>, depth: u32) -> Fold {
     if depth > 32 {
         return Fold::Flag;
     }
@@ -956,6 +1021,95 @@ impl<'a> Parser<'a> {
         } else {
             false
         }
+    }
+}
+
+fn take_logic(parser: &mut Parser<'_>, op: Logic) -> bool {
+    parser.skip_ws();
+    match op {
+        Logic::Or => {
+            if parser.rest().starts_with("||") {
+                parser.at += 2;
+                return true;
+            }
+            parser.eat_dot("or")
+        }
+        Logic::Xor => parser.eat_dot("xor"),
+        Logic::And => {
+            if parser.rest().starts_with("&&") {
+                parser.at += 2;
+                return true;
+            }
+            parser.eat_dot("and")
+        }
+    }
+}
+
+fn take_cmp(parser: &mut Parser<'_>) -> Option<CmpOp> {
+    parser.skip_ws();
+    let rest = parser.rest();
+    let (n, op) = if rest.starts_with("<>") {
+        (2, CmpOp::Ne)
+    } else if rest.starts_with("<=") {
+        (2, CmpOp::Le)
+    } else if rest.starts_with(">=") {
+        (2, CmpOp::Ge)
+    } else if rest.starts_with("<<") || rest.starts_with(">>") {
+        return None;
+    } else if rest.starts_with('=') {
+        (1, CmpOp::Eq)
+    } else if rest.starts_with('<') {
+        (1, CmpOp::Lt)
+    } else if rest.starts_with('>') {
+        (1, CmpOp::Gt)
+    } else {
+        return None;
+    };
+    parser.at += n;
+    Some(op)
+}
+
+fn fold_logic(left: Fold, right: Fold, op: Logic) -> Fold {
+    match (left, right) {
+        (Fold::Flag, _) | (_, Fold::Flag) => Fold::Flag,
+        (Fold::Value(a), Fold::Value(b)) => {
+            let bit = match op {
+                Logic::And => a != 0 && b != 0,
+                Logic::Or => a != 0 || b != 0,
+                Logic::Xor => (a != 0) != (b != 0),
+            };
+            Fold::Value(i64::from(bit))
+        }
+        // An unknown symbol is not a value. Keeping the other side would
+        // invent an address ca65 does not assemble.
+        _ => Fold::None,
+    }
+}
+
+fn fold_cmp(left: Fold, right: Fold, op: CmpOp) -> Fold {
+    match (left, right) {
+        (Fold::Flag, _) | (_, Fold::Flag) => Fold::Flag,
+        (Fold::Value(a), Fold::Value(b)) => {
+            // ca65 compares the wide value. `$ffffffff` stays positive.
+            // Unary `-1` is negative, so `-1 < 1` is true.
+            let bit = match op {
+                CmpOp::Eq => a == b,
+                CmpOp::Ne => a != b,
+                CmpOp::Lt => a < b,
+                CmpOp::Gt => a > b,
+                CmpOp::Le => a <= b,
+                CmpOp::Ge => a >= b,
+            };
+            Fold::Value(i64::from(bit))
+        }
+        _ => Fold::None,
+    }
+}
+
+fn fold_bool_not(value: Fold) -> Fold {
+    match value {
+        Fold::Value(n) => Fold::Value(i64::from(n == 0)),
+        other => other,
     }
 }
 
@@ -2406,6 +2560,24 @@ mod tests {
         assert!(!coprocessor_operand(".byte (i * 17 + 3) & 255"));
         assert!(!coprocessor_operand(".byte \"<unk>\""));
         assert!(!coprocessor_operand(".byte \"</s>\""));
+        assert!(coprocessor_operand("lda $2fff+(2 .and 3)"));
+        assert!(coprocessor_operand("lda $2fff+(0=0)"));
+        assert!(coprocessor_operand("lda $2fff+(.not 0)"));
+        assert!(coprocessor_operand("lda $2fff+(1 .or 0)"));
+        assert!(coprocessor_operand("lda $2fff+(1 .xor 0)"));
+        assert!(coprocessor_operand("lda $2fff+(1<>0)"));
+        assert!(coprocessor_operand("lda $2fff+(2&&3)"));
+        assert!(coprocessor_operand("lda $2fff+(0||1)"));
+        assert!(coprocessor_operand("lda $2fff+(1 .or 1 .and 0)"));
+        assert!(coprocessor_operand("lda $2fff+(2<3=1)"));
+        assert!(coprocessor_operand("lda $2fff+(-1<1)"));
+        assert!(!coprocessor_operand("lda $2fff+(0 .and 1)"));
+        assert!(!coprocessor_operand("lda $2fff+(1 .xor 1)"));
+        assert!(!coprocessor_operand("lda $2fff+(.not 5)"));
+        assert!(!coprocessor_operand("lda $2fff+(1=0)"));
+        assert!(!coprocessor_operand("lda $2fff+($ffffffff<1)"));
+        assert!(!coprocessor_operand("lda $3000 && 0"));
+        assert!(coprocessor_operand("lda $10 || $3000"));
         assert!(!coprocessor_operand(
             ".assert * < $ffc0, error, \"attn bench overflowed the header\""
         ));

@@ -376,7 +376,8 @@ VERBS:
             the index is rejected. A .macro, .mac, or parenthesized .define
             argument is substituted from the call. .ident of a literal name,
             .concat, or .sprintf is folded. A sprintf field wider than 64 is
-            rejected. $7E3000 is a different bank.
+            rejected. A comparison, .and, .or, .xor, &&, ||, or .not is folded.
+            $7E3000 is a different bank.
   hygiene   Reject tracked weights, ROM images, Python, em dashes, en dashes,
             emoji, cancel-in-progress, and self-hosted runners. Names are raw
             git paths, so a newline in a name cannot hide a file. A trailing
