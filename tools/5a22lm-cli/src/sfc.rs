@@ -114,9 +114,11 @@ pub fn inspect(rom: &[u8]) -> Result<SfcReport, String> {
         return Err("header title is empty".to_string());
     }
     let map_mode = rom[hdr + 0x15];
-    if map_mode & 0x0F != 0 {
+    // SNESdev lays $FFD5 out as 001smmmm. Stock LoROM is $20 (slow) or
+    // $30 (fast). A low nibble of 0 is not that byte: $00 and $10 fail.
+    if !matches!(map_mode, 0x20 | 0x30) {
         return Err(format!(
-            "map mode ${map_mode:02X} at $00:FFD5 (file 0x7FD5) is not LoROM; HiROM and ExHiROM are later lanes"
+            "map mode ${map_mode:02X} at $00:FFD5 (file 0x7FD5) is not stock LoROM $20 or $30; HiROM, ExHiROM, and other map bytes are later lanes"
         ));
     }
     let rom_size_byte = rom[hdr + 0x17];
@@ -444,6 +446,20 @@ mod tests {
         let rom = base_rom();
         let notes = preflight(&rom).unwrap();
         assert!(notes.iter().any(|n| n.contains("not checked")));
+    }
+
+    #[test]
+    fn preflight_rejects_a_map_byte_outside_20_and_30() {
+        // $00 and $10 have a LoROM low nibble. $21, $23, and $31 are other maps.
+        for mode in [0x00u8, 0x10, 0x21, 0x23, 0x31, 0x40] {
+            let mut rom = base_rom();
+            rom[LOROM_HEADER + 0x15] = mode;
+            fix_lorom_checksum(&mut rom).unwrap();
+            let err = preflight(&rom).unwrap_err();
+            assert!(err.contains(&format!("map mode ${mode:02X}")), "{err}");
+            assert!(err.contains("$00:FFD5"), "{err}");
+            assert!(err.contains("$20 or $30"), "{err}");
+        }
     }
 
     #[test]
