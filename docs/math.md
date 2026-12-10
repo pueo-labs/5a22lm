@@ -464,3 +464,9 @@ and routing flag at every position, and all final logits. Prompts are
 tokenized on the host for this diagnostic. Full-phrase scoring and interactive
 input remain separate milestones. The head and layer counters let the Rust
 runner enforce its instruction limit between bounded units of work.
+
+The verification image stores 128 bytes of residuals per layer and position
+in the 14 KiB gap following the second KV block. Its 16-position trace uses
+10,240 bytes at $7E:C800 through $7E:EFFF. Tool decisions and per-position
+token CRCs occupy separate windows in the first 16 KiB of WRAM. Trace
+writes are part of this diagnostic image. [Five-prompt results](verification.md#sixteen-position-layer-and-token-receipts).

@@ -14,6 +14,33 @@
     .a8
 .endif
 .ifdef SEQUENCE
+    ; The gap after the second layer cache has 14 KiB free. Dump all
+    ; 64 residual words for each layer and position without reusing a slot.
+    rep #$20
+    .a16
+    lda a:SEQ_POS
+    asl a
+    asl a
+    clc
+    adc a:SEQ_POS
+    clc
+    adc #FIRST_LAYER
+    .repeat 7
+        asl a
+    .endrepeat
+    tax
+    ldy #0
+@dump:
+    lda a:FF_END,y
+    sta f:$7ec800,x
+    inx
+    inx
+    iny
+    iny
+    cpy #128
+    bne @dump
+    sep #$20
+    .a8
     inc a:$0004
 .else
     lda #(FIRST_LAYER+1)
@@ -125,6 +152,21 @@
     lda a:$1c00
     sta a:SEQ_IDS,x
     sta a:SEQ_TOKEN
+    lda a:SEQ_POS
+    inc a
+    cmp a:SEQ_PREFIX_LEN
+    bcc @crc_ready
+    lda a:SEQ_TOKEN
+    jsr sequence_crc_byte
+    lda a:SEQ_TOKEN
+    xba
+    jsr sequence_crc_byte
+@crc_ready:
+    lda a:SEQ_POS
+    asl a
+    tax
+    lda a:SEQ_CRC
+    sta f:$7e2080,x
     inc a:SEQ_POS
     inc a:$0004
     lda a:SEQ_POS

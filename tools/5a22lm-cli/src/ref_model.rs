@@ -1258,25 +1258,30 @@ impl IntTransformer {
     }
 
     pub fn forward(&mut self, token: usize, pos: usize) -> Vec<i16> {
-        self.forward_inner(token, pos, false, None)
+        self.forward_inner(token, pos, false, None, None)
     }
 
     /// Writes this position's KV, then returns before final RMSNorm and the
     /// tied classifier. The result is empty. The last prompt token, and every
     /// generated token, use `forward`.
     pub fn forward_skip_logits(&mut self, token: usize, pos: usize) -> Vec<i16> {
-        self.forward_inner(token, pos, true, None)
+        self.forward_inner(token, pos, true, None, None)
     }
 
     /// Capture the two layer-zero activation vectors for the projection ROM.
     pub fn projection_inputs(&mut self, token: usize, pos:usize) -> [ProjectionInput; 2] {
         let mut inputs = Default::default();
-        self.forward_inner(token, pos, true, Some(&mut inputs));
+        self.forward_inner(token, pos, true, Some(&mut inputs), None);
         inputs
     }
 
+    /// Append the final 64 signed residual words from each transformer layer.
+    pub(crate) fn forward_layers(&mut self, token: usize, pos: usize, residuals: &mut Vec<i16>) -> Vec<i16> {
+        self.forward_inner(token, pos, false, None, Some(residuals))
+    }
+
     fn forward_inner(&mut self, token: usize, pos: usize, skip_logits: bool,
-        mut inputs: Option<&mut [ProjectionInput; 2]>) -> Vec<i16> {
+        mut inputs: Option<&mut [ProjectionInput; 2]>, mut residuals: Option<&mut Vec<i16>>) -> Vec<i16> {
         assert!(pos < MAX_POS, "position {pos} is past the 256 cap");
         let mut x = self.emb.embedding_q11(token, &mut self.residual_sat);
         for &v in &x {
@@ -1461,6 +1466,7 @@ impl IntTransformer {
                 x[i] = clamp_i16((x[i] as i64) + (w2_out[i] as i64), &mut self.residual_sat);
                 self.max_abs_res_q11 = self.max_abs_res_q11.max((x[i] as i32).abs());
             }
+            if let Some(trace) = residuals.as_deref_mut() { trace.extend_from_slice(&x); }
             if l==0 && pos==0 && let Some(pair)=inputs.as_deref_mut(){
                 pair[1].layer_end.clone_from(&x);
                 pair[1].ffn_clamps[1]=self.residual_sat-before_final_residual;

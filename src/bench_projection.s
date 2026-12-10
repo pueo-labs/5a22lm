@@ -306,6 +306,12 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
 .ifdef SEQUENCE
     stz a:SEQ_POS
     stz a:SEQ_HEADS_DONE
+    .if ::FIRST_LAYER = 0
+        lda seq_prompt_len
+        sta a:SEQ_PREFIX_LEN
+    .endif
+    lda #$ffff
+    sta a:SEQ_CRC
     stz a:$0004
     lda #INPUT_TOKEN
     sta a:SEQ_TOKEN

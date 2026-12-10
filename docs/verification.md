@@ -38,3 +38,27 @@ At position zero the token-driven path also matches the complete layer-zero resi
 hardware receipt also needs board and region, cartridge and memory setup,
 image digest, input sequence and output IDs. See the [wave plan](../ROADMAP.md)
 and [measured projection and attention bounds](math.md).
+
+## Sixteen-position layer and token receipts
+
+Build the release CLI and run `sequence --count 16 --emu` once with
+each text below passed as `--prompt`. All five cases passed on both
+stock mappings in Mesen-S and Snes9x. The Rust core ran each image first.
+The 16 positions include the prompt. The CRC starts at FFFF and includes
+each generated ID as a little-endian word, beginning with the prediction
+after the final prompt ID.
+
+| Prompt | Generated IDs | Final CRC-16 |
+| --- | ---: | --- |
+| Empty (BOS only) | 16 | E998 |
+| Once upon a time | 12 | 3826 |
+| One day, a little | 11 | 8DC0 |
+| Lily had a | 13 | B429 |
+| Tim went to the | 11 | A8B5 |
+
+The layer check compares 64 residual words after every feed-forward
+addition, across five layers and all 16 positions. The token check compares
+each ID and each intermediate CRC. A synthetic two-position CI case changes
+a residual word, an earlier cache byte, a token and a CRC independently and
+requires each corruption to fail. Longer runs, live pad input, MesenCE or
+ares CI, and whole-token timing remain open.

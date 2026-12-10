@@ -4,6 +4,8 @@ SEQ_HEAD  = $1f44
 SEQ_POS   = $1f46
 SEQ_TOKEN = $1f48
 SEQ_HEADS_DONE = $1f4a
+SEQ_CRC   = $1f4c
+SEQ_PREFIX_LEN = $1f4e
 SEQ_IDS   = $1f50
 SEQ_EMB   = $1f80
 
@@ -99,5 +101,24 @@ cache_head = SEQ_HEAD
     .a8
     phk
     plb
+    rts
+.endproc
+
+; The previous CRC is in WRAM. A contains a token byte. A, Y are 16-bit.
+.proc sequence_crc_byte
+    .a16
+    .i16
+    and #$ff
+    xba
+    eor a:SEQ_CRC
+    ldy #8
+@bit:
+    asl a
+    bcc @next
+    eor #$1021
+@next:
+    dey
+    bne @bit
+    sta a:SEQ_CRC
     rts
 .endproc

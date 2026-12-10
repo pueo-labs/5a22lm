@@ -716,7 +716,10 @@ fn forward_image(
                 .ok_or("missing prompt directory")?;
             let dst = &mut code[marker - 34..marker];
             dst[..2].copy_from_slice(&(prompt.len() as u16).to_le_bytes());
-            for (&id, slot) in prompt.iter().zip(dst[2..].as_chunks_mut::<2>().0.iter_mut()) {
+            for (&id, slot) in prompt
+                .iter()
+                .zip(dst[2..].as_chunks_mut::<2>().0.iter_mut())
+            {
                 slot.copy_from_slice(&(id as u16).to_le_bytes());
             }
         }
@@ -829,6 +832,39 @@ fn verify_sequence(wram: &[u8], ids: &[usize], cache: &[u8], logits: &[i16]) -> 
     Ok(())
 }
 
+fn verify_layer_trace(
+    wram: &[u8],
+    residuals: &[i16],
+    ids: &[usize],
+    prompt_len: usize,
+) -> Result<u16, String> {
+    if residuals.len() != ids.len() * 5 * 64 {
+        return Err("incomplete reference layer trace".into());
+    }
+    for (i, &value) in residuals.iter().enumerate() {
+        let start = 0xc800 + i * 2;
+        if wram.get(start..start + 2) != Some(&value.to_le_bytes()) {
+            return Err(format!(
+                "residual mismatch at position {}, layer {}, lane {}",
+                i / 320,
+                (i / 64) % 5,
+                i % 64
+            ));
+        }
+    }
+    let mut crc = 0xffff;
+    for (pos, &id) in ids.iter().enumerate() {
+        if pos + 1 >= prompt_len {
+            crc = crate::ref_model::crc16_update_token(crc, id as u16);
+        }
+        let start = 0x2080 + pos * 2;
+        if wram.get(start..start + 2) != Some(&crc.to_le_bytes()) {
+            return Err(format!("generated token CRC mismatch at position {pos}"));
+        }
+    }
+    Ok(crc)
+}
+
 fn verify_tool_trace(wram: &[u8], choices: &[(usize, i32)]) -> Result<(), String> {
     for (pos, &(best, gap)) in choices.iter().enumerate() {
         let offset = 0x2000 + pos * 6;
@@ -880,10 +916,11 @@ pub fn sequence(repo: &Path, args: &[String]) -> Result<String, String> {
     let dispatch = crate::tools::dispatch_rows(&tokenizer)?;
     let mut reference = IntTransformer::load(dir.path())?;
     let mut choices = Vec::new();
+    let mut residuals = Vec::new();
     let (mut token, mut ids, mut logits) = (1, Vec::new(), Vec::new());
     for pos in 0..usize::from(count) {
         token = prompt.get(pos).copied().unwrap_or(token);
-        logits = reference.forward(token, pos);
+        logits = reference.forward_layers(token, pos, &mut residuals);
         token = reference.sample_next(&logits, 1, 16, 0, &[], false).0;
         ids.push(token);
         choices.push(crate::tools::rank_dispatch(&logits, &dispatch)?);
@@ -913,9 +950,10 @@ pub fn sequence(repo: &Path, args: &[String]) -> Result<String, String> {
         )?;
         verify_sequence(&cpu.wram, &ids, &cache, &logits)?;
         verify_tool_trace(&cpu.wram, &choices)?;
+        let crc = verify_layer_trace(&cpu.wram, &residuals, &ids, prompt.len())?;
         let mode = if fast { "FastROM" } else { "SlowROM" };
         lines.push(format!(
-            "{mode} {}: input {prompt:?}, continuation {:?}, {} cache bytes and final 512 logits match",
+            "{mode} {}: input {prompt:?}, continuation {:?}, {} cache bytes and final 512 logits match. Five residuals per position and running CRC {crc:04X} match",
             sfc::sha256_hex(&rom), &ids[prompt.len()-1..],
             cache.len()
         ));
@@ -948,6 +986,7 @@ pub fn sequence(repo: &Path, args: &[String]) -> Result<String, String> {
                 }
                 verify_sequence(&run.wram, &ids, &cache, &logits)?;
                 verify_tool_trace(&run.wram, &choices)?;
+                verify_layer_trace(&run.wram, &residuals, &ids, prompt.len())?;
                 lines.push(format!("{mode} {name}: matched"));
                 cores += 1;
             }
@@ -1398,7 +1437,8 @@ mod tests {
         damaged[0x1e80 + 126] ^= 1;
         assert!(compare_ff(&damaged, &f).is_err());
 
-        let logits = model.forward(1, 0);
+        let mut residuals = Vec::new();
+        let logits = model.forward_layers(1, 0, &mut residuals);
         let kv = model.pack_prefix_kv(1).unwrap();
         let token = model.sample_next(&logits, 1, 16, 0, &[], false).0;
         let dispatch = [0, 7, 511, 200, 4];
@@ -1434,7 +1474,7 @@ mod tests {
                 );
             }
         }
-        let next_logits = model.forward(7, 1);
+        let next_logits = model.forward_layers(7, 1, &mut residuals);
         let next = model.sample_next(&next_logits, 1, 16, 0, &[], false).0;
         let cache = model.pack_prefix_kv(2).unwrap();
         let rom = forward_image(
@@ -1463,6 +1503,12 @@ mod tests {
         let choices = [&logits, &next_logits]
             .map(|scores| crate::tools::rank_dispatch(scores, &dispatch).unwrap());
         verify_tool_trace(&cpu.wram, &choices).unwrap();
+        verify_layer_trace(&cpu.wram, &residuals, &[token, next], 2).unwrap();
+        for address in [0xc800 + 2 * 5 * 64 * 2 - 1, 0x2082] {
+            let mut damaged = cpu.wram.clone();
+            damaged[address] ^= 1;
+            assert!(verify_layer_trace(&damaged, &residuals, &[token, next], 2).is_err());
+        }
         let mut wrong_route = cpu.wram.clone();
         wrong_route[0x2000 + 6 + 4] ^= 1;
         assert!(verify_tool_trace(&wrong_route, &choices).is_err());
