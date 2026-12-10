@@ -236,12 +236,18 @@ pub fn preflight(rom: &[u8]) -> Result<Vec<String>, String> {
     ])
 }
 
-/// Board declaration for the two Midnight Signal images produced by the builder.
-pub fn midnight_board(rom: &[u8], live: bool) -> Result<(), String> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MidnightBoard {
+    Tape,
+    Live,
+    FastLive,
+}
+pub fn midnight_board(rom: &[u8], board: MidnightBoard) -> Result<(), String> {
     let report = inspect(rom)?;
-    let rom_size = if live { 9 } else { 5 };
+    let rom_size = if board == MidnightBoard::Tape { 5 } else { 9 };
+    let map = if board == MidnightBoard::FastLive { 0x30 } else { 0x20 };
     for (address, name, actual, required) in [
-        (0xffd5, "SlowROM", report.map_mode, 0x20),
+        (0xffd5, "ROM speed", report.map_mode, map),
         (0xffd6, "ROM, RAM and battery", report.chipset, 2),
         (0xffd7, "ROM capacity", report.rom_size_byte, rom_size),
         (0xffd8, "32 KiB SRAM", report.ram_size_byte, 5),
@@ -755,8 +761,8 @@ mod tests {
         rom[LOROM_HEADER + 0x18] = 5;
         rom[LOROM_HEADER + 0x19] = 1;
         fix_lorom_checksum(&mut rom).unwrap();
-        midnight_board(&rom, false).unwrap();
-        assert!(midnight_board(&rom, true).unwrap_err().contains("$00:FFD7"));
+        midnight_board(&rom, MidnightBoard::Tape).unwrap();
+        assert!(midnight_board(&rom, MidnightBoard::Live).unwrap_err().contains("$00:FFD7"));
         for (field, value, address) in [
             (0x15, 0x30, "$00:FFD5"),
             (0x16, 1, "$00:FFD6"),
@@ -766,13 +772,14 @@ mod tests {
             let mut changed = rom.clone();
             changed[LOROM_HEADER + field] = value;
             fix_lorom_checksum(&mut changed).unwrap();
-            assert!(midnight_board(&changed, false).unwrap_err().contains(address));
+            assert!(midnight_board(&changed, MidnightBoard::Tape).unwrap_err().contains(address));
         }
         rom.resize(512 * 1024, 0xff);
         rom[LOROM_HEADER + 0x17] = 9;
         fix_lorom_checksum(&mut rom).unwrap();
-        midnight_board(&rom, true).unwrap();
-        assert!(midnight_board(&rom, false).unwrap_err().contains("$00:FFD7"));
+        midnight_board(&rom, MidnightBoard::Live).unwrap();
+        assert!(midnight_board(&rom, MidnightBoard::FastLive).unwrap_err().contains("$00:FFD5"));
+        assert!(midnight_board(&rom, MidnightBoard::Tape).unwrap_err().contains("$00:FFD7"));
     }
 
     #[test]

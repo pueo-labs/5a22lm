@@ -421,7 +421,15 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
     .a16
     .i16
 .ifdef NIGHT_ENTRY
+.ifdef FASTPATH
+    sep #$20
+    .a8
+    lda #1
+    sta MEMSEL
+    jml f:$8f8000
+.else
     jml f:$0f8000
+.endif
 night_entry:
     rep #$30
     .a16

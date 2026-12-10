@@ -89,6 +89,7 @@ fn dispatch() -> Result<(), String> {
         "midnight-check" => {
             let core = flag_path(&args, "--core").unwrap_or_else(|| PathBuf::from("/usr/lib/libretro/snes9x_libretro.so"));
             if args.iter().any(|s| s == "--model-on") { return finish("midnight-check", json, projection::night_check(&repo, &args, &core)); }
+            if args.iter().any(|s| s == "--fastrom") { return Err("--fastrom needs --model-on for Midnight Signal".into()); }
             finish("midnight-check", json, midnight::verify(&repo, &core, flag_path(&args, "--capture").as_deref()))
         }
         "lifecycle" => finish("lifecycle", json, lifecycle::check(&repo,flag_path(&args,"--core").as_deref())),
@@ -208,8 +209,13 @@ fn cmd_rom_check(args: &[String], json: bool) -> Result<(), String> {
                 options.next().ok_or("--repo-root requires a directory")?;
             }
             "--json" => {}
-            "--midnight-live" | "--midnight-tape" => {
-                if board.replace(arg == "--midnight-live").is_some() {
+            "--midnight-live" | "--midnight-tape" | "--midnight-fast" => {
+                let profile = match arg.as_str() {
+                    "--midnight-fast" => sfc::MidnightBoard::FastLive,
+                    "--midnight-live" => sfc::MidnightBoard::Live,
+                    _ => sfc::MidnightBoard::Tape,
+                };
+                if board.replace(profile).is_some() {
                     return Err("choose one Midnight Signal board profile".into());
                 }
             }
@@ -224,12 +230,12 @@ fn cmd_rom_check(args: &[String], json: bool) -> Result<(), String> {
     let path = path.ok_or("rom-check needs a .sfc path")?;
     let bytes = read_capped(path, sfc::MAX_ROM)?;
     let report = sfc::inspect(&bytes)?;
-    if let Some(live) = board {
-        sfc::midnight_board(&bytes, live)?;
+    if let Some(profile) = board {
+        sfc::midnight_board(&bytes, profile)?;
     }
     let mut notes = sfc::preflight(&bytes)?;
     if board.is_some() {
-        notes.push("Midnight Signal board matches SlowROM with 32 KiB battery SRAM".into());
+        notes.push("Midnight Signal board matches the selected profile with 32 KiB battery SRAM".into());
     }
     let mut detail = format_report(&report, path);
     for note in notes {
@@ -524,10 +530,10 @@ VERBS:
             A text fifo is rejected and not opened.
   build     --target terminal [--count 6..256] [--fastrom] [--dry] [--out <file.sfc>] [--force] [--dry-run]
   build     --target action-desk|notice-board|station-sound [--out <file.sfc>] [--force] [--dry-run]
-  build     --target midnight [--model-on] [--out <file.sfc>] [--force] [--dry-run]
+  build     --target midnight [--model-on [--fastrom]] [--out <file.sfc>] [--force] [--dry-run]
   build     --target blank [--out <file.sfc>] [--force] [--dry-run] [--json]
             Assemble the blank SlowROM LoROM and patch its checksum.
-  rom-check <file.sfc> [--midnight-live | --midnight-tape] [--json]
+  rom-check <file.sfc> [--midnight-live | --midnight-fast | --midnight-tape] [--json]
             Check LoROM geometry, header, checksum, and the SEI/CLC/XCE reset.
             The fourth byte must be CLD.
             The stock map byte is $20 or $30. A low nibble of 0 is not enough.
@@ -575,7 +581,7 @@ VERBS:
             real controller sequences with the on-cartridge tokenizer (6 to 256 positions).
   snes9x-check --core <libretro.so> [--json]
             Cold boot the title, reject a swapped title and verify scalar kernel outputs.
-  midnight-check [--model-on] [--core <libretro.so>] [--capture <file.png|file.ppm>] [--json]
+  midnight-check [--model-on [--fastrom]] [--core <libretro.so>] [--capture <file.png|file.ppm>] [--json]
   sound-check --core <libretro.so> [--capture <file.wav>]
   action-desk-check --core <libretro.so> [--capture <file.png|file.ppm>]
   phrase-replay --core <libretro.so> [--prompt <text>]

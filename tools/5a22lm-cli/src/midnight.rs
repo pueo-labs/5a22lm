@@ -295,7 +295,7 @@ pub(crate) fn scene_bank(
     sfc::fix_lorom_checksum(&mut rom)?;
     if tokenizer.is_none() {
         sfc::preflight(&rom)?;
-        sfc::midnight_board(&rom, false)?;
+        sfc::midnight_board(&rom, sfc::MidnightBoard::Tape)?;
     }
     Ok(rom)
 }
@@ -307,7 +307,13 @@ pub(crate) fn build(repo: &Path, args: &[String]) -> Result<String, String> {
     } else {
         "authored night watch"
     };
-    let default = if live {
+    let fast = args.iter().any(|s| s == "--fastrom");
+    if fast && !live {
+        return Err("--fastrom needs --model-on for Midnight Signal".into());
+    }
+    let default = if fast {
+        "build/midnight-live-fast.sfc"
+    } else if live {
         "build/midnight-live.sfc"
     } else {
         "build/midnight.sfc"

@@ -1180,11 +1180,12 @@ pub(crate) fn night_image(repo: &Path, args: &[String]) -> Result<Vec<u8>, Strin
         reference.pack_prefix_kv(prompt.len())?,
         sfc::EXPECTED_MODEL_SHA256,
     )?;
+    let fast = args.iter().any(|s| s == "--fastrom");
     let rom = forward_image(
         repo,
         scratch.path(),
         &pack,
-        false,
+        fast,
         &crate::tools::dispatch_rows(&tok)?,
         ForwardMode::Resident {
             positions: (prompt.len() + NIGHT_TOKENS - 1) as u16,
@@ -1195,7 +1196,8 @@ pub(crate) fn night_image(repo: &Path, args: &[String]) -> Result<Vec<u8>, Strin
         },
     )?;
     sfc::preflight(&rom)?;
-    sfc::midnight_board(&rom, true)?;
+    let board = if fast { sfc::MidnightBoard::FastLive } else { sfc::MidnightBoard::Live };
+    sfc::midnight_board(&rom, board)?;
     Ok(rom)
 }
 
@@ -1914,11 +1916,20 @@ pub(crate) fn synthetic_prefix(repo: &Path, core: &Path) -> Result<String, Strin
         other => return Err(format!("unexpected corrupted prefix result: {other:?}")),
     }
     let tokenizer = crate::ref_model::Tokenizer { vocab: vec![b"sea.".to_vec();512], scores: vec![1.0;512] };
-    let night = forward_image(repo, scratch.path(), &pack, false, &dispatch,
-        ForwardMode::Resident { positions: 7, prompt: &prompt, blob: &blob, model_sha: &model_sha, night: Some(&tokenizer) })?;
-    sfc::preflight(&night)?;
-    crate::midnight::verify_filing_routes(repo, core, &night)?;
-    let night_proof = verify_night(core, &night, IntTransformer::load(scratch.path())?, &tokenizer, &prompt, 4, None)?;
+    let mut receipts = Vec::new();
+    for (fast, board) in [(false, sfc::MidnightBoard::Live), (true, sfc::MidnightBoard::FastLive)] {
+        let night = forward_image(
+            repo, scratch.path(), &pack, fast, &dispatch,
+            ForwardMode::Resident {
+                positions: 7, prompt: &prompt, blob: &blob, model_sha: &model_sha, night: Some(&tokenizer),
+            },
+        )?;
+        sfc::midnight_board(&night, board)?;
+        sfc::preflight(&night)?;
+        crate::midnight::verify_filing_routes(repo, core, &night)?;
+        receipts.push(verify_night(core, &night, IntTransformer::load(scratch.path())?, &tokenizer, &prompt, 4, None)?);
+    }
+    let night_proof = receipts.join("\n");
     Ok(format!(
         "Synthetic resident prefix {digest}: {} DMA bytes, {} KV bytes at completion, token CRC {crc:04X}; changed exponent rejected. {night_proof}",
         prefix_cache.len(),
