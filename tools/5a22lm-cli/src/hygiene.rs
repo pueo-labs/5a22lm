@@ -161,9 +161,8 @@ mod tests {
 
     #[test]
     fn an_oversize_text_file_is_rejected_and_a_small_dash_still_fails() {
-        let dir = std::env::temp_dir().join(format!("a22lm-hyg-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch_dir = crate::scratch::Scratch::new("hyg").unwrap();
+        let dir = scratch_dir.path().to_path_buf();
         let init = std::process::Command::new("git")
             .arg("init")
             .current_dir(&dir)
@@ -186,14 +185,12 @@ mod tests {
         assert!(err.contains("em dash"), "{err}");
         std::fs::remove_file(dir.join("note.md")).unwrap();
         assert!(run_hygiene(&dir).is_ok());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_text_symlink_or_fifo_is_rejected_without_opening() {
-        let dir = std::env::temp_dir().join(format!("a22lm-hyg-link-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch_dir = crate::scratch::Scratch::new("hyg-link").unwrap();
+        let dir = scratch_dir.path().to_path_buf();
         let init = std::process::Command::new("git")
             .arg("init")
             .current_dir(&dir)
@@ -236,14 +233,12 @@ mod tests {
             String::from_utf8_lossy(&removed.stderr)
         );
         assert!(run_hygiene(&dir).is_ok());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_trailing_space_cannot_hide_a_weight_or_a_dash() {
-        let dir = std::env::temp_dir().join(format!("a22lm-hyg-sp-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch_dir = crate::scratch::Scratch::new("hyg-sp").unwrap();
+        let dir = scratch_dir.path().to_path_buf();
         let init = std::process::Command::new("git")
             .arg("init")
             .current_dir(&dir)
@@ -259,14 +254,12 @@ mod tests {
         assert!(err.contains("em dash"), "{err}");
         std::fs::remove_file(dir.join("note.md ")).unwrap();
         assert!(run_hygiene(&dir).is_ok());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_newline_in_the_name_cannot_hide_a_dash_or_a_weight() {
-        let dir = std::env::temp_dir().join(format!("a22lm-hyg-nl-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch_dir = crate::scratch::Scratch::new("hyg-nl").unwrap();
+        let dir = scratch_dir.path().to_path_buf();
         let init = std::process::Command::new("git")
             .arg("init")
             .current_dir(&dir)
@@ -296,6 +289,5 @@ mod tests {
         assert!(err.contains("not UTF-8"), "{err}");
         std::fs::remove_file(dir.join(odd)).unwrap();
         assert!(run_hygiene(&dir).is_ok());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

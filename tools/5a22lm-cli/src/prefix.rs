@@ -399,9 +399,8 @@ mod tests {
             Ok(_) => panic!("measure accepted a directory"),
         };
         assert!(err.contains("not a regular file"), "{err}");
-        let dir = std::env::temp_dir().join(format!("a22lm-prefix-cap-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch_dir = crate::scratch::Scratch::new("prefix-cap").unwrap();
+        let dir = scratch_dir.path().to_path_buf();
         let model = dir.join("model.bin");
         let tok = dir.join("tok.bin");
         std::fs::write(&tok, [0_u8; 4]).unwrap();
@@ -414,6 +413,5 @@ mod tests {
             Ok(_) => panic!("measure accepted an oversize model"),
         };
         assert!(err.contains("byte cap"), "{err}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -95,20 +95,20 @@ pub fn build_blank(
             report.title, report.fastrom, report.country
         ));
     }
-    publish_rom(out, &rom, force)?;
+    publish_file(out, &rom, force)?;
     Ok(report)
 }
 
 /// Publish only a complete file. Concurrent no-clobber builds cannot both win.
-pub(crate) fn publish_rom(out: &Path, rom: &[u8], force: bool) -> Result<(), String> {
+pub(crate) fn publish_file(out: &Path, bytes: &[u8], force: bool) -> Result<(), String> {
     let parent = out
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     fs::create_dir_all(parent).map_err(|e| format!("create {}: {e}", parent.display()))?;
     let staging = crate::scratch::Scratch::in_dir(parent, "publish")?;
-    let staged = staging.path().join("cart.sfc");
-    fs::write(&staged, rom).map_err(|e| format!("stage ROM: {e}"))?;
+    let staged = staging.path().join("complete");
+    fs::write(&staged, bytes).map_err(|e| format!("stage {}: {e}", out.display()))?;
     if force {
         fs::rename(&staged, out)
     } else {
@@ -212,9 +212,12 @@ mod tests {
                 .windows(b"5A22LM-BLANK".len())
                 .any(|w| w == b"5A22LM-BLANK")
         );
-        assert!(publish_rom(&out, b"other", false).is_err());
+        assert!(publish_file(&out, b"other", false).is_err());
         assert_eq!(fs::read(&out).unwrap(), bytes);
-        publish_rom(&out, b"replacement", true).unwrap();
+        let snapshot = out.with_extension("snapshot");
+        fs::hard_link(&out, &snapshot).unwrap();
+        publish_file(&out, b"replacement", true).unwrap();
+        assert_eq!(fs::read(snapshot).unwrap(), bytes);
         assert_eq!(fs::read(out).unwrap(), b"replacement");
     }
 }

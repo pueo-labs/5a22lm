@@ -659,7 +659,7 @@ fn write_png(path: &Path, image: &RgbImage) -> Result<(), String> {
         return Err(format!("{} is a symlink", path.display()));
     }
     let bytes = encode_png(image)?;
-    fs::write(path, bytes).map_err(|err| format!("write {}: {err}", path.display()))
+    crate::rombuild::publish_file(path, &bytes, true)
 }
 
 /// Four frames for the README, from one blank framebuffer and one pad framebuffer.
@@ -2938,20 +2938,18 @@ mod tests {
         let width = u32::from_be_bytes(png[16..20].try_into().expect("w"));
         let height = u32::from_be_bytes(png[20..24].try_into().expect("h"));
         assert_eq!((width, height), (title.width * 2, title.height * 2));
-        let dir = std::env::temp_dir().join(format!("a22lm-shot-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("dir");
+        let scratch_dir = crate::scratch::Scratch::new("shot").unwrap();
+        let dir = scratch_dir.path().to_path_buf();
         write_readme_shots(&dir, &blank, &pad).expect("shots");
         for name in ["boot.png", "pad.png", "title.png", "cursor.png"] {
             let bytes = fs::read(dir.join(name)).expect(name);
             assert_eq!(&bytes[..8], &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
         }
-        let link = std::env::temp_dir().join(format!("a22lm-shot-link-{}", std::process::id()));
+        let link = dir.join("symlink");
         let _ = fs::remove_file(&link);
         std::os::unix::fs::symlink(&dir, &link).expect("link");
         let err = write_readme_shots(&link, &blank, &pad).expect_err("symlink");
         assert!(err.contains("not a real directory"), "{err}");
         let _ = fs::remove_file(&link);
-        let _ = fs::remove_dir_all(&dir);
     }
 }

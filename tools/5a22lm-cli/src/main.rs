@@ -310,7 +310,7 @@ fn format_report(report: &SfcReport, path: &Path) -> String {
     format!(
         "{}: title \"{}\" map ${:02X} {} {} bytes checksum ${:04X} reset ${:04X}",
         path.display(),
-        report.title,
+        report.title.escape_debug(),
         report.map_mode,
         if report.fastrom { "FastROM" } else { "SlowROM" },
         report.bytes,

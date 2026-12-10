@@ -1195,7 +1195,7 @@ pub(crate) fn build_terminal(repo: &Path, args: &[String]) -> Result<String, Str
         },
     )?;
     sfc::preflight(&rom)?;
-    crate::rombuild::publish_rom(&out, &rom, args.iter().any(|s| s == "--force"))?;
+    crate::rombuild::publish_file(&out, &rom, args.iter().any(|s| s == "--force"))?;
     Ok(format!(
         "{}: {} bytes, {count} positions, SHA-256 {}",
         out.display(),

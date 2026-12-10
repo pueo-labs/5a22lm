@@ -522,9 +522,8 @@ mod tests {
         if !model_path.is_file() || !tok_path.is_file() {
             return;
         }
-        let dir = std::env::temp_dir().join(format!("a22lm-context-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch_dir = crate::scratch::Scratch::new("context").unwrap();
+        let dir = scratch_dir.path().to_path_buf();
         crate::convert::convert_stock(&model_path, &tok_path, &dir, false, false).unwrap();
         let model_sha = crate::sfc::sha256_bytes(
             &crate::sfc::read_capped(&model_path, crate::convert::MODEL_READ_CAP).unwrap(),
@@ -562,7 +561,6 @@ mod tests {
         model.reset_cache();
         let second = greedy_tokens(&mut model, &again, 16);
         assert_eq!(second, first);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn greedy_tokens(

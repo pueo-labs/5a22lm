@@ -7703,9 +7703,8 @@ mod tests {
         ));
         assert!(hit(".macro row\n.byte $ad,$00,$30\n.endmacro"));
 
-        let dir = std::env::temp_dir().join(format!("a22lm-const-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch_dir = crate::scratch::Scratch::new("const").unwrap();
+        let dir = scratch_dir.path().to_path_buf();
         let inc = dir.join("hw.inc");
         let src = dir.join("use.s");
         std::fs::write(&inc, "base = $2fff\nvmadd = $2116\n").unwrap();
@@ -7748,7 +7747,6 @@ mod tests {
             !violations.iter().any(|v| v.rule == "R4"),
             "{violations:?}"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -7759,9 +7757,8 @@ mod tests {
 
     #[test]
     fn an_oversize_source_file_is_rejected() {
-        let dir = std::env::temp_dir().join(format!("a22lm-audit-cap-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch_dir = crate::scratch::Scratch::new("audit-cap").unwrap();
+        let dir = scratch_dir.path().to_path_buf();
         let big = dir.join("big.s");
         {
             let mut file = std::fs::File::create(&big).unwrap();
@@ -7775,14 +7772,12 @@ mod tests {
         let mut violations = Vec::new();
         audit_tree(&dir, &mut violations).unwrap();
         assert!(violations.is_empty(), "{violations:?}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_symlink_is_rejected_and_not_followed() {
-        let dir = std::env::temp_dir().join(format!("a22lm-audit-link-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch_dir = crate::scratch::Scratch::new("audit-link").unwrap();
+        let dir = scratch_dir.path().to_path_buf();
         let link = dir.join("gone.s");
         std::os::unix::fs::symlink("/no/such/5a22lm-audit-target", &link).unwrap();
         let mut violations = Vec::new();
@@ -7793,14 +7788,12 @@ mod tests {
                 .any(|v| v.rule == "R1" && v.detail.contains("symlink")),
             "{violations:?}"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_fifo_is_rejected_and_not_opened() {
-        let dir = std::env::temp_dir().join(format!("a22lm-audit-fifo-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch_dir = crate::scratch::Scratch::new("audit-fifo").unwrap();
+        let dir = scratch_dir.path().to_path_buf();
         let fifo = dir.join("pipe.s");
         let made = std::process::Command::new("mkfifo")
             .arg(&fifo)
@@ -7815,14 +7808,12 @@ mod tests {
                 .any(|v| { v.rule == "R1" && v.detail.contains("not a regular file") }),
             "{violations:?}"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn an_include_that_leaves_the_tree_is_rejected() {
-        let dir = std::env::temp_dir().join(format!("a22lm-audit-inc-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch_dir = crate::scratch::Scratch::new("audit-inc").unwrap();
+        let dir = scratch_dir.path().to_path_buf();
         std::fs::write(dir.join("stay.s"), ".p816\n.include \"hw.inc\"\n").unwrap();
         std::fs::write(dir.join("leave.s"), ".p816\n.include \"../outside.s\"\n").unwrap();
         std::fs::write(dir.join("root.s"), ".p816\n.include \"/tmp/outside.s\"\n").unwrap();
@@ -7846,14 +7837,12 @@ mod tests {
                 .any(|v| v.path.ends_with("stay.s") && v.rule == "R3"),
             "{violations:?}"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn an_escaped_or_defined_path_is_rejected() {
-        let dir = std::env::temp_dir().join(format!("a22lm-audit-esc-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch_dir = crate::scratch::Scratch::new("audit-esc").unwrap();
+        let dir = scratch_dir.path().to_path_buf();
         std::fs::write(
             dir.join("esc.s"),
             ".p816\n.feature string_escapes\n.include \"\\x2e\\x2e/outside.s\"\n",
@@ -7893,14 +7882,12 @@ mod tests {
             !violations.iter().any(|v| v.path.ends_with("stay.s")),
             "{violations:?}"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn autoimport_forceimport_and_macpack_are_rejected() {
-        let dir = std::env::temp_dir().join(format!("a22lm-audit-rt-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch_dir = crate::scratch::Scratch::new("audit-rt").unwrap();
+        let dir = scratch_dir.path().to_path_buf();
         std::fs::write(dir.join("auto.s"), ".p816\n.autoimport on\n").unwrap();
         std::fs::write(dir.join("force.s"), ".p816\n.forceimport _printf\n").unwrap();
         std::fs::write(dir.join("pack.s"), ".p816\n.macpack longbranch\n").unwrap();
@@ -7925,7 +7912,6 @@ mod tests {
             !violations.iter().any(|v| v.path.ends_with("note.s")),
             "{violations:?}"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -7943,9 +7929,8 @@ mod tests {
 
     #[test]
     fn a_define_alias_of_a_directive_is_rejected() {
-        let dir = std::env::temp_dir().join(format!("a22lm-audit-alias-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch_dir = crate::scratch::Scratch::new("audit-alias").unwrap();
+        let dir = scratch_dir.path().to_path_buf();
         std::fs::write(
             dir.join("bin.s"),
             ".p816\n.define bin .incbin\nbin \"../outside/secret.bin\"\n",
@@ -7966,7 +7951,6 @@ mod tests {
                 .any(|v| v.rule == "R2" && v.path.ends_with("imp.s")),
             "{violations:?}"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

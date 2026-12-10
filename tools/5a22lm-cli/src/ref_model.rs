@@ -1948,13 +1948,12 @@ mod tests {
         if !model.is_file() || !tok.is_file() {
             return;
         }
-        let dir = std::env::temp_dir().join(format!("a22lm-t3-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let scratch_dir = crate::scratch::Scratch::new("t3").unwrap();
+        let dir = scratch_dir.path().to_path_buf();
         convert_stock(&model, &tok, &dir, false, false).unwrap();
         let report = run_t3_fidelity_suite(&model, &tok, &dir, 48).unwrap();
         assert_eq!(report.positions, 240);
         assert_eq!(report.residual_sat, 0);
         assert!(report.top1_matches * 100 / report.positions >= 92);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

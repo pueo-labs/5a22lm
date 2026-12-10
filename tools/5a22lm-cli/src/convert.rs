@@ -491,12 +491,10 @@ pub fn convert_stock(
             .map_err(|e| format!("failed to create {}: {e}", out_dir.display()))?;
         for (name, bytes) in &named {
             let path = out_dir.join(name);
-            fs::write(&path, bytes)
-                .map_err(|e| format!("failed to write {}: {e}", path.display()))?;
+            crate::rombuild::publish_file(&path, bytes, true)?;
         }
         let path = out_dir.join("manifest.txt");
-        fs::write(&path, &manifest)
-            .map_err(|e| format!("failed to write {}: {e}", path.display()))?;
+        crate::rombuild::publish_file(&path, manifest.as_bytes(), true)?;
     }
     Ok(ConvertSummary {
         model_sha256: model_sha,
@@ -590,13 +588,12 @@ mod tests {
     fn synthetic_checkpoint_is_reproducible_and_has_no_nes_tables() {
         let model = synthetic_model();
         let tok = synthetic_tok();
-        let dir_a = std::env::temp_dir().join(format!("a22lm-conv-a-{}", std::process::id()));
-        let dir_b = std::env::temp_dir().join(format!("a22lm-conv-b-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir_a);
-        let _ = fs::remove_dir_all(&dir_b);
+        let scratch_dir_a = crate::scratch::Scratch::new("conv-a").unwrap();
+        let dir_a = scratch_dir_a.path().to_path_buf();
+        let scratch_dir_b = crate::scratch::Scratch::new("conv-b").unwrap();
+        let dir_b = scratch_dir_b.path().to_path_buf();
         let model_path = dir_a.join("model.bin");
         let tok_path = dir_a.join("tok.bin");
-        fs::create_dir_all(&dir_a).unwrap();
         fs::write(&model_path, &model).unwrap();
         fs::write(&tok_path, &tok).unwrap();
         let out_a = dir_a.join("out");
@@ -635,15 +632,12 @@ mod tests {
         );
         assert_eq!(fs::read(out_a.join("norms.i16")).unwrap().len(), NORM_BYTES);
         assert_eq!(fs::read(out_a.join("luts.bin")).unwrap().len(), LUT_BYTES);
-        let _ = fs::remove_dir_all(&dir_a);
-        let _ = fs::remove_dir_all(&dir_b);
     }
 
     #[test]
     fn oversized_model_is_rejected_before_it_is_parsed() {
-        let dir = std::env::temp_dir().join(format!("a22lm-conv-cap-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let scratch_dir = crate::scratch::Scratch::new("conv-cap").unwrap();
+        let dir = scratch_dir.path().to_path_buf();
         let model = dir.join("big.bin");
         let tok = dir.join("tok.bin");
         let file = fs::File::create(&model).unwrap();
@@ -651,7 +645,6 @@ mod tests {
         fs::write(&tok, synthetic_tok()).unwrap();
         let err = convert_stock(&model, &tok, &dir.join("out"), true, true).unwrap_err();
         assert!(err.contains("byte cap"), "{err}");
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -662,8 +655,8 @@ mod tests {
         if !model.is_file() || !tok.is_file() {
             return;
         }
-        let dir = std::env::temp_dir().join(format!("a22lm-conv-real-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let scratch_dir = crate::scratch::Scratch::new("conv-real").unwrap();
+        let dir = scratch_dir.path().to_path_buf();
         let summary = convert_stock(&model, &tok, &dir, false, false).unwrap();
         assert!(
             (0.005..0.008).contains(&summary.frob_mean),
@@ -673,7 +666,6 @@ mod tests {
         assert!(summary.frob_max < 0.008, "frob max {}", summary.frob_max);
         let weights = fs::read(dir.join("weights.i8")).unwrap();
         assert!(weights.iter().all(|&b| b != 0x80));
-        let _ = fs::remove_dir_all(&dir);
     }
 
     fn synthetic_model() -> Vec<u8> {

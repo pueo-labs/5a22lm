@@ -39,15 +39,27 @@ pub struct SfcReport {
 
 /// Read a regular file, and never more than `cap` bytes.
 ///
-/// The type and the size are checked before the path is opened. Opening a
-/// fifo blocks, so a directory, a device, or a pipe is rejected first. A
-/// symlink to a regular file is followed. A swap between the check and the
-/// open can still race. The read stops one byte past `cap` and rejects a
-/// file that grew.
+/// Check the opened handle before reading. On Linux and BSD, a nonblocking
+/// open also prevents a FIFO from stalling the reader before that check.
 pub fn read_capped(path: &Path, cap: usize) -> Result<Vec<u8>, String> {
-    // Classify before opening. Opening a fifo blocks. A swap between this
-    // check and the open can still race.
-    let meta = fs::metadata(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(any(target_os = "linux", target_vendor = "apple", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // O_NONBLOCK from the host ABI. Linux MIPS and SPARC use separate
+        // values, and the BSDs share the same flag for this operation.
+        let nonblock = if !cfg!(target_os = "linux") { 4 }
+            else if cfg!(any(target_arch = "mips", target_arch = "mips64", target_arch = "mips32r6", target_arch = "mips64r6")) { 128 }
+            else if cfg!(any(target_arch = "sparc", target_arch = "sparc64")) { 0x4000 }
+            else { 0o4000 };
+        options.custom_flags(nonblock);
+    }
+    if !fs::metadata(path).map_err(|e| format!("read {}: {e}", path.display()))?.is_file() {
+        return Err(format!("{} is not a regular file", path.display()));
+    }
+    let file = options.open(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let meta = file.metadata().map_err(|e| format!("stat {}: {e}", path.display()))?;
     if !meta.is_file() {
         return Err(format!("{} is not a regular file", path.display()));
     }
@@ -58,7 +70,6 @@ pub fn read_capped(path: &Path, cap: usize) -> Result<Vec<u8>, String> {
             meta.len()
         ));
     }
-    let file = fs::File::open(path).map_err(|e| format!("read {}: {e}", path.display()))?;
     let mut bytes = Vec::new();
     file.take((cap as u64).saturating_add(1))
         .read_to_end(&mut bytes)
@@ -610,9 +621,8 @@ mod tests {
 
     #[test]
     fn capped_read_rejects_a_directory_and_stops_at_the_cap() {
-        let dir = std::env::temp_dir().join(format!("a22lm-cap-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let scratch_dir = crate::scratch::Scratch::new("cap").unwrap();
+        let dir = scratch_dir.path().to_path_buf();
         let err = read_capped(&dir, 16).unwrap_err();
         assert!(err.contains("not a regular file"), "{err}");
         let file = dir.join("ok.bin");
@@ -620,14 +630,12 @@ mod tests {
         assert_eq!(read_capped(&file, 4).unwrap(), vec![1, 2, 3, 4]);
         let err = read_capped(&file, 3).unwrap_err();
         assert!(err.contains("byte cap"), "{err}");
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn capped_read_rejects_a_fifo_without_opening_it() {
-        let dir = std::env::temp_dir().join(format!("a22lm-cap-fifo-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let scratch_dir = crate::scratch::Scratch::new("cap-fifo").unwrap();
+        let dir = scratch_dir.path().to_path_buf();
         let fifo = dir.join("pipe.bin");
         let made = std::process::Command::new("mkfifo")
             .arg(&fifo)
@@ -645,7 +653,6 @@ mod tests {
         let link = dir.join("ok.link");
         std::os::unix::fs::symlink(&file, &link).unwrap();
         assert_eq!(read_capped(&link, 16).unwrap(), vec![1, 2, 3, 4]);
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

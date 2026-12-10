@@ -380,7 +380,7 @@ pub(crate) fn build(repo: &Path, args: &[String]) -> Result<String, String> {
     } else {
         scene_bank(repo, None)?
     };
-    rombuild::publish_rom(&path, &rom, args.iter().any(|a| a == "--force"))?;
+    rombuild::publish_file(&path, &rom, args.iter().any(|a| a == "--force"))?;
     Ok(format!(
         "{}: {name}, {} bytes, SHA-256 {}",
         path.display(),
@@ -625,5 +625,5 @@ pub(crate) fn publish_capture(frame: &crate::emu::RgbImage, path: &Path) -> Resu
     for pixel in &frame.rgb {
         data.extend_from_slice(pixel);
     }
-    rombuild::publish_rom(path, &data, false)
+    rombuild::publish_file(path, &data, false)
 }
