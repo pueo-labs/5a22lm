@@ -6,7 +6,7 @@
 
 Super Midnight Signal also proves a second deliverable: a **reusable 65816 game-AI kit**, with the stock transformer runtime, a bounded game harness and an independent example ROM. The kit is source and a reproducible integration recipe, not a bundled service.
 
-Order of the waves follows `ricohlm`: the platform first, then one good scene, then the small game, then the kit and the other cartridges. **Real-hardware proof (Wave 6) comes before showcase breadth (Waves 7 to 11 and the Super games).**
+Order of the waves follows `ricohlm`: the platform first, then one good scene, then the small game, then the kit and the other cartridges. Wave 6 freezes the reproducible emulator baseline. The owner will test that image on a physical console later. Development continues through the later waves while that test is pending.
 
 ## What is next
 
@@ -16,7 +16,7 @@ The open issues do not pull the Super games forward. The parity half of the matr
 2. **Qualify the compact layout and decide the direct page.** Issues #28 and #29. The 512 KiB map and direct-page rule 8 stay until that measurement. `convert` writes canonical-v1 logical tables and does not choose a bank (D18). The layout dry-run now packs and reads back all canonical bytes in nine data banks. A diagnostic links those banks and executes Wq and W2 from the compact candidate. Full runtime integration remains open. The runtime contract both layouts have to meet is [docs/architecture.md](docs/architecture.md) section 6. It leaves the bank map and the direct page on these two issues.
 3. **`stories260K` stays the baseline.** Issues #21 and #23 propose `tiny1m` and `tinyqwen2m`. They disagree with each other, and neither table has been reproduced in this repository. D1, D4, and D10 stand until an in-repo eval and an owner decision. Issue #39 is an opt-in student maker. It does not start here. Training stays out until #17 and #22 have a known-checkpoint token and a measured stock envelope, and until the owner amends D4. This revision does not record that exception.
 4. **Then the rest of the platform.** The converter, `t3`, `t0`, `fixup`, `rom-check`, the attention bench, and `prefill` are in the CLI. What each one checks, and what it does not choose, is in [docs/feature-parity.md](docs/feature-parity.md). The stock map byte is `$20` or `$30`. The stock chipset byte is `$00`, `$01`, or `$02`. The FastROM claim is the first 96 bytes at the reset vector, read as instructions. An RTI opcode ends that path. `STA $420D` counts only when the previous instruction is `LDA #` with bit 0 set, and the last straight-line write is the one that counts. A `JML`, `JMP`, `BRA`, `BRL`, conditional branch, `RTS`, `RTL`, `BRK`, `COP`, or `STP` ends that path. The flags are not tracked, and the target is not followed. The stock destination byte is `$00` or `$01`. A local libretro harness has matched the matrix bench, the scripted agent round, the pad upload, the period picture, and the scalar kernel result windows. That harness is not in CI. Still open: the packed-ROM multiply form, the independent-emulator job (#17), and the rest of preflight (#16). #33, #34, and #35 are closed. #36 stays open.
-5. **Games and the agent harness wait for Wave 6.** Issues #1 through #15, and #18 through #20, and #24 through #27. Issues #40 through #43 are a later guitar scene. They also wait, and they wait on the first exact checkpoint token in #17. Host receipts for context, tool choice, a KV prefix blob, one position-255 stress run, and a five-station tool loop are already in the CLI. The assistant benchmark runs that loop for 3 rounds, and the rounds agree. The model-free rule also runs on the 65816: `all` checks that script against `agent::run`. That is a cartridge trace of the script, not of the model, and not a console time. The cartridge stores an H/V latch around the first round of the first scripted case. `all` reads zeros on the host core, and that is not a console time. mesen-s and snes9x agree on the round procedure. Spans inside it differ by core and those gaps cancel, so [docs/65816-optimization.md](docs/65816-optimization.md) does not publish one number for them. That round is not the five-station model round. The pad screen also runs on the 65816: `all` checks 38 scripted buttons against the same composer. The prompt is PAD. That is a cartridge trace of the script, not a live controller, not a model trace, and not a console time. The core does not draw the picture. The cartridge stores an H/V latch around the VRAM upload. `all` reads zeros on the host core, and that is not a console time. The emulator span is in [docs/65816-optimization.md](docs/65816-optimization.md). It is not the matrix bench and not a per-MAC figure. They do not start those cartridges. #18, #25, #26, and #27 stay open. The numbers are in [docs/feature-parity.md](docs/feature-parity.md). Dialogue carts keep authored clues and instant controls with the model off.
+5. **Games and the agent harness follow their software prerequisites.** Issues #1 through #15, and #18 through #20, and #24 through #27. Issues #40 through #43 are a later guitar scene. Their model integration follows the first exact checkpoint token in #17. Host receipts for context, tool choice, a KV prefix blob, one position-255 stress run, and a five-station tool loop are already in the CLI. The assistant benchmark runs that loop for 3 rounds, and the rounds agree. The model-free rule also runs on the 65816: `all` checks that script against `agent::run`. That is a cartridge trace of the script, not of the model, and not a console time. The cartridge stores an H/V latch around the first round of the first scripted case. `all` reads zeros on the host core, and that is not a console time. mesen-s and snes9x agree on the round procedure. Spans inside it differ by core and those gaps cancel, so [docs/65816-optimization.md](docs/65816-optimization.md) does not publish one number for them. That round is not the five-station model round. The pad screen also runs on the 65816: `all` checks 38 scripted buttons against the same composer. The prompt is PAD. That is a cartridge trace of the script, not a live controller, not a model trace, and not a console time. The core does not draw the picture. The cartridge stores an H/V latch around the VRAM upload. `all` reads zeros on the host core, and that is not a console time. The emulator span is in [docs/65816-optimization.md](docs/65816-optimization.md). It is not the matrix bench and not a per-MAC figure. They do not start those cartridges. #18, #25, #26, and #27 stay open. The numbers are in [docs/feature-parity.md](docs/feature-parity.md). Dialogue carts keep authored clues and instant controls with the model off.
 
 Why this order: a converter that freezes 512 KiB banks, or 2 MiB sliced banks, before an assembled row has matched the dot product would pack the weights twice. The logical tables do not freeze that map. A bigger checkpoint before the remaining measurement would pack the weights twice on a board the games cannot use yet.
 
@@ -30,8 +30,8 @@ Why this order: a converter that freezes 512 KiB banks, or 2 MiB sliced banks, b
 | #39 | After #17 and #22, then an owner amendment of D4 | An opt-in student maker. It does not change `stories260K`. Training is not started in this revision. |
 | #16, #17 | Kernels, then preflight | The host reference, T3, the scalar kernels, `rom-check`, the attention bench (#33), the fix-up count (#35), and the classifier skip (#34) are in. A local libretro harness has matched the matrix bench, the scripted agent round, the pad upload, the period picture, and the scalar kernel result windows. That harness is not in CI. The packed-ROM multiply form, live tokenizer integration, the independent-emulator job, a console trace, HDMA, and the save layout are not. Receipts are in [docs/feature-parity.md](docs/feature-parity.md). |
 | #37 | Next research pass | Sections 1 and 2 were checked against Anomie, SNESdev, and fullsnes. The Anomie copies opened on Dec 10, 2026 name `MEMSEL` bit 0, and this repo keeps bit 0. The timing doc gives a 40-cycle pause per scanline. The WDC absolute entry 1a puts the low byte on the lower address. The WDC notes 1, 2, 4, 5, 6, and 8 were read against Table 5-7. A 16-bit extra cycle applies where the table cites note 1. Entry 19a implied transfers stay 2 cycles. `REP` and `SEP` are 3. A taken branch adds 1, and a native-mode page cross adds none. The Eyes and Lichty manual was not available. #37 stays open. |
-| #1 to #15, #18 to #20, #24 to #27 | After Wave 6 | Games, the agent harness, and evals. The host context policy, tool receipt, KV prefix blob, and position-255 stress run are in. #18, #25, #26, and #27 stay open. The numbers are in [docs/feature-parity.md](docs/feature-parity.md). |
-| #40 to #43 | After #17, and after Wave 6 | A later guitar scene. It does not start in this revision. |
+| #1 to #15, #18 to #20, #24 to #27 | Follow the software milestones below | Games, the agent harness, and evals. The host context policy, tool receipt, KV prefix blob, and position-255 stress run are in. #18, #25, #26, and #27 stay open. The numbers are in [docs/feature-parity.md](docs/feature-parity.md). |
+| #40 to #43 | After the exact token in #17 | A later guitar scene. It does not start in this revision. |
 
 ## Execution order and acceptance evidence
 
@@ -40,7 +40,7 @@ Why this order: a converter that freezes 512 KiB banks, or 2 MiB sliced banks, b
 | 1, #22 and #37 | Measure the same checkpoint-derived width-64 and width-172 operands in each multiply form. Separate wrapper, reprime, bank and display costs. Keep a worst-case fix-up row. | Both ROM paths return exact sums. Record digest, core, start phase, field and elapsed frames. Reject ambiguous intervals. The host trace verifies synthetic operand addresses and MEMSEL. Three forced-blank phases now compare all three forms on real Wq and W2 matrices. The compact chain leads at BOS. Measure bank switches, live display work and other inputs before promoting it. |
 | 2 and 3, #28, #29 and #17 | Price the compact layout and bank-sliced candidate including row scales, direct page and scratch. Pack the reversible baseline. Integrate the checked 512-piece encoder with live input and connect on-cart normalization and residual updates. The banked probe checks the 64-word embedding and two scaled projections at positions 0, 50 and 255. Connect the embedding to the first normalization next. | Two packs agree byte for byte. Link map fits. Compare accumulator, rescale, encoded IDs and first checkpoint token with Rust. |
 | 4 and 5, #1, #16 and #17 | Bring up the stock terminal, layer dumps and controller replays. The visible keyboard diagnostic now verifies 16 real auto-read samples under emulation and rejects a stale sample sequence. Run independent emulators in CI with planted failures. | Both stock builds pass T1/T2. Corrupt layer, token, replay and invalid header controls each fail for the expected reason. |
-| 6 | Freeze one tested image. Record board, region, cart, digest and save configuration on physical hardware. | Compare token IDs and CRC to the frozen reference. Record any discrepancy before starting showcases. |
+| 6 | Freeze one tested image. Record board, region, cart, digest and save configuration on physical hardware. | Compare token IDs and CRC to the frozen reference. Archive the emulator receipt now and append physical observations when available. |
 | 7 to 9, #2 and #44 | Prove one Midnight Signal scene, then both endings, torn saves and EN/JA replays. For native scene packing, measure sparse, dense and delayed uploads during ordinary pad input. | Cold boot to first useful frame, worst frame and cancel latency, matching solutions with the model off, and labeled captures. |
 | 10 to 12, #3 to #5 and #15 | Exercise the kit ABI in Notice Board, then Museum and Comet Dispatch. Host tools already use Rust. | Replay common lifecycle cases with relocated direct page. Build the two reference games against the same kit. |
 | 13 to 16, #6 to #8 and #39 | Deliver Desk, Painter and Voice in order. Resolve the SPC700 code decision before shipping audio. Evaluate student training only after the D4 decision. | Game-specific replay, SRAM and audio evidence. Keep optional model work separately reproducible. |
@@ -51,6 +51,8 @@ Why this order: a converter that freezes 512 KiB banks, or 2 MiB sliced banks, b
 Issue #48 now has an exhaustive host rounding check and two assembled attention regressions. Mesen-S and Snes9x both matched the 16 output words. The 256-key control reaches 48,514 before its final shift. Checkpoint frequency and display-load measurements remain open. See [the attention bounds](docs/math.md#rounded-attention-weights-and-accumulator-width).
 
 SA-1 (#36) and PAL have separate verification requirements. A stock NTSC result settles neither. Host-only arithmetic research can run before Wave 28. Promotion to the cartridge waits on the packed baseline.
+
+Issue #52 adds an Afterimage Sessions prototype alongside the Wave 21 to 25 music work. Its first slice is a replayable 16-bar arrangement with an authored control. The sequencer and mailbox depend on the SPC700 decision in #13. See [native agent research](docs/native-agent-research.md).
 
 Issue #49 spans Wave 9 and the release checks in Waves 21 to 27. Source is the default release. Review screenshot provenance and asset rights for each exact candidate, and reject a missing rights record or unexpected binary at the publishing entry point. The emulator checks continue to build local test ROMs.
 
@@ -122,44 +124,44 @@ Starts from: [`ricohlm` Wave 5](https://github.com/pueo-labs/ricohlm/blob/main/R
 
 **Exit:** CI is green on `main` at the revision being claimed; each check has a planted failure it rejects.
 
-## Wave 6: reproduce and lock the platform, then real hardware [PLANNED; needs hardware]
+## Wave 6: freeze the reproducible platform [PLANNED]
 
 Starts from: [`ricohlm` Wave 6](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md) and its open physical-board issue [#3](https://github.com/pueo-labs/ricohlm/issues/3). Pushes: real console timing, SlowROM and FastROM on a flash cart.
 
 - Strict mode-separated independent-emulator suite (token-only and controller) with fail-closed negative controls.
 - Run the frozen ROM on a real console through a flash cart; record console region and revision, cart, ROM speed and the ROM's SHA-256.
 
-**Exit:** token ids and CRC match the host on real hardware, or the discrepancy is documented. Only then may the README say "runs on a real SNES".
+**Software exit:** rebuild the same candidate, match the reference IDs and CRC in independent emulators, and retain its digest and replay. The physical follow-up records the observed IDs and CRC and any discrepancy. A real-console success claim requires a matching physical run.
 
-## Wave 7: play one good scene [PLANNED, after Wave 6]
+## Wave 7: play one good scene [PLANNED]
 
 Starts from: [`ricohlm` Wave 7](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md), Midnight Signal Act 1. Pushes: shorter waits for generated lines (estimated 3x to 9x faster), more colors and layers for the scene.
 
 Zero-wait controller-first title, Act 1 choice, bounded live bursts, safe layer-boundary `B`-cancel, explicit no-result messaging, instant `MODEL: OFF` authored mode.
 **Exit:** a scripted pad replay reaches the Act 1 choice and a live burst in two emulators; `B`-cancel leaves zero stale tokens; `MODEL: OFF` shows only authored text; parity tier recorded for every generated line.
 
-## Wave 8: finish the small game [PLANNED, after Wave 6]
+## Wave 8: finish the small game [PLANNED]
 
 Starts from: [`ricohlm` Wave 8](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md): two-path adventure, two endings, checksummed battery save. Pushes: 32 KiB battery SRAM, DMA save copies, SPC700 music.
 
 Two-path adventure with Act 2 decision and two distinct endings, separate world and narration seeds, model inspector, power-loss-safe dual-slot save.
 **Exit:** both endings reachable by replay; a power cut at every byte boundary of the save leaves the old or new save valid, as ricohlm tests for `MS02`.
 
-## Wave 9: package the claimed scope [PLANNED, after Wave 6]
+## Wave 9: package the claimed scope [PLANNED]
 
 Starts from: [`ricohlm` Wave 9](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md): English and Japanese editions and provenance-labeled captures. Pushes: larger font capacity in VRAM, more palettes.
 
 English and Japanese editions sharing the interaction contract; captures labeled with emulator and ROM digest, never presented as console photos.
 **Exit:** EN and JA editions pass the same replay suite; every capture names its emulator and ROM SHA-256.
 
-## Wave 10: share the reusable core [PLANNED, after Wave 6]
+## Wave 10: share the reusable core [PLANNED]
 
 Starts from: [`ricohlm` Wave 10](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md) and its [kit guide](https://github.com/pueo-labs/ricohlm/blob/main/docs/kit-guide.md). Pushes: WRAM for the runtime's workspace, DMA for save and display copies.
 
 Versioned 65816 transformer runtime and ABI, an unrelated starter ROM (Village Notice Board), kit guide with memory, frame and cancel contracts, and the Rust host CLI verbs `doctor`, `inspect`, `pack`, `convert`, `build`.
 **Exit:** Super Village Notice Board uses the kit with no Midnight Signal code copied; the converter output is byte-for-byte reproducible.
 
-## Wave 11: grow by using the kit in different games [PLANNED, after Wave 6]
+## Wave 11: grow by using the kit in different games [PLANNED]
 
 Starts from: [`ricohlm` Wave 11](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md): Museum of Missing Things and Comet Dispatch. Pushes: see the Super games table below.
 
@@ -168,7 +170,7 @@ Both reference games on the unmodified kit, with MODEL ON and OFF giving identic
 
 ## Super games: one SNES counterpart for every ricohlm cartridge
 
-Every ricohlm cartridge gets a "Super" SNES version. All game and showcase cartridges start **after Wave 6 (real-hardware proof)**; the Super stock terminals in Wave 4 are the platform itself, not a showcase. The kit-based showcase cartridges also wait until the kit (Wave 10) is proven by the two reference games (Wave 11). Details are in [docs/feature-parity.md](docs/feature-parity.md), games section.
+Every ricohlm cartridge gets a "Super" SNES version. Game and showcase work follows emulator parity and its kit prerequisites; the Super stock terminals in Wave 4 are the platform itself, not a showcase. The kit-based showcase cartridges also wait until the kit (Wave 10) is proven by the two reference games (Wave 11). Details are in [docs/feature-parity.md](docs/feature-parity.md), games section.
 
 | Super version | Starts from (ricohlm) | SNES hardware it pushes | Wave |
 | --- | --- | --- | --- |
@@ -182,7 +184,7 @@ Every ricohlm cartridge gets a "Super" SNES version. All game and showcase cartr
 
 ## Optional research lanes and later waves
 
-These mirror `ricohlm`'s later waves. All are planned, and all start after Wave 6.
+These mirror `ricohlm`'s later waves. Each follows its listed software and kit prerequisites.
 
 | Lane | Status and plan |
 | --- | --- |

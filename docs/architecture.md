@@ -143,7 +143,7 @@ Each refusal is a slower idea on this bus.
 - A matrix staged in WRAM pays 8 clocks twice, once to arrive and once to be read. Streaming FastROM pays 6 once (rules 6 and 7).
 - A self-modified stub in WRAM fetches its opcodes at 8 clocks. The same bytes in the `$80` view cost 6. This is the opposite of ricohlm's RAM stub (rule 14).
 - The SPC700 does not see WRAM or the multiplier. Audio is one driver upload, then four bytes on `$2140-$2143` between tokens (rule 21). Sampled speech is a later cartridge, checked for ROM space when that cartridge is built.
-- The SA-1 cannot see WRAM or the PPU multiplier, so the one-bank trick does not transfer. It stays a separate ROM after the stock cartridge has a hardware receipt (D5). Super FX is a different instruction set.
+- The SA-1 cannot see WRAM or the PPU multiplier, so the one-bank trick does not transfer. It stays a separate ROM after the stock cartridge has its reproducible emulator baseline (D5). Super FX is a different instruction set.
 - Weights encoded as immediate operands are generated code. The language rule is hand-written assembly plus data tables (rule 22).
 - A framebuffer in WRAM duplicates VRAM. The CPU keeps one nametable row and lets the PPU hold the screen.
 

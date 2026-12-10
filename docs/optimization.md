@@ -48,7 +48,7 @@ The cartridge these rules describe is [architecture.md](architecture.md) section
 ## 6. What we will not do in the baseline
 
 22. Weights encoded as immediate operands (`LDA #weight` then `STA $211C`) are faster in the elya-snes report, and the expanded form is about 1.3 MB, which fits a LoROM. [estimate] [prior-art.md](prior-art.md). It is generated code. The language rule is hand-written assembly plus data tables, so this stays an experiment until a principles change.
-23. The SA-1's 16x16 multiply-accumulate is a separate ROM after the stock cartridge has a real-hardware receipt. It cannot see WRAM or the PPU multiplier. Super FX is out of scope because it is not 65816. [decision](decisions.md) D5.
+23. The SA-1's 16x16 multiply-accumulate is a separate ROM after the stock cartridge has a reproducible emulator baseline. It cannot see WRAM or the PPU multiplier. Super FX is out of scope because it is not 65816. [decision](decisions.md) D5.
 24. No bigger checkpoint. The super upgrade is context, DMA, layers, and audio around `stories260K`. [decision](decisions.md) D4 and D10.
 
 ## 7. How a kernel change is accepted

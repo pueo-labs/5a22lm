@@ -25,7 +25,7 @@ Each call is made from the research in [research.md](research.md) and [math.md](
 
 ## D5. Coprocessors: none in the baseline; SA-1 opt-in later; Super FX out
 
-**Call:** Baseline: stock 5A22, no enhancement chip. SA-1 is allowed as a separate track (`5a22lm-sa1`, same repository, its own ROM) after the baseline passes the real-hardware proof in Wave 6, because its code is still 65816 assembly. Super FX, DSP-1 and the other fixed-function chips are out of scope.
+**Call:** Baseline: stock 5A22, no enhancement chip. SA-1 is allowed as a separate track (`5a22lm-sa1`, same repository, its own ROM) after the reproducible stock emulator baseline in Wave 6, because its code is still 65816 assembly. Super FX, DSP-1 and the other fixed-function chips are out of scope.
 **Why:** The SA-1 is a 65C816 at 4x the S-CPU clock with a 40-bit multiply-sum unit ([SA-1 wiki](https://wiki.superfamicom.org/sa-1), [fullsnes](https://problemkaputt.de/fullsnes.htm)), so an estimated 0.33 to 0.65 s per token is plausible ([estimate], the SA-1's own cycles, with neither the 5% nor the 15% overhead). But it cannot reach WRAM or the PPU multiplier, its memory timing is unverified here, it needs an SA-1 board or an FPGA flash cart, and it changes the project's central claim. The Super FX runs its own instruction set, which breaks "100% 65816 assembly on the target". **Decision for the owner:** whether to open the SA-1 track at all.
 
 **FastROM beside an SA-1 is unresolved (Dec 8, 2026).** fullsnes says the SNES CPU's 3.58 MHz FastROM mode "may not be used in combination with the SA-1" ([source] fullsnes, one document). [SnesLab's SA-1 Hardware Behavior page](https://sneslab.net/wiki/SA-1_Hardware_Behavior) (Vitor Vilela, retrieved Dec 2026) says FastROM can be enabled and that the SA-1 pauses during an actual FastROM read rather than crashing ([source]). Until a measurement picks one, S-CPU work on an SA-1 board (NMI, DMA, the terminal) is priced as SlowROM, and the stock FastROM kernel numbers do not apply to that board. The SA-1 multiply-sum estimate is the coprocessor's work, not the S-CPU's. Issue #36 stays open. This is not a decision to open the SA-1 track.
@@ -63,8 +63,8 @@ Each call is made from the research in [research.md](research.md) and [math.md](
 
 ## D12. Super games and their order
 
-**Call (Dec 8, 2026, owner request at 7:01 PM PT):** Every ricohlm cartridge gets a "Super" SNES version. All Super games come after the real-hardware proof (Wave 6), and the showcase cartridges after the kit is proven by the two reference games.
-**Why:** ricohlm's weakness was showcase breadth before physical-board proof; the SNES plan keeps proof first.
+**Call (Dec 8, 2026, owner request at 7:01 PM PT):** Every ricohlm cartridge gets a "Super" SNES version. The showcase cartridges follow the kit and its two reference games.
+**Why:** The owner amended the sequencing on Dec 10, 2026. Freeze the emulator-tested platform and continue through the software waves. The owner can reproduce that candidate on a console later. Record physical evidence separately.
 
 ## D13. ricohlm is the template; super everything
 

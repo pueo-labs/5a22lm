@@ -60,7 +60,7 @@ This document lists every feature `ricohlm` has and the SNES counterpart planned
 | 36 | [Cycle counts from simulator counters](https://github.com/pueo-labs/ricohlm/blob/main/docs/harness-and-evals.md) | PPU H/V counter latch read on the console | 1 | partial | The Dec 9 ROM agreed on 313780 master clocks for the whole bench. That figure is the earlier ROM. The current ROM stores a latch after each row. [65816-optimization.md](65816-optimization.md) section 9 records the spans the cores agreed on. No per-MAC figure is published. bsnes does not publish system RAM. Not a console read. #22 stays open. |
 | 37 | [2A03 audio](https://github.com/pueo-labs/ricohlm/tree/main/src) | SPC700 sampled audio, optional telemetry sounds | 4 | planned | Super upgrade where sound is used. |
 | 38 | NES 2.0 image format and raw payload | `.sfc` image with SNES header and checksum | 2 | planned | Different header. |
-| 39 | Physical-board proof [ricohlm #3](https://github.com/pueo-labs/ricohlm/issues/3) | real console run through a flash cart | 6 | planned | Must pass before any Super game starts. |
+| 39 | Physical-board proof [ricohlm #3](https://github.com/pueo-labs/ricohlm/issues/3) | real console run through a flash cart | 6 | planned | Deferred owner test of a frozen image. Software waves continue on emulator evidence. |
 
 ## 4. Game, UX and kit
 
