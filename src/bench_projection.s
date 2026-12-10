@@ -481,6 +481,15 @@ done:
 .endproc
 
 layer_body = reset::body
+.ifdef FIRST_LAYER
+    .if FIRST_LAYER = 4
+.ifdef TOOL_ONLY
+agent_weights: .res 5 * 64, 0
+agent_scales: .res 5 * 2, 0
+.endif
+tool_rows: .res 10, 0
+    .endif
+.endif
 
 .byte "5A22LM-PROJECTIONS", 0
 .ifdef BANKED

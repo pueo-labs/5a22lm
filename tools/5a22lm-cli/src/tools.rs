@@ -287,10 +287,9 @@ pub fn format_receipt(r: &ToolReceipt) -> String {
 
 fn score_points(tables: &Path, tok_path: &Path) -> Result<ToolReceipt, String> {
     let tok = Tokenizer::load(tok_path)?;
-    let space = space_id(&tok)?;
+    let dispatch = dispatch_rows(&tok)?;
     let mut phrases = Vec::with_capacity(TOOLS.len());
-    let mut dispatch = [0_usize; 5];
-    for (i, tool) in TOOLS.iter().enumerate() {
+    for tool in &TOOLS {
         let ids = tok.encode(tool.phrase, false, false);
         let both = tok.encode(
             &format!("{}{}", tool.phrase, tool.observation),
@@ -304,10 +303,8 @@ fn score_points(tables: &Path, tok_path: &Path) -> Result<ToolReceipt, String> {
                 tool.name
             ));
         }
-        dispatch[i] = dispatch_id(&ids, space).map_err(|e| format!("{}: {e}", tool.name))?;
         phrases.push(ids);
     }
-    require_distinct(&dispatch)?;
     let n = scripted_len()?;
     if n != POINT_COUNT {
         return Err(format!("scripted points are {n}, expected {POINT_COUNT}"));
@@ -457,7 +454,21 @@ fn token_logp(logits: &[i16], tid: usize) -> Result<f64, String> {
     Ok(probs[tid].max(1e-12).ln())
 }
 
-fn rank_dispatch(logits: &[i16], dispatch: &[usize]) -> Result<(usize, i32), String> {
+pub(crate) fn dispatch_rows(tok: &Tokenizer) -> Result<[usize; TOOL_COUNT], String> {
+    let space = space_id(tok)?;
+    let mut rows = [0; TOOL_COUNT];
+    for (row, tool) in rows.iter_mut().zip(&TOOLS) {
+        *row = dispatch_id(&tok.encode(tool.phrase, false, false), space)?;
+    }
+    require_distinct(&rows)?;
+    Ok(rows)
+}
+
+pub(crate) fn tool_name(index: usize) -> &'static str {
+    TOOLS[index].name
+}
+
+pub(crate) fn rank_dispatch(logits: &[i16], dispatch: &[usize]) -> Result<(usize, i32), String> {
     if dispatch.len() < 2 {
         return Err("need two tools".to_string());
     }
@@ -598,13 +609,11 @@ pub fn measure_loop(model_path: &Path, tok_path: &Path) -> Result<String, String
 
 fn trace_stations(tables: &Path, tok_path: &Path) -> Result<String, String> {
     let tok = Tokenizer::load(tok_path)?;
-    let space = space_id(&tok)?;
+    let dispatch = dispatch_rows(&tok)?;
     let mut phrases = Vec::with_capacity(TOOLS.len());
-    let mut dispatch = [0_usize; 5];
     let mut observations = Vec::with_capacity(TOOLS.len());
-    for (i, tool) in TOOLS.iter().enumerate() {
+    for tool in &TOOLS {
         let ids = tok.encode(tool.phrase, false, false);
-        dispatch[i] = dispatch_id(&ids, space).map_err(|e| format!("{}: {e}", tool.name))?;
         phrases.push(ids);
         let obs = tok.encode(tool.observation, false, false);
         if !observation_len_ok(obs.len()) {
@@ -616,7 +625,6 @@ fn trace_stations(tables: &Path, tok_path: &Path) -> Result<String, String> {
         }
         observations.push(obs);
     }
-    require_distinct(&dispatch)?;
     let card = tok.encode(" The lamp is on.", false, false);
     if card.is_empty() || card.len() > 24 {
         return Err(format!("state card is {} tokens", card.len()));

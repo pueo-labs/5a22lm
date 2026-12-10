@@ -433,6 +433,7 @@ fn assemble(
     scratch: &Path,
     options: &Build<'_>,
     layer: Option<usize>,
+    tools_only: bool,
 ) -> Result<Vec<u8>, String> {
     let Build {
         from_token,
@@ -459,6 +460,9 @@ fn assemble(
             .ok_or_else(|| "projection path is not UTF-8".to_string())
     }
     let mut args = vec!["--cpu", "65816", "-I", path(&inc)?, "-o", path(&obj)?];
+    if tools_only {
+        args.extend(["-D", "TOOL_ONLY"]);
+    }
     if fast {
         args.extend(["-D", "FASTPATH"]);
     }
@@ -485,9 +489,17 @@ fn assemble(
     }
     let mut bank_defs = Vec::new();
     let layer_key = |key: &str| key.replacen("l0_", &format!("l{}_", layer.unwrap_or(0)), 1);
+    if tools_only {
+        bank_defs.push(format!(
+            "TOOL_BANK={}",
+            FIRST_CODE_BANKS[4] + if fast { 128 } else { 0 }
+        ));
+    }
     if let Some(n) = layer {
         bank_defs.push(format!("FIRST_LAYER={n}"));
-        bank_defs.push(format!("NEXT_BANK={}", 10 + n + if fast { 128 } else { 0 }));
+        if let Some(next) = FIRST_CODE_BANKS.get(n + 1) {
+            bank_defs.push(format!("NEXT_BANK={}", next + if fast { 128 } else { 0 }));
+        }
     }
     if let Some(pack) = packed {
         bank_defs.push("BANKED".to_string());
@@ -576,7 +588,7 @@ fn build(
         position,
         ..
     } = *options;
-    let mut rom = assemble(repo, scratch, options, None)?;
+    let mut rom = assemble(repo, scratch, options, None, false)?;
     let at = rom
         .windows(MARKER.len())
         .position(|w| w == MARKER)
@@ -624,11 +636,15 @@ fn build(
     Ok((rom, sums))
 }
 
+const FIRST_CODE_BANKS: [usize; 5] = [0, 10, 11, 12, 13];
+
 fn first_image(
     repo: &Path,
     scratch: &Path,
     pack: &layout::Packed,
     fast: bool,
+    dispatch: &[usize; 5],
+    tools_only: bool,
 ) -> Result<Vec<u8>, String> {
     let opts = Build {
         fast,
@@ -644,11 +660,11 @@ fn first_image(
         phase: None,
     };
     let mut rom = pack.image.clone();
-    for (layer, bank) in [0, 10, 11, 12, 13].into_iter().enumerate() {
+    for (layer, bank) in FIRST_CODE_BANKS.into_iter().enumerate() {
         if pack.offsets.values().any(|&offset| offset / 32768 == bank) {
             return Err(format!("layer code overlaps payload in bank {bank}"));
         }
-        let code = assemble(repo, scratch, &opts, Some(layer))?;
+        let mut code = assemble(repo, scratch, &opts, Some(layer), tools_only && layer == 4)?;
         let len = if layer == 0 {
             32768
         } else {
@@ -657,6 +673,29 @@ fn first_image(
                 .ok_or("missing layer directory")?
                 + MARKER.len()
         };
+        if layer == 4 {
+            let row_offsets = len - MARKER.len() - 2 * dispatch.len();
+            let scale_start = row_offsets - 2 * dispatch.len();
+            let weights_start = scale_start - 64 * dispatch.len();
+            for (i, &row) in dispatch.iter().enumerate() {
+                if row >= 512 {
+                    return Err("tool dispatch row outside vocabulary".into());
+                }
+                let offset = if tools_only {
+                    let src = pack.offsets["emb weights"] + row * 64;
+                    let dst = weights_start + i * 64;
+                    code[dst..dst + 64].copy_from_slice(&pack.image[src..src + 64]);
+                    let scale = pack.offsets["emb scales"] + row;
+                    code[scale_start + i] = pack.image[scale];
+                    code[scale_start + dispatch.len() + i] = pack.image[scale + 512];
+                    i
+                } else {
+                    row
+                };
+                let dst = row_offsets + i * 2;
+                code[dst..dst + 2].copy_from_slice(&(offset as u16 * 2).to_le_bytes());
+            }
+        }
         rom[bank * 32768..bank * 32768 + len].copy_from_slice(&code[..len]);
     }
     sfc::fix_lorom_checksum(&mut rom)?;
@@ -666,7 +705,14 @@ fn first_image(
     Ok(rom)
 }
 
-fn verify_first(wram: &[u8], logits: &[i16], kv: &[u8], token: usize) -> Result<(), String> {
+fn verify_first(
+    wram: &[u8],
+    logits: &[i16],
+    kv: &[u8],
+    token: usize,
+    dispatch: &[usize; 5],
+    tools_only: bool,
+) -> Result<(), String> {
     if wram.get(0x10) != Some(&1) || wram.get(4) != Some(&5) {
         return Err("incomplete first position".into());
     }
@@ -678,15 +724,31 @@ fn verify_first(wram: &[u8], logits: &[i16], kv: &[u8], token: usize) -> Result<
             return Err(format!("first-position layer {layer} KV mismatch"));
         }
     }
-    for (i, &value) in logits.iter().enumerate() {
+    let rows = if tools_only {
+        dispatch.len()
+    } else {
+        logits.len()
+    };
+    for i in 0..rows {
+        let value = logits[if tools_only { dispatch[i] } else { i }];
         if wram.get(0x1800 + 2 * i..0x1802 + 2 * i) != Some(&value.to_le_bytes()) {
             return Err(format!(
                 "first-position classifier row {i} differs from {value}"
             ));
         }
     }
-    if wram.get(0x1c00..0x1c02) != Some(&(token as u16).to_le_bytes()) {
+    if !tools_only && wram.get(0x1c00..0x1c02) != Some(&(token as u16).to_le_bytes()) {
         return Err("first-position greedy token mismatch".into());
+    }
+    let (best, gap) = crate::tools::rank_dispatch(logits, dispatch)?;
+    for (addr, value) in [
+        (0x1c04, best as u16),
+        (0x1c0a, gap as u16),
+        (0x1c0c, u16::from(gap >= crate::tools::HALF_NAT_Q9)),
+    ] {
+        if wram.get(addr..addr + 2) != Some(&value.to_le_bytes()) {
+            return Err(format!("tool dispatch mismatch at ${addr:04X}"));
+        }
     }
     Ok(())
 }
@@ -701,9 +763,18 @@ pub fn first_token(repo: &Path, args: &[String]) -> Result<String, String> {
     let logits = reference.forward(1, 0);
     let kv = reference.pack_prefix_kv(1)?;
     let token = reference.sample_next(&logits, 1, 16, 0, &[], false).0;
+    let tokenizer = crate::ref_model::Tokenizer::load(&temp.path().join("tokenizer.bin"))?;
+    let dispatch = crate::tools::dispatch_rows(&tokenizer)?;
+    let (best, gap) = crate::tools::rank_dispatch(&logits, &dispatch)?;
+    let route = if gap >= crate::tools::HALF_NAT_Q9 {
+        "first token"
+    } else {
+        "request phrase scoring"
+    };
     let mut lines = Vec::new();
     for fast in [false, true] {
-        let rom = first_image(repo, temp.path(), &pack, fast)?;
+        let tools_only = args.iter().any(|s| s == "--tools-only");
+        let rom = first_image(repo, temp.path(), &pack, fast, &dispatch, tools_only)?;
         let cpu = Cpu::first_position(
             &rom,
             &RunOptions {
@@ -712,11 +783,17 @@ pub fn first_token(repo: &Path, args: &[String]) -> Result<String, String> {
                 bad_nmi: false,
             },
         )?;
-        verify_first(&cpu.wram, &logits, &kv, token)?;
+        verify_first(&cpu.wram, &logits, &kv, token, &dispatch, tools_only)?;
         let mode = if fast { "FastROM" } else { "SlowROM" };
+        let result = if tools_only {
+            "5 tool logits match".to_string()
+        } else {
+            format!("512 logits and greedy token {token} match")
+        };
         lines.push(format!(
-            "{mode} {}: five KV records, 512 logits and greedy token {token} match",
-            sfc::sha256_hex(&rom)
+            "{mode} {}: five KV records, {result}. Tool {} gap {gap} Q9: {route}",
+            sfc::sha256_hex(&rom),
+            crate::tools::tool_name(best)
         ));
         if args.iter().any(|arg| arg == "--emu") {
             let mut matches = 0;
@@ -728,7 +805,7 @@ pub fn first_token(repo: &Path, args: &[String]) -> Result<String, String> {
                 if run.wram.is_empty() {
                     continue;
                 }
-                verify_first(&run.wram, &logits, &kv, token)?;
+                verify_first(&run.wram, &logits, &kv, token, &dispatch, tools_only)?;
                 matches += 1;
                 lines.push(format!("{mode} {name}: matched"));
             }
@@ -1111,21 +1188,30 @@ mod tests {
         let logits = model.forward(1, 0);
         let kv = model.pack_prefix_kv(1).unwrap();
         let token = model.sample_next(&logits, 1, 16, 0, &[], false).0;
-        let rom = first_image(&repo, dir.path(), &pack, true).unwrap();
-        let cpu = Cpu::first_position(
-            &rom,
-            &RunOptions {
-                fast: false,
-                nmi_at: None,
-                bad_nmi: false,
-            },
-        )
-        .unwrap();
-        verify_first(&cpu.wram, &logits, &kv, token).unwrap();
-        for address in [0x18800 + 67, 0x1800 + 1023, 0x1c00] {
-            let mut damaged = cpu.wram.clone();
-            damaged[address] ^= 1;
-            assert!(verify_first(&damaged, &logits, &kv, token).is_err());
+        let dispatch = [0, 7, 511, 200, 4];
+        for tools_only in [false, true] {
+            let rom = first_image(&repo, dir.path(), &pack, true, &dispatch, tools_only).unwrap();
+            let cpu = Cpu::first_position(
+                &rom,
+                &RunOptions {
+                    fast: false,
+                    nmi_at: None,
+                    bad_nmi: false,
+                },
+            )
+            .unwrap();
+            verify_first(&cpu.wram, &logits, &kv, token, &dispatch, tools_only).unwrap();
+            let mut addresses = vec![0x18800 + 67, 0x1800 + 9, 0x1c04, 0x1c0a, 0x1c0c];
+            if !tools_only {
+                addresses.extend([0x1800 + 1023, 0x1c00]);
+            }
+            for address in addresses {
+                let mut damaged = cpu.wram.clone();
+                damaged[address] ^= 1;
+                assert!(
+                    verify_first(&damaged, &logits, &kv, token, &dispatch, tools_only).is_err()
+                );
+            }
         }
     }
 

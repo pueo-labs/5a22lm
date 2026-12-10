@@ -31,6 +31,12 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
     sep #$20
     .a8
     jsr rms64
+.ifdef TOOL_ONLY
+    projection agent_weights, N_INPUT, 64, $1100, TOOL_BANK, 5
+    scale_rows $1100, $1800, agent_scales, TOOL_BANK, N_M, N_E, 9, 5, 1
+    rep #$20
+    .a16
+.else
     projection EW_ADDR, N_INPUT, 64, $1100, EW_BANK, 512
     scale_rows $1100, $1800, ES_ADDR, ES_BANK, N_M, N_E, 9, 512, 1
     rep #$20
@@ -55,6 +61,45 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
     inx
     cpx #1024
     bne @argmax
+.endif
+    ; Compare only the five legal first-token rows. A tie keeps the first
+    ; tool and records a zero gap so the caller can request phrase scoring.
+    stz a:$1c04
+    stz a:$1c06
+    stz a:$1c08
+    ldx #0
+@tool:
+    lda tool_rows,x
+    tay
+    lda a:$1800,y
+    eor #$8000
+    cmp a:$1c06
+    bcc @runner
+    beq @runner
+    ldy a:$1c06
+    sty a:$1c08
+    sta a:$1c06
+    txa
+    lsr a
+    sta a:$1c04
+    bra @advance
+@runner:
+    cmp a:$1c08
+    bcc @advance
+    sta a:$1c08
+@advance:
+    inx
+    inx
+    cpx #10
+    bne @tool
+    lda a:$1c06
+    sec
+    sbc a:$1c08
+    sta a:$1c0a
+    cmp #256
+    lda #0
+    rol a
+    sta a:$1c0c
     sep #$20
     .a8
 .endif

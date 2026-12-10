@@ -413,6 +413,24 @@ on ties. No host activation enters the cartridge.
 Mesen-S and Snes9x matched all 340 cache bytes, all 512 logits and greedy ID
 403 against the integer reference on both mappings. This checks the first
 position only. The local SlowROM SHA-256 was
-`6a4ffeb1bfdcdd2ccce53118c64885f5a58da90fd7b1f1ae29fb232aebfb3da4`
+`313f5d6252d66a33fc4cc565c87e37b0ea721367112e9192d9542ab28ca02229`
 and FastROM was
-`fb59f8d646249c350095a819a1d6c5ada6769370881fbef2091a76a102a023af`.
+`13f5dcafbff3e069f6ca1126586b12fd00aa871d8a598ff10a703f728d2e0df6`.
+
+### Five-action classifier
+
+For a first-token decision from a fixed five-action vocabulary, raw logits
+give both the rank and the top-two gap. The softmax denominator cancels in
+a difference of log probabilities at the same position. The compact ROM
+copies five exact classifier rows into the final code bank (320 weight bytes,
+10 scale bytes). The classifier executes 320 MACs instead of 32,768. This
+count applies to the classifier alone. All five transformer layers still run.
+Full-phrase scoring across positions needs the normalization at each position.
+
+At BOS, `first-token --tools-only --emu` and the full classifier chose HOLD
+with a 305-unit Q9 gap, above the 256-unit first-token threshold. The signed
+16-bit logits are ordered by flipping the sign bit. Their difference fits
+an unsigned word up to 65,535. Equal top scores produce a zero gap and
+request phrase scoring. Mesen-S and Snes9x matched Rust for both mappings
+on the five scores, action index, gap, routing flag and cache. This checks
+proposal ranking. A scene observation and action execution remain open.

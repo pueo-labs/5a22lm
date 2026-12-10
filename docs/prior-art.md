@@ -31,7 +31,8 @@ and the published stories260K checkpoint forward. The SNES host checks a
 256-token budget, a first-token shortcut against full-phrase scoring and
 repeatable station choices. The [65816 tool loop](../src/bench_agent.s)
 has its own scripted tests. Separately the [first-position ROM](../src/first_position.inc)
-runs the five-layer checkpoint to its first greedy token. A model-selected
+runs the five-layer checkpoint to its first greedy token. Its specialized
+five-row classifier also ranks the legal actions on the 65816. A model-selected
 tool producing a game-state change in a running SNES scene remains a milestone.
 
 ## Findings worth testing (from elya-snes, [reported])

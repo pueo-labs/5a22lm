@@ -52,6 +52,8 @@ Issue #48 now has an exhaustive host rounding check and two assembled attention 
 
 SA-1 (#36) and PAL have separate verification requirements. A stock NTSC result settles neither. Host-only arithmetic research can run before Wave 28. Promotion to the cartridge waits on the packed baseline.
 
+At BOS the stock agent proposal diagnostic (#27) now ranks five real checkpoint logits on the 65816. A five-row classifier matches the full classifier in both mappings. Next compare narrow-gap routing and full-phrase fallback on real scene prompts, then measure a complete turn with live input and display.
+
 Issue #52 adds an Afterimage Sessions prototype alongside the Wave 21 to 25 music work. Its first slice is a replayable 16-bar arrangement with an authored control. The sequencer and mailbox depend on the SPC700 decision in #13. See [native agent research](docs/native-agent-research.md).
 
 Issue #49 spans Wave 9 and the release checks in Waves 21 to 27. Source is the default release. Review screenshot provenance and asset rights for each exact candidate, and reject a missing rights record or unexpected binary at the publishing entry point. The emulator checks continue to build local test ROMs.
