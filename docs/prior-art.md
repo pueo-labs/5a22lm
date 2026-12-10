@@ -32,8 +32,14 @@ and the published stories260K checkpoint forward. The SNES host checks a
 repeatable station choices. The [65816 tool loop](../src/bench_agent.s)
 has its own scripted tests. Separately the [first-position ROM](../src/first_position.inc)
 runs the five-layer checkpoint to its first greedy token. Its specialized
-five-row classifier also ranks the legal actions on the 65816. A model-selected
-tool producing a game-state change in a running SNES scene remains a milestone.
+five-row classifier also ranks the legal actions on the 65816. The stock
+Station Action Desk now takes a controller-typed draft, scores five legal
+actions on the 65816 and shows the proposal. Pressing A accepts a bounded
+change in WRAM. On a nonfinal action, X can feed its authored observation
+back into a second turn using the resident prompt cache. Both the proposed
+action and the retained cache bytes are compared with a cold Rust replay.
+The game defines the actions and the player decides which proposals take
+effect. [Action Desk controller replay](verification.md#station-action-desk).
 
 ## Findings worth testing (from elya-snes, [reported])
 
