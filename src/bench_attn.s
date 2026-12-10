@@ -14,7 +14,9 @@
 
 .p816
 .smart
+.ifndef SEQUENCE
 .include "hw.inc"
+.endif
 
 EXP_OFF = 2048
 
@@ -845,7 +847,20 @@ EXP_OFF = 2048
     bcs @zerow
     asl a
     tay
+.ifdef SEQUENCE
+    phb
+    sep #$20
+    .a8
+    lda #NL_BANK
+    pha
+    plb
+    rep #$20
+    .a16
+    lda a:NL_ADDR + EXP_OFF,y
+    plb
+.else
     lda luts + EXP_OFF, y
+.endif
     sta a:$0054
     bra @accw
 @zerow:
@@ -1454,6 +1469,7 @@ EXP_OFF = 2048
     rts
 .endproc
 
+.ifndef SEQUENCE
 .proc run_heads
     rep #$20
     .a16
@@ -1639,3 +1655,5 @@ title:
     .word $0000, $0000
     .word rti_stub, $0000, rti_stub, rti_stub
     .word reset, rti_stub
+
+.endif

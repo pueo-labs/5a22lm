@@ -274,6 +274,19 @@ keep:
 .include "bos_ff.inc"
 .endif
 
+.ifdef FIRST_LAYER
+.if ::FIRST_LAYER < 2
+CACHE_BASE = $7e4000 + FIRST_LAYER * 256 * 68
+.else
+CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
+.endif
+    .assert .bankbyte(CACHE_BASE) = .bankbyte(CACHE_BASE + 256 * 68 - 1), error, "KV layer crosses bank"
+.endif
+
+.ifdef SEQUENCE
+.include "sequence_attention.inc"
+.endif
+
 .proc reset
     sei
     clc
@@ -290,6 +303,13 @@ keep:
     lda #$2100
 .endif
     tcd
+.ifdef SEQUENCE
+    stz a:SEQ_POS
+    stz a:SEQ_HEADS_DONE
+    stz a:$0004
+    lda #INPUT_TOKEN
+    sta a:SEQ_TOKEN
+.endif
     sep #$20
     .a8
 .ifdef FASTPATH
@@ -361,7 +381,23 @@ phase:
             sep #$20
             .a8
         .else
-            ldy #INPUT_TOKEN
+            .ifdef SEQUENCE
+                rep #$20
+                .a16
+                lda a:SEQ_POS
+                cmp seq_prompt_len
+                bcs @generated
+                asl a
+                tax
+                lda seq_prompt_ids,x
+                sta a:SEQ_TOKEN
+@generated:
+                sep #$20
+                .a8
+                ldy a:SEQ_TOKEN
+            .else
+                ldy #INPUT_TOKEN
+            .endif
             jsr load_embedding
         .endif
     .else
@@ -429,7 +465,11 @@ phase:
     sta a:RS_SAT
     sep #$20
     .a8
+.ifdef SEQUENCE
+    ldy a:SEQ_POS
+.else
     ldy #TOKEN_POSITION
+.endif
     jsr rotate_qk
     jsr pack_attention
 .if ::TOKEN_POSITION = 0
@@ -439,7 +479,11 @@ phase:
     pha
     sep #$20
     .a8
+.ifdef SEQUENCE
+    jsr sequence_mix
+.else
     jsr mix_first_position
+.endif
     projection WO_ADDR, BOS_PACK, 64, BOS_RAW, WO_BANK, 64
     rep #$20
     .a16
@@ -491,6 +535,12 @@ tool_rows: .res 10, 0
     .endif
 .endif
 
+.ifdef SEQUENCE
+    .if FIRST_LAYER = 0
+seq_prompt_len: .word 1
+seq_prompt_ids: .res 16 * 2
+    .endif
+.endif
 .byte "5A22LM-PROJECTIONS", 0
 .ifdef BANKED
     .assert WQ_ADDR >= $8000 && WQ_ADDR + 64*64 <= $10000, error, "Wq bank crossing"

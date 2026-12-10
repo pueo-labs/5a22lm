@@ -434,6 +434,7 @@ fn assemble(
     options: &Build<'_>,
     layer: Option<usize>,
     tools_only: bool,
+    positions: u8,
 ) -> Result<Vec<u8>, String> {
     let Build {
         from_token,
@@ -489,6 +490,13 @@ fn assemble(
     }
     let mut bank_defs = Vec::new();
     let layer_key = |key: &str| key.replacen("l0_", &format!("l{}_", layer.unwrap_or(0)), 1);
+    if positions > 1 {
+        bank_defs.extend([
+            "SEQUENCE".into(),
+            "CACHE_REPLAY".into(),
+            format!("SEQ_COUNT={positions}"),
+        ]);
+    }
     if tools_only {
         bank_defs.push(format!(
             "TOOL_BANK={}",
@@ -588,7 +596,7 @@ fn build(
         position,
         ..
     } = *options;
-    let mut rom = assemble(repo, scratch, options, None, false)?;
+    let mut rom = assemble(repo, scratch, options, None, false, 1)?;
     let at = rom
         .windows(MARKER.len())
         .position(|w| w == MARKER)
@@ -638,14 +646,35 @@ fn build(
 
 const FIRST_CODE_BANKS: [usize; 5] = [0, 10, 11, 12, 13];
 
-fn first_image(
+enum ForwardMode<'a> {
+    First { tools_only: bool },
+    Sequence { positions: u8, prompt: &'a [usize] },
+}
+
+fn forward_image(
     repo: &Path,
     scratch: &Path,
     pack: &layout::Packed,
     fast: bool,
     dispatch: &[usize; 5],
-    tools_only: bool,
+    mode: ForwardMode<'_>,
 ) -> Result<Vec<u8>, String> {
+    let (tools_only, positions, prompt) = match mode {
+        ForwardMode::First { tools_only } => (tools_only, 1, &[][..]),
+        ForwardMode::Sequence { positions, prompt } => {
+            if !(2..=16).contains(&positions)
+                || prompt.len() > usize::from(positions)
+                || prompt.first() != Some(&1)
+                || prompt.iter().any(|&id| id >= 512)
+            {
+                return Err(
+                    "sequence requires a BOS prefix fitting the position and vocabulary budget"
+                        .into(),
+                );
+            }
+            (false, positions, prompt)
+        }
+    };
     let opts = Build {
         fast,
         kernel: Kernel::Chain,
@@ -664,7 +693,14 @@ fn first_image(
         if pack.offsets.values().any(|&offset| offset / 32768 == bank) {
             return Err(format!("layer code overlaps payload in bank {bank}"));
         }
-        let mut code = assemble(repo, scratch, &opts, Some(layer), tools_only && layer == 4)?;
+        let mut code = assemble(
+            repo,
+            scratch,
+            &opts,
+            Some(layer),
+            tools_only && layer == 4,
+            positions,
+        )?;
         let len = if layer == 0 {
             32768
         } else {
@@ -673,6 +709,17 @@ fn first_image(
                 .ok_or("missing layer directory")?
                 + MARKER.len()
         };
+        if layer == 0 && positions > 1 {
+            let marker = code
+                .windows(MARKER.len())
+                .position(|w| w == MARKER)
+                .ok_or("missing prompt directory")?;
+            let dst = &mut code[marker - 34..marker];
+            dst[..2].copy_from_slice(&(prompt.len() as u16).to_le_bytes());
+            for (&id, slot) in prompt.iter().zip(dst[2..].as_chunks_mut::<2>().0.iter_mut()) {
+                slot.copy_from_slice(&(id as u16).to_le_bytes());
+            }
+        }
         if layer == 4 {
             let row_offsets = len - MARKER.len() - 2 * dispatch.len();
             let scale_start = row_offsets - 2 * dispatch.len();
@@ -753,6 +800,165 @@ fn verify_first(
     Ok(())
 }
 
+fn verify_sequence(wram: &[u8], ids: &[usize], cache: &[u8], logits: &[i16]) -> Result<(), String> {
+    if wram.get(4) != Some(&((ids.len() * 6) as u8)) || wram.get(0x10) != Some(&1) {
+        return Err("incomplete cartridge sequence".into());
+    }
+    for (pos, &id) in ids.iter().enumerate() {
+        let dst = 0x1f50 + 2 * pos;
+        if wram.get(dst..dst + 2) != Some(&(id as u16).to_le_bytes()) {
+            return Err(format!("greedy sequence differs at position {pos}"));
+        }
+        for (l, base) in [0x4000, 0x8400, 0x10000, 0x14400, 0x18800]
+            .into_iter()
+            .enumerate()
+        {
+            let off = base + 68 * pos;
+            let src = 340 * pos + 68 * l;
+            if wram.get(off..off + 68) != cache.get(src..src + 68) {
+                return Err(format!("KV differs at position {pos}, layer {l}"));
+            }
+        }
+    }
+    for (i, &v) in logits.iter().enumerate() {
+        let off = 0x1800 + 2 * i;
+        if wram.get(off..off + 2) != Some(&v.to_le_bytes()) {
+            return Err(format!("final logit {i} differs"));
+        }
+    }
+    Ok(())
+}
+
+fn verify_tool_trace(wram: &[u8], choices: &[(usize, i32)]) -> Result<(), String> {
+    for (pos, &(best, gap)) in choices.iter().enumerate() {
+        let offset = 0x2000 + pos * 6;
+        let expected = [
+            best as u16,
+            gap as u16,
+            u16::from(gap >= crate::tools::HALF_NAT_Q9),
+        ];
+        for (word, value) in expected.iter().enumerate() {
+            let at = offset + word * 2;
+            if wram.get(at..at + 2) != Some(&value.to_le_bytes()) {
+                return Err(format!(
+                    "tool trace mismatch at position {pos}, word {word}"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn sequence(repo: &Path, args: &[String]) -> Result<String, String> {
+    let count = match args.iter().position(|a| a == "--count") {
+        Some(i) => args
+            .get(i + 1)
+            .and_then(|s| s.parse::<u8>().ok())
+            .filter(|v| (2..=16).contains(v))
+            .ok_or("--count expects 2 through 16")?,
+        None => 4,
+    };
+    let dir = Scratch::new("sequence")?;
+    let model =
+        crate::flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
+    let tok =
+        crate::flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
+    convert::convert_stock(&model, &tok, dir.path(), false, false)?;
+    let pack = layout::from_tables(dir.path())?;
+    let tokenizer = crate::ref_model::Tokenizer::load(&dir.path().join("tokenizer.bin"))?;
+    let prompt = if let Some(i) = args.iter().position(|a| a == "--prompt") {
+        tokenizer.encode(args.get(i + 1).ok_or("--prompt needs text")?, true, false)
+    } else {
+        vec![1]
+    };
+    if prompt.len() > usize::from(count) {
+        return Err(format!(
+            "{} prompt IDs exceed the {count} position budget",
+            prompt.len()
+        ));
+    }
+    let dispatch = crate::tools::dispatch_rows(&tokenizer)?;
+    let mut reference = IntTransformer::load(dir.path())?;
+    let mut choices = Vec::new();
+    let (mut token, mut ids, mut logits) = (1, Vec::new(), Vec::new());
+    for pos in 0..usize::from(count) {
+        token = prompt.get(pos).copied().unwrap_or(token);
+        logits = reference.forward(token, pos);
+        token = reference.sample_next(&logits, 1, 16, 0, &[], false).0;
+        ids.push(token);
+        choices.push(crate::tools::rank_dispatch(&logits, &dispatch)?);
+    }
+    let cache = reference.pack_prefix_kv(usize::from(count))?;
+    let mut lines = Vec::new();
+    for fast in [false, true] {
+        let rom = forward_image(
+            repo,
+            dir.path(),
+            &pack,
+            fast,
+            &dispatch,
+            ForwardMode::Sequence {
+                positions: count,
+                prompt: &prompt,
+            },
+        )?;
+        let cpu = Cpu::sequence(
+            &rom,
+            &RunOptions {
+                fast: false,
+                nmi_at: None,
+                bad_nmi: false,
+            },
+            count,
+        )?;
+        verify_sequence(&cpu.wram, &ids, &cache, &logits)?;
+        verify_tool_trace(&cpu.wram, &choices)?;
+        let mode = if fast { "FastROM" } else { "SlowROM" };
+        lines.push(format!(
+            "{mode} {}: input {prompt:?}, continuation {:?}, {} cache bytes and final 512 logits match",
+            sfc::sha256_hex(&rom), &ids[prompt.len()-1..],
+            cache.len()
+        ));
+        let (best, gap) = choices[prompt.len() - 1];
+        let route = if gap >= crate::tools::HALF_NAT_Q9 {
+            "accept first token"
+        } else {
+            "request phrase scoring"
+        };
+        lines.push(format!(
+            "{mode}: prompt proposes {}, margin {gap} Q9, {route}",
+            crate::tools::tool_name(best)
+        ));
+        if args.iter().any(|a| a == "--emu") {
+            let mut cores = 0;
+            for &(name, path) in emu::CORES {
+                if !Path::new(path).is_file() {
+                    continue;
+                }
+                let run = emu::run_core(
+                    Path::new(path),
+                    &rom,
+                    0x10,
+                    1,
+                    1500 * u32::from(count),
+                    name == "snes9x",
+                )?;
+                if run.wram.is_empty() {
+                    continue;
+                }
+                verify_sequence(&run.wram, &ids, &cache, &logits)?;
+                verify_tool_trace(&run.wram, &choices)?;
+                lines.push(format!("{mode} {name}: matched"));
+                cores += 1;
+            }
+            if cores < 2 {
+                return Err("need two independent sequence receipts".into());
+            }
+        }
+    }
+    Ok(lines.join("\n"))
+}
+
 pub fn first_token(repo: &Path, args: &[String]) -> Result<String, String> {
     let temp = Scratch::new("first-token")?;
     let model = flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
@@ -774,7 +980,14 @@ pub fn first_token(repo: &Path, args: &[String]) -> Result<String, String> {
     let mut lines = Vec::new();
     for fast in [false, true] {
         let tools_only = args.iter().any(|s| s == "--tools-only");
-        let rom = first_image(repo, temp.path(), &pack, fast, &dispatch, tools_only)?;
+        let rom = forward_image(
+            repo,
+            temp.path(),
+            &pack,
+            fast,
+            &dispatch,
+            ForwardMode::First { tools_only },
+        )?;
         let cpu = Cpu::first_position(
             &rom,
             &RunOptions {
@@ -1190,7 +1403,15 @@ mod tests {
         let token = model.sample_next(&logits, 1, 16, 0, &[], false).0;
         let dispatch = [0, 7, 511, 200, 4];
         for tools_only in [false, true] {
-            let rom = first_image(&repo, dir.path(), &pack, true, &dispatch, tools_only).unwrap();
+            let rom = forward_image(
+                &repo,
+                dir.path(),
+                &pack,
+                true,
+                &dispatch,
+                ForwardMode::First { tools_only },
+            )
+            .unwrap();
             let cpu = Cpu::first_position(
                 &rom,
                 &RunOptions {
@@ -1212,6 +1433,43 @@ mod tests {
                     verify_first(&damaged, &logits, &kv, token, &dispatch, tools_only).is_err()
                 );
             }
+        }
+        let next_logits = model.forward(7, 1);
+        let next = model.sample_next(&next_logits, 1, 16, 0, &[], false).0;
+        let cache = model.pack_prefix_kv(2).unwrap();
+        let rom = forward_image(
+            &repo,
+            dir.path(),
+            &pack,
+            true,
+            &dispatch,
+            ForwardMode::Sequence {
+                positions: 2,
+                prompt: &[1, 7],
+            },
+        )
+        .unwrap();
+        let cpu = Cpu::sequence(
+            &rom,
+            &RunOptions {
+                fast: false,
+                nmi_at: None,
+                bad_nmi: false,
+            },
+            2,
+        )
+        .unwrap();
+        verify_sequence(&cpu.wram, &[token, next], &cache, &next_logits).unwrap();
+        let choices = [&logits, &next_logits]
+            .map(|scores| crate::tools::rank_dispatch(scores, &dispatch).unwrap());
+        verify_tool_trace(&cpu.wram, &choices).unwrap();
+        let mut wrong_route = cpu.wram.clone();
+        wrong_route[0x2000 + 6 + 4] ^= 1;
+        assert!(verify_tool_trace(&wrong_route, &choices).is_err());
+        for offset in [0x4000, 0x18800 + 135, 0x1f52, 0x1800 + 1023] {
+            let mut corrupted = cpu.wram.clone();
+            corrupted[offset] ^= 1;
+            assert!(verify_sequence(&corrupted, &[token, next], &cache, &next_logits).is_err());
         }
     }
 

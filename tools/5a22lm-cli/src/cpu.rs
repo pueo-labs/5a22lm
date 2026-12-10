@@ -86,20 +86,24 @@ pub struct RunOptions {
 
 impl Cpu {
     pub fn run(rom: &[u8], opts: &RunOptions) -> Result<Cpu, String> {
-        Self::run_inner(rom, opts, false, false)
+        Self::run_inner(rom, opts, false, 0)
     }
 
     /// Same run as `run`, and it also records ROM data reads and `$420D` writes.
     /// Instruction fetches are not recorded. `clocks` matches `run`.
     pub(crate) fn run_traced(rom: &[u8], opts: &RunOptions) -> Result<Cpu, String> {
-        Self::run_inner(rom, opts, true, false)
+        Self::run_inner(rom, opts, true, 0)
     }
 
     pub(crate) fn first_position(rom: &[u8], opts: &RunOptions) -> Result<Cpu, String> {
-        Self::run_inner(rom, opts, false, true)
+        Self::run_inner(rom, opts, false, 5)
     }
 
-    fn run_inner(rom: &[u8], opts: &RunOptions, trace: bool, first_position: bool) -> Result<Cpu, String> {
+    pub(crate) fn sequence(rom: &[u8], opts: &RunOptions, positions: u8) -> Result<Cpu, String> {
+        Self::run_inner(rom, opts, false, positions.checked_mul(6).ok_or("sequence too long")?)
+    }
+
+    fn run_inner(rom: &[u8], opts: &RunOptions, trace: bool, stages: u8) -> Result<Cpu, String> {
         if !matches!(rom.len(), 32768 | 524288) {
             return Err(format!("bench ROM is {} bytes, expected 32768 or 524288", rom.len()));
         }
@@ -137,25 +141,42 @@ impl Cpu {
         cpu.pc = reset;
         let mut stage = 0;
         let mut stage_start = 0;
+        let mut heads_done = 0u16;
         let mut nmi_fired = false;
         loop {
             cpu.step()?;
             cpu.steps += 1;
-            if first_position && cpu.wram[4] != stage {
-                if cpu.wram[4] != stage + 1 || stage == 5 {
+            if stages > 5 {
+                let heads = u16::from_le_bytes([cpu.wram[0x1f4a], cpu.wram[0x1f4b]]);
+                if heads != heads_done {
+                    let position = stage / 6;
+                    let layer = stage % 6;
+                    if position == 0 || layer >= 5 || heads != heads_done + 1
+                        || heads > u16::from((position-1)*5 + layer + 1)*8 {
+                        return Err("unexpected attention-head transition".into());
+                    }
+                    heads_done = heads;
+                    stage_start = cpu.steps;
+                }
+            }
+            if stages != 0 && cpu.wram[4] != stage {
+                if cpu.wram[4] != stage + 1 || stage == stages {
                     return Err("invalid first-position layer transition".into());
                 }
                 stage = cpu.wram[4];
                 stage_start = cpu.steps;
             }
             if cpu.wram[0x0010] == 1 {
-                if first_position && stage != 5 {
-                    return Err("first-position ROM stopped before layer five".into());
+                if stages != 0 && stage != stages {
+                    return Err("first-position ROM stopped before its last layer".into());
+                }
+                if stages > 5 && heads_done != u16::from(stages / 6 - 1)*40 {
+                    return Err("incomplete attention-head sequence".into());
                 }
                 break;
             }
             if cpu.steps - stage_start > STEP_CAP {
-                return Err("bench ROM exceeded the step cap".to_string());
+                return Err(format!("bench ROM exceeded the step cap in stage {stage} at ${:02X}:{:04X}", cpu.pbr, cpu.pc));
             }
             if !nmi_fired && opts.nmi_at == Some(cpu.steps) {
                 cpu.nmi()?;
@@ -916,6 +937,17 @@ impl Cpu {
                 let base = self.fetch16()?;
                 let addr = self.indexed(base, self.y);
                 let value = self.read_m(self.dbr, addr)?;
+                self.load_a(value);
+            }
+            0xBF => {
+                let low = u32::from(self.fetch16()?);
+                let bank = u32::from(self.fetch()?);
+                let address = (bank << 16) + low + u32::from(self.x);
+                let mut value = u16::from(self.read((address >> 16) as u8, address as u16)?);
+                if !self.m8() {
+                    let next = address + 1;
+                    value |= u16::from(self.read((next >> 16) as u8, next as u16)?) << 8;
+                }
                 self.load_a(value);
             }
             0x9F => {

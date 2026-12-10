@@ -30,10 +30,11 @@ require locally installed libretro cores.
 | Does BOS produce the checkpoint's first greedy choice? | `"$cli" first-token --emu` | Both stock mappings match the Rust model on 340 cache bytes, 512 signed logits and token 403. Model-free CI repeats the comparison on synthetic weights. |
 | Can the agent rank its five actions with a compact classifier? | `"$cli" first-token --tools-only --emu` | At BOS both cores match the full Rust classifier on all five logits, the winning tool, the gap and the decision to accept or request phrase scoring. |
 | Can all eight query heads use the resident KV block? | `"$cli" attention-replay --emu` | All 64 layer-zero mixed lanes at positions 1, 50 and 255. Rust supplies the packed checkpoint operands. |
+| Does the cartridge continue a prompt from its own cache? | `"$cli" sequence --prompt "By the lamp, Tom" --count 16 --emu` | Compare each greedy prediction, each tool ranking and margin, every cache record and the final 512 logits in both mappings. Count includes prompt positions. |
 | Does the controller sample belong to the current frame? | `"$cli" pad-live` | Sixteen consecutive port-one button masks under a visible display, checked against the exact frames sent. A second ROM reads one poll early and must fail. |
 | Does the rendered screen or an arithmetic control regress? | `"$cli" emu` | Cold title and pad pixels, result windows, planted checks and labeled timing spans. A core with no exported WRAM contributes framebuffer evidence only. |
 
-At position zero the token-driven path also matches the complete layer-zero residual. The five-layer diagnostic checks every layer's KV record and the classifier at BOS. Repeatable generated sequences still require multi-position attention. The stock
+At position zero the token-driven path also matches the complete layer-zero residual. The five-layer diagnostic checks every layer's KV record and the classifier at BOS. The separate sequence diagnostic exercises multi-position attention and next-token feedback. The stock
 hardware receipt also needs board and region, cartridge and memory setup,
 image digest, input sequence and output IDs. See the [wave plan](../ROADMAP.md)
 and [measured projection and attention bounds](math.md).

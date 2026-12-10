@@ -446,3 +446,21 @@ The longest walk stages 2,048 value bytes and 512 value scale bytes.
 At positions 1, 50 and 255 on the Once upon a time trajectory, all 192
 output words matched the complete integer forward pass on Mesen-S and
 Snes9x. CI also checks the final slot with four distinct KV heads.
+
+### Resident greedy sequence
+
+The sequence image computes each 68-byte KV slot, writes it at layer base
+plus 68 times the current position, and reads the preceding slots in place.
+The scalar replay and the live path share the QK, softmax and value-mix
+routines. The live path uses long indexed WRAM reads with the layer's fixed
+bank. It preserves 66 packed query bytes and 128 embedding bytes while
+attention reuses low WRAM. The first position retains the single-key shortcut.
+The classifier supplies the next token after the supplied prompt ends.
+
+The diagnostic supports 2 through 16 total positions. A fully populated
+16-position run writes 5,440 cache bytes across the five resident blocks.
+The host checks each greedy prediction, the five-way action winner, margin
+and routing flag at every position, and all final logits. Prompts are
+tokenized on the host for this diagnostic. Full-phrase scoring and interactive
+input remain separate milestones. The head and layer counters let the Rust
+runner enforce its instruction limit between bounded units of work.

@@ -1,5 +1,6 @@
 ; Position-major 68-byte records for one layer, resident in WRAM bank $7E.
 ; Cache pointers here occupy $F0-$F5, outside the scalar attention scratch.
+.ifndef SEQUENCE
 .proc stage_cache
     rep #$30
     .a16
@@ -27,6 +28,8 @@
     bne @copy
     rts
 .endproc
+
+.endif
 
 .proc load_replay_query
     rep #$30
@@ -74,6 +77,24 @@
     tax
     sep #$20
     .a8
+.ifdef SEQUENCE
+    .repeat 8, lane
+        lda f:CACHE_BASE+lane,x
+        sta a:$00b0+lane
+        lda f:CACHE_BASE+34+lane,x
+        sta a:$0700+lane,y
+    .endrepeat
+    ldx a:$00f0
+    lda f:CACHE_BASE+32,x
+    sta a:$00b8
+    lda f:CACHE_BASE+33,x
+    sta a:$00b9
+    ldy a:$001a
+    lda f:CACHE_BASE+66,x
+    sta a:$0f00,y
+    lda f:CACHE_BASE+67,x
+    sta a:$1000,y
+.else
     lda #$7e
     pha
     plb
@@ -95,6 +116,7 @@
     sta a:$1000,y
     phk
     plb
+.endif
     rep #$20
     .a16
     txa

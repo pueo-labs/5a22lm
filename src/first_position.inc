@@ -1,10 +1,5 @@
 ; Preserve the canonical 68-byte layer record before recycling scratch.
-.if ::FIRST_LAYER < 2
-CACHE_BASE = $7e4000 + FIRST_LAYER * 256 * 68
-.else
-CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
-.endif
-    .assert .bankbyte(CACHE_BASE) = .bankbyte(CACHE_BASE + 256 * 68 - 1), error, "KV layer crosses bank"
+.ifndef SEQUENCE
     rep #$20
     .a16
     ldx #0
@@ -17,8 +12,13 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
     bne @record
     sep #$20
     .a8
+.endif
+.ifdef SEQUENCE
+    inc a:$0004
+.else
     lda #(FIRST_LAYER+1)
     sta a:$0004
+.endif
 .if ::FIRST_LAYER < 4
     jml f:NEXT_BANK * $10000 + $8000
 .else
@@ -102,4 +102,41 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
     sta a:$1c0c
     sep #$20
     .a8
+.ifdef SEQUENCE
+    rep #$20
+    .a16
+    ; Preserve the decision at each position before the next classifier.
+    lda a:SEQ_POS
+    asl a
+    sta a:$1c0e
+    asl a
+    clc
+    adc a:$1c0e
+    tax
+    lda a:$1c04
+    sta f:$7e2000,x
+    lda a:$1c0a
+    sta f:$7e2002,x
+    lda a:$1c0c
+    sta f:$7e2004,x
+    lda a:SEQ_POS
+    asl a
+    tax
+    lda a:$1c00
+    sta a:SEQ_IDS,x
+    sta a:SEQ_TOKEN
+    inc a:SEQ_POS
+    inc a:$0004
+    lda a:SEQ_POS
+    cmp #SEQ_COUNT
+    sep #$20
+    .a8
+    beq @seq_done
+    .ifdef FASTPATH
+        jml f:$808000
+    .else
+        jml f:$008000
+    .endif
+@seq_done:
+.endif
 .endif
