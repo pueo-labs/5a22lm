@@ -670,8 +670,13 @@ fn verify_first(wram: &[u8], logits: &[i16], kv: &[u8], token: usize) -> Result<
     if wram.get(0x10) != Some(&1) || wram.get(4) != Some(&5) {
         return Err("incomplete first position".into());
     }
-    if wram.get(0x2000..0x2000 + 340) != Some(kv) {
-        return Err("first-position KV mismatch".into());
+    for (layer, base) in [0x4000, 0x8400, 0x10000, 0x14400, 0x18800]
+        .into_iter()
+        .enumerate()
+    {
+        if wram.get(base..base + 68) != kv.get(layer * 68..(layer + 1) * 68) {
+            return Err(format!("first-position layer {layer} KV mismatch"));
+        }
     }
     for (i, &value) in logits.iter().enumerate() {
         if wram.get(0x1800 + 2 * i..0x1802 + 2 * i) != Some(&value.to_le_bytes()) {
@@ -1117,7 +1122,7 @@ mod tests {
         )
         .unwrap();
         verify_first(&cpu.wram, &logits, &kv, token).unwrap();
-        for address in [0x2000 + 339, 0x1800 + 1023, 0x1c00] {
+        for address in [0x18800 + 67, 0x1800 + 1023, 0x1c00] {
             let mut damaged = cpu.wram.clone();
             damaged[address] ^= 1;
             assert!(verify_first(&damaged, &logits, &kv, token).is_err());

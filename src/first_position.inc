@@ -1,21 +1,22 @@
 ; Preserve the canonical 68-byte layer record before recycling scratch.
-    lda #$7e
-    pha
-    plb
+.if ::FIRST_LAYER < 2
+CACHE_BASE = $7e4000 + FIRST_LAYER * 256 * 68
+.else
+CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
+.endif
+    .assert .bankbyte(CACHE_BASE) = .bankbyte(CACHE_BASE + 256 * 68 - 1), error, "KV layer crosses bank"
     rep #$20
     .a16
     ldx #0
 @record:
     lda a:$1100,x
-    sta a:$2000 + FIRST_LAYER * 68,x
+    sta f:CACHE_BASE,x
     inx
     inx
     cpx #68
     bne @record
     sep #$20
     .a8
-    phk
-    plb
     lda #(FIRST_LAYER+1)
     sta a:$0004
 .if ::FIRST_LAYER < 4

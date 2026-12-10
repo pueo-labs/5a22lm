@@ -21,6 +21,19 @@ We found no SNES handwritten-digit or other image-classification network on a 65
 2. **Parity first.** A host integer reference with published fidelity gates, then bit-exact tokens, before any speed claim.
 3. **Two emulator lineages and a console-side timer** from the start, and an explicit "not run on hardware" label until it has.
 
+### Where the agent runner comes from
+
+The direct predecessor is [Tokens4NES](https://github.com/pueo-labs/Tokens4NES).
+Its [Rust runner](https://github.com/pueo-labs/Tokens4NES/blob/main/tools/ricohlm-cli/src/agent.rs)
+already caches a prefix, scores a bounded set of tool phrases and executes
+deterministic tools under an 84-token budget. Tokens4SNES carries that design
+and the published stories260K checkpoint forward. The SNES host checks a
+256-token budget, a first-token shortcut against full-phrase scoring and
+repeatable station choices. The [65816 tool loop](../src/bench_agent.s)
+has its own scripted tests. Separately the [first-position ROM](../src/first_position.inc)
+runs the five-layer checkpoint to its first greedy token. A model-selected
+tool producing a game-state change in a running SNES scene remains a milestone.
+
 ## Findings worth testing (from elya-snes, [reported])
 
 - **int8 does not beat ternary on the SNES even with a free multiplier**, because the cost is moving operands. This project's baseline is int8 anyway (D1, D4), so Wave 1 should measure operand movement, not just the multiply.

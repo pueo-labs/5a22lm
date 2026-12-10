@@ -918,6 +918,16 @@ impl Cpu {
                 let value = self.read_m(self.dbr, addr)?;
                 self.load_a(value);
             }
+            0x9F => {
+                let low = u32::from(self.fetch16()?);
+                let bank = u32::from(self.fetch()?);
+                let address = (bank << 16) + low + u32::from(self.x);
+                self.write((address >> 16) as u8, address as u16, self.a as u8)?;
+                if !self.m8() {
+                    let next = address + 1;
+                    self.write((next >> 16) as u8, next as u16, (self.a >> 8) as u8)?;
+                }
+            }
             0x9D => {
                 let base = self.fetch16()?;
                 let addr = self.indexed(base, self.x);
@@ -1095,6 +1105,22 @@ mod tests {
             assert_eq!(&cpu.wram[0x10..0x12], &[1, 7]);
             assert_eq!(cpu.sp, 0x01FF);
         }
+    }
+
+    #[test]
+    fn long_indexed_word_can_cross_the_wram_bank_boundary() {
+        let mut rom = vec![0; 32768];
+        let code = [
+            0x18, 0xfb, 0xc2, 0x30, // CLC, XCE, REP #$30
+            0xa2, 1, 0, 0xa9, 0xab, 0xcd, // LDX #1, LDA #$cdab
+            0x9f, 0xfe, 0xff, 0x7e, // STA $7efffe,X
+            0x9f, 0x00, 0x00, 0x7f, // STA $7f0000,X
+            0xa9, 1, 0, 0x8d, 0x10, 0, // signal done
+        ];
+        rom[..code.len()].copy_from_slice(&code);
+        rom[0x7ffc..0x7ffe].copy_from_slice(&0x8000u16.to_le_bytes());
+        let cpu = Cpu::run(&rom, &RunOptions { fast: false, nmi_at: None, bad_nmi: false }).unwrap();
+        assert_eq!(&cpu.wram[0xffff..0x10003], &[0xab, 0xcd, 0xab, 0xcd]);
     }
 
     fn run_dbr_store(bank: u8) -> Cpu {
