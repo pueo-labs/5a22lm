@@ -275,6 +275,13 @@ terminal_record_decision:
 .endif
     inc a:SEQ_POS
     inc a:$0004
+.ifdef NIGHT_OUTPUT
+    lda a:SEQ_POS
+    cmp a:SEQ_PREFIX_LEN
+    bcc :+
+    jsl f:$0f8009
+:
+.endif
 .ifdef TERMINAL_OUTPUT
     lda a:SEQ_POS
     cmp a:SEQ_PREFIX_LEN

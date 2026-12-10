@@ -5,6 +5,9 @@ VOICE_LEN = $7e3306
 VOICE_TEXT = $7e3340
 CUE_EPOCH = $7e33c0
 ARCHIVE_MODE = $7e33c2
+VISIBLE_PIECE = $7e33c4
+; 29 BG3 words: LIVE, one space and 24 generated tiles.
+VOICE_ROW = VOICE_TEXT-10
 
 ; X tunes the receiver. Install the resident bank only on the first listen.
 ; After boot both commands are single mailbox writes. The SPC owns the voice.
@@ -56,11 +59,115 @@ ARCHIVE_MODE = $7e33c2
     sta f:VOICE
     lda #0
     sta f:VOICE_LEN
+    sta f:VISIBLE_PIECE
+    ldx #56
+@clear:
+    sta f:VOICE_ROW,x
+    dex
+    dex
+    bpl @clear
+    ldx #6
+@label:
+    lda live_tiles,x
+    sta f:VOICE_ROW,x
+    dex
+    dex
+    bpl @label
     jsr repaint
     sep #$20
     .a8
     jsr tune_receiver
     jml f:$008006
+.endproc
+
+live_tiles: .word $200c,$2009,$2016,$2005
+
+; The classifier calls this once per generated token with A16 and X/Y16.
+; Keep its DBR, direct page and stack intact across the scene-bank call.
+.proc receive_piece
+    .a16
+    .i16
+    phb
+    phk
+    plb
+    lda a:$1f48
+    asl a
+    tax
+    lda display_offsets,x
+    tay
+    lda display_pieces,y
+    and #255
+    beq @return
+    ; X indexes output words. Y walks the length-prefixed token piece.
+    clc
+    adc f:VOICE_LEN
+    cmp #25
+    bcc :+
+    lda #24
+:
+    asl a
+    pha
+    lda f:VOICE_LEN
+    asl a
+    tax
+@letter:
+    txa
+    cmp 1,s
+    beq @complete
+    iny
+    lda display_pieces,y
+    and #255
+    ora #$2000
+    sta f:VOICE_TEXT,x
+    inx
+    inx
+    bra @letter
+@complete:
+    pla
+    lsr a
+    cmp f:VOICE_LEN
+    beq @return
+    sta f:VOICE_LEN
+    lda f:VISIBLE_PIECE
+    bne @transfer
+    ; Leading spaces stay in the received text but do not replace the tuning hint.
+@ink:
+    dex
+    dex
+    lda f:VOICE_TEXT,x
+    and #31
+    bne @transfer
+    cpx #0
+    bne @ink
+    bra @return
+@transfer:
+    ; The controller NMI owns the cursor. After a fresh VBlank edge and
+    ; auto-read, publish only row 20. SRAM and model scratch stay untouched.
+    sep #$20
+    .a8
+@active:
+    lda a:$4212
+    bmi @active
+@blank:
+    lda a:$4212
+    bpl @blank
+    rep #$20
+    .a16
+    lda #$0682
+    sta a:$2116
+    ldx #0
+@publish:
+    lda f:VOICE_ROW,x
+    sta a:$2118
+    inx
+    inx
+    cpx #58
+    bne @publish
+    lda f:VOICE_LEN
+    sta f:VISIBLE_PIECE
+@return:
+    plb
+    rtl
 .endproc
 
 .proc return_voice
@@ -73,55 +180,6 @@ ARCHIVE_MODE = $7e33c2
     plb
     lda #0
     tcd
-    sep #$20
-    .a8
-    lda #1
-    sta NMITIMEN
-    rep #$20
-    .a16
-    lda a:$1f4e
-    dec a
-    asl a
-    sta a:$70
-@piece:
-    ldx a:$70
-    lda a:$1f50,x
-    asl a
-    tax
-    lda display_offsets,x
-    tay
-    lda display_pieces,y
-    and #255
-    sta a:$72
-@letter:
-    lda a:$72
-    beq @next
-    iny
-    lda f:VOICE_LEN
-    cmp #24
-    bcs @ready
-    asl a
-    tax
-    lda display_pieces,y
-    and #255
-    cmp #27
-    bne @put
-    inc a
-@put:
-    sta f:VOICE_TEXT,x
-    lda f:VOICE_LEN
-    inc a
-    sta f:VOICE_LEN
-    dec a:$72
-    bra @letter
-@next:
-    inc a:$70
-    inc a:$70
-    lda a:$1f46
-    asl a
-    cmp a:$70
-    bne @piece
-@ready:
     lda #2
     sta f:VOICE
     jmp restore_watch
@@ -138,6 +196,13 @@ ARCHIVE_MODE = $7e33c2
     lda #0
     tcd
     sta f:VOICE_LEN
+    sta f:VISIBLE_PIECE
+    ldx #46
+@discard:
+    sta f:VOICE_TEXT,x
+    dex
+    dex
+    bpl @discard
     lda #3
     sta f:VOICE
 .endproc
@@ -198,6 +263,12 @@ restore_watch:
     asl a
     tax
     ldy voice_labels,x
+    cpx #4
+    bne :+
+    lda f:VISIBLE_PIECE
+    bne :+
+    ldy #no_line
+:
     ldx #20*64+4
 @label:
     lda $0000,y
@@ -216,6 +287,8 @@ restore_watch:
     lda f:VOICE
     cmp #2
     bne @done
+    lda f:VISIBLE_PIECE
+    beq @done
     ldx #0
 @copy:
     txa
@@ -234,5 +307,6 @@ voice_labels: .word quiet, pending, live, skipped
 quiet: .byte "X  HEAR THE RELAY",0
 pending: .byte "RECEIVING  B SKIP",0
 live: .byte "LIVE",0
+no_line: .byte "NO LINE RECEIVED",0
 skipped: .byte "RELAY SKIPPED",0
 .endproc

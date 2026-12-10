@@ -30,6 +30,7 @@ SHADOW = $0800
     jmp reset
     jmp return_voice
     jmp cancel_voice
+    jmp receive_piece
 .include "midnight_live.inc"
 .include "station_audio.inc"
 .endif
@@ -56,6 +57,7 @@ SHADOW = $0800
     sta f:VOICE_LEN
     sta f:ARCHIVE_MODE
     sta f:CUE_EPOCH
+    sta f:VISIBLE_PIECE
 .endif
     stz a:PICK
     stz a:CLUE

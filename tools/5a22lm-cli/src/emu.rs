@@ -75,7 +75,6 @@ struct HostState {
     height: u32,
     format: u32,
     log: Vec<String>,
-    pad_replay: Option<fn(u32) -> u16>,
     buttons: u16,
 }
 
@@ -1980,6 +1979,10 @@ pub(crate) fn drive(
     drive_with_budget(core_path, rom, done, Budget::Frames(max_frames), clear_wram, pad_replay)
 }
 
+pub(crate) fn drive_pad(core: &Path, rom: &[u8], frames: u32, buttons: impl Fn(u32) -> u16) -> Result<EmuRun, String> {
+    drive_with_budget(core, rom, None, Budget::Frames(frames), false, Some(buttons))
+}
+
 pub(crate) fn drive_battery(core: &Path, rom: &[u8], frames: u32, buttons: fn(u32) -> u16, save: &mut [u8]) -> Result<EmuRun, String> {
     drive_with_budget(core, rom, None, Budget::Battery(frames, save), false, Some(buttons))
 }
@@ -2037,7 +2040,7 @@ fn drive_with_budget(
     done: Option<(usize, u8)>,
     budget: Budget<'_>,
     clear_wram: bool,
-    pad_replay: Option<fn(u32) -> u16>,
+    pad_replay: Option<impl Fn(u32) -> u16>,
 ) -> Result<EmuRun, String> {
     // libretro exposes one callback set per loaded core; serialize the host and PCM state.
     static SESSION: Mutex<()> = Mutex::new(());
@@ -2058,12 +2061,12 @@ fn drive_with_budget(
             height: 0,
             format: 0,
             log: Vec::new(),
-            pad_replay,
             buttons: 0,
         });
     }
     let loaded = load_core(core_path)?;
-    let outcome = unsafe { execute(&loaded, &rom_path, rom, done, budget, clear_wram) };
+    let pad = pad_replay.as_ref().map(|f| f as &dyn Fn(u32) -> u16);
+    let outcome = unsafe { execute(&loaded, &rom_path, rom, done, budget, clear_wram, pad) };
     unsafe { (loaded.fns.deinit)() };
     unsafe { dlclose(loaded.handle) };
     outcome
@@ -2134,6 +2137,7 @@ unsafe fn execute(
     done: Option<(usize, u8)>,
     budget: Budget<'_>,
     clear_wram: bool,
+    pad: Option<&dyn Fn(u32) -> u16>,
 ) -> Result<EmuRun, String> {
     unsafe {
         // Mesen-S stores the refresh callback on an object created in retro_init.
@@ -2165,7 +2169,7 @@ unsafe fn execute(
     if !loaded_ok {
         return Err(format!("core rejected the ROM ({})", tail_log()));
     }
-    let outcome = run_loaded(loaded, done, budget, clear_wram);
+    let outcome = run_loaded(loaded, done, budget, clear_wram, pad);
     unsafe { (loaded.fns.unload)() };
     outcome
 }
@@ -2175,6 +2179,7 @@ fn run_loaded(
     done: Option<(usize, u8)>,
     mut budget: Budget<'_>,
     clear_wram: bool,
+    pad: Option<&dyn Fn(u32) -> u16>,
 ) -> Result<EmuRun, String> {
     struct StopCapture;
     impl Drop for StopCapture {
@@ -2212,8 +2217,8 @@ fn run_loaded(
     let mut stage_frame = 0;
     let mut frames = 0_u32;
     while frames < max_frames {
-        if let Some(host) = HOST.lock().map_err(|_| "emu lock")?.as_mut()
-            && let Some(buttons) = host.pad_replay
+        if let Some(buttons) = pad
+            && let Some(host) = HOST.lock().map_err(|_| "emu lock")?.as_mut()
         {
             host.buttons = buttons(frames);
         }

@@ -355,3 +355,15 @@ Before flashing a local build, run `rom-check build/midnight-live.sfc --midnight
 Use `build --target midnight --model-on --fastrom` for a local FastROM board and `rom-check build/midnight-live-fast.sfc --midnight-fast` to verify its declaration. The SlowROM build remains the default. Both use 512 KiB ROM and 32 KiB battery SRAM. Reset enables MEMSEL before jumping to the upper-bank copy of the scene. The model uses the FastROM instruction and weight mappings. A physical FastROM board needs ROM rated for 120 ns access or faster. [SNES memory access timing](https://github.com/RigleGit/snes-specs/blob/main/snesmemory.md)
 
 Mesen-S and Snes9x each ran the FastROM image `57a12a901f0b4d302436b7a47c1d0bb51d0b90620519c0eaf408ea1009a0be9c`. Both produced the same eight token IDs and T1/T2 CRC `F8AC` at frame 5005. With X first pressed at frame 55, the FastROM wait was 4950 frames versus 5948 for SlowROM, a 16.8 percent reduction. All four filing routes, the battery reboots, beam, audio and cancellation checks passed on both cores. Repeat with `midnight-check --model-on --fastrom --core <libretro.so>`.
+
+
+### Streaming the radio line during play
+
+The receiver publishes each nonempty piece to one BG3 row at VBlank. Text after the `LIVE` label comes from the cartridge tokenizer and is capped at 24 tiles. The authored clue and cursor occupy separate rows. A whitespace-only result leaves the tuning hint in place during inference and displays `NO LINE RECEIVED` at completion. The synthetic CI cartridges exercise a line longer than the tile budget and a spaces-only broadcast.
+
+| Stock NTSC board | ROM SHA-256 | First visible piece | First word followed by a space | All eight tokens |
+| --- | --- | ---: | ---: | ---: |
+| SlowROM | `59fbdb5f8ce563f82352808519fa88fd7619e0e58bcade878c46f01e98deb8e4` | 766 | 2939 | 6009 |
+| FastROM | `42b2ceb4272056bdc5a365c6d7ebd3f6abf6fc39c6e67e2d62f88144cbb1a125` | 648 | 2457 | 5011 |
+
+Numbers are emulator frames from reset, with X first pressed at frame 55. For the two intermediate captures the test waits for publication, advances two frames, compares the actual lettering and checks that inference is still running. These are upper bounds on first visibility. The decoded line is ` loud noise.` on both boards (T1/T2, CRC `F8AC`). The partial captures show `LIVE  L` and `LIVE  LOUD N`. A separate replay presses B immediately after the first capture and verifies the skipped caption and cleared text buffer. The full FastROM replay now takes six more frames than the earlier single-update build.

@@ -1288,9 +1288,18 @@ fn verify_night(
     let crc = verify_layer_trace(&run.wram, &residuals, &ids, prompt.len(), restored)?;
     let mut previous = *prompt.last().ok_or("empty scene")?;
     let mut text = String::new();
+    let mut first_visible = None;
+    let mut first_word = None;
     for &id in &ids[restored..] {
         if id != 1 && id != 2 {
             text.push_str(&tok.decode(previous, id));
+            let shown: String = text.chars().take(24).collect();
+            if first_visible.is_none() && !shown.trim().is_empty() {
+                first_visible = Some(shown.clone());
+            }
+            if first_word.is_none() && shown.trim_start().contains(char::is_whitespace) {
+                first_word = Some(shown);
+            }
         }
         previous = id;
     }
@@ -1300,7 +1309,37 @@ fn verify_night(
         .take(24)
         .map(|c| if c.is_ascii() { c } else { '?' })
         .collect();
-    crate::scene_tiles::verify_caption(&frame, 20, &format!("LIVE {shown}"))?;
+    let mut first_frame = None;
+    let mut word_frame = None;
+    if let Some(first) = first_visible {
+        crate::scene_tiles::verify_caption(&frame, 20, &format!("LIVE {shown}"))?;
+        let check_fragment = |expected: &str| -> Result<u32, String> {
+            let mark = emu::drive(core, rom, Some((0x33c4, expected.chars().count() as u8)), run.frames, false,
+                Some(crate::midnight::listen_buttons))?;
+            let visible = emu::drive(core, rom, None, mark.frames + 2, false, Some(crate::midnight::listen_buttons))?;
+            if visible.frames >= run.frames || visible.wram[0x10] != 0 {
+                return Err("radio fragment appeared only after model completion".into());
+            }
+            let partial = emu::crop_black(visible.frame.as_ref().ok_or("missing partial radio line")?);
+            crate::scene_tiles::verify_caption(&partial, 20, &format!("LIVE {expected}"))?;
+            Ok(visible.frames)
+        };
+        let visible = check_fragment(&first)?;
+        first_frame = Some(visible);
+        if let Some(word) = first_word {
+            word_frame = Some(check_fragment(&word)?);
+        }
+        let cancelled = emu::drive_pad(core, rom, visible + 80, |frame| {
+            if (visible..visible + 10).contains(&frame) { 1 } else { crate::midnight::listen_buttons(frame) }
+        })?;
+        let screen = emu::crop_black(cancelled.frame.as_ref().ok_or("missing cancelled partial line")?);
+        crate::scene_tiles::verify_caption(&screen, 20, "RELAY SKIPPED")?;
+        if cancelled.wram[0x33c4] != 0 || cancelled.wram[0x3340..0x3370].iter().any(|&b| b != 0) {
+            return Err("cancelled fragment survived in receiver memory".into());
+        }
+    } else {
+        crate::scene_tiles::verify_caption(&frame, 20, "NO LINE RECEIVED")?;
+    }
     crate::scene_tiles::verify_caption(&frame, 18, "THE VOICE STAMP PREDATES YOU")?;
     if let Some(path) = capture {
         crate::scene_tiles::publish_capture(&frame, path)?;
@@ -1315,7 +1354,7 @@ fn verify_night(
         return Err("cancelled radio changed the clue or retained generated text".into());
     }
     Ok(format!(
-        "Live radio {}: T1/T2 matched, IDs {:?}, CRC {crc:04X}, frame {}, decoded {text:?}; authored clue and cancelled raw ending matched; stereo before tuning, during inference and after cancel: {cue}",
+        "Live radio {}: T1/T2 matched, IDs {:?}, CRC {crc:04X}, frame {}, decoded {text:?}, first visible replay frame {first_frame:?}, first word followed by space {word_frame:?}; authored clue and cancelled raw ending matched; stereo before tuning, during inference and after cancel: {cue}",
         sfc::sha256_hex(rom),
         &ids[restored..],
         run.frames
@@ -1915,19 +1954,24 @@ pub(crate) fn synthetic_prefix(repo: &Path, core: &Path) -> Result<String, Strin
         Err(message) if message == "KV differs at position 3, layer 4" => {}
         other => return Err(format!("unexpected corrupted prefix result: {other:?}")),
     }
-    let tokenizer = crate::ref_model::Tokenizer { vocab: vec![b"sea.".to_vec();512], scores: vec![1.0;512] };
+    let tokenizer = crate::ref_model::Tokenizer { vocab: vec![b"the sea.".to_vec();512], scores: vec![1.0;512] };
     let mut receipts = Vec::new();
-    for (fast, board) in [(false, sfc::MidnightBoard::Live), (true, sfc::MidnightBoard::FastLive)] {
+    let silent = crate::ref_model::Tokenizer { vocab: vec![b" ".to_vec(); 512], scores: vec![1.0; 512] };
+    for (fast, board, tokenizer) in [
+        (false, sfc::MidnightBoard::Live, &tokenizer),
+        (true, sfc::MidnightBoard::FastLive, &tokenizer),
+        (false, sfc::MidnightBoard::Live, &silent),
+    ] {
         let night = forward_image(
             repo, scratch.path(), &pack, fast, &dispatch,
             ForwardMode::Resident {
-                positions: 7, prompt: &prompt, blob: &blob, model_sha: &model_sha, night: Some(&tokenizer),
+                positions: 7, prompt: &prompt, blob: &blob, model_sha: &model_sha, night: Some(tokenizer),
             },
         )?;
         sfc::midnight_board(&night, board)?;
         sfc::preflight(&night)?;
         crate::midnight::verify_filing_routes(repo, core, &night)?;
-        receipts.push(verify_night(core, &night, IntTransformer::load(scratch.path())?, &tokenizer, &prompt, 4, None)?);
+        receipts.push(verify_night(core, &night, IntTransformer::load(scratch.path())?, tokenizer, &prompt, 4, None)?);
     }
     let night_proof = receipts.join("\n");
     Ok(format!(
