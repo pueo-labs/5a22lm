@@ -135,9 +135,11 @@ Starts from: [`ricohlm` Wave 6](https://github.com/pueo-labs/ricohlm/blob/main/R
 
 **Software exit:** rebuild the same candidate, match the reference IDs and CRC in independent emulators, and retain its digest and replay. The physical follow-up records the observed IDs and CRC and any discrepancy. A real-console success claim requires a matching physical run.
 
-## Wave 7: play one good scene [PLANNED]
+## Wave 7: play one good scene [authored route playable]
 
 Starts from: [`ricohlm` Wave 7](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md), Midnight Signal Act 1. Pushes: shorter waits for generated lines (estimated 3x to 9x faster), more colors and layers for the scene.
+
+The standalone Midnight Signal build now provides the English operator-stamp and maintenance-cadence routes with both authored endings. The Mode 1 landscape and interface run on independent emulators. Next connect the live reply and verify its cancellation in the scene.
 
 Zero-wait controller-first title, Act 1 choice, bounded live bursts, safe layer-boundary `B`-cancel, explicit no-result messaging, instant `MODEL: OFF` authored mode.
 **Exit:** a scripted pad replay reaches the Act 1 choice and a live burst in two emulators; `B`-cancel leaves zero stale tokens; `MODEL: OFF` shows only authored text; parity tier recorded for every generated line.

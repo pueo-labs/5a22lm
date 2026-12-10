@@ -158,8 +158,8 @@ must fail at the fourth position, fifth layer.
 150 through 163, releases it, erases S, types Q and submits AQ at frame
 250. The VBlank handler reads the controller without changing D, DBR, X, Y
 or the PPU multiplier ports. Ordinary return restores the full accumulator
-and interrupt flags. Cancellation disables NMI, discards the interrupted
-stack and reopens the editor with the saved draft. Starting again resets
+and interrupt flags. The handler sets a cancel flag. A matrix-row or attention-key boundary
+then disables NMI, discards the work stack and reopens the saved draft. Starting again resets
 the sequence position and cache write cursor. The new turn only reads slots
 it has populated. B also reopens the draft after the final result.
 
@@ -170,3 +170,25 @@ real checkpoint FastROM, Mesen-S and Snes9x both encoded AQ as
 `uack`. All five layers and the final cache and logits matched a clean
 Rust forward pass for AQ. Its SAY proposal had a 30 Q9 margin and
 requested phrase scoring. This is a measured low-confidence route.
+
+### Cape Orion authored route
+
+`midnight-check --core <libretro.so>` builds the 32 KiB cart, cold-boots
+each replay with normal WRAM and compares the visible clue and ending to
+the actual controller route. Both Mesen-S and Snes9x checked the voice
+stamp, three-pulse clue, both endings, return to title and Back. The
+reference also compares all 32,768 landscape pixels against the source
+palette after native rendering. The converter deduplicates original
+four-plane tiles. BG1 displays the shore, and high-priority BG3 displays
+the five-by-seven lettering. Snes9x runs the routes in CI. The authored
+route is the model-off control for the upcoming bounded narration test.
+
+### Full 256-position BOS replay
+
+FastROM image `8e53651acb601b5a163a5c5770dba326eac2b1e20cf52c3e6d2f165c595c050d`
+completed at frame 456,003 on Mesen-S and Snes9x. T1/T2 passed against Rust
+through position 255. Both cores retained the same 256 greedy decisions,
+87,040 cache bytes, 512 final logits and generated-token CRC 74F4. Each
+of the 1,280 layer results has a CRC, with full raw residual comparisons
+at positions 0 through 15, 84 and 255. This receipt predates the exact
+softmax division cutoff. Its frame count covers reset through completion.

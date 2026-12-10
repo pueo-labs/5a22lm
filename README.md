@@ -4,7 +4,7 @@
 
 The stock Ricoh 5A22 (a 65C816 core) is planned to run the unmodified TinyStories `stories260K` checkpoint in int8 on a plain LoROM cartridge (SlowROM or FastROM), with no cloud API, no MCU, and no FPGA coprocessor. Tokens4SNES (formerly `5a22lm`) is the SNES sibling of [`ricohlm`](https://github.com/pueo-labs/ricohlm), which runs the same checkpoint on a NES, and starts from it: same checkpoint, same quantization rule, same parity ladder, same structure. The SNES adds a signed hardware multiplier in the PPU, 128 KiB of work RAM, DMA and HDMA, and plain cartridge ROM mapping with no bank-switching hardware.
 
-> **Status: Wave 2 logical tables, Wave 3 kernels in progress.** A blank SlowROM LoROM, the Rust CLI, canonical int8 tables, and the first 65816 kernels are in the tree. The projection probe matches 128 raw sums and 128 scaled outputs against Rust in SlowROM and FastROM at positions 0, 50 and 255. The first-position diagnostic matches all five cache records and all 512 logits in Mesen-S and Snes9x. All five receipt prompts pass a 16-position check of every layer residual, generated token and running CRC on both cores. CI cold boots the title, compares seven model-free kernel images with Rust, and enters a two-letter prompt through the emulated controller. The local packed ROM accepts controller input, tokenizes the composed letters and displays distinct generated continuations by DMA. The playable terminal and games remain open. What is next is [the roadmap](ROADMAP.md). Every speed figure below is an estimate in [docs/math.md](docs/math.md). Physical-console verification is deferred. Development continues with the Rust reference and independent emulator checks.
+> **Playable now.** The stock terminal accepts controller input, encodes it with the 512-piece tokenizer and streams generated text from all five transformer layers. B returns to the draft during inference. A 256-position FastROM replay matched the Rust reference, Mesen-S and Snes9x through the final token, with 87,040 live KV bytes and a token CRC of `74F4`. The first Midnight Signal cartridge plays both authored English endings on the SNES. The remaining waves, including game narration and the broader agent kit, are tracked in [ROADMAP.md](ROADMAP.md). Physical-console testing can follow the emulator work. See [verification receipts](docs/verification.md).
 
 > **Independent homebrew, made with love for the SNES.** Tokens4SNES is not affiliated with, sponsored by, endorsed by, or licensed by Nintendo. SNES and Super Famicom identify the compatibility targets only. Build locally from source and verified inputs; no commercial game ROMs, Nintendo firmware, logos, or assets are required.
 
@@ -45,6 +45,15 @@ cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- build --targe
 ```
 
 Open `build/terminal.sfc` in a SNES emulator. Move with the D-pad, type with A, erase with B, and press Start to run. The keyboard accepts up to three letters and waits for the player. The default build computes six positions including the prompt. Use `--count 6` through `--count 256` to choose the total position budget. The answer pane scrolls after sixteen 30-character lines. The CONTEXT gauge advances one mark per position used in the 256-position cache. Use `--count 16` for a short replay or `--fastrom --out build/terminal-fast.sfc` for the other stock mapping. Existing files require `--force` to replace. The first generated piece replaces the keyboard with the result pane. Later pieces appear there as the cartridge generates them. Press B while the cartridge is writing, or from the finished result, to edit the saved draft and start another turn.
+
+### Play the Cape Orion night watch
+
+Build `cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- build --target midnight`
+and open `build/midnight.sfc`. Press A to take the watch. Choose whether to
+check the operator stamp or count the service pulses. File a correction or
+leave the tape unresolved. B goes back. This first English scene contains
+the authored route and both endings in a 32 KiB SlowROM. It runs without
+model files. The terminal above runs the actual checkpoint.
 
 ## Core Constraints
 

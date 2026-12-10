@@ -1,0 +1,385 @@
+//! Original Mode 1 scene data for the Cape Orion night watch.
+use crate::{rombuild, sfc};
+use std::{collections::BTreeMap, path::Path};
+
+const MARKER: &[u8] = b"TOKENS4SNES-MIDNIGHT\0";
+const WIDTH: usize = 256;
+const HEIGHT: usize = 128;
+
+// Five-bit RGB values. The distant headland, lamp and reflected light use
+// separate ramps so the player can read the silhouette at native resolution.
+const PALETTE: [[u16; 3]; 16] = [
+    [2, 3, 7],
+    [3, 5, 10],
+    [4, 7, 13],
+    [6, 9, 15],
+    [9, 12, 17],
+    [15, 15, 19],
+    [20, 18, 20],
+    [3, 6, 10],
+    [5, 10, 13],
+    [8, 14, 16],
+    [2, 4, 6],
+    [8, 8, 11],
+    [13, 12, 13],
+    [18, 16, 16],
+    [25, 20, 13],
+    [30, 26, 17],
+];
+
+struct Shore {
+    pixels: Vec<u8>,
+}
+
+impl Shore {
+    fn dot(&mut self, x: i32, y: i32, color: u8) {
+        if (0..WIDTH as i32).contains(&x) && (0..HEIGHT as i32).contains(&y) {
+            self.pixels[y as usize * WIDTH + x as usize] = color;
+        }
+    }
+
+    fn span(&mut self, left: i32, right: i32, y: i32, color: u8) {
+        for x in left..=right {
+            self.dot(x, y, color);
+        }
+    }
+
+    fn paint() -> Self {
+        let mut sky = Self {
+            pixels: vec![0; WIDTH * HEIGHT],
+        };
+        for y in 0..128 {
+            let color = match y {
+                0..=19 => 1,
+                20..=42 => 2,
+                43..=59 => 3,
+                60..=71 => 4,
+                72..=75 => 5,
+                76..=85 => 9,
+                86..=102 => 8,
+                _ => 7,
+            };
+            sky.span(0, 255, y, color);
+        }
+        for (x, y) in [
+            (9, 17),
+            (26, 37),
+            (41, 10),
+            (55, 24),
+            (84, 32),
+            (103, 8),
+            (117, 46),
+            (132, 18),
+            (148, 9),
+            (164, 39),
+            (190, 12),
+            (208, 30),
+            (232, 6),
+            (245, 40),
+        ] {
+            sky.dot(x, y, 6);
+        }
+        // A sliver of moon, just above the distant coast.
+        for y in -7_i32..=7 {
+            for x in -7_i32..=7 {
+                if x * x + y * y <= 49 && (x - 3) * (x - 3) + (y + 2) * (y + 2) > 43 {
+                    sky.dot(183 + x, 38 + y, 13);
+                }
+            }
+        }
+        for x in 102_i32..256 {
+            let ridge = 75 - (12 - (x - 160).abs() / 3).max(0) - (7 - (x - 231).abs() / 4).max(0);
+            for y in ridge..76 {
+                sky.dot(x, y, 7);
+            }
+        }
+        // Short wind lines widen toward the foreground.
+        let mut state = 19_u32;
+        for y in 79..126 {
+            for _ in 0..4 {
+                state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+                let x = (state >> 24) as i32;
+                sky.span(x, x + 1 + (y - 76) / 9, y, if y < 99 { 4 } else { 8 });
+            }
+            if y % 3 == 0 {
+                let x = 179 + (state % 11) as i32;
+                sky.span(x, x + 1 + (y - 76) / 8, y, if y < 93 { 6 } else { 9 });
+            }
+        }
+        // The island runs down to the breakwater and disappears into surf.
+        for x in 0..147 {
+            let rim = if x < 42 {
+                84 - x / 9
+            } else if x < 82 {
+                79 + (x - 42) / 12
+            } else {
+                82 + (x - 82) / 2
+            };
+            for y in rim..128 {
+                let c = if y == rim {
+                    12
+                } else if y < rim + 3 {
+                    11
+                } else {
+                    10
+                };
+                sky.dot(x, y, c);
+            }
+        }
+        for y in 36..82 {
+            let half = 4 + (y - 36) / 10;
+            sky.span(52 - half, 52 + half, y, 11);
+            sky.span(
+                53 - half,
+                53,
+                y,
+                if (52..60).contains(&y) { 11 } else { 13 },
+            );
+            sky.span(
+                54,
+                51 + half,
+                y,
+                if (52..60).contains(&y) { 10 } else { 12 },
+            );
+        }
+        for y in 29..35 {
+            sky.span(47, 57, y, 10);
+            if (30..34).contains(&y) {
+                sky.span(48, 51, y, 15);
+                sky.span(53, 56, y, 14);
+            }
+        }
+        for y in 25..29 {
+            sky.span(52 - (y - 25) * 2, 52 + (y - 25) * 2, y, 11);
+        }
+        sky.dot(52, 23, 14);
+        sky.span(45, 59, 35, 10);
+        sky.span(45, 59, 36, 12);
+        for y in [44, 65, 76] {
+            sky.span(51, 52, y, 10);
+            sky.span(51, 52, y + 1, 10);
+        }
+        for y in 68..81 {
+            sky.span(60, 79, y, 11);
+        }
+        for y in 63..69 {
+            sky.span(59 + (68 - y), 81 - (68 - y), y, 10);
+        }
+        sky.span(68, 70, 72, 14);
+        sky.span(68, 70, 73, 14);
+        for x in 84..111 {
+            sky.dot(x, 84 + (x - 84) / 4, 12);
+        }
+        sky
+    }
+
+    fn tiles(&self) -> Result<(Vec<u8>, Vec<u8>), String> {
+        let mut ids = BTreeMap::new();
+        let empty = [0u8; 32];
+        ids.insert(empty, 0u16);
+        let mut bytes = empty.to_vec();
+        let mut map = vec![0u8; 2048];
+        for ty in 0..HEIGHT / 8 {
+            for tx in 0..WIDTH / 8 {
+                let mut tile = [0u8; 32];
+                for y in 0..8 {
+                    for x in 0..8 {
+                        let color = self.pixels[(ty * 8 + y) * WIDTH + tx * 8 + x];
+                        for plane in 0..4 {
+                            tile[(plane / 2) * 16 + y * 2 + plane % 2] |=
+                                ((color >> plane) & 1) << (7 - x);
+                        }
+                    }
+                }
+                let id = *ids.entry(tile).or_insert_with(|| {
+                    let id = (bytes.len() / 32) as u16;
+                    bytes.extend_from_slice(&tile);
+                    id
+                });
+                let offset = (ty * 32 + tx) * 2;
+                map[offset..offset + 2].copy_from_slice(&(0x0400 | id).to_le_bytes());
+            }
+        }
+        if bytes.len() > 8192 {
+            return Err("night landscape exceeds its tile reservation".into());
+        }
+        Ok((map, bytes))
+    }
+}
+
+// Five-by-seven capitals leave a full pixel between strokes at native size.
+fn lettering() -> [[u8; 16]; 27] {
+    let strokes = [
+        [14, 17, 17, 31, 17, 17, 17],
+        [30, 17, 17, 30, 17, 17, 30],
+        [14, 17, 16, 16, 16, 17, 14],
+        [28, 18, 17, 17, 17, 18, 28],
+        [31, 16, 16, 30, 16, 16, 31],
+        [31, 16, 16, 30, 16, 16, 16],
+        [14, 17, 16, 23, 17, 17, 15],
+        [17, 17, 17, 31, 17, 17, 17],
+        [14, 4, 4, 4, 4, 4, 14],
+        [7, 2, 2, 2, 2, 18, 12],
+        [17, 18, 20, 24, 20, 18, 17],
+        [16, 16, 16, 16, 16, 16, 31],
+        [17, 27, 21, 21, 17, 17, 17],
+        [17, 25, 25, 21, 19, 19, 17],
+        [14, 17, 17, 17, 17, 17, 14],
+        [30, 17, 17, 30, 16, 16, 16],
+        [14, 17, 17, 17, 21, 18, 13],
+        [30, 17, 17, 30, 20, 18, 17],
+        [15, 16, 16, 14, 1, 1, 30],
+        [31, 4, 4, 4, 4, 4, 4],
+        [17, 17, 17, 17, 17, 17, 14],
+        [17, 17, 17, 17, 17, 10, 4],
+        [17, 17, 17, 21, 21, 21, 10],
+        [17, 17, 10, 4, 10, 17, 17],
+        [17, 17, 10, 4, 4, 4, 4],
+        [31, 1, 2, 4, 8, 16, 31],
+    ];
+    let mut font = [[0; 16]; 27];
+    for (id, rows) in strokes.iter().enumerate() {
+        for (y, &bits) in rows.iter().enumerate() {
+            font[id + 1][y * 2] = bits << 3;
+        }
+    }
+    font
+}
+
+pub(crate) fn image(repo: &Path) -> Result<Vec<u8>, String> {
+    let mut rom = rombuild::diagnostic(repo, "midnight.s", &[], MARKER)?;
+    let at = rom
+        .windows(MARKER.len())
+        .position(|s| s == MARKER)
+        .ok_or("missing night assets")?
+        + MARKER.len();
+    let dst = rom
+        .get_mut(at..at + 64 + 2048 + 8192 + 464)
+        .ok_or("night assets exceed bank")?;
+    let (colors, rest) = dst.split_at_mut(64);
+    let rgb = |[r, g, b]: [u16; 3]| r | g << 5 | b << 10;
+    for (i, c) in [(0, PALETTE[0]), (1, [29, 27, 22]), (5, [29, 21, 10])]
+        .into_iter()
+        .chain(PALETTE.into_iter().enumerate().map(|(i, c)| (16 + i, c)))
+    {
+        colors[2 * i..2 * i + 2].copy_from_slice(&rgb(c).to_le_bytes());
+    }
+    let (map, tiles) = Shore::paint().tiles()?;
+    rest[..2048].copy_from_slice(&map);
+    rest[2048..2048 + tiles.len()].copy_from_slice(&tiles);
+    let font = &mut rest[2048 + 8192..];
+    for (id, glyph) in lettering().iter().enumerate() {
+        font[id * 16..id * 16 + 16].copy_from_slice(glyph);
+    }
+    for (y, bits) in [0x80, 0xc0, 0xe0, 0xc0, 0x80].into_iter().enumerate() {
+        font[27 * 16 + y * 2] = bits;
+    }
+    sfc::fix_lorom_checksum(&mut rom)?;
+    sfc::preflight(&rom)?;
+    Ok(rom)
+}
+
+pub(crate) fn build(repo: &Path, args: &[String]) -> Result<String, String> {
+    let path = crate::flag_path(args, "--out").unwrap_or_else(|| repo.join("build/midnight.sfc"));
+    if path.extension().and_then(|s| s.to_str()) != Some("sfc") {
+        return Err("expected .sfc output".into());
+    }
+    if args.iter().any(|s| s == "--dry-run") {
+        return Ok(format!(
+            "dry-run authored night watch -> {}",
+            path.display()
+        ));
+    }
+    let rom = image(repo)?;
+    rombuild::publish_rom(&path, &rom, args.iter().any(|a| a == "--force"))?;
+    Ok(format!(
+        "{}: authored night watch, {} bytes, SHA-256 {}",
+        path.display(),
+        rom.len(),
+        sfc::sha256_hex(&rom)
+    ))
+}
+
+fn replay(frame: u32) -> u16 {
+    match frame {
+        10..=14 | 40..=44 | 55..=59 | 75..=79 | 90..=94 | 105..=109 | 135..=139 | 160..=164 => {
+            1 << 8
+        }
+        25..=29 | 120..=124 => 1 << 5,
+        150..=154 | 170..=174 => 1,
+        _ => 0,
+    }
+}
+
+pub(crate) fn verify(repo: &Path, core: &Path, capture: Option<&Path>) -> Result<String, String> {
+    let rom = image(repo)?;
+    let shore = Shore::paint();
+    let glyphs = lettering();
+    for (frames, page, clue, row, title) in [
+        (7, 0, 0, 17, "MIDNIGHT SIGNAL"),
+        (20, 1, 0, 16, "CAPE ORION"),
+        (48, 2, 1, 18, "THREE PULSES FROM AN OLD TAPE"),
+        (65, 3, 1, 17, "CORRECTION FILED"),
+        (113, 2, 0, 18, "THE VOICE STAMP PREDATES YOU"),
+        (145, 4, 0, 17, "RAW ENTRY KEPT"),
+        (180, 0, 0, 17, "MIDNIGHT SIGNAL"),
+    ] {
+        let run = crate::emu::drive(core, &rom, None, frames, false, Some(replay))?;
+        if run.wram.get(0x1540) != Some(&page) || run.wram.get(0x1544) != Some(&clue) {
+            return Err(format!(
+                "night watch progression differs at frame {frames}: {:?}",
+                run.wram.get(0x1540..0x1546)
+            ));
+        }
+        let frame = crate::emu::crop_black(run.frame.as_ref().ok_or("missing night watch frame")?);
+        if (frame.width, frame.height) != (256, 224) {
+            return Err(format!(
+                "night watch picture {} by {}",
+                frame.width, frame.height
+            ));
+        }
+        for (i, &color) in shore.pixels.iter().enumerate() {
+            let expected = PALETTE[usize::from(color)].map(|c| (c * 255 / 31) as u8);
+            if frame.rgb[i]
+                .into_iter()
+                .zip(expected)
+                .any(|(a, b)| a.abs_diff(b) > 8)
+            {
+                return Err(format!(
+                    "night shore pixel differs at {},{}: {:?}, expected {expected:?}",
+                    i % 256,
+                    i / 256,
+                    frame.rgb[i]
+                ));
+            }
+        }
+        for y in 0..8 {
+            for x in 0_usize..256 {
+                let c = (x / 8).checked_sub(2).and_then(|i| title.as_bytes().get(i));
+                let ink = c.filter(|c| c.is_ascii_uppercase()).is_some_and(|c| {
+                    glyphs[usize::from(c - b'A' + 1)][y * 2] & (0x80 >> (x % 8)) != 0
+                });
+                let pixel = frame.rgb[(row * 8 + y) * 256 + x];
+                if (pixel[0] > 160) != ink {
+                    return Err(format!("night watch text {title:?} differs at {x},{y}"));
+                }
+            }
+        }
+        if frames == 48
+            && let Some(path) = capture
+        {
+            if path.extension().and_then(|s| s.to_str()) != Some("ppm") {
+                return Err("capture must end in .ppm".into());
+            }
+            let mut data = b"P6\n256 224\n255\n".to_vec();
+            for pixel in frame.rgb {
+                data.extend_from_slice(&pixel);
+            }
+            rombuild::publish_rom(path, &data, false)?;
+        }
+    }
+    Ok(format!(
+        "Midnight Signal {}: both authored clues and endings, Back, replay, rendered text and all 32768 shore pixels matched",
+        sfc::sha256_hex(&rom)
+    ))
+}

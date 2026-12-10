@@ -16,6 +16,7 @@ mod fixup;
 mod hygiene;
 mod mac;
 mod macbench;
+mod midnight;
 mod layout;
 mod projection;
 mod scratch;
@@ -67,6 +68,10 @@ fn dispatch() -> Result<(), String> {
         "pad-live" => finish("pad-live", json, emu::pad_live(&repo)),
         "tokenize" => finish("tokenize", json, tokenizer_cart::check(&repo, &args)),
         "snes9x-check" => finish("snes9x-check", json, emu::snes9x_check(&repo, &flag_path(&args, "--core").ok_or("missing --core path")?)),
+        "midnight-check" => {
+            let core = flag_path(&args, "--core").unwrap_or_else(|| PathBuf::from("/usr/lib/libretro/snes9x_libretro.so"));
+            finish("midnight-check", json, midnight::verify(&repo, &core, flag_path(&args, "--capture").as_deref()))
+        }
         "mass-study" => finish("mass-study", json, attention_mass::run(&repo, &args)),
         "rope-study" => finish("rope-study", json, mathbench::rope_study()),
         "index-read" => finish("index-read", json, emu::index_read(&repo)),
@@ -145,10 +150,11 @@ fn check_hash(
 
 fn cmd_build(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
     let target = flag_value(args, "--target").unwrap_or_else(|| "blank".to_string());
+    if target == "midnight" { return finish("build", json, midnight::build(repo, args)); }
     if target == "terminal" { return finish("build", json, projection::build_terminal(repo, args)); }
     if target != "blank" {
         return Err(format!(
-            "unknown build target '{target}', expected blank or terminal"
+            "unknown build target '{target}', expected blank, terminal or midnight"
         ));
     }
     let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/blank.sfc"));
@@ -460,6 +466,7 @@ VERBS:
             past 2 MiB is rejected. A text symlink is rejected and not followed.
             A text fifo is rejected and not opened.
   build     --target terminal [--count 6..256] [--fastrom] [--out <file.sfc>] [--force] [--dry-run]
+  build     --target midnight [--out <file.sfc>] [--force] [--dry-run]
   build     --target blank [--out <file.sfc>] [--force] [--dry-run] [--json]
             Assemble the blank SlowROM LoROM and patch its checksum.
   rom-check <file.sfc> [--json]
@@ -510,6 +517,7 @@ VERBS:
             real controller sequences with the on-cartridge tokenizer (6 to 256 positions).
   snes9x-check --core <libretro.so> [--json]
             Cold boot the title, reject a swapped title and verify scalar kernel outputs.
+  midnight-check [--core <libretro.so>] [--capture <file.ppm>] [--json]
   mass-study [--prompt <text>] [--model <path>] [--tokenizer <path>] [--json]
             Measure attention mass and compare two host arithmetic controls on pinned inputs.
   rope-study [--json]

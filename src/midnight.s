@@ -1,0 +1,313 @@
+; Super Midnight Signal, authored Cape Orion night watch.
+.p816
+.smart
+.include "hw.inc"
+PAGE = $1540
+PICK = $1542
+CLUE = $1544
+PREV = $1546
+SHADOW = $0800
+.segment "CODE"
+
+.macro upload source, target, size
+    rep #$20
+    .a16
+    lda #target
+    sta VMADD
+    lda #source
+    sta a:$4302
+    lda #size
+    sta a:$4305
+    sep #$20
+    .a8
+    lda #1
+    sta a:$420b
+.endmacro
+
+.proc reset
+    sei
+    clc
+    xce
+    cld
+    rep #$30
+    .a16
+    .i16
+    lda #0
+    tcd
+    ldx #$01ff
+    txs
+    phk
+    plb
+    stz a:PAGE
+    stz a:PICK
+    stz a:CLUE
+    stz a:PREV
+    sep #$20
+    .a8
+    lda #$8f
+    sta INIDISP
+    stz NMITIMEN
+    stz HDMAEN
+    stz TM
+    stz TS
+    stz SETINI
+    stz MOSAIC
+    stz CGWSEL
+    stz CGADSUB
+    lda #9
+    sta BGMODE
+    stz BG1SC
+    lda #4
+    sta BG3SC
+    lda #1
+    sta BG12NBA
+    lda #4
+    sta BG34NBA
+    stz BG1HOFS
+    stz BG1HOFS
+    stz BG3HOFS
+    stz BG3HOFS
+    lda #$ff
+    sta BG1VOFS
+    stz BG1VOFS
+    sta BG3VOFS
+    stz BG3VOFS
+    lda #$80
+    sta VMAIN
+    stz CGADD
+    ldx #0
+@color:
+    lda colors,x
+    sta CGDATA
+    inx
+    cpx #64
+    bne @color
+    lda #1
+    sta a:$4300
+    lda #$18
+    sta a:$4301
+    stz a:$4304
+    upload scene_map, 0, 2048
+    upload scene_tiles, $1000, 8192
+    upload font, $4000, 464
+    jsr repaint
+    lda #5
+    sta TM
+    lda #$0f
+    sta INIDISP
+    lda #1
+    sta NMITIMEN
+@visible:
+    lda a:$4212
+    bmi @visible
+@blank:
+    lda a:$4212
+    bpl @blank
+@start_read:
+    lda a:$4212
+    bpl @visible
+    and #1
+    beq @start_read
+@finish_read:
+    lda a:$4212
+    and #1
+    bne @finish_read
+    rep #$20
+    .a16
+    lda a:PREV
+    eor #$ffff
+    and a:$4218
+    ldx a:$4218
+    stx a:PREV
+    bit #$8000
+    bne @back
+    bit #$0f00
+    bne @pick
+    bit #$1080
+    bne @confirm
+    bra @idle
+@back:
+    lda a:PAGE
+    beq @idle
+    cmp #3
+    bcs @title
+    dec a:PAGE
+    bra @default_pick
+@pick:
+    lda a:PAGE
+    beq @idle
+    cmp #3
+    bcs @idle
+    lda a:PICK
+    eor #1
+    sta a:PICK
+    bra @paint
+@confirm:
+    lda a:PAGE
+    cmp #3
+    bcs @title
+    cmp #1
+    bne @advance
+    ldx a:PICK
+    stx a:CLUE
+@advance:
+    inc a:PAGE
+    lda a:PAGE
+    cmp #3
+    bne @default_pick
+    clc
+    adc a:PICK
+    sta a:PAGE
+    bra @default_pick
+@title:
+    stz a:PAGE
+    stz a:CLUE
+@default_pick:
+    stz a:PICK
+@paint:
+    jsr repaint
+@idle:
+    sep #$20
+    .a8
+    jmp @visible
+.endproc
+
+; Compose in the mirror, then wait for the next VBlank if the screen is on.
+.proc repaint
+    rep #$30
+    .a16
+    .i16
+    ldx #0
+    lda #0
+@clear:
+    sta a:SHADOW,x
+    inx
+    inx
+    cpx #2048
+    bne @clear
+    lda a:PAGE
+    asl a
+    tax
+    ldy pages,x
+@line:
+    lda $0000,y
+    beq @end
+    cmp #$ffff
+    beq @upload
+    tax
+    iny
+    iny
+@char:
+    lda $0000,y
+    and #$ff
+    iny
+    cmp #0
+    beq @line
+    cmp #32
+    bne @letter
+    lda #64
+@letter:
+    sec
+    sbc #64
+    ora #$2000
+    sta a:SHADOW,x
+    inx
+    inx
+    bra @char
+@end:
+    lda a:PAGE
+    beq @upload
+    cmp #3
+    bcs @upload
+    lda a:PICK
+    beq @cursor_a
+    lda #$201b
+    sta a:SHADOW+24*64+4
+    bra @clue
+@cursor_a:
+    lda #$201b
+    sta a:SHADOW+22*64+4
+@clue:
+    lda a:PAGE
+    cmp #2
+    bne @upload
+    lda a:CLUE
+    bne @cadence
+    ldy #stamp
+    bra @line
+@cadence:
+    ldy #pulse
+    bra @line
+@upload:
+    sep #$20
+    .a8
+    lda a:PREV
+    ora a:PREV+1
+    beq @transfer
+@out:
+    lda a:$4212
+    bmi @out
+@in:
+    lda a:$4212
+    bpl @in
+@transfer:
+    upload SHADOW, $0400, 2048
+    rts
+.endproc
+.macro line row, col, message
+    .local caption_start
+    .word row*64+col*2
+caption_start:
+    .byte message,0
+    .assert * - caption_start + col <= 33, error, "caption exceeds tilemap row"
+.endmacro
+pages: .word title, watch, entry, corrected, original
+title:
+    line 17,2,"MIDNIGHT SIGNAL"
+    line 20,2,"CAPE ORION IS CALLING"
+    line 24,2,"A  TAKE THE NIGHT WATCH"
+    .word 0
+watch:
+    line 16,2,"CAPE ORION"
+    line 18,2,"A DEAD RELAY IS ON THE AIR"
+    line 22,4,"CHECK THE VOICE STAMP"
+    line 24,4,"COUNT THE SERVICE PULSES"
+    line 26,2,"PAD  TUNE    A  LOG    B  BACK"
+    .word 0
+entry:
+    line 16,2,"WATCH LOG"
+    line 22,4,"FILE A CORRECTION"
+    line 24,4,"KEEP THE RAW ENTRY"
+    line 26,2,"PAD  PICK   A  FILE   B  BACK"
+    .word 0
+stamp:
+    line 18,2,"THE VOICE STAMP PREDATES YOU"
+    .word $ffff
+pulse:
+    line 18,2,"THREE PULSES FROM AN OLD TAPE"
+    .word $ffff
+corrected:
+    line 17,2,"CORRECTION FILED"
+    line 20,2,"DAY WATCH CHANGES THE CHART"
+    line 22,2,"THE TAPE STAYS IN THE LOG"
+    line 26,2,"A  ANOTHER NIGHT"
+    .word 0
+original:
+    line 17,2,"RAW ENTRY KEPT"
+    line 20,2,"THE DAY CREW CAN HEAR IT ALL"
+    line 22,2,"YOUR QUESTION STAYS OPEN"
+    line 26,2,"A  ANOTHER NIGHT"
+    .word 0
+rti_stub: rti
+.byte "TOKENS4SNES-MIDNIGHT",0
+colors: .res 64
+scene_map: .res 2048
+scene_tiles: .res 8192
+font: .res 464
+.segment "HEADER"
+.byte "SUPER MIDNIGHT SIGNAL"
+.byte $20,$00,$05,$00,$01,$00,$00
+.word 0,0
+.segment "VECTORS"
+.word 0,0,rti_stub,rti_stub,rti_stub,rti_stub,0,rti_stub
+.word 0,0,rti_stub,0,rti_stub,rti_stub,reset,rti_stub

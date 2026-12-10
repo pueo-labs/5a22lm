@@ -465,15 +465,15 @@ fn is_shadow(px: [u8; 3]) -> bool {
     (30..80).contains(&b) && r < 16 && g < 30 && b > g
 }
 
-struct RgbImage {
-    width: u32,
-    height: u32,
-    rgb: Vec<[u8; 3]>,
+pub(crate) struct RgbImage {
+    pub width: u32,
+    pub height: u32,
+    pub rgb: Vec<[u8; 3]>,
 }
 
 /// Drop rows and columns that are entirely black. Overscan is black.
 /// The field is not, so the picture stays.
-fn crop_black(frame: &EmuFrame) -> RgbImage {
+pub(crate) fn crop_black(frame: &EmuFrame) -> RgbImage {
     let w = frame.width as usize;
     let h = frame.height as usize;
     if w == 0 || h == 0 || frame.rgb.len() != w * h {
@@ -950,6 +950,7 @@ pub fn snes9x_check(repo: &Path, core: &Path) -> Result<String, String> {
     lines.push(controller_check(repo, core, true)?);
     lines.push(crate::projection::synthetic_terminal(repo, core)?);
     lines.push(crate::projection::synthetic_prefix(repo, core)?);
+    lines.push(crate::midnight::verify(repo, core, None)?);
     Ok(lines.join("\n"))
 }
 
