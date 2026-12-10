@@ -238,19 +238,8 @@ pub fn av_pw(pt: i64, mv: u8, ev: u8, min_ev: u8) -> i64 {
 }
 
 pub fn softmax_u8_lut(scores_q6: &[i16], exp_lut: &[u16]) -> Vec<u8> {
-    let max_s = i32::from(*scores_q6.iter().max().unwrap_or(&0));
-    let mut weights = Vec::with_capacity(scores_q6.len());
-    let mut z = 0_u32;
-    for &s in scores_q6 {
-        let delta = max_s - i32::from(s);
-        let w = if delta >= 768 {
-            0_u32
-        } else {
-            u32::from(exp_lut[delta as usize])
-        };
-        weights.push(w);
-        z += w;
-    }
+    let weights = softmax_weights(scores_q6, exp_lut);
+    let z: u32 = weights.iter().sum();
     if z == 0 {
         return (0..scores_q6.len())
             .map(|i| if i == 0 { 255 } else { 0 })
@@ -261,6 +250,14 @@ pub fn softmax_u8_lut(scores_q6: &[i16], exp_lut: &[u16]) -> Vec<u8> {
         .into_iter()
         .map(|w| ((w * 255 + half_z) / z).min(255) as u8)
         .collect()
+}
+
+pub(crate) fn softmax_weights(scores_q6: &[i16], exp_lut: &[u16]) -> Vec<u32> {
+    let max_s = i32::from(*scores_q6.iter().max().unwrap_or(&0));
+    scores_q6.iter().map(|&score| {
+        let delta = max_s-i32::from(score);
+        if delta >= 768 { 0 } else { u32::from(exp_lut[delta as usize]) }
+    }).collect()
 }
 
 pub struct HeadIn<'a> {
@@ -1258,30 +1255,34 @@ impl IntTransformer {
     }
 
     pub fn forward(&mut self, token: usize, pos: usize) -> Vec<i16> {
-        self.forward_inner(token, pos, false, None, None)
+        self.forward_inner(token, pos, false, None, None, None)
     }
 
     /// Writes this position's KV, then returns before final RMSNorm and the
     /// tied classifier. The result is empty. The last prompt token, and every
     /// generated token, use `forward`.
     pub fn forward_skip_logits(&mut self, token: usize, pos: usize) -> Vec<i16> {
-        self.forward_inner(token, pos, true, None, None)
+        self.forward_inner(token, pos, true, None, None, None)
     }
 
     /// Capture the two layer-zero activation vectors for the projection ROM.
     pub fn projection_inputs(&mut self, token: usize, pos:usize) -> [ProjectionInput; 2] {
         let mut inputs = Default::default();
-        self.forward_inner(token, pos, true, Some(&mut inputs), None);
+        self.forward_inner(token, pos, true, Some(&mut inputs), None, None);
         inputs
     }
 
     /// Append the final 64 signed residual words from each transformer layer.
     pub(crate) fn forward_layers(&mut self, token: usize, pos: usize, residuals: &mut Vec<i16>) -> Vec<i16> {
-        self.forward_inner(token, pos, false, None, Some(residuals))
+        self.forward_inner(token, pos, false, None, Some(residuals), None)
+    }
+
+    pub(crate) fn forward_mass(&mut self, token: usize, pos: usize, study: &mut crate::attention_mass::Study) -> Vec<i16> {
+        self.forward_inner(token,pos,false,None,None,Some(study))
     }
 
     fn forward_inner(&mut self, token: usize, pos: usize, skip_logits: bool,
-        mut inputs: Option<&mut [ProjectionInput; 2]>, mut residuals: Option<&mut Vec<i16>>) -> Vec<i16> {
+        mut inputs: Option<&mut [ProjectionInput; 2]>, mut residuals: Option<&mut Vec<i16>>, mut study: Option<&mut crate::attention_mass::Study>) -> Vec<i16> {
         assert!(pos < MAX_POS, "position {pos} is past the 256 cap");
         let mut x = self.emb.embedding_q11(token, &mut self.residual_sat);
         for &v in &x {
@@ -1390,12 +1391,16 @@ impl IntTransformer {
                     ));
                 }
                 let probs = self.softmax_u8(&scores_q6);
+                let alternative = study.as_deref_mut().and_then(|s| s.alternatives(&scores_q6,&self.exp_lut,&probs,l,h));
                 if min_ev < 255 {
                     let mut acc_v = [0_i64; 8];
                     for (t, &p_u8) in probs.iter().enumerate() {
-                        let pt = i64::from(p_u8);
+                        let pt = alternative.as_ref().map_or(i64::from(p_u8), |wide| i64::from(wide[t]));
                         let ts = l * MAX_POS + t;
                         let pw = av_pw(pt, self.v_cache_m[ts], self.v_cache_e[ts], min_ev);
+                        if let Some(s) = study.as_deref_mut() {
+                            s.observe_term(pt,self.v_cache_m[ts],self.v_cache_e[ts],min_ev,pw);
+                        }
                         if pw == 0 {
                             continue;
                         }
@@ -1404,7 +1409,11 @@ impl IntTransformer {
                             acc_v[d] += pw * (self.v_cache_q[vbase + d] as i64);
                         }
                     }
-                    let sh_v = i32::from(min_ev) - Q_RES;
+                    let extra_bits = if let Some(s) = study.as_deref_mut() {
+                        s.observe_acc(&acc_v);
+                        s.fraction_bits()
+                    } else { 0 };
+                    let sh_v = i32::from(min_ev) - Q_RES + extra_bits;
                     for d in 0..8 {
                         att_out_q11[qh_off + d] =
                             clamp_i16(rshift_round_signed(acc_v[d], sh_v), &mut self.other_sat);

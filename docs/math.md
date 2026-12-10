@@ -478,3 +478,40 @@ writes are part of this diagnostic image. [Five-prompt results](verification.md#
 All 247,808 directed pairs matched the four-product i64 oracle before rounding. They included 41,948 half-way outputs and 62,903 outputs requiring saturation. An unconditional wrapping subtraction gave 61,440 mismatches. These are host arithmetic receipts for #47. The stock nonzero-position kernel still uses four products. At position zero all four emitted cosine/sine pairs are exactly `(16384, 0)`. The cartridge copies Q and K unchanged at this position and records zero rotary saturation.
 
 The player-paced cartridge skips final RMSNorm and the 512-row classifier before the last teacher-forced prompt position. Each skipped position still executes the five transformer layers and writes all 340 KV bytes. Its greedy ID and three tool trace words are set to $FFFF. The independent checks require those sentinels and compare every subsequently generated decision with the full Rust oracle. AS and QQ each skip three classifiers, removing 98,304 classifier MACs per turn. With the position-zero shortcut already in place, T1/T2-matched Start-to-first-fragment counts on AS fell from 2497 to 2329 SlowROM frames and from 2083 to 1943 FastROM frames. Both Mesen-S and Snes9x agreed. These are whole emulator turn observations with the same input and display.
+
+### Attention probability mass at full context
+
+Run `mass-study --prompt "Lily had a"` with the pinned stock inputs. Each
+mode follows the same 256 input IDs, with float-greedy continuation after
+the supplied prompt. The nearest-byte control checks every output logit
+and the complete packed cache against the ordinary integer forward path.
+
+| Prompt | Stock float top-1 matches | Exact-mass byte matches | Wider probability matches |
+| --- | ---: | ---: | ---: |
+| Once upon a time | 248 | 247 | 249 |
+| One day a little | 243 | 246 | 245 |
+| Lily had a | 249 | 246 | 249 |
+| Tim went to the | 244 | 236 | 244 |
+| Empty | 248 | 247 | 249 |
+
+Each denominator is 256. The empty prompt follows the same trajectory as
+the first row. These are checkpoint arithmetic comparisons on repeated or
+related histories. A generalization or story-quality claim would require
+independent held-out material.
+
+The exact-mass control assigns floor weights and gives remaining units to
+the largest remainders, breaking ties in favor of the earlier position.
+For 256 equal keys the last key receives zero. The wider control rounds to
+a total scale of 65,280 and carries eight more fraction bits through the
+value sum. With 256 rounded entries their sum is at most 65,408. V mantissas
+are at most 255 and alignment can only reduce weights. Rounding each
+aligned weight adds at most half a unit, so the absolute accumulator is
+bounded by `128 * (65,408 + 128) = 8,388,608`. Use a signed 32-bit or
+wider accumulator. The observed absolute maximum was 8,161,020.
+
+Across these histories, stock integer mass error ranged from -25 to +17
+counts. The largest deficit was on Lily at position 224, layer 4, head 4.
+On Tim the exact-mass control lost eight float top-1 agreements. The
+production cartridge keeps nearest-byte rounding. Both alternatives are
+host experiments. Cartridge timing, held-out retention, and the effect on
+individual value-mix channels remain open under #46.

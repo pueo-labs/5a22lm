@@ -1,0 +1,236 @@
+//! Host arithmetic experiment. The stock cartridge always uses nearest-byte probabilities.
+use crate::ref_model::{FloatTransformer, IntTransformer, Tokenizer};
+use std::{fmt::Write, path::Path, time::Instant};
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Mode {
+    Nearest,
+    Apportioned,
+    Wide,
+}
+
+#[derive(Default)]
+struct Band {
+    rows: usize,
+    min: i32,
+    max: i32,
+    abs_error: u64,
+    zero: usize,
+    entries: usize,
+}
+
+pub(crate) struct Study {
+    mode: Mode,
+    bands: [Band; 4],
+    worst: (i32, usize, usize, usize),
+    peak_acc: u64,
+    terms: [u64; 5],
+}
+
+impl Study {
+    fn new(mode: Mode) -> Self {
+        Self {
+            mode,
+            bands: Default::default(),
+            worst: (0, 0, 0, 0),
+            peak_acc: 0,
+            terms: [0; 5],
+        }
+    }
+
+    pub(crate) fn alternatives(
+        &mut self,
+        scores: &[i16],
+        lut: &[u16],
+        nearest: &[u8],
+        layer: usize,
+        head: usize,
+    ) -> Option<Vec<u16>> {
+        let pos = scores.len() - 1;
+        let error = nearest.iter().map(|&p| i32::from(p)).sum::<i32>() - 255;
+        let band = &mut self.bands[pos / 64];
+        if band.rows == 0 {
+            band.min = error;
+            band.max = error;
+        }
+        band.rows += 1;
+        band.min = band.min.min(error);
+        band.max = band.max.max(error);
+        band.abs_error += u64::from(error.unsigned_abs());
+        band.zero += nearest.iter().filter(|&&p| p == 0).count();
+        band.entries += scores.len();
+        if error.abs() > self.worst.0.abs() {
+            self.worst = (error, pos, layer, head);
+        }
+        if matches!(self.mode, Mode::Nearest) {
+            return None;
+        }
+        let weights = crate::ref_model::softmax_weights(scores, lut);
+        Some(match self.mode {
+            Mode::Apportioned => apportioned(&weights),
+            Mode::Wide => {
+                let z: u64 = weights.iter().map(|&w| u64::from(w)).sum();
+                weights
+                    .iter()
+                    .map(|&w| ((u64::from(w) * 65280 + z / 2) / z) as u16)
+                    .collect()
+            }
+            Mode::Nearest => unreachable!(),
+        })
+    }
+
+    pub(crate) fn fraction_bits(&self) -> i32 {
+        if matches!(self.mode, Mode::Wide) {
+            8
+        } else {
+            0
+        }
+    }
+
+    pub(crate) fn observe_term(
+        &mut self,
+        p: i64,
+        mantissa: u8,
+        exponent: u8,
+        min: u8,
+        weight: i64,
+    ) {
+        let class = if p == 0 {
+            0
+        } else if mantissa == 0 {
+            1
+        } else if exponent - min >= 16 {
+            2
+        } else if weight == 0 {
+            3
+        } else {
+            4
+        };
+        self.terms[class] += 1;
+    }
+
+    pub(crate) fn observe_acc(&mut self, acc: &[i64; 8]) {
+        for value in acc {
+            self.peak_acc = self.peak_acc.max(value.unsigned_abs());
+        }
+    }
+}
+
+fn apportioned(weights: &[u32]) -> Vec<u16> {
+    let z: u32 = weights.iter().sum();
+    let mut values = Vec::with_capacity(weights.len());
+    let mut remainders = Vec::with_capacity(weights.len());
+    for (index, &w) in weights.iter().enumerate() {
+        let scaled = w * 255;
+        values.push((scaled / z) as u16);
+        remainders.push((std::cmp::Reverse(scaled % z), index));
+    }
+    let missing = 255 - values.iter().sum::<u16>();
+    // On equal remainder the earlier causal position receives the unit.
+    remainders.sort_unstable();
+    for &(_, index) in remainders.iter().take(usize::from(missing)) {
+        values[index] += 1;
+    }
+    values
+}
+
+pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
+    let model =
+        crate::flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
+    let tok =
+        crate::flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
+    let temp = crate::scratch::Scratch::new("mass-study")?;
+    crate::convert::convert_stock(&model, &tok, temp.path(), false, false)?;
+    let tokenizer = Tokenizer::load(&tok)?;
+    let prompt = crate::flag_value(args, "--prompt").unwrap_or_else(|| "Once upon a time".into());
+    let prefix = tokenizer.encode(&prompt, true, false);
+    if prefix.len() > 256 {
+        return Err("study prompt exceeds 256 positions".into());
+    }
+    let mut float = FloatTransformer::load(&model)?;
+    let mut forced = Vec::new();
+    let mut float_ids = Vec::new();
+    let mut next = 1;
+    for pos in 0..256 {
+        let id = prefix.get(pos).copied().unwrap_or(next);
+        forced.push(id);
+        let logits = float.forward(id, pos);
+        next = (0..logits.len())
+            .max_by(|&i, &j| logits[i].total_cmp(&logits[j]).then(j.cmp(&i)))
+            .ok_or("empty logits")?;
+        float_ids.push(next);
+    }
+    let mut stock = IntTransformer::load(temp.path())?;
+    let baseline: Vec<_> = forced
+        .iter()
+        .enumerate()
+        .map(|(pos, &id)| stock.forward(id, pos))
+        .collect();
+    let stock_cache = stock.pack_prefix_kv(256)?;
+    let mut out = format!(
+        "Host checkpoint study, float-greedy continuation after {prompt:?}. All three arithmetic modes receive the same 256 input IDs."
+    );
+    for mode in [Mode::Nearest, Mode::Apportioned, Mode::Wide] {
+        let mut model = IntTransformer::load(temp.path())?;
+        let mut study = Study::new(mode);
+        let mut float_agree = 0;
+        let mut ids = Vec::new();
+        let mut max_logit_drift = 0;
+        let timer = Instant::now();
+        for (pos, &id) in forced.iter().enumerate() {
+            let logits = model.forward_mass(id, pos, &mut study);
+            let selected = model.sample_next(&logits, 1, 16, 0, &[], false).0;
+            float_agree += usize::from(selected == float_ids[pos]);
+            ids.push(selected);
+            for (&a, &b) in logits.iter().zip(&baseline[pos]) {
+                max_logit_drift = max_logit_drift.max((i32::from(a) - i32::from(b)).abs());
+            }
+        }
+        let millis = timer.elapsed().as_millis();
+        if matches!(mode, Mode::Nearest)
+            && (max_logit_drift != 0 || model.pack_prefix_kv(256)? != stock_cache)
+        {
+            return Err("instrumentation changed stock logits or cache".into());
+        }
+        let mut stock_agree = 0;
+        for (scores, &id) in baseline.iter().zip(&ids) {
+            stock_agree += usize::from(model.sample_next(scores, 1, 16, 0, &[], false).0 == id);
+        }
+        write!(out,"\n{mode:?}: float top-1 {float_agree}/256, stock top-1 {stock_agree}/256, max logit drift {max_logit_drift} Q9, residual saturations {}, other saturations {}, peak absolute AV accumulator {}, instrumented host {millis} ms.",model.residual_sat,model.other_sat,study.peak_acc).unwrap();
+        if matches!(mode, Mode::Nearest) {
+            writeln!(out,"\nAV terms (zero probability, zero mantissa, exponent gap >=16, rounded to zero, live): {:?}.",study.terms).unwrap();
+            for (i, b) in study.bands.iter().enumerate() {
+                write!(out,"\nPositions {}..{}: {} rows, mass error {}..{}, mean absolute {:.3}, zero bytes {}/{}.",i*64,i*64+63,b.rows,b.min,b.max,b.abs_error as f64/b.rows as f64,b.zero,b.entries).unwrap();
+            }
+            write!(
+                out,
+                "\nWorst (mass error, position, layer, head): {:?}.",
+                study.worst
+            )
+            .unwrap();
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn uniform_cliff_and_remainder_ties() {
+        for (n, mass) in [(169, 338), (170, 340), (171, 171), (256, 256)] {
+            let probabilities = crate::ref_model::softmax_u8_lut(&vec![0; n], &[1]);
+            assert_eq!(
+                probabilities.iter().map(|&v| u32::from(v)).sum::<u32>(),
+                mass
+            );
+            let p = apportioned(&vec![1; n]);
+            assert_eq!(p.iter().sum::<u16>(), 255);
+            assert!(p.windows(2).all(|w| w[0] >= w[1]));
+            if n == 256 {
+                assert_eq!(p[255], 0);
+                assert!(p[..255].iter().all(|&v| v == 1));
+            }
+        }
+    }
+}

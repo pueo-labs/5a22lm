@@ -1027,6 +1027,14 @@ fn sequence_case(
         None if live => 6,
         None => 4,
     };
+    let mappings: &[bool] = match args.iter().position(|a| a == "--mapping") {
+        None => &[false, true],
+        Some(i) => match args.get(i + 1).map(String::as_str) {
+            Some("slow") => &[false],
+            Some("fast") => &[true],
+            _ => return Err("--mapping expects slow or fast".into()),
+        },
+    };
     let dir = Scratch::new("sequence")?;
     let model =
         crate::flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
@@ -1062,7 +1070,7 @@ fn sequence_case(
     }
     let cache = reference.pack_prefix_kv(usize::from(count))?;
     let mut lines = Vec::new();
-    for fast in [false, true] {
+    for &fast in mappings {
         let rom = forward_image(
             repo,
             dir.path(),

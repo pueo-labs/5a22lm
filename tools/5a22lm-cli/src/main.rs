@@ -6,6 +6,7 @@ mod agent;
 mod agentbench;
 mod padbench;
 mod attnbench;
+mod attention_mass;
 mod audit;
 mod context;
 mod convert;
@@ -66,6 +67,7 @@ fn dispatch() -> Result<(), String> {
         "pad-live" => finish("pad-live", json, emu::pad_live(&repo)),
         "tokenize" => finish("tokenize", json, tokenizer_cart::check(&repo, &args)),
         "snes9x-check" => finish("snes9x-check", json, emu::snes9x_check(&repo, &flag_path(&args, "--core").ok_or("missing --core path")?)),
+        "mass-study" => finish("mass-study", json, attention_mass::run(&repo, &args)),
         "rope-study" => finish("rope-study", json, mathbench::rope_study()),
         "index-read" => finish("index-read", json, emu::index_read(&repo)),
         "attention-replay" => finish("attention-replay", json, attnbench::checkpoint(&repo, &args)),
@@ -503,11 +505,13 @@ VERBS:
             Dry-run a compact bank map and compare every payload with canonical-v1.
   pad-live  Verify auto-joypad transitions on the rendered screen with local emulators.
   tokenize --text <prompt> [--tokenizer <path>] [--no-bos] [--eos] [--emu] [--json]
-  sequence [--prompt <text> | --live-pad] [--count 2..256] [--model <path>] [--tokenizer <path>] [--emu] [--json]
+  sequence [--mapping slow|fast] [--prompt <text> | --live-pad] [--count 2..256] [--model <path>] [--tokenizer <path>] [--emu] [--json]
             Generate greedy tokens and compare the resident cache. --live-pad verifies two
             real controller sequences with the on-cartridge tokenizer (6 to 16 positions).
   snes9x-check --core <libretro.so> [--json]
             Cold boot the title, reject a swapped title and verify scalar kernel outputs.
+  mass-study [--prompt <text>] [--model <path>] [--tokenizer <path>] [--json]
+            Measure attention mass and compare two host arithmetic controls on pinned inputs.
   rope-study [--json]
             Check the exact three-product rotation on the converter Q14 tables.
   index-read [--json]
