@@ -10,12 +10,12 @@ The stock Ricoh 5A22 (a 65C816 core) is planned to run the unmodified TinyStorie
 
 ## Picture
 
-The blank cartridge draws one title. These four frames are that title, rendered from the tiles in [src/rom_blank.s](src/rom_blank.s).
+Two cartridges draw a picture. These frames are mesen-s screenshots, with overscan removed and each pixel doubled. The field is BGR555 `$38C2`, the ink is `$433D`, the shadow is `$1840`, and the cursor is `$129F`.
 
-| ![Blank LoROM boot frame, 5A22LM in cream on a blue field](docs/screens/boot.png) | ![The same title, larger](docs/screens/title.png) |
-| ![The six glyphs, spaced](docs/screens/glyphs.png) | ![The title with wide SNES pixels](docs/screens/wide.png) |
+| ![Blank LoROM, 5A22LM in cream on a blue field](docs/screens/boot.png) | ![Pad bench, scripted keyboard, gold cursor on M](docs/screens/pad.png) |
+| ![The title from that blank frame](docs/screens/title.png) | ![The gold cursor from that pad frame](docs/screens/cursor.png) |
 
-Square pixels, a close view, the glyph sheet, and wide pixels (8 by 7). The field is BGR555 `$38C2`, the ink is `$433D`, and the shadow is `$1840`. This is not an emulator capture and not a console photo.
+The pad bench draws AGENT, the prompt PAD, SCRIPT, NO MODEL, and NO TIME. The games are not built. The cartridge has no packed weights. These frames are not a console photo. The checks behind them are in [docs/feature-parity.md](docs/feature-parity.md).
 
 ## Highlights
 

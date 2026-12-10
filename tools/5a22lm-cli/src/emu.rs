@@ -255,6 +255,221 @@ fn is_shadow(px: [u8; 3]) -> bool {
     (30..80).contains(&b) && r < 16 && g < 30 && b > g
 }
 
+struct RgbImage {
+    width: u32,
+    height: u32,
+    rgb: Vec<[u8; 3]>,
+}
+
+/// Drop rows and columns that are entirely black. Overscan is black.
+/// The field is not, so the picture stays.
+fn crop_black(frame: &EmuFrame) -> RgbImage {
+    let w = frame.width as usize;
+    let h = frame.height as usize;
+    if w == 0 || h == 0 || frame.rgb.len() != w * h {
+        return RgbImage {
+            width: frame.width,
+            height: frame.height,
+            rgb: frame.rgb.clone(),
+        };
+    }
+    let row_black = |y: usize| frame.rgb[y * w..(y + 1) * w].iter().all(|px| *px == [0, 0, 0]);
+    let mut top = 0;
+    while top < h && row_black(top) {
+        top += 1;
+    }
+    let mut bottom = h;
+    while bottom > top && row_black(bottom - 1) {
+        bottom -= 1;
+    }
+    if top == bottom {
+        return RgbImage {
+            width: frame.width,
+            height: frame.height,
+            rgb: frame.rgb.clone(),
+        };
+    }
+    let col_black = |x: usize| (top..bottom).all(|y| frame.rgb[y * w + x] == [0, 0, 0]);
+    let mut left = 0;
+    while left < w && col_black(left) {
+        left += 1;
+    }
+    let mut right = w;
+    while right > left && col_black(right - 1) {
+        right -= 1;
+    }
+    let mut rgb = Vec::with_capacity((right - left) * (bottom - top));
+    for y in top..bottom {
+        rgb.extend_from_slice(&frame.rgb[y * w + left..y * w + right]);
+    }
+    RgbImage {
+        width: (right - left) as u32,
+        height: (bottom - top) as u32,
+        rgb,
+    }
+}
+
+fn scale_nearest(image: &RgbImage, factor: u32) -> RgbImage {
+    let factor = factor.max(1);
+    let width = image.width.saturating_mul(factor);
+    let height = image.height.saturating_mul(factor);
+    let mut rgb = vec![[0, 0, 0]; (width as usize).saturating_mul(height as usize)];
+    let src_w = image.width as usize;
+    let dst_w = width as usize;
+    let step = factor as usize;
+    for y in 0..image.height as usize {
+        for x in 0..src_w {
+            let px = image.rgb[y * src_w + x];
+            for dy in 0..step {
+                let row = (y * step + dy) * dst_w;
+                for dx in 0..step {
+                    rgb[row + x * step + dx] = px;
+                }
+            }
+        }
+    }
+    RgbImage { width, height, rgb }
+}
+
+fn bbox(frame: &EmuFrame, keep: impl Fn([u8; 3]) -> bool, margin: i32) -> Result<RgbImage, String> {
+    let w = frame.width as i32;
+    let h = frame.height as i32;
+    if w <= 0 || h <= 0 || frame.rgb.len() != (w as usize) * (h as usize) {
+        return Err("frame buffer length does not match its size".to_string());
+    }
+    let mut min_x = w;
+    let mut min_y = h;
+    let mut max_x = -1;
+    let mut max_y = -1;
+    for (i, px) in frame.rgb.iter().copied().enumerate() {
+        if !keep(px) {
+            continue;
+        }
+        let x = (i % (w as usize)) as i32;
+        let y = (i / (w as usize)) as i32;
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x);
+        max_y = max_y.max(y);
+    }
+    if max_x < 0 {
+        return Err("the frame has no pixels of that color".to_string());
+    }
+    let x0 = (min_x - margin).max(0) as usize;
+    let y0 = (min_y - margin).max(0) as usize;
+    let x1 = (max_x + margin + 1).min(w) as usize;
+    let y1 = (max_y + margin + 1).min(h) as usize;
+    let width = (x1 - x0) as u32;
+    let mut rgb = Vec::with_capacity((x1 - x0) * (y1 - y0));
+    for y in y0..y1 {
+        let row = y * (w as usize);
+        rgb.extend_from_slice(&frame.rgb[row + x0..row + x1]);
+    }
+    Ok(RgbImage {
+        width,
+        height: (y1 - y0) as u32,
+        rgb,
+    })
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFF_u32;
+    for &byte in data {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+fn adler32(data: &[u8]) -> u32 {
+    let mut a = 1_u32;
+    let mut b = 0_u32;
+    for &byte in data {
+        a = (a + u32::from(byte)) % 65521;
+        b = (b + a) % 65521;
+    }
+    (b << 16) | a
+}
+
+fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(12 + data.len());
+    out.extend_from_slice(&(u32::try_from(data.len()).unwrap_or(u32::MAX)).to_be_bytes());
+    out.extend_from_slice(kind);
+    out.extend_from_slice(data);
+    let sum = crc32(&out[4..]);
+    out.extend_from_slice(&sum.to_be_bytes());
+    out
+}
+
+/// RGB PNG, no interlace, stored deflate blocks. No extra crate.
+fn encode_png(image: &RgbImage) -> Result<Vec<u8>, String> {
+    let width = image.width as usize;
+    let height = image.height as usize;
+    if width == 0 || height == 0 || image.rgb.len() != width * height {
+        return Err("png size does not match its pixels".to_string());
+    }
+    let mut raw = Vec::with_capacity(height * (1 + width * 3));
+    for y in 0..height {
+        raw.push(0);
+        for px in &image.rgb[y * width..(y + 1) * width] {
+            raw.extend_from_slice(px);
+        }
+    }
+    let mut zlib = vec![0x78, 0x01];
+    let mut at = 0;
+    while at < raw.len() {
+        let n = (raw.len() - at).min(65535);
+        let last = at + n == raw.len();
+        zlib.push(u8::from(last));
+        let len = u16::try_from(n).unwrap_or(65535);
+        zlib.extend_from_slice(&len.to_le_bytes());
+        zlib.extend_from_slice(&(!len).to_le_bytes());
+        zlib.extend_from_slice(&raw[at..at + n]);
+        at += n;
+    }
+    zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&image.width.to_be_bytes());
+    ihdr.extend_from_slice(&image.height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+    let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    png.extend(png_chunk(b"IHDR", &ihdr));
+    png.extend(png_chunk(b"IDAT", &zlib));
+    png.extend(png_chunk(b"IEND", &[]));
+    Ok(png)
+}
+
+fn write_png(path: &Path, image: &RgbImage) -> Result<(), String> {
+    if let Ok(meta) = fs::symlink_metadata(path)
+        && meta.file_type().is_symlink()
+    {
+        return Err(format!("{} is a symlink", path.display()));
+    }
+    let bytes = encode_png(image)?;
+    fs::write(path, bytes).map_err(|err| format!("write {}: {err}", path.display()))
+}
+
+/// Four frames for the README, from one blank framebuffer and one pad framebuffer.
+/// The directory must be a real directory. The names are fixed.
+fn write_readme_shots(dir: &Path, blank: &EmuFrame, pad: &EmuFrame) -> Result<(), String> {
+    let meta = fs::symlink_metadata(dir).map_err(|err| format!("shot dir: {err}"))?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(format!("{} is not a real directory", dir.display()));
+    }
+    let boot = scale_nearest(&crop_black(blank), 2);
+    let pad_full = scale_nearest(&crop_black(pad), 2);
+    let title = scale_nearest(&bbox(blank, |px| is_cream(px) || is_shadow(px), 2)?, 8);
+    let cursor = scale_nearest(&bbox(pad, is_gold, 2)?, 8);
+    write_png(&dir.join("boot.png"), &boot)?;
+    write_png(&dir.join("pad.png"), &pad_full)?;
+    write_png(&dir.join("title.png"), &title)?;
+    write_png(&dir.join("cursor.png"), &cursor)?;
+    Ok(())
+}
+
 pub fn check(repo: &Path) -> Result<String, String> {
     let present: Vec<(&str, &str)> = CORES
         .iter()
@@ -330,6 +545,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
     let blank = rombuild::build_blank(repo, &repo.join("build/blank.sfc"), true, false)?;
     let image = fs::read(repo.join("build/blank.sfc")).map_err(|e| format!("read blank rom: {e}"))?;
     let _ = blank;
+    let mut blank_mesen = None;
     for (name, path) in &present {
         let run = run_frames(Path::new(path), &image, 180, false)?;
         let frame = run.frame.ok_or_else(|| format!("{name} drew no frame"))?;
@@ -338,6 +554,9 @@ pub fn check(repo: &Path) -> Result<String, String> {
             "{name} blank ROM is cream on a blue field at {}x{}",
             frame.width, frame.height
         ));
+        if *name == "mesen-s" {
+            blank_mesen = Some(frame);
+        }
     }
     let pad = crate::padbench::linked_rom(repo)?;
     let pad_host = Cpu::run(
@@ -350,6 +569,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
     )?;
     let mut pad_ram = 0_usize;
     let mut pad_spans = Vec::new();
+    let mut pad_mesen = None;
     for (name, path) in &present {
         let clear = *name == "snes9x";
         let run = run_frames(Path::new(path), &pad, 8, clear)?;
@@ -386,6 +606,9 @@ pub fn check(repo: &Path) -> Result<String, String> {
                 "{name} pad screen shows cream and gold at {}x{}. It does not publish system RAM.",
                 frame.width, frame.height
             ));
+        }
+        if *name == "mesen-s" {
+            pad_mesen = Some(frame);
         }
     }
     if pad_ram < 2 {
@@ -550,8 +773,15 @@ pub fn check(repo: &Path) -> Result<String, String> {
         ("the round procedure", &bodies),
         ("the outer pair", &outers),
     ]);
+    let mut shots = String::new();
+    if let Ok(dir) = std::env::var("A22LM_SHOT_DIR") {
+        let blank_frame = blank_mesen.ok_or("mesen-s drew no blank frame")?;
+        let pad_frame = pad_mesen.ok_or("mesen-s drew no pad frame")?;
+        write_readme_shots(Path::new(&dir), &blank_frame, &pad_frame)?;
+        shots = " Wrote four mesen-s frames. They are not a game and not a model run.".to_string();
+    }
     Ok(format!(
-        "emu: {} cores, {matched} published the result table and matched the host integer rows. A core that returns no system RAM is not a result. The blank ROM shows cream ink and a shadow on a blue field. The pad screen shows that field and ink, and a gold cursor. That picture is an emulator framebuffer, not a console photo. H/V clocks are the latch, not a console time and not a seconds-per-token figure. {upload} It is not the matrix bench. {round} It is not the five-station model round. Issue #22 stays open.\n{}",
+        "emu: {} cores, {matched} published the result table and matched the host integer rows. A core that returns no system RAM is not a result. The blank ROM shows cream ink and a shadow on a blue field. The pad screen shows that field and ink, and a gold cursor. That picture is an emulator framebuffer, not a console photo. H/V clocks are the latch, not a console time and not a seconds-per-token figure. {upload} It is not the matrix bench. {round} It is not the five-station model round. Issue #22 stays open.{shots}\n{}",
         present.len(),
         lines.join("\n")
     ))
@@ -1146,5 +1376,61 @@ mod tests {
             rgb,
         })
         .is_err());
+    }
+
+    fn sample_frame(gold: bool) -> EmuFrame {
+        let mut rgb = vec![[0, 0, 0]; 12 * 8];
+        for y in 1..7 {
+            for x in 1..11 {
+                rgb[y * 12 + x] = [16, 49, 115];
+            }
+        }
+        rgb[3 * 12 + 4] = [238, 205, 131];
+        rgb[4 * 12 + 4] = [0, 16, 49];
+        if gold {
+            rgb[3 * 12 + 7] = [255, 164, 32];
+            rgb[3 * 12 + 8] = [255, 164, 32];
+        }
+        EmuFrame {
+            width: 12,
+            height: 8,
+            rgb,
+        }
+    }
+
+    #[test]
+    fn readme_frames_drop_overscan_and_roundtrip_the_png() {
+        let blank = sample_frame(false);
+        let pad = sample_frame(true);
+        let cropped = crop_black(&blank);
+        assert_eq!((cropped.width, cropped.height), (10, 6));
+        assert_eq!(cropped.rgb[0], [16, 49, 115]);
+        let boot = scale_nearest(&cropped, 2);
+        assert_eq!((boot.width, boot.height), (20, 12));
+        assert_eq!(boot.rgb[0], [16, 49, 115]);
+        let title = bbox(&blank, |px| is_cream(px) || is_shadow(px), 1).expect("ink");
+        assert!(title.rgb.contains(&[238, 205, 131]));
+        assert!(title.rgb.contains(&[0, 16, 49]));
+        assert!(!title.rgb.contains(&[255, 164, 32]));
+        let png = encode_png(&scale_nearest(&title, 2)).expect("png");
+        assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+        let width = u32::from_be_bytes(png[16..20].try_into().expect("w"));
+        let height = u32::from_be_bytes(png[20..24].try_into().expect("h"));
+        assert_eq!((width, height), (title.width * 2, title.height * 2));
+        let dir = std::env::temp_dir().join(format!("a22lm-shot-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("dir");
+        write_readme_shots(&dir, &blank, &pad).expect("shots");
+        for name in ["boot.png", "pad.png", "title.png", "cursor.png"] {
+            let bytes = fs::read(dir.join(name)).expect(name);
+            assert_eq!(&bytes[..8], &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+        }
+        let link = std::env::temp_dir().join(format!("a22lm-shot-link-{}", std::process::id()));
+        let _ = fs::remove_file(&link);
+        std::os::unix::fs::symlink(&dir, &link).expect("link");
+        let err = write_readme_shots(&link, &blank, &pad).expect_err("symlink");
+        assert!(err.contains("not a real directory"), "{err}");
+        let _ = fs::remove_file(&link);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
