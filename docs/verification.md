@@ -265,3 +265,14 @@ reveals an authored archive transcript on the same row used for the live
 relay. The pulse route reads "THREE BELLS THEN HOME" and the stamp route
 reads "I KEPT THE LAMP LIT". The model-free replay checks both transcripts
 and both endings after reading them.
+
+### Full controller turn after cancellation
+
+The 256-position FastROM terminal at SHA-256
+`3be22146cb74c9b1cd7c0b31b8ba0876700c88ea7c3974aa71c209d9815a84aa`
+passed the AS-cancel, edit, AQ-resubmit replay in Mesen-S and Snes9x.
+The cartridge encoded AQ as `1 410 447 473`. T1/T2 matched all 253
+continuation IDs, the 87,040-byte final cache, 512 logits and layer
+receipts. Both cores displayed the first piece at frame 2,217 after Start
+at frame 250, and matched the final scrolled transcript and FULL gauge.
+The model repeated several sentences during this turn.
