@@ -5,6 +5,9 @@
 .smart
 .include "hw.inc"
 .segment "CODE"
+.ifdef FIRST_LAYER
+    jmp layer_body
+.endif
 
 ; Select the instruction addressing mode as well as the register address.
 ; WRAM operands are valid in both cartridge mirrors.
@@ -343,8 +346,28 @@ phase:
     stz a:RS_SAT
     sep #$20
     .a8
-    ldy #INPUT_TOKEN
-    jsr load_embedding
+    .ifdef FIRST_LAYER
+        .if ::FIRST_LAYER > 0
+            rep #$20
+            .a16
+            ldx #0
+@carry:
+            lda a:FF_END,x
+            sta a:EMB_OUT,x
+            inx
+            inx
+            cpx #128
+            bne @carry
+            sep #$20
+            .a8
+        .else
+            ldy #INPUT_TOKEN
+            jsr load_embedding
+        .endif
+    .else
+        ldy #INPUT_TOKEN
+        jsr load_embedding
+    .endif
     rep #$20
     .a16
     lda #EMB_OUT
@@ -434,6 +457,9 @@ phase:
     .a8
     add_residual EMB_OUT, BOS_WO, BOS_RES, BOS_CLAMPS+4
     jsr finish_bos_layer
+.ifdef FIRST_LAYER
+    .include "first_position.inc"
+.endif
 .ifdef TIMED
     ldx #14
     jsr mark
@@ -453,6 +479,8 @@ phase:
 done:
     bra done
 .endproc
+
+layer_body = reset::body
 
 .byte "5A22LM-PROJECTIONS", 0
 .ifdef BANKED

@@ -1,4 +1,4 @@
-//! One-bank probe of two layer-zero matrix products at the BOS position.
+//! Cartridge probes for checkpoint projections and the complete first position.
 use crate::{
     audit::find_tool,
     convert,
@@ -428,12 +428,12 @@ struct Build<'a> {
     scales: Option<[(u8, u8); 2]>,
 }
 
-fn build(
+fn assemble(
     repo: &Path,
     scratch: &Path,
     options: &Build<'_>,
-    matrices: [(&[i8], &[i8]); 2],
-) -> Result<(Vec<u8>, Vec<i32>), String> {
+    layer: Option<usize>,
+) -> Result<Vec<u8>, String> {
     let Build {
         from_token,
         display,
@@ -484,6 +484,11 @@ fn build(
         args.extend(["-D", def]);
     }
     let mut bank_defs = Vec::new();
+    let layer_key = |key: &str| key.replacen("l0_", &format!("l{}_", layer.unwrap_or(0)), 1);
+    if let Some(n) = layer {
+        bank_defs.push(format!("FIRST_LAYER={n}"));
+        bank_defs.push(format!("NEXT_BANK={}", 10 + n + if fast { 128 } else { 0 }));
+    }
     if let Some(pack) = packed {
         bank_defs.push("BANKED".to_string());
         for (name, key) in [
@@ -495,7 +500,8 @@ fn build(
             ("W1", "l0_w1 weights"),
             ("W3", "l0_w3 weights"),
         ] {
-            let off = *pack.offsets.get(key).ok_or("missing packed projection")?;
+            let key = layer_key(key);
+            let off = *pack.offsets.get(&key).ok_or("missing packed projection")?;
             bank_defs.push(format!(
                 "{name}_BANK={}",
                 off / 32768 + if fast { 128 } else { 0 }
@@ -530,7 +536,12 @@ fn build(
             ("norms", "NG"),
             ("lookup tables", "NL"),
         ] {
-            let offset = pack.offsets[key];
+            let offset = pack.offsets[&layer_key(key)]
+                + if tag == "NG" {
+                    layer.unwrap_or(0) * 256
+                } else {
+                    0
+                };
             bank_defs.push(format!(
                 "{tag}_BANK={}",
                 offset / 32768 + if fast { 128 } else { 0 }
@@ -548,7 +559,24 @@ fn build(
     args.push(path(&src)?);
     run_tool(&ca, &args)?;
     run_tool(&ld, &["-C", path(&cfg)?, "-o", path(&out)?, path(&obj)?])?;
-    let mut rom = fs::read(out).map_err(|e| e.to_string())?;
+    fs::read(out).map_err(|e| e.to_string())
+}
+
+fn build(
+    repo: &Path,
+    scratch: &Path,
+    options: &Build<'_>,
+    matrices: [(&[i8], &[i8]); 2],
+) -> Result<(Vec<u8>, Vec<i32>), String> {
+    let Build {
+        from_token,
+        fast,
+        kernel,
+        packed,
+        position,
+        ..
+    } = *options;
+    let mut rom = assemble(repo, scratch, options, None)?;
     let at = rom
         .windows(MARKER.len())
         .position(|w| w == MARKER)
@@ -594,6 +622,119 @@ fn build(
         return Err("projection speed header mismatch".into());
     }
     Ok((rom, sums))
+}
+
+fn first_image(
+    repo: &Path,
+    scratch: &Path,
+    pack: &layout::Packed,
+    fast: bool,
+) -> Result<Vec<u8>, String> {
+    let opts = Build {
+        fast,
+        kernel: Kernel::Chain,
+        packed: Some(pack),
+        token: 1,
+        position: 0,
+        scales: Some([(0, 0); 2]),
+        wram_dp: false,
+        from_token: true,
+        display: false,
+        timed: false,
+        phase: None,
+    };
+    let mut rom = pack.image.clone();
+    for (layer, bank) in [0, 10, 11, 12, 13].into_iter().enumerate() {
+        if pack.offsets.values().any(|&offset| offset / 32768 == bank) {
+            return Err(format!("layer code overlaps payload in bank {bank}"));
+        }
+        let code = assemble(repo, scratch, &opts, Some(layer))?;
+        let len = if layer == 0 {
+            32768
+        } else {
+            code.windows(MARKER.len())
+                .position(|w| w == MARKER)
+                .ok_or("missing layer directory")?
+                + MARKER.len()
+        };
+        rom[bank * 32768..bank * 32768 + len].copy_from_slice(&code[..len]);
+    }
+    sfc::fix_lorom_checksum(&mut rom)?;
+    if sfc::inspect(&rom)?.fastrom != fast {
+        return Err("first-position header mismatch".into());
+    }
+    Ok(rom)
+}
+
+fn verify_first(wram: &[u8], logits: &[i16], kv: &[u8], token: usize) -> Result<(), String> {
+    if wram.get(0x10) != Some(&1) || wram.get(4) != Some(&5) {
+        return Err("incomplete first position".into());
+    }
+    if wram.get(0x2000..0x2000 + 340) != Some(kv) {
+        return Err("first-position KV mismatch".into());
+    }
+    for (i, &value) in logits.iter().enumerate() {
+        if wram.get(0x1800 + 2 * i..0x1802 + 2 * i) != Some(&value.to_le_bytes()) {
+            return Err(format!(
+                "first-position classifier row {i} differs from {value}"
+            ));
+        }
+    }
+    if wram.get(0x1c00..0x1c02) != Some(&(token as u16).to_le_bytes()) {
+        return Err("first-position greedy token mismatch".into());
+    }
+    Ok(())
+}
+
+pub fn first_token(repo: &Path, args: &[String]) -> Result<String, String> {
+    let temp = Scratch::new("first-token")?;
+    let model = flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
+    let tok = flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
+    convert::convert_stock(&model, &tok, temp.path(), false, false)?;
+    let pack = layout::from_tables(temp.path())?;
+    let mut reference = IntTransformer::load(temp.path())?;
+    let logits = reference.forward(1, 0);
+    let kv = reference.pack_prefix_kv(1)?;
+    let token = reference.sample_next(&logits, 1, 16, 0, &[], false).0;
+    let mut lines = Vec::new();
+    for fast in [false, true] {
+        let rom = first_image(repo, temp.path(), &pack, fast)?;
+        let cpu = Cpu::first_position(
+            &rom,
+            &RunOptions {
+                fast: false,
+                nmi_at: None,
+                bad_nmi: false,
+            },
+        )?;
+        verify_first(&cpu.wram, &logits, &kv, token)?;
+        let mode = if fast { "FastROM" } else { "SlowROM" };
+        lines.push(format!(
+            "{mode} {}: five KV records, 512 logits and greedy token {token} match",
+            sfc::sha256_hex(&rom)
+        ));
+        if args.iter().any(|arg| arg == "--emu") {
+            let mut matches = 0;
+            for &(name, path) in emu::CORES {
+                if !Path::new(path).is_file() {
+                    continue;
+                }
+                let run = emu::run_core(Path::new(path), &rom, 0x10, 1, 1500, name == "snes9x")?;
+                if run.wram.is_empty() {
+                    continue;
+                }
+                verify_first(&run.wram, &logits, &kv, token)?;
+                matches += 1;
+                lines.push(format!("{mode} {name}: matched"));
+            }
+            if matches < 2 {
+                return Err(format!(
+                    "only {matches} independent cores returned first-position results"
+                ));
+            }
+        }
+    }
+    Ok(lines.join("\n"))
 }
 
 fn compare_vector_pair(
@@ -961,6 +1102,26 @@ mod tests {
         let mut damaged = cpu.wram;
         damaged[0x1e80 + 126] ^= 1;
         assert!(compare_ff(&damaged, &f).is_err());
+
+        let logits = model.forward(1, 0);
+        let kv = model.pack_prefix_kv(1).unwrap();
+        let token = model.sample_next(&logits, 1, 16, 0, &[], false).0;
+        let rom = first_image(&repo, dir.path(), &pack, true).unwrap();
+        let cpu = Cpu::first_position(
+            &rom,
+            &RunOptions {
+                fast: false,
+                nmi_at: None,
+                bad_nmi: false,
+            },
+        )
+        .unwrap();
+        verify_first(&cpu.wram, &logits, &kv, token).unwrap();
+        for address in [0x2000 + 339, 0x1800 + 1023, 0x1c00] {
+            let mut damaged = cpu.wram.clone();
+            damaged[address] ^= 1;
+            assert!(verify_first(&damaged, &logits, &kv, token).is_err());
+        }
     }
 
     #[test]

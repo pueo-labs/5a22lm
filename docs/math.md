@@ -395,3 +395,23 @@ Both stock mappings match Rust on the complete layer-zero residual in
 Mesen-S and Snes9x. CI runs a nonzero synthetic checkpoint through the same
 path and rejects a changed final word. At positions above zero this
 diagnostic still checks the current Q/K/V record with a separate W2 probe.
+
+
+### First greedy token
+
+The `first-token --emu` diagnostic takes BOS ID 1 at position zero. All five
+layers run on the stock 5A22 using their own packed weights, row scales and
+Q11 normalization gains. Four layer-specialized copies of the assembly occupy
+otherwise unused 32 KiB LoROM banks $0A through $0D. Each layer carries its
+64-word residual forward in WRAM and preserves its 68-byte KV record at
+$7E:2000 + 68 * layer. Final RMSNorm feeds the shared embedding matrix. Its
+512 width-64 dots fit signed 24 bits (absolute bound 64 * 128 * 128), and the
+classifier rescales to signed Q9. A strict signed maximum keeps the first ID
+on ties. No host activation enters the cartridge.
+
+Mesen-S and Snes9x matched all 340 cache bytes, all 512 logits and greedy ID
+403 against the integer reference on both mappings. This checks the first
+position only. The local SlowROM SHA-256 was
+`dd7b740ad946a72170da7010b9146f52bc5d47da4d71d868e33253d1adbb7869`
+and FastROM was
+`589dcb3f3e06a4e474d6033d009637d431ae3309c884954eb6651d5172f1d9ca`.

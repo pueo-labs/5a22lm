@@ -86,16 +86,20 @@ pub struct RunOptions {
 
 impl Cpu {
     pub fn run(rom: &[u8], opts: &RunOptions) -> Result<Cpu, String> {
-        Self::run_inner(rom, opts, false)
+        Self::run_inner(rom, opts, false, false)
     }
 
     /// Same run as `run`, and it also records ROM data reads and `$420D` writes.
     /// Instruction fetches are not recorded. `clocks` matches `run`.
     pub(crate) fn run_traced(rom: &[u8], opts: &RunOptions) -> Result<Cpu, String> {
-        Self::run_inner(rom, opts, true)
+        Self::run_inner(rom, opts, true, false)
     }
 
-    fn run_inner(rom: &[u8], opts: &RunOptions, trace: bool) -> Result<Cpu, String> {
+    pub(crate) fn first_position(rom: &[u8], opts: &RunOptions) -> Result<Cpu, String> {
+        Self::run_inner(rom, opts, false, true)
+    }
+
+    fn run_inner(rom: &[u8], opts: &RunOptions, trace: bool, first_position: bool) -> Result<Cpu, String> {
         if !matches!(rom.len(), 32768 | 524288) {
             return Err(format!("bench ROM is {} bytes, expected 32768 or 524288", rom.len()));
         }
@@ -131,14 +135,26 @@ impl Cpu {
         }
         let reset = u16::from_le_bytes([cpu.rom[0x7FFC], cpu.rom[0x7FFD]]);
         cpu.pc = reset;
+        let mut stage = 0;
+        let mut stage_start = 0;
         let mut nmi_fired = false;
         loop {
             cpu.step()?;
             cpu.steps += 1;
+            if first_position && cpu.wram[4] != stage {
+                if cpu.wram[4] != stage + 1 || stage == 5 {
+                    return Err("invalid first-position layer transition".into());
+                }
+                stage = cpu.wram[4];
+                stage_start = cpu.steps;
+            }
             if cpu.wram[0x0010] == 1 {
+                if first_position && stage != 5 {
+                    return Err("first-position ROM stopped before layer five".into());
+                }
                 break;
             }
-            if cpu.steps > STEP_CAP {
+            if cpu.steps - stage_start > STEP_CAP {
                 return Err("bench ROM exceeded the step cap".to_string());
             }
             if !nmi_fired && opts.nmi_at == Some(cpu.steps) {

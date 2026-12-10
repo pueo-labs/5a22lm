@@ -1,5 +1,5 @@
 //! Offline host CLI for 5a22lm. Verbs: doctor, audit, hygiene, build,
-//! rom-check, mac-check, layout, tokenize, projection, convert, t3, t0, fixup, prefill, context, tools,
+//! rom-check, mac-check, layout, tokenize, first-token, projection, convert, t3, t0, fixup, prefill, context, tools,
 //! prefix, stress, agent, emu, and all.
 
 mod agent;
@@ -65,6 +65,7 @@ fn dispatch() -> Result<(), String> {
         "layout" => finish("layout", json, layout::check(&repo, &args)),
         "pad-live" => finish("pad-live", json, emu::pad_live(&repo)),
         "tokenize" => finish("tokenize", json, tokenizer_cart::check(&repo, &args)),
+        "first-token" => finish("first-token", json, projection::first_token(&repo, &args)),
         "projection" => finish("projection", json, projection::check(&repo, &args)),
         "t0" => finish("t0", json, t0::check(&repo)),
         "convert" => cmd_convert(&repo, &args, json),
@@ -79,7 +80,7 @@ fn dispatch() -> Result<(), String> {
         "emu" => finish("emu", json, emu::check(&repo)),
         "all" => cmd_all(&repo, json),
         other => Err(format!(
-            "unknown verb '{other}'. Verbs: doctor, audit, hygiene, build, rom-check, mac-check, layout, tokenize, projection, convert, t3, t0, fixup, prefill, context, tools, prefix, stress, agent, emu, all"
+            "unknown verb '{other}'. Verbs: doctor, audit, hygiene, build, rom-check, mac-check, layout, tokenize, first-token, projection, convert, t3, t0, fixup, prefill, context, tools, prefix, stress, agent, emu, all"
         )),
     }
 }
@@ -494,6 +495,8 @@ VERBS:
             Dry-run a compact bank map and compare every payload with canonical-v1.
   pad-live  Verify auto-joypad transitions on the rendered screen with local emulators.
   tokenize --text <prompt> [--tokenizer <path>] [--no-bos] [--eos] [--emu] [--json]
+  first-token [--model <path>] [--tokenizer <path>] [--emu] [--json]
+            Compare all five BOS cache records, 512 logits and the greedy choice.
   projection [--model <path>] [--tokenizer <path>] [--emu] [--timing] [--display] [--banked] [--scaled] [--from-token] [--direct-page ppu|wram] [--kernel textbook|word|chain] [--phase N] [--position P] [--json]
             Check layer-zero Wq and W2 raw sums at the selected position in both LoROM builds.
   convert   [--model <path>] [--tokenizer <path>] [--out <dir>] [--dry-run]
