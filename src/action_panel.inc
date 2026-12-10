@@ -67,6 +67,16 @@
     inx
     bra @prompt
 @route:
+    lda f:$7e38b4
+    beq @method_line
+    dec a
+    asl a
+    tax
+    lda a:replies,x
+    tay
+    ldx #5*64+2
+    jsr action_line
+@method_line:
     lda f:$7e3822
     beq @first
     ldy #phrase
@@ -91,7 +101,13 @@
     jsr upload
     rep #$20
     .a16
+    lda f:$7e38b4
+    beq :+
+    lda #3
+    bra @publish
+:
     lda #1
+@publish:
     sta f:$7e38b0
     lda a:$4218
     sta a:$0540
@@ -127,11 +143,18 @@
     txa
     bit #$8000
     bne @back
+    bit #$0040
+    beq @accept
+    jmp @follow
+@accept:
     bit #$0080
     beq @poll
     lda f:$7e38b0
     cmp #1
+    beq :+
+    cmp #3
     bne @poll
+:
     lda f:$7e381c
     cmp #5
     bcs @back
@@ -147,12 +170,66 @@
     ldy #again
     ldx #15*64+2
     jsr action_line
+    lda f:$7e38b4
+    bne @show_accept
+    lda f:$7e38b2
+    cmp #5
+    beq @show_accept
+    ldy #follow
+    ldx #17*64+2
+    jsr action_line
+@show_accept:
     jsr upload
     rep #$20
     .a16
     lda #2
     sta f:$7e38b0
-    bra @poll
+    jmp @poll
+@follow:
+    lda f:$7e38b0
+    cmp #2
+    bne @stay
+    lda f:$7e38b4
+    bne @stay
+    lda f:$7e38b2
+    beq @stay
+    cmp #5
+    bcs @stay
+    sta f:$7e38b4
+    ; Each allowlisted observation has a length word and up to six token IDs.
+    dec a
+    asl a
+    tax
+    lda a:observations,x
+    tay
+    lda a:0,y
+    beq @stay
+    cmp #7
+    bcs @stay
+    sta a:$70
+    lda a:$1f4e
+    cmp #6
+    bcs @stay
+    asl a
+    tax
+@append:
+    iny
+    iny
+    lda a:0,y
+    sta f:$7e3900,x
+    inx
+    inx
+    dec a:$70
+    bne @append
+    txa
+    lsr a
+    sta a:$1f4e
+    lda #0
+    sta f:$7e38b0
+    sta f:$7e38b2
+    jml f:$008006
+@stay:
+    jmp @poll
 upload:
     sep #$20
     .a8
@@ -193,6 +270,10 @@ single: .asciiz "FIRST TOKEN"
 phrase: .asciiz "FULL PHRASE"
 confirm: .asciiz "A  ACCEPT   B  EDIT"
 again: .asciiz "ACCEPTED    B  EDIT"
+follow: .asciiz "X  FOLLOW UP"
+observations: .word obs,obs+14,obs+28,obs+42,obs+56
+.byte "STATION-OBSERVATIONS",0
+obs: .res 70
 names: .word see,say,hold,play,want
 see: .asciiz "SEE"
 say: .asciiz "SAY"

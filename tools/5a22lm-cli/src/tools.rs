@@ -449,6 +449,10 @@ pub(crate) fn token_logp(logits: &[i16], tid: usize) -> Result<f64, String> {
     Ok(probs[tid].max(1e-12).ln())
 }
 
+pub(crate) fn observation_ids(tok: &Tokenizer) -> [Vec<usize>; TOOL_COUNT] {
+    TOOLS.map(|tool| tok.encode(tool.observation, false, false))
+}
+
 pub(crate) fn phrase_ids(tok: &Tokenizer) -> [Vec<usize>; TOOL_COUNT] {
     TOOLS.map(|tool| tok.encode(tool.phrase, false, false))
 }

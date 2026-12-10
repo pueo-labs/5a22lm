@@ -13,6 +13,9 @@
 .ifdef TERMINAL_INPUT
     ; All layer banks reach the editor through this fixed bank-zero entry.
     jmp edit_again
+.ifdef ACTION_INPUT
+    jmp action_next_entry
+.endif
 .elseif .defined(NIGHT_ENTRY)
     jmp abort_night
     jmp start_night
@@ -457,6 +460,7 @@ edit_entry:
     lda #0
     sta f:$7e38b0
     sta f:$7e38b2
+    sta f:$7e38b4
 .endif
     lda #0
     tcd
@@ -468,6 +472,29 @@ edit_entry:
     jsl f:$8e8000
 .else
     jsl f:$0e8000
+.endif
+.ifdef ACTION_INPUT
+    rep #$30
+    .a16
+    .i16
+    lda a:SEQ_PREFIX_LEN
+    asl a
+    tax
+@copy_prompt:
+    dex
+    dex
+    lda a:$1f76,x
+    sta f:$7e3900,x
+    cpx #0
+    bne @copy_prompt
+action_next:
+    rep #$30
+    .a16
+    .i16
+    ldx #$01ff
+    txs
+    lda #0
+    tcd
 .endif
     rep #$30
     .a16
@@ -587,7 +614,9 @@ phase:
                 bcs @generated
                 asl a
                 tax
-.ifdef TERMINAL_INPUT
+.ifdef ACTION_INPUT
+                lda f:$7e3900,x
+.elseif .defined(TERMINAL_INPUT)
                 lda a:$1f76,x
 .else
                 lda seq_prompt_ids,x
@@ -736,6 +765,9 @@ done:
 
 .ifdef TERMINAL_INPUT
 edit_again = reset::edit_entry
+.ifdef ACTION_INPUT
+action_next_entry = reset::action_next
+.endif
 .endif
 .ifdef NIGHT_ENTRY
 start_night = reset::night_entry

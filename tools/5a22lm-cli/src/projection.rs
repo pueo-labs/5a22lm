@@ -699,6 +699,22 @@ enum ForwardMode<'a> {
     Resident { positions: u16, prompt: &'a [usize], blob: &'a [u8], model_sha: &'a str, night: Option<&'a crate::ref_model::Tokenizer> },
 }
 
+fn install_observations(pad: &mut [u8], tok: &crate::ref_model::Tokenizer) -> Result<(), String> {
+    let marker = b"STATION-OBSERVATIONS\0";
+    let at = pad.windows(marker.len()).position(|w| w == marker)
+        .ok_or("missing observation bank")? + marker.len();
+    let rows = pad.get_mut(at..at + 70).ok_or("observation bank truncated")?;
+    for (row, ids) in rows.as_chunks_mut::<14>().0.iter_mut().zip(crate::tools::observation_ids(tok)) {
+        if !(1..=6).contains(&ids.len()) || ids.iter().any(|&id| id >= 512) {
+            return Err("observation outside vocabulary or budget".into());
+        }
+        for (dst, word) in row.as_chunks_mut::<2>().0.iter_mut().zip(std::iter::once(ids.len()).chain(ids)) {
+            dst.copy_from_slice(&(word as u16).to_le_bytes());
+        }
+    }
+    Ok(())
+}
+
 fn forward_image(
     repo: &Path,
     scratch: &Path,
@@ -714,7 +730,7 @@ fn forward_image(
     let (tools_only, positions, prompt) = match mode {
         ForwardMode::Keyboard { positions, .. } => (false, positions, &[][..]),
         ForwardMode::First { tools_only } => (tools_only, 1, &[][..]),
-        ForwardMode::ActionDesk { .. } => (false, 10, &[][..]),
+        ForwardMode::ActionDesk { .. } => (false, 16, &[][..]),
         ForwardMode::Sequence { positions, prompt, .. } | ForwardMode::Phrases { positions, prompt, .. } | ForwardMode::SceneCold { positions, prompt } | ForwardMode::Resident { positions, prompt, .. } => {
             if !(2..=256).contains(&positions)
                 || prompt.len() > 16
@@ -785,6 +801,9 @@ fn forward_image(
         }
         let mut pad = crate::padbench::link_screen(repo, &defines)?;
         crate::padbench::install_display_pieces(&mut pad, tok)?;
+        if matches!(mode, ForwardMode::ActionDesk { .. }) {
+            install_observations(&mut pad, tok)?;
+        }
         let encoder = crate::tokenizer_cart::live_image(repo, tok)?;
         for (bank, code) in [(14, pad), (15, encoder)] {
             let block = &mut rom[bank * 32768..(bank + 1) * 32768];
@@ -1060,6 +1079,12 @@ fn replay_action_rows(
         },
     )?;
     sfc::preflight(&image)?;
+    let run = emu::drive(core, &image, Some((0x10, 1)), 60_000, false, None)?;
+    if run.wram[0x10] != 1 { return Err("native phrase replay did not finish".into()); }
+    verify_action_round(tables, prompt, actions, dispatch, &image, &run)
+}
+
+fn verify_action_round(tables: &Path, prompt: &[usize], actions: &[Vec<usize>;5], dispatch: &[usize;5], image: &[u8], run: &emu::EmuRun) -> Result<String,String> {
     let mut oracle = IntTransformer::load(tables)?;
     let (base, pos) = crate::tools::prefill(&mut oracle, prompt)?;
     let prefix_cache = oracle.pack_prefix_kv(pos)?;
@@ -1094,7 +1119,6 @@ fn replay_action_rows(
             }
         }
     }
-    let run = emu::drive(core, &image, Some((0x10, 1)), 60_000, false, None)?;
     let w = &run.wram;
     verify_cached_positions(w, &prefix_cache, pos)?;
     let word = |i: usize| u16::from_le_bytes([w[i], w[i + 1]]);
@@ -1102,7 +1126,6 @@ fn replay_action_rows(
         || i32::from(word(0x381e)) != gap
         || usize::from(word(0x3820)) != first
         || usize::from(word(0x3822)) != terms.len()
-        || w[0x10] != 1
     {
         return Err(format!(
             "native phrase routing differs: winner {} gap {} first {} terms {} done {}",
@@ -1130,7 +1153,7 @@ fn replay_action_rows(
     };
     Ok(format!(
         "FastROM {}: prompt IDs {prompt:?}, first tool {first}, Q9 margin {gap}, {} checked token scores, costs {sums:?}, selected tool {winner}, floating phrase winner {float:?}, {} preserved prefix KV bytes, {} emulator frames.",
-        sfc::sha256_hex(&image),
+        sfc::sha256_hex(image),
         terms.len(),
         prefix_cache.len(),
         run.frames
@@ -1303,12 +1326,20 @@ fn accept_as(frame: u32) -> u16 {
         editor_buttons(frame)
     }
 }
+fn follow_as(frame: u32) -> u16 {
+    if (3060..=3074).contains(&frame) { 1 << 9 } else { accept_as(frame) }
+}
+
 fn accept_aq(frame: u32) -> u16 {
     if (16500..=16515).contains(&frame) {
         1 << 8
     } else {
         cancel_buttons(frame)
     }
+}
+
+fn follow_aq(frame: u32) -> u16 {
+    if (16560..=16574).contains(&frame) { 1 << 9 } else { accept_aq(frame) }
 }
 
 pub(crate) fn action_desk(repo: &Path, args: &[String], check: bool) -> Result<String, String> {
@@ -1391,6 +1422,23 @@ pub(crate) fn action_desk(repo: &Path, args: &[String], check: bool) -> Result<S
                 "{prompt}: {name} offered at frame {}, accepted {observation} on input frame {at}",
                 run.frames
             ));
+        }
+        let actions = crate::tools::phrase_ids(&tok);
+        let dispatch = crate::tools::dispatch_rows(&tok)?;
+        let observations = crate::tools::observation_ids(&tok);
+        for (buttons, draft, index, label) in [
+            (follow_as as fn(u32) -> u16, "AS", 0, "ON"),
+            (follow_aq, "AQ", 2, "SET"),
+        ] {
+            let follow = emu::drive(&core, &rom, Some((0x38b0, 3)), 60_000, false, Some(buttons))?;
+            let mut history = tok.encode(draft, true, false);
+            history.extend(&observations[index]);
+            if usize::from(follow.wram[0x38b4]) != index + 1 || follow.wram[0x38b2] != 0 {
+                return Err("follow-up lost the first observation or committed without A".into());
+            }
+            let panel = follow.frame.as_ref().ok_or("missing follow-up panel")?;
+            emu::terminal_text_row(panel, 5, label)?;
+            receipts.push(verify_action_round(temp.path(), &history, &actions, &dispatch, &rom, &follow)?);
         }
         return Ok(format!(
             "Action desk {}, {}",
@@ -1886,7 +1934,7 @@ pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, Str
         .map(|i| format!("ring {i} bell ").into_bytes())
         .collect();
     vocab[0] = b"ring the bell three times. then play a song! listen for the echo. ".to_vec();
-    for (id, text) in [(400, " "), (401, "A"), (402, "S")] {
+    for (id, text) in [(400, " "), (401, "A"), (402, "S"), (403, "  ")] {
         vocab[id] = text.as_bytes().to_vec();
     }
     let tok = crate::ref_model::Tokenizer {
@@ -1923,6 +1971,10 @@ pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, Str
     let frame=accepted.frame.as_ref().ok_or("missing synthetic action receipt")?;
     for (row,line) in [(4,"AS"),(7,"FIRST TOKEN"),(10,"SEE"),(13,"ON"),(15,"ACCEPTED    B  EDIT")] { emu::terminal_text_row(frame,row,line)?; }
     if accepted.wram[0x38b0..0x38b4]!=[2,0,1,0] {return Err("synthetic action was not confirmed".into());}
+    let follow = emu::drive(core, &desk, Some((0x38b0,3)), 60_000, false, Some(follow_as))?;
+    let mut history = prompt.clone();
+    history.extend(&crate::tools::observation_ids(&tok)[0]);
+    verify_action_round(scratch.path(), &history, &actions, &legal, &desk, &follow)?;
     model.reset_cache();
     let mut ids = Vec::new();
     let mut residuals = Vec::new();
