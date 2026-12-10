@@ -1276,7 +1276,7 @@ fn verify_night(
             pending_phases.push(phase);
             // Isolate the birds from the beam and text. Comparing displayed
             // pixels also catches an accidentally blank animation asset.
-            let birds: Vec<_> = frame.rgb.chunks_exact(256).skip(48).take(12)
+            let birds: Vec<_> = frame.rgb.as_chunks::<256>().0.iter().skip(48).take(12)
                 .flat_map(|row| row[207..231].iter().copied()).collect();
             bird_frames.push(birds);
             language.check(&frame, 21, "Y  LOW HIGH LOW HIGH")?;
