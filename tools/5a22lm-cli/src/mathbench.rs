@@ -32,6 +32,57 @@ pub fn check(repo: &Path) -> Result<String, String> {
     ))
 }
 
+/// Check the three-product candidate against the unrounded four-product oracle.
+/// This host experiment reads the converter's emitted signed Q14 words.
+pub(crate) fn rope_study() -> Result<String, String> {
+    let model = IntTransformer::from_luts(&convert::build_luts())?;
+    if model.rope_cos[..4] != [16384; 4] || model.rope_sin[..4] != [0; 4] {
+        return Err("position-zero RoPE coefficients are not the identity".into());
+    }
+    let edges = [i16::MIN, -32767, -16384, -8192, -1, 0, 1, 8192, 16384, 32766, i16::MAX];
+    let mut cases = 0;
+    let mut saturated = 0;
+    let mut halfway = 0;
+    let mut peak_coefficient = 0;
+    let mut peak_raw = 0;
+    let mut broken = 0;
+    for (&c, &s) in model.rope_cos.iter().zip(&model.rope_sin) {
+        let (c, s) = (i32::from(c), i32::from(s));
+        peak_coefficient = peak_coefficient.max((c+s).abs()).max((c-s).abs());
+        if peak_coefficient > 23171 { return Err("RoPE coefficient exceeds the Q14 bound".into()); }
+        for &a in &edges {
+            for &b in &edges {
+                let opposite = (a ^ b) < 0;
+                let selected = if opposite { a.checked_add(b) } else { a.checked_sub(b) }
+                    .ok_or("selected RoPE input does not fit i16")?;
+                let (a,b) = (i32::from(a), i32::from(b));
+                let t = c * i32::from(selected);
+                let result = if opposite {
+                    [t.checked_sub((c+s)*b), t.checked_add((s-c)*a)]
+                } else {
+                    [t.checked_add((c-s)*b), ((s+c)*a).checked_sub(t)]
+                };
+                let (a64,b64,c64,s64) = (i64::from(a), i64::from(b), i64::from(c), i64::from(s));
+                let oracle = [a64*c64-b64*s64, a64*s64+b64*c64];
+                for (got, raw) in result.into_iter().zip(oracle) {
+                    let value = got.ok_or("factored RoPE partial exceeds i32")?;
+                    if i64::from(value) != raw { return Err("raw RoPE output differs".into()); }
+                    peak_raw = peak_raw.max(raw.abs());
+                    halfway += usize::from(raw.unsigned_abs() % 16384 == 8192);
+                    saturated += usize::from(i16::try_from(rshift_round_signed(raw,14)).is_err());
+                }
+                let truncated = i64::from((a as i16).wrapping_sub(b as i16));
+                broken += usize::from(c64*truncated + (c64-s64)*b64 != oracle[0]);
+                cases += 1;
+            }
+        }
+    }
+    if halfway == 0 || saturated == 0 || broken == 0 {
+        return Err("RoPE directed study missed rounding, saturation or the broken control".into());
+    }
+    Ok(format!("RoPE host study: {cases} input pairs, maximum absolute c+s or c-s {peak_coefficient}, maximum absolute raw output {peak_raw}, {halfway} half-way outputs, {saturated} saturated outputs, {broken} differences with an unconditional wrapping subtraction. Raw pairs matched before the common final Q14 rounding."))
+}
+
 pub(crate) fn linked_rom(repo: &Path) -> Result<Vec<u8>, String> {
     link_bench(repo, &convert::build_luts())
 }

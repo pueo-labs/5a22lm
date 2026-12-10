@@ -434,7 +434,7 @@ fn assemble(
     options: &Build<'_>,
     layer: Option<usize>,
     tools_only: bool,
-    positions: u8,
+    positions: u16,
     live: bool,
 ) -> Result<Vec<u8>, String> {
     let Build {
@@ -655,8 +655,8 @@ const FIRST_CODE_BANKS: [usize; 5] = [0, 10, 11, 12, 13];
 
 enum ForwardMode<'a> {
     First { tools_only: bool },
-    Keyboard { positions: u8, tokenizer: &'a crate::ref_model::Tokenizer },
-    Sequence { positions: u8, prompt: &'a [usize] },
+    Keyboard { positions: u16, tokenizer: &'a crate::ref_model::Tokenizer },
+    Sequence { positions: u16, prompt: &'a [usize] },
 }
 
 fn forward_image(
@@ -675,7 +675,8 @@ fn forward_image(
         ForwardMode::Keyboard { positions, .. } => (false, positions, &[][..]),
         ForwardMode::First { tools_only } => (tools_only, 1, &[][..]),
         ForwardMode::Sequence { positions, prompt } => {
-            if !(2..=16).contains(&positions)
+            if !(2..=256).contains(&positions)
+                || prompt.len() > 16
                 || prompt.len() > usize::from(positions)
                 || prompt.first() != Some(&1)
                 || prompt.iter().any(|&id| id >= 512)
@@ -836,11 +837,11 @@ fn verify_first(
 }
 
 fn verify_sequence(wram: &[u8], ids: &[usize], cache: &[u8], logits: &[i16]) -> Result<(), String> {
-    if wram.get(4) != Some(&((ids.len() * 6) as u8)) || wram.get(0x10) != Some(&1) {
+    if wram.get(4..6) != Some(&((ids.len() * 6) as u16).to_le_bytes()) || wram.get(0x10) != Some(&1) {
         return Err("incomplete cartridge sequence".into());
     }
     for (pos, &id) in ids.iter().enumerate() {
-        let dst = 0x1f50 + 2 * pos;
+        let dst = (if ids.len() > 16 { 0x3000 } else { 0x1f50 }) + 2 * pos;
         if wram.get(dst..dst + 2) != Some(&(id as u16).to_le_bytes()) {
             return Err(format!("greedy sequence differs at position {pos}"));
         }
@@ -873,15 +874,29 @@ fn verify_layer_trace(
     if residuals.len() != ids.len() * 5 * 64 {
         return Err("incomplete reference layer trace".into());
     }
-    for (i, &value) in residuals.iter().enumerate() {
-        let start = 0xc800 + i * 2;
-        if wram.get(start..start + 2) != Some(&value.to_le_bytes()) {
-            return Err(format!(
-                "residual mismatch at position {}, layer {}, lane {}",
-                i / 320,
-                (i / 64) % 5,
-                i % 64
-            ));
+    for (index, layer) in residuals.as_chunks::<64>().0.iter().enumerate() {
+        let pos = index / 5;
+        let layer_id = index % 5;
+        let slot = if ids.len() > 16 {
+            let crc = layer.iter().fold(0xffff, |crc, word| crate::ref_model::crc16_update_token(crc, *word as u16));
+            let at = 0x1cc00 + 2 * index;
+            if wram.get(at..at+2) != Some(&crc.to_le_bytes()) {
+                return Err(format!("layer CRC differs at position {pos}, layer {layer_id}"));
+            }
+            match pos {
+                0..=15 => pos,
+                84 => 16,
+                255 => 17,
+                _ if pos + 1 == ids.len() => 18,
+                _ => continue,
+            }
+        } else { pos };
+        let start = 0xc800 + (5 * slot + layer_id) * 128;
+        for (lane, word) in layer.iter().enumerate() {
+            let at = start + 2 * lane;
+            if wram.get(at..at+2) != Some(&word.to_le_bytes()) {
+                return Err(format!("residual mismatch at position {pos}, layer {layer_id}, lane {lane}"));
+            }
         }
     }
     let mut crc = 0xffff;
@@ -889,7 +904,7 @@ fn verify_layer_trace(
         if pos + 1 >= prompt_len {
             crc = crate::ref_model::crc16_update_token(crc, id as u16);
         }
-        let start = 0x2080 + pos * 2;
+        let start = (if ids.len() > 16 { 0x2600 } else { 0x2080 }) + pos * 2;
         if wram.get(start..start + 2) != Some(&crc.to_le_bytes()) {
             return Err(format!("generated token CRC mismatch at position {pos}"));
         }
@@ -925,7 +940,7 @@ pub(crate) fn build_terminal(repo: &Path, args: &[String]) -> Result<String, Str
     let fast = args.iter().any(|s| s == "--fastrom");
     let count = if args.iter().any(|s| s == "--count") {
         crate::flag_value(args, "--count")
-            .and_then(|s| s.parse::<u8>().ok())
+            .and_then(|s| s.parse::<u16>().ok())
             .filter(|n| (6..=16).contains(n))
             .ok_or("--count expects 6 through 16")?
     } else {
@@ -1007,9 +1022,9 @@ fn sequence_case(
     let count = match args.iter().position(|a| a == "--count") {
         Some(i) => args
             .get(i + 1)
-            .and_then(|s| s.parse::<u8>().ok())
-            .filter(|v| (2..=16).contains(v))
-            .ok_or("--count expects 2 through 16")?,
+            .and_then(|s| s.parse::<u16>().ok())
+            .filter(|v| (2..=256).contains(v))
+            .ok_or("--count expects 2 through 256")?,
         None if live => 6,
         None => 4,
     };
@@ -1083,7 +1098,7 @@ fn sequence_case(
             let crc = verify_layer_trace(&cpu.wram, &residuals, &ids, prompt.len())?;
 
             lines.push(format!(
-                "{mode} {}: input {prompt:?}, continuation {:?}, {} cache bytes and final 512 logits match. Five residuals per position and running CRC {crc:04X} match",
+                "{mode} {}: input {prompt:?}, continuation {:?}, {} cache bytes and final 512 logits match. Layer receipts and running CRC {crc:04X} match",
                 sfc::sha256_hex(&rom), &ids[prompt.len()-1..],
                 cache.len()
             ));
@@ -1787,6 +1802,36 @@ mod tests {
             let mut corrupted = cpu.wram.clone();
             corrupted[offset] ^= 1;
             assert!(verify_sequence(&corrupted, &[token, next], &cache, &next_logits).is_err());
+        }
+    }
+
+    #[test]
+    fn long_trace_checks_each_layer_and_keeps_raw_milestones() {
+        let mut ram = vec![0; 128 * 1024];
+        let ids: Vec<_> = (0..256).collect();
+        let mut residuals = Vec::new();
+        let mut token_crc = 0xffff;
+        for &pos in &ids {
+            token_crc = crate::ref_model::crc16_update_token(token_crc, pos as u16);
+            ram[0x2600+pos*2..0x2602+pos*2].copy_from_slice(&token_crc.to_le_bytes());
+            for layer in 0..5 {
+                let words: Vec<_> = (0..64).map(|i| (pos*320+layer*64+i) as i16).collect();
+                let raw: Vec<_> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+                let crc = crate::ref_model::crc16_ccitt(&raw, 0xffff);
+                let at = 0x1cc00 + (pos*5+layer)*2;
+                ram[at..at+2].copy_from_slice(&crc.to_le_bytes());
+                if let Some(slot) = match pos { 0..=15 => Some(pos), 84 => Some(16), 255 => Some(17), _ => None } {
+                    let at = 0xc800 + (slot*5+layer)*128;
+                    ram[at..at+128].copy_from_slice(&raw);
+                }
+                residuals.extend(words);
+            }
+        }
+        assert_eq!(verify_layer_trace(&ram, &residuals, &ids, 1).unwrap(), token_crc);
+        for at in [0x1cc00+(123*5+3)*2, 0xc800+(16*5+4)*128+127, 0xc800+17*640, 0x27ff] {
+            ram[at] ^= 1;
+            assert!(verify_layer_trace(&ram, &residuals, &ids, 1).is_err());
+            ram[at] ^= 1;
         }
     }
 

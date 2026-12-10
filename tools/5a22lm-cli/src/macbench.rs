@@ -316,10 +316,10 @@ fn expect_unused(index: usize, got: &Pass) -> Result<(), String> {
     Ok(())
 }
 
-fn check_nmi(rom: &[u8], fast: bool, steps: u32) -> Result<(), String> {
+fn check_nmi(rom: &[u8], fast: bool, steps: u64) -> Result<(), String> {
     let cases = directory(rom)?;
     let mut diverged = false;
-    for step in [400u32, 2_000, 8_000, steps - 1] {
+    for step in [400u64, 2_000, 8_000, steps - 1] {
         let good = Cpu::run(
             rom,
             &RunOptions {

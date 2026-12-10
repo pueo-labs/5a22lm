@@ -18,11 +18,61 @@
     ; 64 residual words for each layer and position without reusing a slot.
     rep #$20
     .a16
+.if ::SEQ_COUNT > 16
+    ; Keep every layer's raw-byte CRC plus full words at named milestones.
+    lda a:SEQ_CRC
+    pha
+    lda #$ffff
+    sta a:SEQ_CRC
+    ldx #0
+@crc_layer:
+    lda a:FF_END,x
+    jsr sequence_crc_byte
+    inx
+    cpx #128
+    bne @crc_layer
     lda a:SEQ_POS
     asl a
     asl a
     clc
     adc a:SEQ_POS
+    clc
+    adc #FIRST_LAYER
+    asl a
+    tax
+    lda a:SEQ_CRC
+    sta f:$7fcc00,x
+    pla
+    sta a:SEQ_CRC
+    lda a:SEQ_POS
+    cmp #16
+    bcc @dump_at
+    cmp #84
+    bne @last_context
+    lda #16
+    bra @dump_at
+@last_context:
+    cmp #255
+    bne @last_requested
+    lda #17
+    bra @dump_at
+@last_requested:
+    cmp #SEQ_COUNT-1
+    bne @advance
+    lda #18
+@dump_at:
+    sta a:$1c0e
+.else
+    lda a:SEQ_POS
+.endif
+    asl a
+    asl a
+    clc
+.if ::SEQ_COUNT > 16
+    adc a:$1c0e
+.else
+    adc a:SEQ_POS
+.endif
     clc
     adc #FIRST_LAYER
     .repeat 7
@@ -39,9 +89,15 @@
     iny
     cpy #128
     bne @dump
+@advance:
+.if ::SEQ_COUNT > 16
+    inc a:$0004
+.endif
     sep #$20
     .a8
+.if ::SEQ_COUNT <= 16
     inc a:$0004
+.endif
 .else
     lda #(FIRST_LAYER+1)
     sta a:$0004
@@ -150,7 +206,11 @@
     asl a
     tax
     lda a:$1c00
+.if ::SEQ_COUNT > 16
+    sta f:$7e3000,x
+.else
     sta a:SEQ_IDS,x
+.endif
     sta a:SEQ_TOKEN
     lda a:SEQ_POS
     inc a
@@ -166,7 +226,11 @@
     asl a
     tax
     lda a:SEQ_CRC
+.if ::SEQ_COUNT > 16
+    sta f:$7e2600,x
+.else
     sta f:$7e2080,x
+.endif
     inc a:SEQ_POS
     inc a:$0004
 .ifdef TERMINAL_OUTPUT

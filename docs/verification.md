@@ -108,3 +108,9 @@ The first generated piece now publishes the complete result map. Subsequent piec
 | QQ | 80 | U | 2519 | 2102 |
 
 T1/T2 matched on the six-position runs. Both Mesen-S and Snes9x returned the same frame counts per mapping. Counts end at the first checked framebuffer, including polling, prefill, inference and display. SlowROM SHA-256 is `94cdbb762fd5065aa44df9f347da07849bba266047147f7d294ca3d540c5351e`. FastROM is `a2df33bf21de6f3275e5e48cc580c21fa4075ef5ad28f92d2d39098e2c302f63`. These emulator frame counts leave a substantial wait after Start. Avoiding prompt-only classifier work and improving the measured matrix kernel are relevant next experiments.
+
+The position-zero rotary identity shortcut preserved the AS and QQ T1/T2 runs and both framebuffer checks. On AS, Start to first fragment fell from 2514 to 2497 emulated frames for SlowROM and from 2097 to 2083 for FastROM. Both local emulators agreed. The compared images, with only the identity shortcut on this six-position path, are SlowROM `08a7437db9e52b86616739c31685eadf029d3aaa3736964930272fe6c6055138` and FastROM `7ec0f4b89ef014dae53afc3e4a928d2044af31dd91ba11449a50ac58c7db3d4c`.
+
+### Long-sequence diagnostic
+
+For more than 16 positions the ROM stores one CRC-16 over all 128 raw residual bytes for each layer at each position. It additionally retains exact residual words at positions 0 through 15, 84, 255 and the final requested position. Every KV record, greedy ID, running generated-token CRC, tool decision and final logit still has an exact comparison. The stage counter is 16-bit. A test changes an intermediate layer CRC, milestone residual words and the last token CRC and requires each change to fail. The first 17-position BOS run on the Rust CPU matched 5,780 KV bytes and ended with token 401 and CRC 9360 in both mappings. The keyboard build still has its own 16-position ceiling.

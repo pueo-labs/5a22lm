@@ -470,3 +470,9 @@ in the 14 KiB gap following the second KV block. Its 16-position trace uses
 10,240 bytes at $7E:C800 through $7E:EFFF. Tool decisions and per-position
 token CRCs occupy separate windows in the first 16 KiB of WRAM. Trace
 writes are part of this diagnostic image. [Five-prompt results](verification.md#sixteen-position-layer-and-token-receipts).
+
+### Three-product rotary study and the BOS identity
+
+`rope-study` reads all 512 positions and four coefficient pairs from the emitted Q14 tables. It crosses eleven directed values for each signed input, including both endpoints, zero and half-scale values. With opposite signs, the common product is `c*(a+b)`; with matching signs it is `c*(a-b)`. The selected operand always fits i16. The largest emitted absolute coefficient sum or difference is 23,171. Each raw result is bounded by `32768*23171 = 759267328`, so the additions and subtractions that produce the final signed result fit i32. Rounding occurs once per output.
+
+All 247,808 directed pairs matched the four-product i64 oracle before rounding. They included 41,948 half-way outputs and 62,903 outputs requiring saturation. An unconditional wrapping subtraction gave 61,440 mismatches. These are host arithmetic receipts for #47. The stock nonzero-position kernel still uses four products. At position zero all four emitted cosine/sine pairs are exactly `(16384, 0)`. The cartridge copies Q and K unchanged at this position and records zero rotary saturation.

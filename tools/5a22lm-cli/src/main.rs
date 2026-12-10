@@ -66,6 +66,7 @@ fn dispatch() -> Result<(), String> {
         "pad-live" => finish("pad-live", json, emu::pad_live(&repo)),
         "tokenize" => finish("tokenize", json, tokenizer_cart::check(&repo, &args)),
         "snes9x-check" => finish("snes9x-check", json, emu::snes9x_check(&repo, &flag_path(&args, "--core").ok_or("missing --core path")?)),
+        "rope-study" => finish("rope-study", json, mathbench::rope_study()),
         "index-read" => finish("index-read", json, emu::index_read(&repo)),
         "attention-replay" => finish("attention-replay", json, attnbench::checkpoint(&repo, &args)),
         "sequence" => finish("sequence", json, projection::sequence(&repo, &args)),
@@ -278,6 +279,7 @@ fn cmd_all(repo: &Path, json: bool) -> Result<(), String> {
     let built = format_report(&report, &out);
     let mac = macbench::check(repo)?;
     let kernels = t0::check(repo)?;
+    let rope = mathbench::rope_study()?;
     let context = context::check()?;
     let tools_rule = tools::check()?;
     let prefix_rule = prefix::check()?;
@@ -290,7 +292,7 @@ fn cmd_all(repo: &Path, json: bool) -> Result<(), String> {
         "all",
         json,
         Ok(format!(
-            "{audit}\n{built}\n{mac}\n{kernels}\n{context}\n{tools_rule}\n{prefix_rule}\n{stress_rule}\n{agent_rule}\n{agent_loop}\n{pad_screen}\n{hygiene}"
+            "{audit}\n{built}\n{mac}\n{kernels}\n{rope}\n{context}\n{tools_rule}\n{prefix_rule}\n{stress_rule}\n{agent_rule}\n{agent_loop}\n{pad_screen}\n{hygiene}"
         )),
     )
 }
@@ -501,11 +503,13 @@ VERBS:
             Dry-run a compact bank map and compare every payload with canonical-v1.
   pad-live  Verify auto-joypad transitions on the rendered screen with local emulators.
   tokenize --text <prompt> [--tokenizer <path>] [--no-bos] [--eos] [--emu] [--json]
-  sequence [--prompt <text> | --live-pad] [--count 2..16] [--model <path>] [--tokenizer <path>] [--emu] [--json]
+  sequence [--prompt <text> | --live-pad] [--count 2..256] [--model <path>] [--tokenizer <path>] [--emu] [--json]
             Generate greedy tokens and compare the resident cache. --live-pad verifies two
             real controller sequences with the on-cartridge tokenizer (6 to 16 positions).
   snes9x-check --core <libretro.so> [--json]
             Cold boot the title, reject a swapped title and verify scalar kernel outputs.
+  rope-study [--json]
+            Check the exact three-product rotation on the converter Q14 tables.
   index-read [--json]
             Compare same-page and crossing indexed WRAM reads in two emulators.
   attention-replay [--model <path>] [--tokenizer <path>] [--emu] [--json]

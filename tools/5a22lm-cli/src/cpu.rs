@@ -15,7 +15,7 @@ const FLAG_M: u8 = 0x20;
 const FLAG_V: u8 = 0x40;
 const FLAG_N: u8 = 0x80;
 
-const STEP_CAP: u32 = 2_000_000;
+const STEP_CAP: u64 = 2_000_000;
 
 pub struct Cpu {
     rom: Vec<u8>,
@@ -33,7 +33,7 @@ pub struct Cpu {
     latch: Latch,
     pub clocks: u64,
     memsel: bool,
-    pub steps: u32,
+    pub steps: u64,
     trace: bool,
     trace_op: u8,
     trace_op_bank: u8,
@@ -79,7 +79,7 @@ pub struct RunOptions {
     /// When set, the fast path in the ROM sees a nonzero mailbox at `$000E`.
     pub fast: bool,
     /// Fire one NMI after this many instructions.
-    pub nmi_at: Option<u32>,
+    pub nmi_at: Option<u64>,
     /// NMI handler mailbox `$000F`. Nonzero writes `$211B`.
     pub bad_nmi: bool,
 }
@@ -99,11 +99,11 @@ impl Cpu {
         Self::run_inner(rom, opts, false, 5)
     }
 
-    pub(crate) fn sequence(rom: &[u8], opts: &RunOptions, positions: u8) -> Result<Cpu, String> {
+    pub(crate) fn sequence(rom: &[u8], opts: &RunOptions, positions: u16) -> Result<Cpu, String> {
         Self::run_inner(rom, opts, false, positions.checked_mul(6).ok_or("sequence too long")?)
     }
 
-    fn run_inner(rom: &[u8], opts: &RunOptions, trace: bool, stages: u8) -> Result<Cpu, String> {
+    fn run_inner(rom: &[u8], opts: &RunOptions, trace: bool, stages: u16) -> Result<Cpu, String> {
         if !matches!(rom.len(), 32768 | 524288) {
             return Err(format!("bench ROM is {} bytes, expected 32768 or 524288", rom.len()));
         }
@@ -152,25 +152,26 @@ impl Cpu {
                     let position = stage / 6;
                     let layer = stage % 6;
                     if position == 0 || layer >= 5 || heads != heads_done + 1
-                        || heads > u16::from((position-1)*5 + layer + 1)*8 {
+                        || heads > ((position-1)*5 + layer + 1)*8 {
                         return Err("unexpected attention-head transition".into());
                     }
                     heads_done = heads;
                     stage_start = cpu.steps;
                 }
             }
-            if stages != 0 && cpu.wram[4] != stage {
-                if cpu.wram[4] != stage + 1 || stage == stages {
+            let completed = u16::from_le_bytes([cpu.wram[4], cpu.wram[5]]);
+            if stages != 0 && completed != stage {
+                if completed != stage + 1 || stage == stages {
                     return Err("invalid first-position layer transition".into());
                 }
-                stage = cpu.wram[4];
+                stage = completed;
                 stage_start = cpu.steps;
             }
             if cpu.wram[0x0010] == 1 {
                 if stages != 0 && stage != stages {
                     return Err("first-position ROM stopped before its last layer".into());
                 }
-                if stages > 5 && heads_done != u16::from(stages / 6 - 1)*40 {
+                if stages > 5 && heads_done != (stages / 6 - 1)*40 {
                     return Err("incomplete attention-head sequence".into());
                 }
                 break;

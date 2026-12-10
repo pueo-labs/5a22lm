@@ -105,6 +105,34 @@ finish:
 .proc rotate_qk
     .a8
     .i16
+    ; All four position-zero coefficients are exactly (16384, 0).
+    cpy #0
+    bne @rotate
+    rep #$20
+    .a16
+    stz a:RP_SAT
+    ldx #0
+@copy_k:
+    lda a:$0d00,x
+    sta a:$0e80,x
+    inx
+    inx
+    cpx #64
+    bne @copy_k
+    ldx #0
+@copy_q:
+    lda a:$0900,x
+    sta a:$0e00,x
+    inx
+    inx
+    cpx #128
+    bne @copy_q
+    sep #$20
+    .a8
+    phk
+    plb
+    rts
+@rotate:
     lda #NL_BANK
     pha
     plb
