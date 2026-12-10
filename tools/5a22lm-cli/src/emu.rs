@@ -5,6 +5,7 @@
 //! GitHub runner does not have the cores. A missing core is an error only
 //! when this verb is the one being run. Clock bytes are the PPU H/V latch.
 //! They are not a console measurement and not a seconds-per-token figure.
+//! Scalar kernel ROMs are compared on the host result window only.
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::fs;
@@ -470,6 +471,182 @@ fn write_readme_shots(dir: &Path, blank: &EmuFrame, pad: &EmuFrame) -> Result<()
     Ok(())
 }
 
+struct KernelJob {
+    name: &'static str,
+    base: usize,
+    /// Bytes after the result words that the bench must leave at zero.
+    tail_zeros: usize,
+    /// `$0011` is clear and `$0018` equals the result byte count.
+    cursor: bool,
+    link: fn(&Path) -> Result<Vec<u8>, String>,
+    prove: fn(&[u8], &[u8]) -> Result<usize, String>,
+}
+
+fn kernel_jobs() -> [KernelJob; 6] {
+    [
+        KernelJob {
+            name: "t0",
+            base: 0x0400,
+            tail_zeros: 2,
+            cursor: false,
+            link: crate::t0::linked_rom,
+            prove: crate::t0::prove,
+        },
+        KernelJob {
+            name: "math",
+            base: 0x0400,
+            tail_zeros: 2,
+            cursor: false,
+            link: crate::mathbench::linked_rom,
+            prove: crate::mathbench::prove,
+        },
+        KernelJob {
+            name: "tok",
+            base: 0x0400,
+            tail_zeros: 0,
+            cursor: true,
+            link: crate::tokbench::linked_rom,
+            prove: crate::tokbench::prove,
+        },
+        KernelJob {
+            name: "scan",
+            base: 0x0400,
+            tail_zeros: 0,
+            cursor: true,
+            link: crate::scanbench::linked_rom,
+            prove: crate::scanbench::prove,
+        },
+        KernelJob {
+            name: "rescale",
+            base: 0x0400,
+            tail_zeros: 0,
+            cursor: true,
+            link: crate::rescalebench::linked_rom,
+            prove: crate::rescalebench::prove,
+        },
+        KernelJob {
+            name: "attn",
+            base: 0x1200,
+            tail_zeros: 0,
+            cursor: true,
+            link: crate::attnbench::linked_rom,
+            prove: crate::attnbench::prove,
+        },
+    ]
+}
+
+/// Compare one core's result bytes to the host window the integer proof already accepted.
+fn window_agrees(host: &[u8], core: &[u8], job: &KernelJob, words: usize) -> Result<(), String> {
+    let bytes = words
+        .checked_mul(2)
+        .ok_or_else(|| format!("{} result length overflow", job.name))?;
+    let start = job.base;
+    let end = start
+        .checked_add(bytes)
+        .ok_or_else(|| format!("{} result end overflow", job.name))?;
+    let tail = end
+        .checked_add(job.tail_zeros)
+        .ok_or_else(|| format!("{} tail end overflow", job.name))?;
+    let host_words = host
+        .get(start..end)
+        .ok_or_else(|| format!("{} host window is outside WRAM", job.name))?;
+    let core_words = core
+        .get(start..end)
+        .ok_or_else(|| format!("{} core window is outside WRAM", job.name))?;
+    if host_words != core_words {
+        return Err(window_diff(host_words, core_words, start));
+    }
+    let core_tail = core
+        .get(end..tail)
+        .ok_or_else(|| format!("{} core tail is outside WRAM", job.name))?;
+    if core_tail.iter().any(|byte| *byte != 0) {
+        return Err(format!(
+            "{} wrote past the directory at ${end:04X}",
+            job.name
+        ));
+    }
+    if job.cursor {
+        if core.get(0x0011).copied() != Some(0) {
+            return Err(format!("{} set the fault flag", job.name));
+        }
+        let cursor = usize::from(*core.get(0x0018).ok_or("cursor is outside WRAM")?);
+        if cursor != bytes {
+            return Err(format!(
+                "{} cursor {cursor} does not match {bytes} result bytes",
+                job.name
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn window_diff(host: &[u8], core: &[u8], base: usize) -> String {
+    let mut shown = Vec::new();
+    let mut n = 0_usize;
+    for (i, (want, got)) in host.iter().zip(core.iter()).enumerate() {
+        if want != got {
+            n += 1;
+            if shown.len() < 4 {
+                shown.push(format!("${:04X} host {want:02X} core {got:02X}", base + i));
+            }
+        }
+    }
+    format!("{n} bytes differ ({})", shown.join(", "))
+}
+
+fn cross_kernels(repo: &Path, present: &[(&str, &str)]) -> Result<Vec<String>, String> {
+    let mut lines = Vec::new();
+    for job in kernel_jobs() {
+        let rom = (job.link)(repo)?;
+        let host = Cpu::run(
+            &rom,
+            &RunOptions {
+                fast: false,
+                nmi_at: None,
+                bad_nmi: false,
+            },
+        )?;
+        if host.wram[0x0010] != 1 {
+            return Err(format!("{} host run did not set the done flag", job.name));
+        }
+        let words = (job.prove)(&rom, &host.wram)?;
+        if words == 0 {
+            return Err(format!("{} host proof returned no words", job.name));
+        }
+        let mut saw = 0_usize;
+        for (name, path) in present {
+            let clear = *name == "snes9x";
+            let run = run_core(Path::new(path), &rom, 0x0010, 1, 600, clear)?;
+            if run.wram.len() < 0x0444 {
+                lines.push(format!(
+                    "{name} {} does not publish system RAM.",
+                    job.name
+                ));
+                continue;
+            }
+            window_agrees(&host.wram, &run.wram, &job, words).map_err(|err| {
+                format!(
+                    "{name} {} result differs from the host core after {} frames. {err}",
+                    job.name, run.frames
+                )
+            })?;
+            saw += 1;
+            lines.push(format!(
+                "{name} {} matched {words} host words at ${:04X} after {} frames.",
+                job.name, job.base, run.frames
+            ));
+        }
+        if saw < 2 {
+            return Err(format!(
+                "need two cores that publish the {} result window\n{}",
+                job.name,
+                lines.join("\n")
+            ));
+        }
+    }
+    Ok(lines)
+}
+
 pub fn check(repo: &Path) -> Result<String, String> {
     let present: Vec<(&str, &str)> = CORES
         .iter()
@@ -756,6 +933,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
             lines.join("\n")
         ));
     }
+    lines.extend(cross_kernels(repo, &present)?);
     let round = round_sentence(&[
         ("the opening latch", &tails),
         ("the 48-word zero", &fills),
@@ -781,7 +959,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
         shots = " Wrote four mesen-s frames. They are not a game and not a model run.".to_string();
     }
     Ok(format!(
-        "emu: {} cores, {matched} published the result table and matched the host integer rows. A core that returns no system RAM is not a result. The blank ROM shows cream ink and a shadow on a blue field. The pad screen shows that field and ink, and a gold cursor. That picture is an emulator framebuffer, not a console photo. H/V clocks are the latch, not a console time and not a seconds-per-token figure. {upload} It is not the matrix bench. {round} It is not the five-station model round. Issue #22 stays open.{shots}\n{}",
+        "emu: {} cores, {matched} published the result table and matched the host integer rows. A core that returns no system RAM is not a result. The blank ROM shows cream ink and a shadow on a blue field. The pad screen shows that field and ink, and a gold cursor. That picture is an emulator framebuffer, not a console photo. H/V clocks are the latch, not a console time and not a seconds-per-token figure. {upload} It is not the matrix bench. {round} It is not the five-station model round. The scalar windows for t0, math, tok, scan, rescale, and attn matched the host integer reference on every core that published system RAM. Issue #22 stays open.{shots}\n{}",
         present.len(),
         lines.join("\n")
     ))
@@ -1333,6 +1511,48 @@ mod tests {
         assert_eq!(hv_measure(&[0, 0, 0, 0], &[0, 0, 0, 0]), None);
         assert_eq!(hv_measure(&start, &end), Some(4));
         assert_eq!(hv_measure(&[4, 0, 0, 0], &[4, 0, 0, 0]), None);
+    }
+
+    #[test]
+    fn kernel_window_rejects_a_changed_word_a_fault_and_a_dirty_tail() {
+        let job = KernelJob {
+            name: "tok",
+            base: 0x0400,
+            tail_zeros: 0,
+            cursor: true,
+            link: crate::t0::linked_rom,
+            prove: crate::t0::prove,
+        };
+        let mut host = vec![0_u8; 0x1300];
+        host[0x0400] = 0x34;
+        host[0x0401] = 0x12;
+        host[0x0018] = 2;
+        let mut core = host.clone();
+        assert!(window_agrees(&host, &core, &job, 1).is_ok());
+        core[0x0400] = 0x35;
+        let err = window_agrees(&host, &core, &job, 1).unwrap_err();
+        assert!(err.contains("$0400"), "{err}");
+        core[0x0400] = 0x34;
+        core[0x0011] = 1;
+        let err = window_agrees(&host, &core, &job, 1).unwrap_err();
+        assert!(err.contains("fault"), "{err}");
+        core[0x0011] = 0;
+        core[0x0018] = 0;
+        let err = window_agrees(&host, &core, &job, 1).unwrap_err();
+        assert!(err.contains("cursor"), "{err}");
+        let math = KernelJob {
+            name: "math",
+            base: 0x0400,
+            tail_zeros: 2,
+            cursor: false,
+            link: crate::t0::linked_rom,
+            prove: crate::t0::prove,
+        };
+        core[0x0018] = 2;
+        assert!(window_agrees(&host, &core, &math, 1).is_ok());
+        core[0x0402] = 1;
+        let err = window_agrees(&host, &core, &math, 1).unwrap_err();
+        assert!(err.contains("past"), "{err}");
     }
 
     #[test]

@@ -71,6 +71,16 @@ fn scratch_dir() -> std::path::PathBuf {
     std::env::temp_dir().join(format!("a22lm-attn-{}-{n}", std::process::id()))
 }
 
+pub(crate) fn linked_rom(repo: &Path) -> Result<Vec<u8>, String> {
+    link_bench(repo, &convert::build_luts())
+}
+
+/// Word count at `$1200` once this WRAM matches `attend_head`.
+pub(crate) fn prove(_rom: &[u8], wram: &[u8]) -> Result<usize, String> {
+    let luts = convert::build_luts();
+    check_results(wram, &exp_table(&luts))
+}
+
 fn link_bench(repo: &Path, luts: &[u8]) -> Result<Vec<u8>, String> {
     let ca65 = crate::audit::find_tool("ca65")?;
     let ld65 = crate::audit::find_tool("ld65")?;

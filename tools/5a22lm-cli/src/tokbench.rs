@@ -51,6 +51,15 @@ fn scratch_dir() -> std::path::PathBuf {
     std::env::temp_dir().join(format!("a22lm-tok-{}-{n}", std::process::id()))
 }
 
+pub(crate) fn linked_rom(repo: &Path) -> Result<Vec<u8>, String> {
+    link_bench(repo)
+}
+
+/// Word count at `$0400` once this WRAM matches `bpe_encode`.
+pub(crate) fn prove(rom: &[u8], wram: &[u8]) -> Result<usize, String> {
+    check_results(rom, wram)
+}
+
 fn link_bench(repo: &Path) -> Result<Vec<u8>, String> {
     let ca65 = crate::audit::find_tool("ca65")?;
     let ld65 = crate::audit::find_tool("ld65")?;
