@@ -13,7 +13,7 @@
     tcd
     ldx #0
 @clear:
-    sta f:$7e2200,x
+    sta f:$7e2800,x
     inx
     inx
     cpx #2048
@@ -28,7 +28,7 @@
     and #255
     sec
     sbc #64
-    sta f:$7e22c2,x
+    sta f:$7e28c2,x
     iny
     inx
     inx
@@ -78,7 +78,7 @@
     iny
     lda display_pieces,y
     and #255
-    sta f:$7e2200,x
+    sta f:$7e2800,x
     inx
     inx
     inc a:$64
@@ -133,7 +133,7 @@
     sta a:$4301
     rep #$20
     .a16
-    lda #$2200
+    lda #$2800
     sta a:$4302
     lda #2048
     sta a:$4305
