@@ -848,6 +848,7 @@ pub fn snes9x_check(repo: &Path, core: &Path) -> Result<String, String> {
         crate::sfc::sha256_hex(&core_bytes), crate::sfc::sha256_hex(&rom), crate::sfc::sha256_hex(&wrong)
     )];
     lines.extend(cross_kernels(repo, &[("snes9x", core.to_str().ok_or("invalid core path")?)], 1)?);
+    lines.push(controller_check(repo, core, true)?);
     Ok(lines.join("\n"))
 }
 
@@ -2300,7 +2301,11 @@ fn pad_buttons(frame: u32) -> u16 {
         1 << 3,
         0,
     ];
-    BUTTONS[frame as usize % BUTTONS.len()]
+    if frame % 16 == 9 {
+        1 << 5 // Move down on the second pass through the keyboard.
+    } else {
+        BUTTONS[frame as usize % BUTTONS.len()]
+    }
 }
 
 unsafe extern "C" fn input_state(port: u32, device: u32, index: u32, id: u32) -> i16 {
@@ -2340,48 +2345,53 @@ fn verify_pad_samples(w: &[u8], frames: u32) -> Result<(), String> {
 }
 
 pub fn pad_live(repo: &Path) -> Result<String, String> {
+    let mut receipts = Vec::new();
+    for &(name, path) in CORES {
+        if name != "bsnes" && Path::new(path).is_file() {
+            receipts.push(controller_check(repo, Path::new(path), name == "snes9x")?);
+        }
+    }
+    if receipts.len() < 2 { return Err("live pad verification requires two independent WRAM results".into()); }
+    Ok(receipts.join("\n"))
+}
+
+fn controller_check(repo: &Path, core: &Path, clear: bool) -> Result<String, String> {
     let rom = crate::padbench::link_screen(repo, &["LIVE_PAD"])?;
     let early = crate::padbench::link_screen(repo, &["LIVE_PAD", "EARLY_PAD"])?;
-    let mut names = Vec::new();
-    for &(name, path) in CORES {
-        if !Path::new(path).is_file() {
-            continue;
-        }
-        let run = drive(
-            Path::new(path),
-            &rom,
-            Some((0x10, 1)),
-            160,
-            name == "snes9x",
-            true,
-        )?;
-        if run.wram.is_empty() {
-            continue;
-        }
-        verify_pad_samples(&run.wram, run.frames).map_err(|e| format!("{name}: {e}"))?;
-        picture_pad(run.frame.as_ref().ok_or("missing pad frame")?)?;
-        let stale = drive(
-            Path::new(path),
-            &early,
-            Some((0x10, 1)),
-            160,
-            name == "snes9x",
-            true,
-        )?;
-        match verify_pad_samples(&stale.wram, stale.frames) {
-            Err(reason) if reason.starts_with("JOY1 sequence disagrees") => {}
-            other => return Err(format!("{name}: early-read control returned {other:?}")),
-        }
-        names.push(name);
+    let composer = crate::padbench::link_screen(repo, &["LIVE_PAD", "LIVE_COMPOSE"])?;
+    let poll = |image: &[u8]| drive(core, image, Some((0x10, 1)), 160, clear, true);
+    let run = poll(&rom)?;
+    verify_pad_samples(&run.wram, run.frames)?;
+    picture_pad(run.frame.as_ref().ok_or("missing pad frame")?)?;
+    let stale = poll(&early)?;
+    match verify_pad_samples(&stale.wram, stale.frames) {
+        Err(reason) if reason.starts_with("JOY1 sequence disagrees") => {}
+        other => return Err(format!("early-read control returned {other:?}")),
     }
-    if names.len() < 2 {
-        return Err("live pad verification requires two independent WRAM results".into());
+    let rendered = drive(core, &composer, None, 64, clear, true)?;
+    verify_pad_samples(&rendered.wram, run.frames)?;
+    if rendered.wram.get(0x10) != Some(&1) { return Err("composer did not finish".into()); }
+    let mut previous = 0;
+    let mut events = Vec::new();
+    for frame in run.frames - 16..run.frames {
+        let buttons = pad_buttons(frame);
+        let edge = buttons & !previous;
+        previous = buttons;
+        if let Some(event) = [(8, 4), (7, 0), (6, 1), (5, 2), (4, 3)].iter()
+            .find_map(|&(bit, event)| (edge & (1 << bit) != 0).then_some(event)) {
+            events.push(event);
+        }
     }
-    Ok(format!(
-        "{} matched 16 consecutive JOY1 samples during visible pad display and rejected the early-read control, ROM {}",
-        names.join(", "),
-        crate::sfc::sha256_hex(&rom)
-    ))
+    let (text, pixels) = crate::padbench::composed_picture(&composer, &rendered.wram, events)?;
+    let frame = crop_black(rendered.frame.as_ref().ok_or("missing composer frame")?);
+    if (frame.width, frame.height) != (256, 224) { return Err("unexpected composer geometry".into()); }
+    for (i, (&px, want)) in frame.rgb.iter().zip(pixels).enumerate() {
+        if !match want { 0 => is_field(px), 1 => is_cream(px), _ => is_gold(px) } {
+            return Err(format!("composer pixel differs at ({}, {})", i % 256, i / 256));
+        }
+    }
+    Ok(format!("{}: 16 consecutive JOY1 samples at frame {}, early read rejected, live prompt {text}, full framebuffer matched at frame 64, ROM {}",
+        core.display(), run.frames, crate::sfc::sha256_hex(&composer)))
 }
 
 /// Compare the same 1024 absolute indexed loads at one code address in four

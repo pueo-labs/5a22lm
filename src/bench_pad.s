@@ -1,4 +1,4 @@
-; Scripted pad screen. No weights and no live joypad read.
+; Scripted pad screen with optional live JOY1 polling and prompt composition.
 ;
 ; Direct page stays at $0000. That is not a decision on optimization rule 8
 ; and not a decision on the ROM bank map. The bytes after the marker are the
@@ -968,6 +968,9 @@ bench_main:
     jsr save_meta
 .ifdef LIVE_PAD
     jsr sample_pads
+.ifdef LIVE_COMPOSE
+    jsr compose_samples
+.endif
 .endif
     sep #$20
     .a8
@@ -1053,6 +1056,76 @@ pad_fault:
     bne @display
     sep #$10
     .i8
+    rts
+.endproc
+.endif
+
+.ifdef LIVE_COMPOSE
+; Replay freshly polled JOY1 edges through the same composer as the script.
+; The upper byte contains the d-pad and the lower byte contains A.
+.proc compose_samples
+    rep #$30
+    .a16
+    .i16
+    ldx #0
+    ldy #0
+    stz a:$0540
+@next:
+    lda a:$0540
+    eor #$ffff
+    and a:$0500,x
+    pha
+    lda a:$0500,x
+    sta a:$0540
+    pla
+    bit #$0080
+    bne @commit
+    bit #$0100
+    bne @right
+    bit #$0200
+    bne @left
+    bit #$0400
+    bne @down
+    bit #$0800
+    beq @skip
+    lda #3
+    bra @store
+@commit:
+    lda #4
+    bra @store
+@right:
+    lda #0
+    bra @store
+@left:
+    lda #1
+    bra @store
+@down:
+    lda #2
+@store:
+    sep #$20
+    .a8
+    sta EVENTS,y
+    iny
+    rep #$20
+    .a16
+@skip:
+    inx
+    inx
+    cpx #32
+    bne @next
+    sty a:EC
+    stz a:PROMPT
+    stz a:PROMPT+2
+    ; Clear the old prompt row before painting a possibly shorter one.
+    stz a:MAP+194
+    stz a:MAP+196
+    stz a:MAP+198
+    jsr apply
+    jsr draw_prompt
+    jsr draw_keys
+    jsr program_ppu
+    jsr crc_prompt
+    jsr save_meta
     rts
 .endproc
 .endif

@@ -365,6 +365,27 @@ fn compare_machine(wram: &[u8], script: &Script, frame: &Frame) -> Result<(), St
     Ok(())
 }
 
+pub(crate) fn composed_picture(rom: &[u8], wram: &[u8], events: Vec<u8>) -> Result<(String, Vec<u8>), String> {
+    let mut script = parse_script(rom)?;
+    expect_script(&script)?;
+    script.events = events;
+    let frame = compose(&script)?;
+    if wram.len() < GUARD { return Err("missing composer WRAM".into()); }
+    compare_machine(wram, &script, &frame)?;
+    let mut pixels = vec![0; 256 * 224];
+    for y in 0..224 {
+        for x in 0..256 {
+            let (tile, palette) = cell(&frame.map, y / 8, x / 8);
+            let bits = script.glyphs[usize::from(tile)][2 * (y % 8)];
+            if bits & (0x80 >> (x % 8)) != 0 {
+                pixels[y * 256 + x] = if palette == 4 { 2 } else { 1 };
+            }
+        }
+    }
+    let text = frame.prompt[..usize::from(frame.plen)].iter().map(|v| char::from(b'A' + v - 1)).collect();
+    Ok((text, pixels))
+}
+
 fn parse_script(rom: &[u8]) -> Result<Script, String> {
     let hits = rom.windows(MARKER.len()).filter(|w| *w == MARKER).count();
     if hits != 1 {
