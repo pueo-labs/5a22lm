@@ -181,21 +181,13 @@ impl Shore {
         let mut map = vec![0u8; 2048];
         for ty in 0..HEIGHT / 8 {
             for tx in 0..WIDTH / 8 {
-                let mut tile = [0u8; 32];
-                for y in 0..8 {
-                    for x in 0..8 {
-                        let color = self.pixels[(ty * 8 + y) * WIDTH + tx * 8 + x];
-                        for plane in 0..4 {
-                            tile[(plane / 2) * 16 + y * 2 + plane % 2] |=
-                                ((color >> plane) & 1) << (7 - x);
-                        }
-                    }
-                }
-                let id = *ids.entry(tile).or_insert_with(|| {
-                    let id = (bytes.len() / 32) as u16;
-                    bytes.extend_from_slice(&tile);
-                    id
-                });
+                let id = tile_id(
+                    &mut ids,
+                    &mut bytes,
+                    |x, y| self.pixels[y * WIDTH + x],
+                    tx,
+                    ty,
+                );
                 let offset = (ty * 32 + tx) * 2;
                 map[offset..offset + 2].copy_from_slice(&(0x0400 | id).to_le_bytes());
             }
@@ -205,6 +197,67 @@ impl Shore {
         }
         Ok((map, bytes))
     }
+}
+
+fn tile_id(
+    ids: &mut BTreeMap<[u8; 32], u16>,
+    bytes: &mut Vec<u8>,
+    pixel: impl Fn(usize, usize) -> u8,
+    tx: usize,
+    ty: usize,
+) -> u16 {
+    let mut tile = [0u8; 32];
+    for y in 0..8 {
+        for x in 0..8 {
+            let color = pixel(tx * 8 + x, ty * 8 + y);
+            for plane in 0..4 {
+                tile[(plane / 2) * 16 + y * 2 + plane % 2] |= ((color >> plane) & 1) << (7 - x);
+            }
+        }
+    }
+    *ids.entry(tile).or_insert_with(|| {
+        let id = (bytes.len() / 32) as u16;
+        bytes.extend_from_slice(&tile);
+        id
+    })
+}
+
+fn beam_pixel(phase: usize, x: usize, y: usize) -> u8 {
+    if !(58..202).contains(&x) || y >= 64 {
+        return 0;
+    }
+    let distance = x as i32 - 57;
+    let center = 31 + distance * [-14, -5, 6, 18][phase] / 144;
+    let spread = 1 + distance / 48;
+    let offset = (y as i32 - center).abs();
+    if offset > spread
+        || (offset == spread && (x + y).is_multiple_of(2))
+        || (distance > 96 && (x + 2 * y).is_multiple_of(3))
+    {
+        0
+    } else if distance < 40 && offset < spread {
+        6
+    } else {
+        4
+    }
+}
+
+fn beam_assets() -> Result<(Vec<u8>, Vec<u8>), String> {
+    let mut maps = Vec::new();
+    let mut tiles = vec![0; 32];
+    let mut ids = BTreeMap::from([([0u8; 32], 0u16)]);
+    for phase in 0..4 {
+        for ty in 0..8 {
+            for tx in 0..32 {
+                let id = tile_id(&mut ids, &mut tiles, |x, y| beam_pixel(phase, x, y), tx, ty);
+                maps.extend_from_slice(&(0x2400 | id).to_le_bytes());
+            }
+        }
+    }
+    if tiles.len() > 4096 {
+        return Err(format!("beam requires {} tile bytes", tiles.len()));
+    }
+    Ok((maps, tiles))
 }
 
 // Five-by-seven capitals leave a full pixel between strokes at native size.
@@ -265,7 +318,7 @@ pub(crate) fn scene_bank(
         .ok_or("missing night assets")?
         + MARKER.len();
     let dst = rom
-        .get_mut(at..at + 64 + 2048 + 8192 + 480)
+        .get_mut(at..at + 64 + 2048 + 8192 + 480 + 4096 + 2048)
         .ok_or("night assets exceed bank")?;
     let (colors, rest) = dst.split_at_mut(64);
     let rgb = |[r, g, b]: [u16; 3]| r | g << 5 | b << 10;
@@ -293,6 +346,9 @@ pub(crate) fn scene_bank(
     }
     font[29 * 16 + 10] = 0x60;
     font[29 * 16 + 12] = 0x60;
+    let (beam_maps, beam_tiles) = beam_assets()?;
+    font[480..480 + beam_tiles.len()].copy_from_slice(&beam_tiles);
+    font[480 + 4096..].copy_from_slice(&beam_maps);
     sfc::fix_lorom_checksum(&mut rom)?;
     if tokenizer.is_none() {
         sfc::preflight(&rom)?;
@@ -346,7 +402,6 @@ fn replay(frame: u32) -> u16 {
 
 pub(crate) fn verify(repo: &Path, core: &Path, capture: Option<&Path>) -> Result<String, String> {
     let rom = scene_bank(repo, None)?;
-    let shore = Shore::paint();
     for (frames, page, clue, row, title) in [
         (7, 0, 0, 17, "MIDNIGHT SIGNAL"),
         (20, 1, 0, 16, "CAPE ORION"),
@@ -370,21 +425,7 @@ pub(crate) fn verify(repo: &Path, core: &Path, capture: Option<&Path>) -> Result
                 frame.width, frame.height
             ));
         }
-        for (i, &color) in shore.pixels.iter().enumerate() {
-            let expected = PALETTE[usize::from(color)].map(|c| (c * 255 / 31) as u8);
-            if frame.rgb[i]
-                .into_iter()
-                .zip(expected)
-                .any(|(a, b)| a.abs_diff(b) > 8)
-            {
-                return Err(format!(
-                    "night shore pixel differs at {},{}: {:?}, expected {expected:?}",
-                    i % 256,
-                    i / 256,
-                    frame.rgb[i]
-                ));
-            }
-        }
+        verify_beam(&frame, run.wram[0x3310])?;
         verify_caption(&frame, row, title)?;
         if frames == 48
             && let Some(path) = capture
@@ -395,6 +436,36 @@ pub(crate) fn verify(repo: &Path, core: &Path, capture: Option<&Path>) -> Result
     Ok(format!(
         "Midnight Signal {}: both authored clues and endings, Back, replay, rendered text and all 32768 shore pixels matched",
         sfc::sha256_hex(&rom)
+    ))
+}
+
+pub(crate) fn verify_beam(frame: &crate::emu::RgbImage, tick: u8) -> Result<u8, String> {
+    let shore = Shore::paint();
+    if frame.width != WIDTH as u32 || frame.height < HEIGHT as u32 {
+        return Err("incomplete night watch picture".into());
+    }
+    let mut mismatch = 0;
+    for field in [tick, tick.wrapping_sub(1)] {
+        let step = (field >> 4) & 7;
+        let phase = step.min(7 - step);
+        let matches = shore.pixels.iter().enumerate().all(|(i, &background)| {
+            let beam = beam_pixel(phase as usize, i % WIDTH, i / WIDTH);
+            let color = if beam == 0 { background } else { beam };
+            let expected = PALETTE[color as usize].map(|c| (c * 255 / 31) as u8);
+            mismatch = i;
+            frame.rgb[i]
+                .into_iter()
+                .zip(expected)
+                .all(|(a, b)| a.abs_diff(b) <= 8)
+        });
+        if matches {
+            return Ok(phase);
+        }
+    }
+    Err(format!(
+        "shore differs at {},{} with beam tick {tick}",
+        mismatch % WIDTH,
+        mismatch / WIDTH
     ))
 }
 

@@ -179,9 +179,13 @@ the actual controller route. Both Mesen-S and Snes9x checked the voice
 stamp, three-pulse clue, both endings, return to title and Back. The
 reference also compares all 32,768 landscape pixels against the source
 palette after native rendering. The converter deduplicates original
-four-plane tiles. BG1 displays the shore, and high-priority BG3 displays
+four-plane tiles. BG1 displays the shore. BG2 selects one of four resident lighthouse beam maps
+with one register write per field. High-priority BG3 displays
 the five-by-seven lettering. Snes9x runs the routes in CI. The authored
-route is the model-off control for the upcoming bounded narration test.
+route supplies the model-off control. During model inference the NMI selects
+the next beam phase without touching the multiplier or starting DMA. The
+framebuffer oracle compares the full landscape at two different beam phases
+while the radio is busy.
 
 ### Full 256-position BOS replay
 

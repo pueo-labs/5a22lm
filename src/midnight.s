@@ -2,6 +2,7 @@
 .p816
 .smart
 .include "hw.inc"
+.include "night_beam.inc"
 PAGE = $1540
 PICK = $1542
 CLUE = $1544
@@ -54,6 +55,8 @@ SHADOW = $0800
     stz a:PICK
     stz a:CLUE
     stz a:PREV
+    lda #0
+    sta f:$7e3310
     sep #$20
     .a8
     lda #$8f
@@ -71,12 +74,14 @@ SHADOW = $0800
     stz BG1SC
     lda #4
     sta BG3SC
-    lda #1
+    lda #$21
     sta BG12NBA
     lda #4
     sta BG34NBA
     stz BG1HOFS
     stz BG1HOFS
+    stz BG2HOFS
+    stz BG2HOFS
     stz BG3HOFS
     stz BG3HOFS
     lda #$ff
@@ -84,6 +89,8 @@ SHADOW = $0800
     stz BG1VOFS
     sta BG3VOFS
     stz BG3VOFS
+    sta BG2VOFS
+    stz BG2VOFS
     lda #$80
     sta VMAIN
     stz CGADD
@@ -107,8 +114,20 @@ SHADOW = $0800
     upload scene_map, 0, 2048
     upload scene_tiles, $1000, 8192
     upload font, $4000, 480
+    upload beam_tiles, $2000, 4096
+    ; Fill the four 32x32 maps first so random VRAM cannot show below the beam.
+    lda #9
+    sta a:$4300
+    upload zero_byte, $5000, 8192
+    lda #1
+    sta a:$4300
+    .repeat 4,I
+        upload beam_maps+I*512, $5000+I*$0400, 512
+    .endrepeat
+    lda #$50
+    sta BG2SC
     jsr repaint
-    lda #5
+    lda #7
     sta TM
     lda #$0f
     sta INIDISP
@@ -130,6 +149,7 @@ input_loop:
     lda a:$4212
     and #1
     bne @finish_read
+    sweep_beam
     rep #$20
     .a16
     lda a:PREV
@@ -348,6 +368,9 @@ colors: .res 64
 scene_map: .res 2048
 scene_tiles: .res 8192
 font: .res 480
+beam_tiles: .res 4096
+beam_maps: .res 2048
+zero_byte: .byte 0
 .ifdef LIVE_NIGHT
 .byte "5A22LM-DISPLAY",0
 display_offsets: .res 1024

@@ -1071,7 +1071,12 @@ fn verify_night(
         next = reference.sample_next(&logits, 1, 16, 0, &[], false).0;
         ids.push(next);
     }
-    for (frames, caption) in [(48, "X  HEAR THE RELAY"), (95, "RECEIVING  B SKIP")] {
+    let mut pending_phases = Vec::new();
+    for (frames, caption) in [
+        (48, "X  HEAR THE RELAY"),
+        (95, "RECEIVING  B SKIP"),
+        (125, "RECEIVING  B SKIP"),
+    ] {
         let state = emu::drive(
             core,
             rom,
@@ -1082,6 +1087,13 @@ fn verify_night(
         )?;
         let frame = emu::crop_black(state.frame.as_ref().ok_or("missing station state")?);
         crate::midnight::verify_caption(&frame, 20, caption)?;
+        let phase = crate::midnight::verify_beam(&frame, state.wram[0x3310])?;
+        if frames >= 95 {
+            pending_phases.push(phase);
+        }
+    }
+    if pending_phases[0] == pending_phases[1] {
+        return Err("relay froze the lighthouse beam".into());
     }
     let run = emu::drive(
         core,

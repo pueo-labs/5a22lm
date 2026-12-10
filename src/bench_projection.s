@@ -4,6 +4,9 @@
 .p816
 .smart
 .include "hw.inc"
+.ifdef NIGHT_ENTRY
+.include "night_beam.inc"
+.endif
 .segment "CODE"
 .ifdef FIRST_LAYER
     jmp layer_body
@@ -322,6 +325,9 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
     sep #$20
     .a8
     lda f:$004210
+.ifdef NIGHT_ENTRY
+    sweep_beam
+.endif
 @auto_read:
     lda f:$004212
     and #1

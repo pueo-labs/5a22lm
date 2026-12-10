@@ -139,7 +139,7 @@ Starts from: [`ricohlm` Wave 6](https://github.com/pueo-labs/ricohlm/blob/main/R
 
 Starts from: [`ricohlm` Wave 7](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md), Midnight Signal Act 1. Pushes: shorter waits for generated lines (estimated 3x to 9x faster), more colors and layers for the scene.
 
-The standalone Midnight Signal build now provides the English operator-stamp and maintenance-cadence routes with both authored endings. The Mode 1 landscape and interface run on independent emulators. An optional stock image now generates an eight-token radio fragment. B cancels it and the authored filing choices remain available. Both emulator lineages match the reference. The animated beam, localized routes and persistent log remain open.
+The standalone Midnight Signal build now provides the English operator-stamp and maintenance-cadence routes with both authored endings. The Mode 1 landscape and interface run on independent emulators. An optional stock image now generates an eight-token radio fragment. B cancels it and the authored filing choices remain available. Both emulator lineages match the reference. The four-phase lighthouse beam sweeps during play and during native inference. Localized routes and the persistent log remain open.
 
 Zero-wait controller-first title, Act 1 choice, bounded live bursts, safe layer-boundary `B`-cancel, explicit no-result messaging, instant `MODEL: OFF` authored mode.
 **Exit:** a scripted pad replay reaches the Act 1 choice and a live burst in two emulators; `B`-cancel leaves zero stale tokens; `MODEL: OFF` shows only authored text; parity tier recorded for every generated line.
