@@ -295,6 +295,7 @@ pub(crate) fn scene_bank(
     sfc::fix_lorom_checksum(&mut rom)?;
     if tokenizer.is_none() {
         sfc::preflight(&rom)?;
+        sfc::midnight_board(&rom, false)?;
     }
     Ok(rom)
 }

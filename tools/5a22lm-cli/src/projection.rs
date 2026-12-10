@@ -1195,6 +1195,7 @@ pub(crate) fn night_image(repo: &Path, args: &[String]) -> Result<Vec<u8>, Strin
         },
     )?;
     sfc::preflight(&rom)?;
+    sfc::midnight_board(&rom, true)?;
     Ok(rom)
 }
 

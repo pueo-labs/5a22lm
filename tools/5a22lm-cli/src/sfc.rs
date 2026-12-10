@@ -232,8 +232,28 @@ pub fn preflight(rom: &[u8]) -> Result<Vec<String>, String> {
     Ok(vec![
         "HDMA tables are not checked; a table is not separable from other bytes without a map or an execution trace".to_string(),
         "weight column bank boundaries are not checked without the converter layout".to_string(),
-        "save-layout size against the RAM byte is not checked; there is no packed save".to_string(),
+        "header RAM consistency checked; game save allocation requires a game-specific layout".to_string(),
     ])
+}
+
+/// Board declaration for the two Midnight Signal images produced by the builder.
+pub fn midnight_board(rom: &[u8], live: bool) -> Result<(), String> {
+    let report = inspect(rom)?;
+    let rom_size = if live { 9 } else { 5 };
+    for (address, name, actual, required) in [
+        (0xffd5, "SlowROM", report.map_mode, 0x20),
+        (0xffd6, "ROM, RAM and battery", report.chipset, 2),
+        (0xffd7, "ROM capacity", report.rom_size_byte, rom_size),
+        (0xffd8, "32 KiB SRAM", report.ram_size_byte, 5),
+        (0xffd9, "North American destination", report.country, 1),
+    ] {
+        if actual != required {
+            return Err(format!(
+                "Midnight Signal {name} at $00:{address:04X}: expected ${required:02X}, found ${actual:02X}"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn check_reset_cld(rom: &[u8], reset: u16) -> Result<(), String> {
@@ -726,6 +746,33 @@ mod tests {
         rom[LOROM_HEADER + 0x18] = 0;
         fix_lorom_checksum(&mut rom).unwrap();
         rom
+    }
+
+    #[test]
+    fn midnight_board_rejects_rechecksummed_header_substitutions() {
+        let mut rom = base_rom();
+        rom[LOROM_HEADER + 0x16] = 2;
+        rom[LOROM_HEADER + 0x18] = 5;
+        rom[LOROM_HEADER + 0x19] = 1;
+        fix_lorom_checksum(&mut rom).unwrap();
+        midnight_board(&rom, false).unwrap();
+        assert!(midnight_board(&rom, true).unwrap_err().contains("$00:FFD7"));
+        for (field, value, address) in [
+            (0x15, 0x30, "$00:FFD5"),
+            (0x16, 1, "$00:FFD6"),
+            (0x18, 4, "$00:FFD8"),
+            (0x19, 0, "$00:FFD9"),
+        ] {
+            let mut changed = rom.clone();
+            changed[LOROM_HEADER + field] = value;
+            fix_lorom_checksum(&mut changed).unwrap();
+            assert!(midnight_board(&changed, false).unwrap_err().contains(address));
+        }
+        rom.resize(512 * 1024, 0xff);
+        rom[LOROM_HEADER + 0x17] = 9;
+        fix_lorom_checksum(&mut rom).unwrap();
+        midnight_board(&rom, true).unwrap();
+        assert!(midnight_board(&rom, false).unwrap_err().contains("$00:FFD7"));
     }
 
     #[test]

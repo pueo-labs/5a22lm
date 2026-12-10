@@ -204,7 +204,18 @@ fn cmd_rom_check(args: &[String], json: bool) -> Result<(), String> {
     };
     let bytes = read_capped(Path::new(path), sfc::MAX_ROM)?;
     let report = sfc::inspect(&bytes)?;
-    let notes = sfc::preflight(&bytes)?;
+    let live = args.iter().any(|s| s == "--midnight-live");
+    let tape = args.iter().any(|s| s == "--midnight-tape");
+    if live && tape {
+        return Err("choose one Midnight Signal board profile".into());
+    }
+    if live || tape {
+        sfc::midnight_board(&bytes, live)?;
+    }
+    let mut notes = sfc::preflight(&bytes)?;
+    if live || tape {
+        notes.push("Midnight Signal board matches SlowROM with 32 KiB battery SRAM".into());
+    }
     let mut detail = format_report(&report, Path::new(path));
     for note in notes {
         detail.push('\n');
@@ -501,7 +512,7 @@ VERBS:
   build     --target midnight [--model-on] [--out <file.sfc>] [--force] [--dry-run]
   build     --target blank [--out <file.sfc>] [--force] [--dry-run] [--json]
             Assemble the blank SlowROM LoROM and patch its checksum.
-  rom-check <file.sfc> [--json]
+  rom-check <file.sfc> [--midnight-live | --midnight-tape] [--json]
             Check LoROM geometry, header, checksum, and the SEI/CLC/XCE reset.
             The fourth byte must be CLD.
             The stock map byte is $20 or $30. A low nibble of 0 is not enough.
