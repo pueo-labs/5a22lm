@@ -462,6 +462,9 @@ fn assemble(
             .ok_or_else(|| "projection path is not UTF-8".to_string())
     }
     let mut args = vec!["--cpu", "65816", "-I", path(&inc)?, "-o", path(&obj)?];
+    if matches!(startup, Startup::Phrases) && layer == Some(4) {
+        args.extend(["-D", "SCORE_PHRASES"]);
+    }
     if matches!(startup, Startup::Keyboard(_) | Startup::Night(_)) {
         args.extend(["-D", "KEYBOARD_MODEL"]);
     }
@@ -675,6 +678,7 @@ enum Startup {
     Cold,
     Keyboard(bool),
     Dry,
+    Phrases,
     Resident(usize),
     Night(usize),
     SceneCold,
@@ -682,6 +686,7 @@ enum Startup {
 
 enum ForwardMode<'a> {
     First { tools_only: bool },
+    Phrases { positions: u16, prompt: &'a [usize], actions: &'a [Vec<usize>; 5] },
     Keyboard { dry: bool, positions: u16, tokenizer: &'a crate::ref_model::Tokenizer },
     Sequence { dry: bool, positions: u16, prompt: &'a [usize] },
     SceneCold { positions: u16, prompt: &'a [usize] },
@@ -703,7 +708,7 @@ fn forward_image(
     let (tools_only, positions, prompt) = match mode {
         ForwardMode::Keyboard { positions, .. } => (false, positions, &[][..]),
         ForwardMode::First { tools_only } => (tools_only, 1, &[][..]),
-        ForwardMode::Sequence { positions, prompt, .. } | ForwardMode::SceneCold { positions, prompt } | ForwardMode::Resident { positions, prompt, .. } => {
+        ForwardMode::Sequence { positions, prompt, .. } | ForwardMode::Phrases { positions, prompt, .. } | ForwardMode::SceneCold { positions, prompt } | ForwardMode::Resident { positions, prompt, .. } => {
             if !(2..=256).contains(&positions)
                 || prompt.len() > 16
                 || prompt.len() > usize::from(positions)
@@ -756,6 +761,7 @@ fn forward_image(
             }
         }
         ForwardMode::SceneCold { .. } => Startup::SceneCold,
+        ForwardMode::Phrases { .. } => Startup::Phrases,
         ForwardMode::Keyboard { dry, .. } => Startup::Keyboard(dry),
         ForwardMode::Sequence { dry: true, .. } => Startup::Dry,
         _ => Startup::Cold,
@@ -815,6 +821,13 @@ fn forward_image(
             {
                 slot.copy_from_slice(&(id as u16).to_le_bytes());
             }
+        }
+        if layer == 4 && let ForwardMode::Phrases { actions, .. } = mode {
+            if !fast || actions.iter().any(|a| a.len()!=6 || a.iter().any(|&id|id>=512)) { return Err("phrase bench requires FastROM and five six-piece legal candidates".into()); }
+            let marker=b"TOKENS4SNES-ACTION-SCORES\0";
+            let at=code.windows(marker.len()).position(|w|w==marker).ok_or("missing phrase table")?+marker.len();
+            let words=actions.iter().flatten().map(|&v|v as i16).chain(crate::phrase::table());
+            for (dst, v) in code[at..at+950].as_chunks_mut::<2>().0.iter_mut().zip(words) { dst.copy_from_slice(&v.to_le_bytes()); }
         }
         if layer == 4 {
             let row_offsets = len - MARKER.len() - 2 * dispatch.len();
@@ -996,6 +1009,123 @@ fn verify_tool_trace(wram: &[u8], choices: &[(usize, i32)], skipped: usize, rest
         }
     }
     Ok(())
+}
+
+pub(crate) fn phrase_replay(repo: &Path, args: &[String]) -> Result<String, String> {
+    let core = flag_path(args, "--core").ok_or("phrase-replay requires --core")?;
+    let model = flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
+    let vocab = flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
+    let tmp = Scratch::new("phrase-replay")?;
+    convert::convert_stock(&model, &vocab, tmp.path(), false, false)?;
+    let tok = crate::ref_model::Tokenizer::load(&vocab)?;
+    let text = crate::flag_value(args, "--prompt").unwrap_or_else(|| "AQ".into());
+    let prompt = tok.encode(&text, true, false);
+    if prompt.len() > 16 {
+        return Err("phrase replay needs a prefix of at most 16 pieces".into());
+    }
+    let actions = crate::tools::phrase_ids(&tok);
+    let dispatch = crate::tools::dispatch_rows(&tok)?;
+    let pack = layout::from_tables(tmp.path())?;
+    replay_action_rows(repo, tmp.path(), &pack, &core, &prompt, &actions, &dispatch)
+}
+
+fn replay_action_rows(
+    repo: &Path,
+    tables: &Path,
+    pack: &layout::Packed,
+    core: &Path,
+    prompt: &[usize],
+    actions: &[Vec<usize>; 5],
+    dispatch: &[usize; 5],
+) -> Result<String, String> {
+    let image = forward_image(
+        repo,
+        tables,
+        pack,
+        true,
+        dispatch,
+        ForwardMode::Phrases {
+            positions: (prompt.len() + 5) as u16,
+            prompt,
+            actions,
+        },
+    )?;
+    sfc::preflight(&image)?;
+    let mut oracle = IntTransformer::load(tables)?;
+    let (base, pos) = crate::tools::prefill(&mut oracle, prompt)?;
+    let prefix_cache = oracle.pack_prefix_kv(pos)?;
+    let snap = oracle.snapshot_kv();
+    let (first, gap) = crate::tools::rank_dispatch(&base, dispatch)?;
+    let mut winner = first;
+    let mut best = i32::MAX;
+    let mut terms = Vec::new();
+    let mut sums = Vec::new();
+    let lut = crate::phrase::table();
+    let mut float_scores = Vec::new();
+    if gap < crate::tools::HALF_NAT_Q9 {
+        for (index, action) in actions.iter().enumerate() {
+            oracle.restore_kv(&snap)?;
+            let mut scores = base.clone();
+            let mut cost = 0;
+            let mut float = 0.0;
+            for (i, &id) in action.iter().enumerate() {
+                let term = crate::phrase::score(&scores, id, &lut);
+                terms.push(term as i16);
+                cost -= term;
+                float += crate::tools::token_logp(&scores, id)?;
+                if i + 1 < action.len() {
+                    scores = oracle.forward(id, pos + i);
+                }
+            }
+            sums.push(cost);
+            float_scores.push(float / action.len() as f64);
+            if cost < best {
+                best = cost;
+                winner = index;
+            }
+        }
+    }
+    let run = emu::drive(core, &image, Some((0x10, 1)), 60_000, false, None)?;
+    let w = &run.wram;
+    verify_cached_positions(w, &prefix_cache, pos)?;
+    let word = |i: usize| u16::from_le_bytes([w[i], w[i + 1]]);
+    if usize::from(word(0x381c)) != winner
+        || i32::from(word(0x381e)) != gap
+        || usize::from(word(0x3820)) != first
+        || usize::from(word(0x3822)) != terms.len()
+        || w[0x10] != 1
+    {
+        return Err(format!(
+            "native phrase routing differs: winner {} gap {} first {} terms {} done {}",
+            word(0x381c),
+            word(0x381e),
+            word(0x3820),
+            word(0x3822),
+            w[0x10]
+        ));
+    }
+    for (i, &term) in terms.iter().enumerate() {
+        if word(0x3840 + 2 * i) as i16 != term {
+            return Err(format!("phrase term {i} differs"));
+        }
+    }
+    for (i, &sum) in sums.iter().enumerate() {
+        if w[0x3880 + i * 4..0x3884 + i * 4] != sum.to_le_bytes() {
+            return Err(format!("phrase sum {i} differs"));
+        }
+    }
+    let float = if float_scores.is_empty() {
+        None
+    } else {
+        Some(crate::tools::best_index(&float_scores)?)
+    };
+    Ok(format!(
+        "FastROM {}: prompt IDs {prompt:?}, first tool {first}, Q9 margin {gap}, {} checked token scores, costs {sums:?}, selected tool {winner}, floating phrase winner {float:?}, {} preserved prefix KV bytes, {} emulator frames.",
+        sfc::sha256_hex(&image),
+        terms.len(),
+        prefix_cache.len(),
+        run.frames
+    ))
 }
 
 const NIGHT_PROMPT: &str = "Lily heard a";
@@ -1548,6 +1678,15 @@ pub(crate) fn synthetic_prefix(repo: &Path, core: &Path) -> Result<String, Strin
     let scratch = Scratch::new("synthetic-prefix")?;
     let pack = synthetic_pack(scratch.path())?;
     synthetic_dry(repo, core, scratch.path(), &pack)?;
+    let mut fixture_model=IntTransformer::load(scratch.path())?;
+    let scores=fixture_model.forward(1,0);
+    let mut ranked: Vec<_>=(0..512).collect();
+    ranked.sort_by_key(|&i| scores[i]);
+    let close=ranked.windows(5).min_by_key(|w|i32::from(scores[w[4]])-i32::from(scores[w[0]])).unwrap();
+    let close: [usize;5]=close.try_into().unwrap();
+    let actions=close.map(|id| vec![430,id,7,490,3,511]);
+    if crate::tools::rank_dispatch(&scores,&close)?.1 >= crate::tools::HALF_NAT_Q9 { return Err("synthetic fixture lacks a close call".into()); }
+    replay_action_rows(repo,scratch.path(),&pack,core,&[1],&actions,&close)?;
     let model_sha = sfc::sha256_hex(&pack.image);
     let prompt = [1, 31, 257, 400];
     let count = 6;

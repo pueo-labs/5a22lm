@@ -730,6 +730,9 @@ abort_night:
     jml f:$0f8006
 .endif
 layer_body = reset::body
+.ifdef SCORE_PHRASES
+.include "phrase_choice.inc"
+.endif
 .ifdef FIRST_LAYER
     .if FIRST_LAYER = 4
 .ifdef TOOL_ONLY

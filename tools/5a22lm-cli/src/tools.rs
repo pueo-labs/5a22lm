@@ -375,7 +375,7 @@ fn score_points(tables: &Path, tok_path: &Path) -> Result<ToolReceipt, String> {
     })
 }
 
-fn prefill(model: &mut IntTransformer, ids: &[usize]) -> Result<(Vec<i16>, usize), String> {
+pub(crate) fn prefill(model: &mut IntTransformer, ids: &[usize]) -> Result<(Vec<i16>, usize), String> {
     if ids.is_empty() {
         return Err("empty prefix".to_string());
     }
@@ -439,7 +439,7 @@ fn mean_logp(
     Ok(sum / (ids.len() as f64))
 }
 
-fn token_logp(logits: &[i16], tid: usize) -> Result<f64, String> {
+pub(crate) fn token_logp(logits: &[i16], tid: usize) -> Result<f64, String> {
     if tid >= logits.len() {
         return Err(format!("token {tid} is outside the logit vector"));
     }
@@ -447,6 +447,10 @@ fn token_logp(logits: &[i16], tid: usize) -> Result<f64, String> {
     let nats: Vec<f64> = logits.iter().map(|&v| f64::from(v) / scale).collect();
     let probs = softmax_f64(&nats);
     Ok(probs[tid].max(1e-12).ln())
+}
+
+pub(crate) fn phrase_ids(tok: &Tokenizer) -> [Vec<usize>; TOOL_COUNT] {
+    TOOLS.map(|tool| tok.encode(tool.phrase, false, false))
 }
 
 pub(crate) fn dispatch_rows(tok: &Tokenizer) -> Result<[usize; TOOL_COUNT], String> {
@@ -518,7 +522,7 @@ fn hybrid_count(rows: &[(i32, bool)], gap_min: i32) -> usize {
         .count()
 }
 
-fn best_index(scores: &[f64]) -> Result<usize, String> {
+pub(crate) fn best_index(scores: &[f64]) -> Result<usize, String> {
     if scores.is_empty() {
         return Err("no phrase scores".to_string());
     }
@@ -576,7 +580,7 @@ fn scripted_len() -> Result<usize, String> {
     Ok(CUES.len() * cues * NAMES.len())
 }
 
-fn scripted_prefix(index: usize) -> Result<String, String> {
+pub(crate) fn scripted_prefix(index: usize) -> Result<String, String> {
     let cues = CUES[0].len();
     let per = cues * NAMES.len();
     let n = CUES.len() * per;

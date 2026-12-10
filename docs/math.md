@@ -644,3 +644,13 @@ penalty array and its per-position clear. No training or cartridge table is
 needed. A synthetic six-token suffix exercises the maximum penalty on ID
 401. The verifier compares every adjusted word as well as the underlying
 logits and cache.
+
+### Native full-phrase action likelihood
+
+The FastROM action diagnostic uses the existing five six-piece station phrases. It accepts the best allowed first token when its Q9 lead is at least 256. On a smaller lead it teacher-forces every piece of all five phrases on the same five-layer cartridge. It saves the prefix logits and resets the causal position between branches. Prefix KV remains byte-identical. Slots beyond the logical end may retain the previous candidate until the new candidate overwrites them.
+
+The token score is a fixed-point approximation to the host's log probability, including its floor of ln(1e-12). Center 512 signed Q9 logits on their maximum, clipping differences below -16384. This discards at most 512 times exp(-32) of unnormalized mass. A balanced tree takes nine levels of pairwise log-add. Each pair adds the larger value to the lookup correction for its absolute difference. The converter samples ln(1+exp(-gap)) every eight Q9 units and rounds the result to Q9. There are 445 words or 890 ROM bytes. Intermediate values fit signed 16 bits: a level raises the maximum by at most 355, and the minimum starts at -16384. The final token score is clamped to -14147 Q9. Six costs sum to at most 84882, so the cartridge accumulates 32 bits and compares equal-length sums, retaining the earliest tie. The reduction uses 1024 bytes of temporary WRAM and preserves the classifier logits.
+
+On the 200 staged station prompts, the integer tree selected the floating-point phrase winner on 199. Its largest absolute token score difference over 6000 decisions was 0.008920 nats. This is ranking agreement on scripted contexts, independent of whether the action serves a player. Run `phrase-study` to reproduce it.
+
+On Mesen-S and Snes9x, `phrase-replay --core <library> --prompt AQ` first chose SAY with a margin of 30. Scoring the full phrases chose HOLD. The five Q9 costs in dispatch order were 22907, 22775, 22187, 26486 and 23424. All 30 native token scores matched the fixed-point Rust tree; the unchanged floating-point oracle also selected HOLD. Both cores retained all 1360 bytes of prefix KV and took 16822 emulator frames in ROM `1fd63b5c2cb93d2b830e004f55e19f6f9c6788e666bf92497ee830149e4314b4`. On AS, both cores accepted SEE at margin 363 and skipped all phrase scores. These are fixed-prompt diagnostics. The terminal still displays its first-token route; player-facing interruption and committing a bounded proposal remain separate integration work.

@@ -52,7 +52,7 @@ Issue #48 now has an exhaustive host rounding check and two assembled attention 
 
 SA-1 (#36) and PAL have separate verification requirements. A stock NTSC result settles neither. Host-only arithmetic research can run before Wave 28. Promotion to the cartridge waits on the packed baseline.
 
-At BOS the stock agent proposal diagnostic (#27) now ranks five real checkpoint logits on the 65816. A five-row classifier matches the full classifier in both mappings. Next compare narrow-gap routing and full-phrase fallback on real scene prompts, then measure a complete turn with live input and display.
+At BOS the stock agent proposal diagnostic (#27) now ranks five real checkpoint logits on the 65816. A five-row classifier matches the full classifier in both mappings. The FastROM action diagnostic now scores all 30 phrase tokens for AQ on cartridge and switches from SAY to HOLD. Both cores match the fixed-point Rust tree. Next integrate cancellation and bounded game actions. [Phrase measurements](docs/math.md#native-full-phrase-action-likelihood).
 
 Issue #24 now has a dependency-free Rust `eval` for the stock model. It checks the same 300 held-out excerpts at full context and four recent-window sizes with zero or four sinks. The full-context float BPB is 0.817696 and the integer BPB is 0.823991. The integer top-one agreement misses the preliminary target. The five-strategy stock sampler study is measured. The terminal now offers native greedy DRY. The separate flagship and the remaining save/replay work stay open. [Context measurements](docs/math.md#teacher-forced-quality-by-retained-context).
 

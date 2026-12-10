@@ -29,6 +29,7 @@ mod scratch;
 mod mathbench;
 mod prefill;
 mod prefix;
+mod phrase;
 mod ref_model;
 mod rescalebench;
 mod rombuild;
@@ -91,6 +92,9 @@ fn dispatch() -> Result<(), String> {
         }
         "lifecycle" => finish("lifecycle", json, lifecycle::check(&repo,flag_path(&args,"--core").as_deref())),
         "eval" => finish("eval", json, corpus_eval::run(&repo, &args)),
+        "phrase-replay" => finish("phrase-replay", json, projection::phrase_replay(&repo,&args)),
+        "phrase-check" => finish("phrase-check", json, phrase::check(&repo, flag_path(&args, "--core").as_deref())),
+        "phrase-study" => finish("phrase-study", json, phrase::run(&repo, &args)),
         "mass-study" => finish("mass-study", json, attention_mass::run(&repo, &args)),
         "rope-study" => finish("rope-study", json, mathbench::rope_study()),
         "index-read" => finish("index-read", json, emu::index_read(&repo)),
@@ -309,6 +313,7 @@ fn cmd_all(repo: &Path, json: bool) -> Result<(), String> {
     let kernels = t0::check(repo)?;
     let lifecycle = lifecycle::check(repo,None)?;
     let rope = mathbench::rope_study()?;
+    let phrase = phrase::check(repo,None)?;
     let context = context::check()?;
     let tools_rule = tools::check()?;
     let prefix_rule = prefix::check()?;
@@ -321,7 +326,7 @@ fn cmd_all(repo: &Path, json: bool) -> Result<(), String> {
         "all",
         json,
         Ok(format!(
-            "{audit}\n{built}\n{mac}\n{kernels}\n{lifecycle}\n{rope}\n{context}\n{tools_rule}\n{prefix_rule}\n{stress_rule}\n{agent_rule}\n{agent_loop}\n{pad_screen}\n{hygiene}"
+            "{audit}\n{built}\n{mac}\n{kernels}\n{lifecycle}\n{phrase}\n{rope}\n{context}\n{tools_rule}\n{prefix_rule}\n{stress_rule}\n{agent_rule}\n{agent_loop}\n{pad_screen}\n{hygiene}"
         )),
     )
 }
@@ -539,6 +544,9 @@ VERBS:
   snes9x-check --core <libretro.so> [--json]
             Cold boot the title, reject a swapped title and verify scalar kernel outputs.
   midnight-check [--model-on] [--core <libretro.so>] [--capture <file.png|file.ppm>] [--json]
+  phrase-replay --core <libretro.so> [--prompt <text>]
+  phrase-check [--core <libretro.so>]
+  phrase-study [--core <libretro.so>] [--model <path>] [--tokenizer <path>]
   tile-spans --setup <clocks> --cell <clocks> --dirty <sorted cells in one row>
   game-maker lineage --source <sibling game directory> --out <new plan file>
   game-maker scaffold --project <new-directory>

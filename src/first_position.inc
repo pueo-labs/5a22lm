@@ -207,6 +207,19 @@
     lda #0
     rol a
     sta a:$1c0c
+.ifdef SCORE_PHRASES
+    jsr score_action
+    bcc @phrase_finished
+    sep #$20
+    .a8
+    jml f:$808000
+@phrase_finished:
+    sep #$20
+    .a8
+    lda #1
+    sta a:$0010
+    jmp done
+.endif
     sep #$20
     .a8
 .ifdef SEQUENCE
