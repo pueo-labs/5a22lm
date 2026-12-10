@@ -103,6 +103,7 @@ again:
 .include "embedding.inc"
 .ifdef FROM_TOKEN
 .include "rms64.inc"
+.include "rope64.inc"
 .endif
 .endif
 
@@ -385,6 +386,9 @@ phase:
     sta a:RS_SAT
     sep #$20
     .a8
+    ldy #TOKEN_POSITION
+    jsr rotate_qk
+    jsr pack_attention
 .endif
     .ifndef FROM_TOKEN
     ldy #INPUT_TOKEN

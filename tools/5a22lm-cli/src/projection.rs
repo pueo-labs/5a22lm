@@ -109,6 +109,7 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
                 kernel,
                 packed: packed.as_ref(),
                 token,
+                position: pos,
                 scales: scaled.then_some([xq.scale, x2.scale]),
             },
             matrices,
@@ -133,6 +134,8 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
             if from_token {
                 compare_norm(wram, &xq.bytes, xq.scale)?;
                 compare_kv(wram, &xq.keys, &xq.values, xq.kv_saturation)?;
+                compare_rope(wram, &xq.rotated_q, &xq.rotated_k, xq.rope_saturation)?;
+                compare_packed(wram, &xq.packed_query, &xq.packed_kv)?;
             }
             if scaled {
                 compare_embedding(wram, &embedding, embedding_sat)?;
@@ -147,7 +150,7 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
             sfc::sha256_hex(&rom)
         ));
         if from_token {
-            lines.push(format!("{mode}: all 64 RMSNorm bytes and both scale bytes match; all 32 keys and 32 values match from the same cartridge input"));
+            lines.push(format!("{mode}: all 64 RMSNorm bytes and both scale bytes match; all 32 keys, 32 values, 96 rotated Q/K words and packed query/KV bytes match from the same cartridge input"));
         }
         if timed || args.iter().any(|arg| arg == "--emu") {
             let mut matches = 0;
@@ -364,6 +367,7 @@ struct Build<'a> {
     kernel: Kernel,
     packed: Option<&'a layout::Packed>,
     token: usize,
+    position: usize,
     scales: Option<[(u8, u8); 2]>,
 }
 
@@ -384,6 +388,7 @@ fn build(
         packed,
         scales,
         token,
+        position,
     } = *options;
     let ca = find_tool("ca65")?;
     let ld = find_tool("ld65")?;
@@ -443,6 +448,10 @@ fn build(
         if token >= 512 {
             return Err("embedding token outside vocabulary".into());
         }
+        if position >= 256 {
+            return Err("position exceeds stock context".into());
+        }
+        bank_defs.push(format!("TOKEN_POSITION={position}"));
         bank_defs.push(format!("INPUT_TOKEN={token}"));
         bank_defs.push("SCALED".into());
         for (key, tag) in [
@@ -521,26 +530,54 @@ fn build(
     Ok((rom, sums))
 }
 
-fn compare_kv(wram: &[u8], keys: &[i16], values: &[i16], saturation: usize) -> Result<(), String> {
-    let words = wram
-        .get(0x0d00..0x0d82)
-        .ok_or("missing KV projections")?
-        .as_chunks::<2>()
-        .0;
-    if keys.len() != 32 || values.len() != 32 {
-        return Err("wrong KV reference shape".into());
-    }
-    for (i, (&bytes, &expected)) in words[..64]
+fn compare_vector_pair(
+    wram: &[u8],
+    base: usize,
+    first: &[i16],
+    second: &[i16],
+    saturation: usize,
+    label: &str,
+) -> Result<(), String> {
+    let count = first.len() + second.len();
+    let bytes = wram
+        .get(base..base + 2 * (count + 1))
+        .ok_or_else(|| format!("missing {label} result"))?;
+    let words = bytes.as_chunks::<2>().0;
+    for (i, (&bytes, &expected)) in words[..count]
         .iter()
-        .zip(keys.iter().chain(values))
+        .zip(first.iter().chain(second))
         .enumerate()
     {
         if i16::from_le_bytes(bytes) != expected {
-            return Err(format!("KV projection differs at word {i}"));
+            return Err(format!("{label} differs at word {i}"));
         }
     }
-    if usize::from(u16::from_le_bytes(words[64])) != saturation {
-        return Err("KV projection saturation differs".into());
+    if usize::from(u16::from_le_bytes(words[count])) != saturation {
+        return Err(format!("{label} saturation differs"));
+    }
+    Ok(())
+}
+
+fn compare_kv(wram: &[u8], keys: &[i16], values: &[i16], sat: usize) -> Result<(), String> {
+    if (keys.len(), values.len()) != (32, 32) {
+        return Err("wrong KV reference shape".into());
+    }
+    compare_vector_pair(wram, 0xd00, keys, values, sat, "KV")
+}
+
+fn compare_rope(wram: &[u8], query: &[i16], keys: &[i16], sat: usize) -> Result<(), String> {
+    if (query.len(), keys.len()) != (64, 32) {
+        return Err("wrong rotary reference shape".into());
+    }
+    compare_vector_pair(wram, 0xe00, query, keys, sat, "RoPE")
+}
+
+fn compare_packed(wram: &[u8], query: &[u8], kv: &[u8]) -> Result<(), String> {
+    if wram.get(0x1000..0x1042) != Some(query) {
+        return Err("packed query or scale differs".into());
+    }
+    if wram.get(0x1100..0x1144) != Some(kv) {
+        return Err("packed KV record differs".into());
     }
     Ok(())
 }
@@ -680,6 +717,7 @@ mod tests {
                 kernel: Kernel::Chain,
                 packed: Some(&pack),
                 token: 511,
+                position: 0,
                 scales: Some([(255, 8), (217, 13)]),
             };
             let (rom, sums) = build(
@@ -789,6 +827,7 @@ mod tests {
                 kernel: Kernel::Chain,
                 packed: Some(&pack),
                 token,
+                position: token.min(255),
                 scales: Some([(0, 0), (0, 0)]),
             };
             let (rom, sums) =
@@ -834,6 +873,28 @@ mod tests {
                     )
                 })
                 .collect();
+            let mut rotated_q = query.clone();
+            let mut rotated_k = expected[..32].to_vec();
+            let before = reference.other_sat;
+            reference.rope_inplace(&mut rotated_q, 8, opts.position);
+            reference.rope_inplace(&mut rotated_k, 4, opts.position);
+            let pack_vector = |v: &[i16], bits| {
+                let (values, m, e) = reference.quantize_vec_i16(v, bits);
+                values
+                    .into_iter()
+                    .map(|v| v as u8)
+                    .chain([m, e])
+                    .collect::<Vec<_>>()
+            };
+            let packed_q = pack_vector(&rotated_q, 9);
+            let mut packed_kv = pack_vector(&rotated_k, 9);
+            packed_kv.extend(pack_vector(&expected[32..], 11));
+            compare_packed(&cpu.wram, &packed_q, &packed_kv).unwrap();
+            packed_kv[67] ^= 1;
+            assert!(compare_packed(&cpu.wram, &packed_q, &packed_kv).is_err());
+            let rsat = reference.other_sat - before;
+            compare_rope(&cpu.wram, &rotated_q, &rotated_k, rsat).unwrap();
+            assert!(compare_rope(&cpu.wram, &rotated_q, &rotated_k, rsat + 1).is_err());
             compare_kv(&cpu.wram, &expected[..32], &expected[32..], kv_sat).unwrap();
             assert!(compare_kv(&cpu.wram, &expected[..32], &expected[32..], kv_sat + 1).is_err());
             check_banks(&cpu, &pack, false, true, true).unwrap();
@@ -867,6 +928,7 @@ mod tests {
                     kernel,
                     packed: None,
                     token: 0,
+                    position: 0,
                     scales: None,
                 },
                 [(&wq, &[127; 64]), (&w2, &[127; 172])],

@@ -360,3 +360,14 @@ bytes from its packed bank. Keys rescale to Q9 and values to Q11. The three
 checkpoint positions above match the Rust forward pass on all 64 additional
 outputs and the combined K/V saturation count on both stock mappings in
 Mesen-S and Snes9x. Bank tracing checks every K/V weight and scale address.
+
+The same cartridge now rotates each query and key pair with the position's
+canonical signed Q14 cosine and sine. It keeps both signed products through
+addition or subtraction and rounds once. Each product magnitude is at most
+32,768 times 16,384, and the two-term sum fits signed 32 bits. Rotation has
+its own saturation counter. The shared word quantizer then produces 64 query
+bytes and their scale pair, 32 key bytes and their scale pair, and 32 value
+bytes and their scale pair. The latter two are the 68-byte layer record.
+The diagnostic compares all bytes with the reference's cache serialization
+at positions 0, 50 and 255. It materializes the current record in scratch;
+later positions still need a history of records to evaluate attention.

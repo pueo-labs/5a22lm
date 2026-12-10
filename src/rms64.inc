@@ -11,6 +11,11 @@ N_GAIN  = $00a6
 N_TMP   = $0b00
 N_INPUT = $0b80
 N_SAT   = $0bc0
+N_LIMIT = $00b2
+N_QBITS = $00b4
+PACK_M  = $00b6
+PACK_E  = $00b8
+PACK_TMP = $0f00
 
 .proc norm_magnitude
     .a16
@@ -36,7 +41,7 @@ N_SAT   = $0bc0
 .endproc
 
 ; Signed A times signed RS_MUL, then round by RS_SHIFT.
-.proc norm_product
+.proc signed_magnitude_product
     .a16
     jsr norm_magnitude
     sta a:RS_LOW
@@ -50,7 +55,12 @@ N_SAT   = $0bc0
     eor #1
     sta a:RS_SIGN
 @multiply:
-    jsr scale_multiply
+    jmp scale_multiply
+.endproc
+
+.proc norm_product
+    .a16
+    jsr signed_magnitude_product
     jmp scale_round
 .endproc
 
@@ -205,8 +215,45 @@ N_SAT   = $0bc0
     inx
     cpx #128
     bne @gains
+    bra @pack
+@zero:
+    stz a:N_PEAK
+@pack:
+    lda #128
+    sta a:N_LIMIT
+    lda #11
+    sta a:N_QBITS
+    jsr quantize_words
+    lda a:PACK_M
+    sta a:N_M
+    lda a:PACK_E
+    sta a:N_E
+    ldx #0
+@copy:
+    lda a:PACK_TMP,x
+    sta a:N_INPUT,x
+    inx
+    inx
+    cpx #64
+    bne @copy
+    lda a:RS_SAT
+    sta a:N_SAT
+    sep #$20
+    .a8
+    phk
+    plb
+    rts
+.endproc
+
+; N_TMP contains N_LIMIT bytes of signed words, with unsigned peak N_PEAK.
+; Return packed signed bytes at PACK_TMP and a byte mantissa/exponent pair.
+.proc quantize_words
+    .a16
+    .i16
     lda a:N_PEAK
-    beq @zero
+    bne :+
+    jmp @zero
+:
     stz a:N_SHIFT
 @down:
     cmp #256
@@ -236,11 +283,13 @@ N_SAT   = $0bc0
     sta a:N_R
     xba
     and #255
-    sta a:N_M
-    lda #18
+    sta a:PACK_M
+    lda a:N_QBITS
+    clc
+    adc #7
     sec
     sbc a:N_SHIFT
-    sta a:N_E
+    sta a:PACK_E
     ldx #0
 @quant:
     lda a:N_TMP,x
@@ -261,31 +310,26 @@ N_SAT   = $0bc0
     sep #$20
     .a8
     lda a:N_GAIN
-    sta a:N_INPUT,y
+    sta a:PACK_TMP,y
     rep #$20
     .a16
     inx
     inx
-    cpx #128
+    txa
+    cmp a:N_LIMIT
     bne @quant
     bra @done
 @zero:
-    stz a:N_M
-    stz a:N_E
+    stz a:PACK_M
+    stz a:PACK_E
     ldx #0
     lda #0
 @clear:
-    sta a:N_INPUT,x
+    sta a:PACK_TMP,x
     inx
     inx
     cpx #64
     bne @clear
 @done:
-    lda a:RS_SAT
-    sta a:N_SAT
-    sep #$20
-    .a8
-    phk
-    plb
     rts
 .endproc

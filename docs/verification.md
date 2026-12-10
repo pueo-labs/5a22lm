@@ -26,7 +26,7 @@ require locally installed libretro cores.
 | Do the packed data fit? | `"$cli" layout` | Logical range readback, bank addresses and image capacity. |
 | Does the full tokenizer run on cartridge? | `"$cli" tokenize --text "Once upon a time" --emu` | Exact ID sequence from the independent cores that expose WRAM. Only the pinned tokenizer is needed. |
 | Do the banked Wq and W2 rows match the integer forward pass? | `"$cli" projection --scaled --kernel chain --position 50 --emu` | Both stock mappings, every raw and scaled row, saturation count. Repeat at positions 0 and 255. Host supplies the two input activations. |
-| Does the token ID produce the correct query? | `"$cli" projection --from-token --kernel chain --position 50 --emu` | All 64 normalized bytes, the scale pair, raw sums and Q9 query match Rust. W2 still uses a supplied activation. |
+| Does the token ID produce the correct attention inputs? | `"$cli" projection --from-token --kernel chain --position 50 --emu` | All normalized bytes, query/key/value projections, rotated query and key, and the packed query and 68-byte KV record match Rust. W2 still uses a supplied activation. |
 | Does the controller sample belong to the current frame? | `"$cli" pad-live` | Sixteen consecutive port-one button masks under a visible display, checked against the exact frames sent. A second ROM reads one poll early and must fail. |
 | Does the rendered screen or an arithmetic control regress? | `"$cli" emu` | Cold title and pad pixels, result windows, planted checks and labeled timing spans. A core with no exported WRAM contributes framebuffer evidence only. |
 

@@ -752,6 +752,11 @@ pub struct ProjectionInput {
     pub keys: Vec<i16>,
     pub values: Vec<i16>,
     pub kv_saturation: usize,
+    pub rotated_q: Vec<i16>,
+    pub rotated_k: Vec<i16>,
+    pub rope_saturation: usize,
+    pub packed_query: Vec<u8>,
+    pub packed_kv: Vec<u8>,
     pub bytes: Vec<i8>,
     pub scale: (u8,u8),
     pub output: Vec<i16>,
@@ -1297,6 +1302,11 @@ impl IntTransformer {
             self.other_sat = other_sat;
             self.rope_inplace(&mut q, 8, pos);
             self.rope_inplace(&mut k, 4, pos);
+            if l == 0 && let Some(pair) = inputs.as_deref_mut() {
+                pair[0].rotated_q.clone_from(&q);
+                pair[0].rotated_k.clone_from(&k);
+                pair[0].rope_saturation = self.other_sat - other_sat;
+            }
             for &z in q.iter().chain(k.iter()) {
                 self.max_abs_qk_q9 = self.max_abs_qk_q9.max((z as i32).abs());
             }
@@ -1310,6 +1320,12 @@ impl IntTransformer {
             self.v_cache_m[kv_slot] = mv;
             self.v_cache_e[kv_slot] = ev;
             let (q_q, mq, eq) = self.quantize_vec_i16(&q, Q_QK);
+            if l == 0 && let Some(pair) = inputs.as_deref_mut() {
+                pair[0].packed_query.extend(q_q.iter().map(|&v|v as u8));
+                pair[0].packed_query.extend([mq,eq]);
+                push_slot(&mut pair[0].packed_kv, &self.k_cache_q, &self.k_cache_m, &self.k_cache_e, kv_slot);
+                push_slot(&mut pair[0].packed_kv, &self.v_cache_q, &self.v_cache_m, &self.v_cache_e, kv_slot);
+            }
             let mut att_out_q11 = [0_i16; DIM];
             let mut min_ev = 255_u8;
             for t in 0..=pos {
