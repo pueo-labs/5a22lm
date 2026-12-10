@@ -19,6 +19,7 @@ mod hygiene;
 mod mac;
 mod macbench;
 mod midnight;
+mod notice;
 mod layout;
 mod lifecycle;
 mod projection;
@@ -72,6 +73,10 @@ fn dispatch() -> Result<(), String> {
         "pad-live" => finish("pad-live", json, emu::pad_live(&repo)),
         "tokenize" => finish("tokenize", json, tokenizer_cart::check(&repo, &args)),
         "snes9x-check" => finish("snes9x-check", json, emu::snes9x_check(&repo, &flag_path(&args, "--core").ok_or("missing --core path")?)),
+        "notice-check" => {
+            let core = flag_path(&args, "--core").ok_or("notice-check needs --core")?;
+            finish("notice-check",json,notice::verify(&repo,&core,flag_path(&args,"--capture").as_deref()))
+        }
         "midnight-check" => {
             let core = flag_path(&args, "--core").unwrap_or_else(|| PathBuf::from("/usr/lib/libretro/snes9x_libretro.so"));
             if args.iter().any(|s| s == "--model-on") { return finish("midnight-check", json, projection::night_check(&repo, &args, &core)); }
@@ -157,11 +162,12 @@ fn check_hash(
 
 fn cmd_build(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
     let target = flag_value(args, "--target").unwrap_or_else(|| "blank".to_string());
+    if target == "notice-board" { return finish("build",json,notice::build(repo,args)); }
     if target == "midnight" { return finish("build", json, midnight::build(repo, args)); }
     if target == "terminal" { return finish("build", json, projection::build_terminal(repo, args)); }
     if target != "blank" {
         return Err(format!(
-            "unknown build target '{target}', expected blank, terminal or midnight"
+            "unknown build target '{target}', expected blank, terminal, midnight or notice-board"
         ));
     }
     let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/blank.sfc"));
@@ -526,6 +532,8 @@ VERBS:
   snes9x-check --core <libretro.so> [--json]
             Cold boot the title, reject a swapped title and verify scalar kernel outputs.
   midnight-check [--model-on] [--core <libretro.so>] [--capture <file.ppm>] [--json]
+  notice-check --core <libretro.so> [--capture <file.ppm>] [--json]
+            Check the village postings, evidence, ending and original room pixels.
   lifecycle [--core <libretro.so>] [--json]
             Run the shared ABI fixture at two WRAM direct pages.
   eval --corpus <path> [--samplers] [--window full|64|112|144|256] [--sinks 0|4] [--json]

@@ -67,6 +67,15 @@ A files it immediately. B skips only the radio reply. Both editions keep the fou
 most recent filings in battery SRAM. Press Select on the title screen to
 read the logbook, newest night first.
 
+### Play the village notice board
+
+Build `build --target notice-board` with the same Rust CLI and open
+`build/notice-board.sfc`. Left and Right select a posting, A reads it and B
+folds it away. Read the missing-kettle and evening-lamp clues, then return
+the kettle to Mira. This 32 KiB cartridge is an independent consumer of
+the story kit with an authored archive backend. Its controller route and a
+planted bogus posting run in two emulators. [Consumer source](examples/notice_board/notice.s).
+
 ## Core Constraints
 
 - **65816 assembly on cart:** All ROM code is hand-written ca65 65816 assembly plus converted data tables, enforced by a 65816 auditor.

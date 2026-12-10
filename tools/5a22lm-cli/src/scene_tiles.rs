@@ -1,5 +1,6 @@
 //! Shared SNES tile packing and original five-by-seven capitals.
-use std::collections::BTreeMap;
+use crate::rombuild;
+use std::{collections::BTreeMap, path::Path};
 
 pub(crate) fn tile_id(
     ids: &mut BTreeMap<[u8; 32], u16>,
@@ -61,4 +62,42 @@ pub(crate) fn lettering() -> [[u8; 16]; 27] {
         }
     }
     font
+}
+
+pub(crate) fn verify_caption(
+    frame: &crate::emu::RgbImage,
+    row: usize,
+    text: &str,
+) -> Result<(), String> {
+    if (frame.width, frame.height) != (256, 224) {
+        return Err("expected 256 by 224 game frame".into());
+    }
+    let glyphs = lettering();
+    for y in 0..8 {
+        for x in 0_usize..256 {
+            let ch = (x / 8).checked_sub(2).and_then(|i| text.as_bytes().get(i));
+            let bits = match ch.copied().map(|c| c.to_ascii_uppercase()) {
+                Some(c @ b'A'..=b'Z') => glyphs[usize::from(c - b'A' + 1)][2 * y],
+                None | Some(b' ') => 0,
+                Some(b'.') => [0, 0, 0, 0, 0, 0x60, 0x60, 0][y],
+                _ => [0x70, 0x88, 0x08, 0x10, 0x20, 0, 0x20, 0][y],
+            };
+            let ink = bits & (0x80 >> (x % 8)) != 0;
+            if (frame.rgb[(row * 8 + y) * 256 + x][0] > 160) != ink {
+                return Err(format!("caption {text:?} differs at {x},{y}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn publish_capture(frame: &crate::emu::RgbImage, path: &Path) -> Result<(), String> {
+    if path.extension().and_then(|s| s.to_str()) != Some("ppm") {
+        return Err("capture must end in .ppm".into());
+    }
+    let mut data = b"P6\n256 224\n255\n".to_vec();
+    for pixel in &frame.rgb {
+        data.extend_from_slice(pixel);
+    }
+    rombuild::publish_file(path, &data, false)
 }

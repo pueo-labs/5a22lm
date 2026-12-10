@@ -1,5 +1,9 @@
 //! Original Mode 1 scene data for the Cape Orion night watch.
-use crate::{rombuild, sfc, scene_tiles::{lettering, tile_id}};
+use crate::{
+    rombuild,
+    scene_tiles::{lettering, publish_capture, tile_id, verify_caption},
+    sfc,
+};
 use std::{collections::BTreeMap, path::Path};
 
 const MARKER: &[u8] = b"TOKENS4SNES-MIDNIGHT\0";
@@ -237,8 +241,6 @@ fn beam_assets() -> Result<(Vec<u8>, Vec<u8>), String> {
     Ok((maps, tiles))
 }
 
-
-
 pub(crate) fn scene_bank(
     repo: &Path,
     tokenizer: Option<&crate::ref_model::Tokenizer>,
@@ -381,9 +383,20 @@ pub(crate) fn verify(repo: &Path, core: &Path, capture: Option<&Path>) -> Result
         (119, 20, "TAPE  I KEPT THE LAMP LIT"),
         (145, 17, "RAW ENTRY KEPT"),
     ] {
-        let run = crate::emu::drive(core, &rom, None, frames, false, Some(|f| {
-            if (47..52).contains(&f) || (111..117).contains(&f) { 1 << 9 } else { replay(f) }
-        }))?;
+        let run = crate::emu::drive(
+            core,
+            &rom,
+            None,
+            frames,
+            false,
+            Some(|f| {
+                if (47..52).contains(&f) || (111..117).contains(&f) {
+                    1 << 9
+                } else {
+                    replay(f)
+                }
+            }),
+        )?;
         let frame = crate::emu::crop_black(run.frame.as_ref().ok_or("missing archive reel")?);
         verify_caption(&frame, row, text)?;
     }
@@ -487,33 +500,6 @@ pub(crate) fn verify_beam(frame: &crate::emu::RgbImage, tick: u8) -> Result<u8, 
     ))
 }
 
-pub(crate) fn verify_caption(
-    frame: &crate::emu::RgbImage,
-    row: usize,
-    text: &str,
-) -> Result<(), String> {
-    if (frame.width, frame.height) != (256, 224) {
-        return Err("missing full radio frame".into());
-    }
-    let glyphs = lettering();
-    for y in 0..8 {
-        for x in 0_usize..256 {
-            let ch = (x / 8).checked_sub(2).and_then(|i| text.as_bytes().get(i));
-            let bits = match ch.copied().map(|c| c.to_ascii_uppercase()) {
-                Some(c @ b'A'..=b'Z') => glyphs[usize::from(c - b'A' + 1)][2 * y],
-                None | Some(b' ') => 0,
-                Some(b'.') => [0, 0, 0, 0, 0, 0x60, 0x60, 0][y],
-                _ => [0x70, 0x88, 0x08, 0x10, 0x20, 0, 0x20, 0][y],
-            };
-            let ink = bits & (0x80 >> (x % 8)) != 0;
-            if (frame.rgb[(row * 8 + y) * 256 + x][0] > 160) != ink {
-                return Err(format!("night watch text {text:?} differs at {x},{y}"));
-            }
-        }
-    }
-    Ok(())
-}
-
 pub(crate) fn listen_buttons(frame: u32) -> u16 {
     match frame {
         10..=14 | 30..=34 => 1 << 8,
@@ -537,7 +523,9 @@ pub(crate) fn verify_pending_choice(core: &Path, rom: &[u8]) -> Result<(), Strin
     verify_caption(&frame, 20, "RECEIVING  B SKIP")?;
     for (row, visible) in [(22, false), (24, true)] {
         let cursor = frame.rgb[(row * 8) * WIDTH + 16][0] > 160;
-        if cursor != visible { return Err(format!("wrong pending selection at row {row}")); }
+        if cursor != visible {
+            return Err(format!("wrong pending selection at row {row}"));
+        }
     }
     let filed = crate::emu::drive_battery(core, rom, 118, file_while_tuning, &mut battery)?;
     let frame = crate::emu::crop_black(filed.frame.as_ref().ok_or("missing filed entry")?);
@@ -555,15 +543,4 @@ pub(crate) fn cancelled_buttons(frame: u32) -> u16 {
         190..=194 => 1 << 8,
         _ => listen_buttons(frame),
     }
-}
-
-pub(crate) fn publish_capture(frame: &crate::emu::RgbImage, path: &Path) -> Result<(), String> {
-    if path.extension().and_then(|s| s.to_str()) != Some("ppm") {
-        return Err("capture must end in .ppm".into());
-    }
-    let mut data = b"P6\n256 224\n255\n".to_vec();
-    for pixel in &frame.rgb {
-        data.extend_from_slice(pixel);
-    }
-    rombuild::publish_file(path, &data, false)
 }

@@ -127,7 +127,7 @@ pub(crate) fn diagnostic(
     let ld65 = crate::audit::find_tool("ld65")?;
     let temp = crate::scratch::Scratch::new("diagnostic")?;
     let scratch = temp.path();
-    let src = repo.join("src").join(source);
+    let src = if source.starts_with("examples/") { repo.join(source) } else { repo.join("src").join(source) };
     let obj = scratch.join("bench.o");
     let linked = scratch.join("bench.sfc");
     let src_s = src.to_str().ok_or("source path is not UTF-8")?;

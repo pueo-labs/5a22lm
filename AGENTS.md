@@ -3,7 +3,7 @@
 An open-weight transformer (`stories260K`, int8, no training) running on a stock SNES cartridge in 100% 65816 assembly, verified token by token against a host integer reference. See [README.md](README.md) and [ROADMAP.md](ROADMAP.md). The stock 512 KiB diagnostic runs all five layers with a 256-position WRAM KV cache. Both stock mappings reproduce the full BOS replay in two independent emulators. The terminal tokenizes controller input with the pinned 512-piece vocabulary, decodes generated text, scrolls the transcript and accepts B to interrupt inference. Super Midnight Signal has two authored English endings, an optional eight-token native relay, a moving lighthouse beam and a dual-slot battery log. See the verification notes for exact replay scope and the roadmap for open gates.
 
 ## Layout and seams
-- Product: `src/` and `examples/` (ca65 65816 assembly only) and `cfg/` (ld65 linker configs). `examples/` arrives with the kit.
+- Product: `src/` and `examples/` (ca65 65816 assembly only) and `cfg/` (ld65 linker configs). `examples/notice_board/` is the independent story-kit consumer.
 - Tooling, never linked into the ROM: `tools/5a22lm-cli/` (Rust host CLI) and `tools/audit/auditor.s` (65816 auditor source). `test/emu/` arrives with the emulator job.
 - Sources of truth: `README.md`, `ROADMAP.md`, `docs/math.md`, `docs/research.md`, `docs/verification.md`. Source, tests and linker configs outrank prose.
 - All maintained host utility code and tests use Rust. The repository is 65816 on cart and Rust on host, with no Python or other in-repo host fallback. This does not change the 65816 cartridge rule.

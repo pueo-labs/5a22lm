@@ -1094,7 +1094,7 @@ fn verify_night(
             Some(crate::midnight::listen_buttons),
         )?;
         let frame = emu::crop_black(state.frame.as_ref().ok_or("missing station state")?);
-        crate::midnight::verify_caption(&frame, 20, caption)?;
+        crate::scene_tiles::verify_caption(&frame, 20, caption)?;
         let phase = crate::midnight::verify_beam(&frame, state.wram[0x3310])?;
         if frames >= 95 {
             pending_phases.push(phase);
@@ -1135,10 +1135,10 @@ fn verify_night(
         .take(24)
         .map(|c| if c.is_ascii() { c } else { '?' })
         .collect();
-    crate::midnight::verify_caption(&frame, 20, &format!("LIVE {shown}"))?;
-    crate::midnight::verify_caption(&frame, 18, "THE VOICE STAMP PREDATES YOU")?;
+    crate::scene_tiles::verify_caption(&frame, 20, &format!("LIVE {shown}"))?;
+    crate::scene_tiles::verify_caption(&frame, 18, "THE VOICE STAMP PREDATES YOU")?;
     if let Some(path) = capture {
-        crate::midnight::publish_capture(&frame, path)?;
+        crate::scene_tiles::publish_capture(&frame, path)?;
     }
     let cancel = emu::drive(
         core,
@@ -1149,7 +1149,7 @@ fn verify_night(
         Some(crate::midnight::cancelled_buttons),
     )?;
     let frame = emu::crop_black(cancel.frame.as_ref().ok_or("missing cancelled watch")?);
-    crate::midnight::verify_caption(&frame, 17, "RAW ENTRY KEPT")?;
+    crate::scene_tiles::verify_caption(&frame, 17, "RAW ENTRY KEPT")?;
     if cancel.wram.get(0x1544) != Some(&0) || cancel.wram.get(0x3306) != Some(&0) {
         return Err("cancelled radio changed the clue or retained generated text".into());
     }
