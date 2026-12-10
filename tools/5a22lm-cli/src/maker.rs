@@ -83,7 +83,7 @@ pub(crate) fn check(repo: &Path, core: &Path) -> Result<String, String> {
         let source = fs::read_to_string(p).map_err(|e| e.to_string())?;
         let changed = source.replace(
             "A COPPER HANDLE BY THE LAMP",
-            "THE HANDLE IS UNDER THE LAMP",
+            "KETTLE FOUND BY THE WINDOW.",
         );
         if changed == source {
             return Err("starter lost the expected authored fact".into());

@@ -133,6 +133,11 @@ pub(crate) fn image(repo: &Path, bad: bool) -> Result<Vec<u8>, String> {
         ids.insert(tile, id as u16);
         bytes.extend_from_slice(&tile);
     }
+    let mut period = [0; 32];
+    period[10] = 0x60;
+    period[12] = 0x60;
+    ids.insert(period, 27);
+    bytes.extend_from_slice(&period);
     for (i, [r, g, b]) in COLORS.into_iter().enumerate() {
         rom[at + 2 * i..at + 2 * i + 2].copy_from_slice(&(r | g << 5 | b << 10).to_le_bytes());
     }

@@ -29,3 +29,5 @@ Point the CLI at one of the twelve named game directories in a staged Tokens4NES
 ```sh
 "$CLI" game-maker lineage --source ../Tokens4NES/examples/comet_dispatch --out comet-plan.md
 ```
+
+The [game design field guide](model-game-design.md) covers grounded lines, bounded creative suggestions and intermissions. The same workflow is available as an optional [repository-local maker skill](../skills/5a22lm-game-maker/SKILL.md).

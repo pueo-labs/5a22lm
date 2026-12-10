@@ -307,12 +307,18 @@ unknown: .asciiz "NO SUCH POSTING"
     lda a:0,y
     and #255
     beq @done
+    cmp #46
+    bne :+
+    lda #27
+    bra @tile
+:
     cmp #32
     bne :+
     lda #64
 :
     sec
     sbc #64
+@tile:
     sta a:DISPLAY,x
     inx
     inx
