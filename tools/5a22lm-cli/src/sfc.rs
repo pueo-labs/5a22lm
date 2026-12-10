@@ -232,7 +232,7 @@ pub fn preflight(rom: &[u8]) -> Result<Vec<String>, String> {
     Ok(vec![
         "HDMA tables are not checked; a table is not separable from other bytes without a map or an execution trace".to_string(),
         "weight column bank boundaries are not checked without the converter layout".to_string(),
-        "header RAM consistency checked; game save allocation requires a game-specific layout".to_string(),
+        "game save allocation is not checked without a game-specific layout".to_string(),
     ])
 }
 

@@ -199,24 +199,39 @@ fn cmd_build(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
 }
 
 fn cmd_rom_check(args: &[String], json: bool) -> Result<(), String> {
-    let Some(path) = args.iter().skip(1).find(|s| !s.starts_with('-')) else {
-        return Err("rom-check needs a .sfc path".to_string());
-    };
-    let bytes = read_capped(Path::new(path), sfc::MAX_ROM)?;
-    let report = sfc::inspect(&bytes)?;
-    let live = args.iter().any(|s| s == "--midnight-live");
-    let tape = args.iter().any(|s| s == "--midnight-tape");
-    if live && tape {
-        return Err("choose one Midnight Signal board profile".into());
+    let mut path = None;
+    let mut board = None;
+    let mut options = args.iter().skip(1);
+    while let Some(arg) = options.next() {
+        match arg.as_str() {
+            "--repo-root" => {
+                options.next().ok_or("--repo-root requires a directory")?;
+            }
+            "--json" => {}
+            "--midnight-live" | "--midnight-tape" => {
+                if board.replace(arg == "--midnight-live").is_some() {
+                    return Err("choose one Midnight Signal board profile".into());
+                }
+            }
+            flag if flag.starts_with('-') => return Err(format!("unknown rom-check option {flag}")),
+            file => {
+                if path.replace(Path::new(file)).is_some() {
+                    return Err("rom-check accepts one image".into());
+                }
+            }
+        }
     }
-    if live || tape {
+    let path = path.ok_or("rom-check needs a .sfc path")?;
+    let bytes = read_capped(path, sfc::MAX_ROM)?;
+    let report = sfc::inspect(&bytes)?;
+    if let Some(live) = board {
         sfc::midnight_board(&bytes, live)?;
     }
     let mut notes = sfc::preflight(&bytes)?;
-    if live || tape {
+    if board.is_some() {
         notes.push("Midnight Signal board matches SlowROM with 32 KiB battery SRAM".into());
     }
-    let mut detail = format_report(&report, Path::new(path));
+    let mut detail = format_report(&report, path);
     for note in notes {
         detail.push('\n');
         detail.push_str(&note);
