@@ -8,9 +8,7 @@
 //! tokens match a cold prefill. This blob is not placed in a ROM bank. It is
 //! not a DMA time, not a console measurement, and not the flagship size.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 use std::time::Instant;
 
 use crate::convert::convert_stock;
@@ -119,20 +117,14 @@ pub fn check() -> Result<String, String> {
 }
 
 pub fn measure(model_path: &Path, tok_path: &Path) -> Result<PrefixReceipt, String> {
-    let dir = scratch_dir();
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).map_err(|e| format!("prefix scratch: {e}"))?;
-    let outcome = (|| {
-        let model_bytes = read_capped(model_path, crate::convert::MODEL_READ_CAP)?;
-        let hash = hash_bytes(&sha256_hex(&model_bytes))?;
-        if sha256_hex(&model_bytes) != EXPECTED_MODEL_SHA256 {
-            return Err("prefix receipt requires the pinned stories260K hash".to_string());
-        }
-        convert_stock(model_path, tok_path, &dir, false, false)?;
-        score_prefixes(&dir, tok_path, hash)
-    })();
-    let _ = fs::remove_dir_all(&dir);
-    outcome
+    let temp = crate::scratch::Scratch::new("prefix")?;
+    let model_bytes = read_capped(model_path, crate::convert::MODEL_READ_CAP)?;
+    let hash = hash_bytes(&sha256_hex(&model_bytes))?;
+    if sha256_hex(&model_bytes) != EXPECTED_MODEL_SHA256 {
+        return Err("prefix receipt requires the pinned stories260K hash".to_string());
+    }
+    convert_stock(model_path, tok_path, temp.path(), false, false)?;
+    score_prefixes(temp.path(), tok_path, hash)
 }
 
 pub fn format_receipt(r: &PrefixReceipt) -> String {
@@ -363,12 +355,6 @@ fn hash_bytes(hex: &str) -> Result<[u8; 32], String> {
             .map_err(|_| "model hash is not hex".to_string())?;
     }
     Ok(out)
-}
-
-fn scratch_dir() -> PathBuf {
-    static N: AtomicU64 = AtomicU64::new(0);
-    let n = N.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!("a22lm-prefix-{}-{n}", std::process::id()))
 }
 
 #[cfg(test)]

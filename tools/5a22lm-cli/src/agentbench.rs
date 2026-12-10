@@ -453,9 +453,8 @@ fn parse_case(rest: &mut &[u8]) -> Result<Case, String> {
 pub fn linked_rom(repo: &Path) -> Result<Vec<u8>, String> {
     let ca65 = crate::audit::find_tool("ca65")?;
     let ld65 = crate::audit::find_tool("ld65")?;
-    let scratch = std::env::temp_dir().join(format!("a22lm-agent-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
-    fs::create_dir_all(&scratch).map_err(|e| format!("scratch dir: {e}"))?;
+    let temp = crate::scratch::Scratch::new("agentbench")?;
+    let scratch = temp.path();
     let src = repo.join("src/bench_agent.s");
     let obj = scratch.join("bench_agent.o");
     let linked = scratch.join("bench.sfc");
@@ -472,7 +471,6 @@ pub fn linked_rom(repo: &Path) -> Result<Vec<u8>, String> {
     let link_s = linked.to_str().ok_or("link path is not UTF-8")?;
     run_tool(&ld65, &["-C", &cfg_s, "-o", link_s, obj_s])?;
     let mut rom = fs::read(&linked).map_err(|e| format!("read linked bench: {e}"))?;
-    let _ = fs::remove_dir_all(&scratch);
     if !rom.windows(MARKER.len()).any(|w| w == MARKER) {
         return Err("linked bench ROM is missing the 5A22LM-AGENTLOOP marker".to_string());
     }

@@ -44,13 +44,6 @@ pub fn check(repo: &Path) -> Result<String, String> {
     ))
 }
 
-fn scratch_dir() -> std::path::PathBuf {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!("a22lm-tok-{}-{n}", std::process::id()))
-}
-
 pub(crate) fn linked_rom(repo: &Path) -> Result<Vec<u8>, String> {
     link_bench(repo)
 }
@@ -63,9 +56,8 @@ pub(crate) fn prove(rom: &[u8], wram: &[u8]) -> Result<usize, String> {
 fn link_bench(repo: &Path) -> Result<Vec<u8>, String> {
     let ca65 = crate::audit::find_tool("ca65")?;
     let ld65 = crate::audit::find_tool("ld65")?;
-    let scratch = scratch_dir();
-    let _ = fs::remove_dir_all(&scratch);
-    fs::create_dir_all(&scratch).map_err(|e| format!("scratch dir: {e}"))?;
+    let temp = crate::scratch::Scratch::new("tokbench")?;
+    let scratch = temp.path();
     let src = repo.join("src/bench_tok.s");
     let obj = scratch.join("bench_tok.o");
     let linked = scratch.join("bench.sfc");
@@ -82,7 +74,6 @@ fn link_bench(repo: &Path) -> Result<Vec<u8>, String> {
     let link_s = linked.to_str().ok_or("link path is not UTF-8")?;
     run_tool(&ld65, &["-C", &cfg_s, "-o", link_s, obj_s])?;
     let mut rom = fs::read(&linked).map_err(|e| format!("read linked bench: {e}"))?;
-    let _ = fs::remove_dir_all(&scratch);
     if !rom.windows(MARKER.len()).any(|w| w == MARKER) {
         return Err("linked bench ROM is missing the 5A22LM-TOKBENCH marker".to_string());
     }

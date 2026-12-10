@@ -48,9 +48,8 @@ pub(crate) fn prove(rom: &[u8], wram: &[u8]) -> Result<usize, String> {
 fn link_bench(repo: &Path) -> Result<Vec<u8>, String> {
     let ca65 = crate::audit::find_tool("ca65")?;
     let ld65 = crate::audit::find_tool("ld65")?;
-    let scratch = std::env::temp_dir().join(format!("a22lm-t0-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
-    fs::create_dir_all(&scratch).map_err(|e| format!("scratch dir: {e}"))?;
+    let temp = crate::scratch::Scratch::new("t0")?;
+    let scratch = temp.path();
     let src = repo.join("src/bench_t0.s");
     let obj = scratch.join("bench_t0.o");
     let linked = scratch.join("bench.sfc");
@@ -67,7 +66,6 @@ fn link_bench(repo: &Path) -> Result<Vec<u8>, String> {
     let link_s = linked.to_str().ok_or("link path is not UTF-8")?;
     run_tool(&ld65, &["-C", &cfg_s, "-o", link_s, obj_s])?;
     let mut rom = fs::read(&linked).map_err(|e| format!("read linked bench: {e}"))?;
-    let _ = fs::remove_dir_all(&scratch);
     if !rom.windows(MARKER.len()).any(|w| w == MARKER) {
         return Err("linked bench ROM is missing the 5A22LM-T0KERNEL marker".to_string());
     }

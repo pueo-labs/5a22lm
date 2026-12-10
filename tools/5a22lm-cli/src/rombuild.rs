@@ -55,9 +55,8 @@ pub fn build_blank(
             bytes: 0,
         });
     }
-    let scratch = std::env::temp_dir().join(format!("a22lm-blank-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
-    fs::create_dir_all(&scratch).map_err(|e| format!("scratch dir: {e}"))?;
+    let temp = crate::scratch::Scratch::new("rombuild")?;
+    let scratch = temp.path();
     let obj = scratch.join("rom_blank.o");
     let linked = scratch.join("blank.sfc");
     run(
@@ -100,7 +99,6 @@ pub fn build_blank(
         fs::create_dir_all(parent).map_err(|e| format!("create {}: {e}", parent.display()))?;
     }
     fs::write(out, &rom).map_err(|e| format!("write {}: {e}", out.display()))?;
-    let _ = fs::remove_dir_all(&scratch);
     Ok(report)
 }
 

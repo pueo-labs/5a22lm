@@ -6,9 +6,7 @@
 //! The skipped work is 32,768 classifier MACs. Host wall time is the integer
 //! reference on this machine. It is not a console time.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 use std::time::Instant;
 
 use crate::convert::{self, convert_stock};
@@ -43,15 +41,9 @@ struct Pass {
 }
 
 pub fn measure(model_path: &Path, tok_path: &Path) -> Result<PrefillReport, String> {
-    let dir = scratch_dir();
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).map_err(|e| format!("prefill scratch: {e}"))?;
-    let outcome = (|| {
-        convert_stock(model_path, tok_path, &dir, false, false)?;
-        check(&dir, tok_path)
-    })();
-    let _ = fs::remove_dir_all(&dir);
-    outcome
+    let temp = crate::scratch::Scratch::new("prefill")?;
+    convert_stock(model_path, tok_path, temp.path(), false, false)?;
+    check(temp.path(), tok_path)
 }
 
 fn check(tables: &Path, tok_path: &Path) -> Result<PrefillReport, String> {
@@ -253,12 +245,6 @@ fn ms(ns: u128) -> String {
     let whole = ns / 1_000_000;
     let frac = (ns % 1_000_000) / 1_000;
     format!("{whole}.{frac:03}")
-}
-
-fn scratch_dir() -> PathBuf {
-    static N: AtomicU64 = AtomicU64::new(0);
-    let n = N.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!("a22lm-prefill-{}-{n}", std::process::id()))
 }
 
 #[cfg(test)]

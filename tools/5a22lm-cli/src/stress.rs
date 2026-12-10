@@ -7,9 +7,7 @@
 //! model SHA-256 and the tokenizer SHA-256, and a mismatch is rejected before
 //! any forward. On-cart DRY is not in this check.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 use std::time::Instant;
 
 use crate::context::{self, SessionSave};
@@ -150,25 +148,19 @@ pub fn check() -> Result<String, String> {
 }
 
 pub fn measure(model_path: &Path, tok_path: &Path) -> Result<StressReceipt, String> {
-    let dir = scratch_dir();
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).map_err(|e| format!("stress scratch: {e}"))?;
-    let outcome = (|| {
-        let model_bytes = read_capped(model_path, crate::convert::MODEL_READ_CAP)?;
-        let tok_bytes = read_capped(tok_path, crate::convert::TOK_READ_CAP)?;
-        if sha256_hex(&model_bytes) != EXPECTED_MODEL_SHA256 {
-            return Err("stress receipt requires the pinned stories260K hash".to_string());
-        }
-        if sha256_hex(&tok_bytes) != EXPECTED_TOK_SHA256 {
-            return Err("stress receipt requires the pinned tok512 hash".to_string());
-        }
-        let model_hash = sha256_bytes(&model_bytes);
-        let tok_hash = sha256_bytes(&tok_bytes);
-        convert_stock(model_path, tok_path, &dir, false, false)?;
-        score(&dir, model_path, tok_path, model_hash, tok_hash)
-    })();
-    let _ = fs::remove_dir_all(&dir);
-    outcome
+    let temp = crate::scratch::Scratch::new("stress")?;
+    let model_bytes = read_capped(model_path, crate::convert::MODEL_READ_CAP)?;
+    let tok_bytes = read_capped(tok_path, crate::convert::TOK_READ_CAP)?;
+    if sha256_hex(&model_bytes) != EXPECTED_MODEL_SHA256 {
+        return Err("stress receipt requires the pinned stories260K hash".to_string());
+    }
+    if sha256_hex(&tok_bytes) != EXPECTED_TOK_SHA256 {
+        return Err("stress receipt requires the pinned tok512 hash".to_string());
+    }
+    let model_hash = sha256_bytes(&model_bytes);
+    let tok_hash = sha256_bytes(&tok_bytes);
+    convert_stock(model_path, tok_path, temp.path(), false, false)?;
+    score(temp.path(), model_path, tok_path, model_hash, tok_hash)
 }
 
 pub fn format_receipt(r: &StressReceipt) -> String {
@@ -504,12 +496,6 @@ fn token_crc(ids: &[usize]) -> Result<u16, String> {
         crc = crate::ref_model::crc16_update_token(crc, id);
     }
     Ok(crc)
-}
-
-fn scratch_dir() -> PathBuf {
-    static N: AtomicU64 = AtomicU64::new(0);
-    let n = N.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!("a22lm-stress-{}-{n}", std::process::id()))
 }
 
 #[cfg(test)]

@@ -6705,9 +6705,8 @@ fn count_sources(repo: &Path) -> Result<usize, String> {
 fn assemble_auditor(repo: &Path) -> Result<(), String> {
     let ca65 = find_tool("ca65")?;
     let src = repo.join("tools/audit/auditor.s");
-    let dir = std::env::temp_dir().join(format!("a22lm-audit-{}", std::process::id()));
-    fs::create_dir_all(&dir).map_err(|e| format!("temp dir: {e}"))?;
-    let obj = dir.join("auditor.o");
+    let temp = crate::scratch::Scratch::new("auditor")?;
+    let obj = temp.path().join("auditor.o");
     let out = Command::new(&ca65)
         .arg("--cpu")
         .arg("65816")
@@ -6720,7 +6719,6 @@ fn assemble_auditor(repo: &Path) -> Result<(), String> {
         let err = String::from_utf8_lossy(&out.stderr);
         return Err(format!("auditor.s failed to assemble:\n{err}"));
     }
-    let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
 
@@ -6753,8 +6751,8 @@ pub fn find_tool(name: &str) -> Result<PathBuf, String> {
 }
 
 fn planted_self_test() -> Result<String, String> {
-    let dir = std::env::temp_dir().join(format!("a22lm-planted-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let temp = crate::scratch::Scratch::new("planted")?;
+    let dir = temp.path();
     fs::create_dir_all(dir.join("src")).map_err(|e| e.to_string())?;
     fs::write(dir.join("src/bad.c"), "int main(void){return 0;}\n").map_err(|e| e.to_string())?;
     fs::write(dir.join("src/import.s"), ".p816\n.import _printf\n").map_err(|e| e.to_string())?;
@@ -6770,7 +6768,6 @@ fn planted_self_test() -> Result<String, String> {
 
     let mut found = Vec::new();
     audit_tree(&dir.join("src"), &mut found)?;
-    let _ = fs::remove_dir_all(&dir);
 
     let rules: Vec<&str> = found.iter().map(|v| v.rule).collect();
     for (rule, name) in [

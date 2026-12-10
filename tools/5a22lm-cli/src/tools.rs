@@ -16,9 +16,7 @@
 //! stories260K only. The flagship mode and MODEL ON versus MODEL OFF are not
 //! in this check.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 use std::time::Instant;
 
 use crate::convert::convert_stock;
@@ -234,15 +232,9 @@ pub fn check() -> Result<String, String> {
 }
 
 pub fn measure(model_path: &Path, tok_path: &Path) -> Result<ToolReceipt, String> {
-    let dir = scratch_dir();
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).map_err(|e| format!("tools scratch: {e}"))?;
-    let outcome = (|| {
-        convert_stock(model_path, tok_path, &dir, false, false)?;
-        score_points(&dir, tok_path)
-    })();
-    let _ = fs::remove_dir_all(&dir);
-    outcome
+    let temp = crate::scratch::Scratch::new("tools")?;
+    convert_stock(model_path, tok_path, temp.path(), false, false)?;
+    score_points(temp.path(), tok_path)
 }
 
 pub fn format_receipt(r: &ToolReceipt) -> String {
@@ -596,15 +588,9 @@ fn scripted_prefix(index: usize) -> Result<String, String> {
 }
 
 pub fn measure_loop(model_path: &Path, tok_path: &Path) -> Result<String, String> {
-    let dir = scratch_dir();
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).map_err(|e| format!("agent scratch: {e}"))?;
-    let outcome = (|| {
-        convert_stock(model_path, tok_path, &dir, false, false)?;
-        trace_stations(&dir, tok_path)
-    })();
-    let _ = fs::remove_dir_all(&dir);
-    outcome
+    let temp = crate::scratch::Scratch::new("tools")?;
+    convert_stock(model_path, tok_path, temp.path(), false, false)?;
+    trace_stations(temp.path(), tok_path)
 }
 
 fn trace_stations(tables: &Path, tok_path: &Path) -> Result<String, String> {
@@ -725,12 +711,6 @@ fn one_round(
         });
     }
     Ok(marks)
-}
-
-fn scratch_dir() -> PathBuf {
-    static N: AtomicU64 = AtomicU64::new(0);
-    let n = N.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!("a22lm-tools-{}-{n}", std::process::id()))
 }
 
 #[cfg(test)]

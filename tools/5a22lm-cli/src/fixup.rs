@@ -6,9 +6,7 @@
 //! adds, with Q treated as the weight byte and K as the activation on the
 //! attention dots. Neither rate chooses the packed-ROM kernel.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
@@ -60,15 +58,9 @@ pub fn allowance_clocks_x1000(fixups: u64, macs: u64) -> u64 {
 }
 
 pub fn measure(model: &Path, tok_path: &Path) -> Result<FixupReport, String> {
-    let dir = scratch_dir();
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).map_err(|e| format!("fixup scratch: {e}"))?;
-    let outcome = (|| {
-        convert_stock(model, tok_path, &dir, false, false)?;
-        walk(&dir, tok_path)
-    })();
-    let _ = fs::remove_dir_all(&dir);
-    outcome
+    let temp = crate::scratch::Scratch::new("fixup")?;
+    convert_stock(model, tok_path, temp.path(), false, false)?;
+    walk(temp.path(), tok_path)
 }
 
 fn walk(tables: &Path, tok_path: &Path) -> Result<FixupReport, String> {
@@ -227,12 +219,6 @@ fn hex(bytes: impl AsRef<[u8]>) -> String {
         out.push(HEX[(b & 0xf) as usize] as char);
     }
     out
-}
-
-fn scratch_dir() -> PathBuf {
-    static N: AtomicU64 = AtomicU64::new(0);
-    let n = N.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!("a22lm-fixup-{}-{n}", std::process::id()))
 }
 
 #[cfg(test)]
