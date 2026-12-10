@@ -352,3 +352,11 @@ exponent, and the raw and rescaled query. CI also exercises zero, sparse
 and saturating inputs with signed gains. The W2 comparison still uses a
 host-supplied intermediate. In this mode the first timing span includes
 embedding and normalization before Wq.
+
+
+The token-driven path reuses the normalized 64-byte activation and its
+runtime scale for 32 key rows and 32 value rows. Each row consumes 64 signed
+bytes from its packed bank. Keys rescale to Q9 and values to Q11. The three
+checkpoint positions above match the Rust forward pass on all 64 additional
+outputs and the combined K/V saturation count on both stock mappings in
+Mesen-S and Snes9x. Bank tracing checks every K/V weight and scale address.

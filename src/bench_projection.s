@@ -106,7 +106,7 @@ again:
 .endif
 .endif
 
-.macro projection weights, vector, width, result, data_bank
+.macro projection weights, vector, width, result, data_bank, rows
 .local copy, row, term, positive, sign, keep, negative, correction
     .a8
     .i16
@@ -253,7 +253,7 @@ keep:
     iny
     iny
     sty a:$0018
-    cpy #64*3
+    cpy #rows*3
     bne row
 .ifdef BANKED
     phk
@@ -336,24 +336,28 @@ phase:
     ldy #INPUT_TOKEN
     jsr load_embedding
     jsr rms64
-    projection WQ_ADDR, N_INPUT, 64, $0400, WQ_BANK
+    projection WQ_ADDR, N_INPUT, 64, $0400, WQ_BANK, 64
 .elseif .defined(BANKED)
-    projection WQ_ADDR, xq, 64, $0400, WQ_BANK
+    projection WQ_ADDR, xq, 64, $0400, WQ_BANK, 64
 .else
-    projection wq, xq, 64, $0400, 0
+    projection wq, xq, 64, $0400, 0, 64
 .endif
 .ifdef TIMED
     ldx #7
     jsr mark
 .endif
 .ifdef BANKED
-    projection W2_ADDR, x2, 172, $04c0, W2_BANK
+    projection W2_ADDR, x2, 172, $04c0, W2_BANK, 64
 .else
-    projection w2, x2, 172, $04c0, 0
+    projection w2, x2, 172, $04c0, 0, 64
 .endif
 .ifdef TIMED
     ldx #14
     jsr mark
+.endif
+.ifdef FROM_TOKEN
+    projection WK_ADDR, N_INPUT, 64, $0c00, WK_BANK, 32
+    projection WV_ADDR, N_INPUT, 64, $0c60, WV_BANK, 32
 .endif
 .ifdef SCALED
     rep #$20
@@ -361,8 +365,27 @@ phase:
     stz a:RS_SAT
     sep #$20
     .a8
-    scale_rows $0400, $0900, SQ_ADDR, SQ_BANK, Q_M, Q_E, 9
-    scale_rows $04c0, $0980, S2_ADDR, S2_BANK, F_M, F_E, 11
+    scale_rows $0400, $0900, SQ_ADDR, SQ_BANK, Q_M, Q_E, 9, 64, 1
+    scale_rows $04c0, $0980, S2_ADDR, S2_BANK, F_M, F_E, 11, 64, 0
+.ifdef FROM_TOKEN
+    rep #$20
+    .a16
+    lda a:RS_SAT
+    pha
+    stz a:RS_SAT
+    sep #$20
+    .a8
+    scale_rows $0c00, $0d00, SK_ADDR, SK_BANK, Q_M, Q_E, 9, 32, 1
+    scale_rows $0c60, $0d40, SV_ADDR, SV_BANK, Q_M, Q_E, 11, 32, 1
+    rep #$20
+    .a16
+    lda a:RS_SAT
+    sta a:$0d80
+    pla
+    sta a:RS_SAT
+    sep #$20
+    .a8
+.endif
     .ifndef FROM_TOKEN
     ldy #INPUT_TOKEN
     jsr load_embedding

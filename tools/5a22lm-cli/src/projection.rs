@@ -120,7 +120,7 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
         };
         let cpu = if let Some(pack) = &packed {
             let traced = Cpu::run_traced(&rom, &opts)?;
-            check_banks(&traced, pack, fast, scaled)?;
+            check_banks(&traced, pack, fast, scaled, from_token)?;
             if scaled {
                 check_embedding_reads(&traced, pack, fast, token)?;
             }
@@ -132,6 +132,7 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
         let verify_scale = |wram: &[u8]| -> Result<(), String> {
             if from_token {
                 compare_norm(wram, &xq.bytes, xq.scale)?;
+                compare_kv(wram, &xq.keys, &xq.values, xq.kv_saturation)?;
             }
             if scaled {
                 compare_embedding(wram, &embedding, embedding_sat)?;
@@ -146,7 +147,7 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
             sfc::sha256_hex(&rom)
         ));
         if from_token {
-            lines.push(format!("{mode}: all 64 RMSNorm bytes and both scale bytes match; Wq consumes the cartridge result"));
+            lines.push(format!("{mode}: all 64 RMSNorm bytes and both scale bytes match; all 32 keys and 32 values match from the same cartridge input"));
         }
         if timed || args.iter().any(|arg| arg == "--emu") {
             let mut matches = 0;
@@ -215,11 +216,23 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
     Ok(lines.join("\n"))
 }
 
-fn check_banks(cpu: &Cpu, pack: &layout::Packed, fast: bool, scaled: bool) -> Result<(), String> {
+fn check_banks(
+    cpu: &Cpu,
+    pack: &layout::Packed,
+    fast: bool,
+    scaled: bool,
+    from_token: bool,
+) -> Result<(), String> {
     let mirror = if fast { 0x80 } else { 0 };
     let mut reads = cpu.rom_reads.iter().filter(|r| r.op == 0xbd);
-    for (key, len) in [("l0_wq weights", 64 * 64), ("l0_w2 weights", 64 * 172)] {
-        let base = *pack.offsets.get(key).ok_or("missing weight range")?;
+    let mut tensors = vec![("l0_wq", 64, 64), ("l0_w2", 64, 172)];
+    if from_token {
+        tensors.extend([("l0_wk", 32, 64), ("l0_wv", 32, 64)]);
+    }
+    for &(name, rows, width) in &tensors {
+        let len = rows * width;
+        let key = format!("{name} weights");
+        let base = *pack.offsets.get(&key).ok_or("missing weight range")?;
         for off in base..base + len {
             let read = reads.next().ok_or("missing indexed weight read")?;
             let bank = mirror + (off / 32768) as u8;
@@ -232,10 +245,11 @@ fn check_banks(cpu: &Cpu, pack: &layout::Packed, fast: bool, scaled: bool) -> Re
         }
     }
     if scaled {
-        for key in ["l0_wq scales", "l0_w2 scales"] {
-            let base = pack.offsets[key];
-            for i in 0..64 {
-                for offset in [base + i, base + 64 + i] {
+        for &(name, rows, _) in &tensors {
+            let key = format!("{name} scales");
+            let base = pack.offsets[&key];
+            for i in 0..rows {
+                for offset in [base + i, base + rows + i] {
                     let r = reads.next().ok_or("missing scale read")?;
                     if (r.op_bank, r.bank, r.addr)
                         != (
@@ -410,7 +424,12 @@ fn build(
     let mut bank_defs = Vec::new();
     if let Some(pack) = packed {
         bank_defs.push("BANKED".to_string());
-        for (name, key) in [("WQ", "l0_wq weights"), ("W2", "l0_w2 weights")] {
+        for (name, key) in [
+            ("WQ", "l0_wq weights"),
+            ("W2", "l0_w2 weights"),
+            ("WK", "l0_wk weights"),
+            ("WV", "l0_wv weights"),
+        ] {
             let off = *pack.offsets.get(key).ok_or("missing packed projection")?;
             bank_defs.push(format!(
                 "{name}_BANK={}",
@@ -429,6 +448,8 @@ fn build(
         for (key, tag) in [
             ("l0_wq scales", "SQ"),
             ("l0_w2 scales", "S2"),
+            ("l0_wk scales", "SK"),
+            ("l0_wv scales", "SV"),
             ("emb weights", "EW"),
             ("emb scales", "ES"),
             ("norms", "NG"),
@@ -498,6 +519,30 @@ fn build(
         return Err("projection speed header mismatch".into());
     }
     Ok((rom, sums))
+}
+
+fn compare_kv(wram: &[u8], keys: &[i16], values: &[i16], saturation: usize) -> Result<(), String> {
+    let words = wram
+        .get(0x0d00..0x0d82)
+        .ok_or("missing KV projections")?
+        .as_chunks::<2>()
+        .0;
+    if keys.len() != 32 || values.len() != 32 {
+        return Err("wrong KV reference shape".into());
+    }
+    for (i, (&bytes, &expected)) in words[..64]
+        .iter()
+        .zip(keys.iter().chain(values))
+        .enumerate()
+    {
+        if i16::from_le_bytes(bytes) != expected {
+            return Err(format!("KV projection differs at word {i}"));
+        }
+    }
+    if usize::from(u16::from_le_bytes(words[64])) != saturation {
+        return Err("KV projection saturation differs".into());
+    }
+    Ok(())
 }
 
 fn compare_norm(wram: &[u8], expected: &[i8], scale: (u8, u8)) -> Result<(), String> {
@@ -653,13 +698,13 @@ mod tests {
                 },
             )
             .unwrap();
-            check_banks(&cpu, &pack, fast, true).unwrap();
+            check_banks(&cpu, &pack, fast, true, false).unwrap();
             check_embedding_reads(&cpu, &pack, fast, 511).unwrap();
             assert!(check_embedding_reads(&cpu, &pack, fast, 510).is_err());
             let want_embedding = [i16::MIN, i16::MAX, 4080, 0].repeat(16);
             compare_embedding(&cpu.wram, &want_embedding, 32).unwrap();
             assert!(compare_embedding(&cpu.wram, &want_embedding, 31).is_err());
-            assert!(check_banks(&cpu, &pack, !fast, true).is_err());
+            assert!(check_banks(&cpu, &pack, !fast, true, false).is_err());
             compare(&cpu.wram, &sums).unwrap();
             let mut sat = 0;
             let want: Vec<i16> = sums
@@ -700,6 +745,15 @@ mod tests {
         scales[1024..1088].fill(201);
         scales[1088..1152].fill(13);
         let w2 = vec![0; 64 * 172];
+        let kv_start = 32768 + 4096;
+        let kv: Vec<_> = (0..4096).map(|i| (i * 31 + i / 11) as i8).collect();
+        for (a, &b) in weights[kv_start..].iter_mut().zip(&kv) {
+            *a = b as u8;
+        }
+        for start in [1152, 1216] {
+            scales[start..start + 32].fill(173);
+            scales[start + 32..start + 64].fill(10);
+        }
         for (token, exponent) in [(0, 11), (1, 11), (511, 7)] {
             let mut embedding = Vec::new();
             let mut esat = 0;
@@ -761,6 +815,28 @@ mod tests {
                     crate::ref_model::rescale_acc(i64::from(sum), m, e, 201, 13, 9, &mut sat)
                 })
                 .collect();
+            let mut kv_sat = 0;
+            let expected: Vec<_> = kv
+                .as_chunks::<64>()
+                .0
+                .iter()
+                .enumerate()
+                .map(|(i, row)| {
+                    let raw = mac::dot(row, &bytes);
+                    crate::ref_model::rescale_acc(
+                        i64::from(raw),
+                        m,
+                        e,
+                        173,
+                        10,
+                        if i < 32 { 9 } else { 11 },
+                        &mut kv_sat,
+                    )
+                })
+                .collect();
+            compare_kv(&cpu.wram, &expected[..32], &expected[32..], kv_sat).unwrap();
+            assert!(compare_kv(&cpu.wram, &expected[..32], &expected[32..], kv_sat + 1).is_err());
+            check_banks(&cpu, &pack, false, true, true).unwrap();
             compare_scaled(&cpu.wram, &query, &[0; 64], sat).unwrap();
             compare(&cpu.wram, &sums).unwrap();
             compare_embedding(&cpu.wram, &embedding, esat).unwrap();

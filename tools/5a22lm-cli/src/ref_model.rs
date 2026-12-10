@@ -749,6 +749,9 @@ fn copy_kv<T: Copy>(name: &str, dst: &mut [T], src: &[T]) -> Result<(), String> 
 
 #[derive(Default)]
 pub struct ProjectionInput {
+    pub keys: Vec<i16>,
+    pub values: Vec<i16>,
+    pub kv_saturation: usize,
     pub bytes: Vec<i8>,
     pub scale: (u8,u8),
     pub output: Vec<i16>,
@@ -1286,6 +1289,11 @@ impl IntTransformer {
                 self.matvec_rescale(&self.layers[l].wk, &xb_q, mx, ex, Q_QK, &mut other_sat);
             self.set_fixup_kind(FIX_WV);
             let v = self.matvec_rescale(&self.layers[l].wv, &xb_q, mx, ex, Q_RES, &mut other_sat);
+            if l == 0 && let Some(pair) = inputs.as_deref_mut() {
+                pair[0].keys.clone_from(&k);
+                pair[0].values.clone_from(&v);
+                pair[0].kv_saturation = other_sat - self.other_sat - pair[0].saturated;
+            }
             self.other_sat = other_sat;
             self.rope_inplace(&mut q, 8, pos);
             self.rope_inplace(&mut k, 4, pos);

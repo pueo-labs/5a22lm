@@ -111,7 +111,7 @@ RS_SAT   = $0092
     rts
 .endproc
 
-.macro scale_rows raw, output, scales, scale_bank, xm, xe, out_q
+.macro scale_rows raw, output, scales, scale_bank, xm, xe, out_q, rows, attention_input
 .local row, unsigned, signlow, signhigh, magnitude
     .a8
     .i16
@@ -127,7 +127,7 @@ row:
     sep #$20
     .a8
     ; M7B is signed. For m_w >= 128 add m_x * 256 to its product.
-.if .defined(FROM_TOKEN) && (out_q = 9)
+.if .defined(FROM_TOKEN) && attention_input
     lda a:N_M
 .else
     lda #xm
@@ -141,7 +141,7 @@ row:
     lda PRODUCT_LOW
     bpl unsigned
     clc
-.if .defined(FROM_TOKEN) && (out_q = 9)
+.if .defined(FROM_TOKEN) && attention_input
     sta a:RS_LOW
     lda a:N_M
     xba
@@ -157,12 +157,12 @@ unsigned:
     sta a:RS_MUL
     sep #$20
     .a8
-    lda scales+64,x
+    lda scales+rows,x
     rep #$20
     .a16
     and #255
     clc
-.if .defined(FROM_TOKEN) && (out_q = 9)
+.if .defined(FROM_TOKEN) && attention_input
     adc a:N_E
 .else
     adc #xe
@@ -212,7 +212,7 @@ magnitude:
     inc a:RS_RAW
     inc a:RS_ROW
     lda a:RS_ROW
-    cmp #64
+    cmp #rows
     beq :+
     jmp row
 :
