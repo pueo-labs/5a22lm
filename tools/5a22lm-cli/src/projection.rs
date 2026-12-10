@@ -23,8 +23,9 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
     let layer = &reference.layers[0];
     let matrices = [(&layer.wq.w[..], &xq[..]), (&layer.w2.w[..], &x2[..])];
     let mut lines = Vec::new();
+    let timed = args.iter().any(|arg| arg == "--timing");
     for fast in [false, true] {
-        let (rom, sums) = build(repo, temp.path(), fast, matrices)?;
+        let (rom, sums) = build(repo, temp.path(), fast, timed, matrices)?;
         let cpu = Cpu::run(
             &rom,
             &RunOptions {
@@ -39,7 +40,7 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
             "{mode} {}: 128 raw projection sums match the Rust reference at BOS",
             sfc::sha256_hex(&rom)
         ));
-        if args.iter().any(|arg| arg == "--emu") {
+        if timed || args.iter().any(|arg| arg == "--emu") {
             let mut matches = 0;
             for &(name, path) in emu::CORES {
                 if !Path::new(path).is_file() {
@@ -50,6 +51,26 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
                     continue;
                 }
                 compare(&run.wram, &sums).map_err(|e| format!("{name} {mode}: {e}"))?;
+                if timed {
+                    let marks = run.wram.get(0x30..0x45).ok_or("missing projection marks")?;
+                    let first = Stamp::decode(&marks[..7])?;
+                    let last = Stamp::decode(&marks[14..21])?;
+                    // The initial mark is in the reset frame and done is stored
+                    // immediately after the last mark. Cores return at a frame
+                    // boundary which can precede or follow our VBlank edge.
+                    if first.nmi != 0 || u32::from(last.nmi).abs_diff(run.frames) > 1 {
+                        return Err(format!(
+                            "projection NMI count {} disagrees with {} emulator frames",
+                            last.nmi, run.frames
+                        ));
+                    }
+                    for (label, start, end) in [("Wq", 0, 7), ("W2", 7, 14)] {
+                        let a = Stamp::decode(&marks[start..start + 7])?;
+                        let b = Stamp::decode(&marks[end..end + 7])?;
+                        let span = a.span(&b, run.frames)?;
+                        lines.push(format!("{name} {mode} {label}: {a:?} to {b:?}, elapsed scanline boundaries {span}"));
+                    }
+                }
                 matches += 1;
                 lines.push(format!("{name} {mode}: all 128 sums match"));
             }
@@ -63,10 +84,56 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
     Ok(lines.join("\n"))
 }
 
+// A frame serial referenced to line zero, derived from the VBlank NMI.
+#[derive(Debug)]
+struct Stamp {
+    nmi: u16,
+    h: u16,
+    v: u16,
+    field: u8,
+}
+
+impl Stamp {
+    fn decode(bytes: &[u8]) -> Result<Self, String> {
+        let (h, v) = emu::hv_counters(&bytes[2..6]).ok_or("invalid NTSC projection counters")?;
+        if bytes[6] & 0x10 != 0 {
+            return Err("projection timing requires NTSC".into());
+        }
+        if matches!(v, 0 | 224 | 225 | 261) {
+            return Err(format!(
+                "projection latch at ambiguous field or VBlank edge H{h} V{v}"
+            ));
+        }
+        Ok(Self {
+            nmi: u16::from_le_bytes([bytes[0], bytes[1]]),
+            h,
+            v,
+            field: bytes[6] >> 7,
+        })
+    }
+
+    fn span(&self, end: &Self, max_frames: u32) -> Result<u32, String> {
+        let serial = |s: &Self| i32::from(s.nmi) + i32::from(s.v < 225);
+        let frames = u32::try_from(serial(end) - serial(self))
+            .map_err(|_| "projection frame counter went backwards")?;
+        if frames > max_frames || u32::from(self.field ^ end.field) != frames % 2 {
+            return Err(format!("frame and field disagree: {self:?} to {end:?}"));
+        }
+        let lines = (frames * 262 + u32::from(end.v))
+            .checked_sub(u32::from(self.v))
+            .ok_or("projection latch went backwards")?;
+        if lines == 0 && self.h >= end.h {
+            return Err("projection interval is empty or reversed".into());
+        }
+        Ok(lines)
+    }
+}
+
 fn build(
     repo: &Path,
     scratch: &Path,
     fast: bool,
+    timed: bool,
     matrices: [(&[i8], &[i8]); 2],
 ) -> Result<(Vec<u8>, Vec<i32>), String> {
     let ca = find_tool("ca65")?;
@@ -83,6 +150,9 @@ fn build(
     let mut args = vec!["--cpu", "65816", "-I", path(&inc)?, "-o", path(&obj)?];
     if fast {
         args.extend(["-D", "FASTPATH"]);
+    }
+    if timed {
+        args.extend(["-D", "TIMED"]);
     }
     args.push(path(&src)?);
     run_tool(&ca, &args)?;
@@ -140,6 +210,21 @@ fn compare(wram: &[u8], sums: &[i32]) -> Result<(), String> {
 mod tests {
     use super::*;
     #[test]
+    fn projection_timing_checks_fields_and_counts_repeated_coordinates() {
+        let mut start = Stamp::decode(&[0, 0, 10, 0, 18, 0, 0]).unwrap();
+        let mut end = Stamp::decode(&[2, 0, 10, 0, 18, 0, 0]).unwrap();
+        assert_eq!(start.span(&end, 3).unwrap(), 524);
+        assert!(start.span(&end, 1).is_err());
+        end.field = 1;
+        assert!(start.span(&end, 3).is_err());
+        start.v = 221;
+        end.v = 231;
+        assert_eq!(start.span(&end, 2).unwrap(), 272);
+        assert!(Stamp::decode(&[0, 0, 10, 0, 225, 0, 0]).is_err());
+        assert!(Stamp::decode(&[0, 0, 10, 0, 42, 0, 0x10]).is_err());
+    }
+
+    #[test]
     fn both_mappings_match_positive_and_negative_overflows() {
         let dir = Scratch::new("projection-test").unwrap();
         let repo = crate::rombuild::repo_root_from_manifest();
@@ -150,6 +235,7 @@ mod tests {
                 &repo,
                 dir.path(),
                 fast,
+                false,
                 [(&wq, &[127; 64]), (&w2, &[127; 172])],
             )
             .unwrap();

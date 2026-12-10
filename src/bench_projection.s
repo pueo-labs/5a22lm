@@ -10,6 +10,58 @@
     rti
 .endproc
 
+.ifdef TIMED
+; Native NMI. DBR selects a system bank on both reset paths. Preserve A and
+; flags. The counter advances at VBlank (line 225 in this non-overscan ROM).
+.proc count_nmi
+    rep #$20
+    .a16
+    pha
+    sep #$20
+    .a8
+    lda a:$4210
+    rep #$20
+    .a16
+    inc a:$0020
+    pla
+    rti
+.endproc
+
+; Capture the same NMI count on both sides of the latch/register reads.
+; If a VBlank intervenes, take a fresh sample. X indexes a 7-byte record.
+.proc mark
+    .a8
+    .i16
+again:
+    rep #$20
+    .a16
+    lda a:$0020
+    sta a:$0030,x
+    sep #$20
+    .a8
+    lda a:$213f
+    lda z:$37
+    lda z:$3c
+    sta a:$0032,x
+    lda z:$3c
+    sta a:$0033,x
+    lda z:$3d
+    sta a:$0034,x
+    lda z:$3d
+    sta a:$0035,x
+    lda a:$213f
+    sta a:$0036,x
+    rep #$20
+    .a16
+    lda a:$0030,x
+    cmp a:$0020
+    sep #$20
+    .a8
+    bne again
+    rts
+.endproc
+.endif
+
 .macro projection weights, vector, width, result
 .local copy, row, term, positive, sign, keep, negative
     .a8
@@ -102,8 +154,36 @@ keep:
 body:
     phk
     plb
+.ifdef TIMED
+    stz NMITIMEN
+    stz a:$2133
+    stz a:$0020
+    stz a:$0021
+    lda #$80
+    sta a:$2100
+    sta a:$4201
+    lda a:$4210
+    lda #$80
+    sta NMITIMEN
+    ; Start away from the reset scanline. This delay precedes every mark.
+    ldx #620
+phase:
+    dex
+    bne phase
+    ldx #0
+    jsr mark
+.endif
     projection wq, xq, 64, $0400
+.ifdef TIMED
+    ldx #7
+    jsr mark
+.endif
     projection w2, x2, 172, $04c0
+.ifdef TIMED
+    ldx #14
+    jsr mark
+    stz NMITIMEN
+.endif
     lda #1
     sta a:$0010
 done:
@@ -126,5 +206,11 @@ x2: .res 172, 0
 .byte $00,$05,$00,$01,$00,$00
 .word 0,0
 .segment "VECTORS"
-.word 0,0,rti_stub,rti_stub,rti_stub,rti_stub,0,rti_stub
+.word 0,0,rti_stub,rti_stub,rti_stub
+.ifdef TIMED
+.word count_nmi
+.else
+.word rti_stub
+.endif
+.word 0,rti_stub
 .word 0,0,rti_stub,0,rti_stub,rti_stub,reset,rti_stub

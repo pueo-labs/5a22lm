@@ -485,7 +485,7 @@ VERBS:
             Rows are at most 4. One attention head at positions 1, 50, and 255
             must match too. This does not choose the packed-ROM multiply form
             or a ROM bank map.
-  projection [--model <path>] [--tokenizer <path>] [--emu] [--json]
+  projection [--model <path>] [--tokenizer <path>] [--emu] [--timing] [--json]
             Check layer-zero Wq and W2 raw sums at BOS in both LoROM builds.
   convert   [--model <path>] [--tokenizer <path>] [--out <dir>] [--dry-run]
             [--allow-custom-hashes] [--json]

@@ -164,7 +164,7 @@ pub struct EmuRun {
 
 /// H and V from one PPU latch. Bit 8 of each counter is the low bit of the high
 /// byte. A counter outside 0..=339 by 0..=261 is not a latch.
-fn hv_counters(bytes: &[u8]) -> Option<(u16, u16)> {
+pub(crate) fn hv_counters(bytes: &[u8]) -> Option<(u16, u16)> {
     if bytes.len() < 4 {
         return None;
     }

@@ -207,3 +207,14 @@ Wq uses 64 rows of width 64. W2 uses 64 rows of width 172. The payload is 15,340
 | FastROM | `c746ebd921d15f4eca6b746d2633c91460440fbed02b2f53b98f3037140868a6` | 128 raw sums matched Rust, mesen-s and snes9x |
 
 Run `projection --emu` with the pinned inputs. The local core revisions were mesen-s 1768b4fc83fa and snes9x fae2fea08f74. The model-free regression instead fills every row with products large enough to overflow the low word in either direction and corrupts a W2 result high byte as a negative control. No duration or token parity follows from these raw sums.
+
+### Full projection intervals in emulation
+
+`projection --timing` brackets each complete matrix with H/V, STAT78 and a VBlank NMI count in a separate NTSC non-interlaced forced-blank image. This includes staging the input and storing every result. The handler acknowledges NMI and increments its counter. Each capture retries if interrupted, and the decoder rejects field disagreement, an impossible frame count, a reversed interval, PAL and ambiguous boundary scanlines. Host tests cover a two-frame interval whose H/V endpoints are identical. The total NMI count must also agree within one with the number of libretro frames run since reset. The independent cores can begin a scanline at different dots.
+
+| T0 exact, all 128 raw sums | Timed image SHA-256 | Wq scanline boundaries crossed, mesen-s / snes9x | W2 scanline boundaries crossed, mesen-s / snes9x |
+| --- | --- | --- | --- |
+| SlowROM | `b81b4bd5f88f0ccb5f8f56409b72c56cd493e97d1809debf4b3a9bc4b84171e4` | 1427 / 1427 | 3765 / 3765 |
+| FastROM | `6e7a9359c1a8f62f224338ffbbc792bc0814041db36fe80908b1e887fce2f4d2` | 1173 / 1173 | 3097 / 3098 |
+
+The command prints each core's raw coordinates. A reset-phase capture hit line 0, and a 400-count delay placed a capture on line 225. Both failed the boundary check. The table uses a 620-count delay before the first mark. These counts describe this compact textbook kernel at BOS under forced blank. Whole-token latency, display work and controller response require separate measurements.
