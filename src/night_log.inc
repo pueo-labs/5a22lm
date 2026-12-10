@@ -77,28 +77,72 @@ LOG_MAGIC = $4c4e
     rts
 .endproc
 
+; The QA build can stop between the two little-endian bus writes of a
+; native word store. The ordinary cartridge assembles one STA long,X.
+.macro store_log_word offset
+.ifdef CUT_LOG
+    php
+    sep #$20
+    .a8
+    sta f:LOG_BASE+offset,x
+    jsr cut_after_byte
+    xba
+    sta f:LOG_BASE+offset+1,x
+    jsr cut_after_byte
+    xba
+    plp
+    .a16
+.else
+    sta f:LOG_BASE+offset,x
+.endif
+.endmacro
+
+.ifdef CUT_LOG
+LOG_WRITES = $1568
+LOG_HALTED = $156a
+.proc cut_after_byte
+    .a8
+    pha
+    inc a:LOG_WRITES
+    lda a:LOG_WRITES
+    cmp cut_index
+    bne @resume
+    sta a:LOG_HALTED
+@stopped:
+    bra @stopped
+@resume:
+    pla
+    rts
+.endproc
+.byte "MIDNIGHT-CUT-BYTE",0
+cut_index: .byte 0
+.endif
 .proc file_night
     .a16
     .i16
+.ifdef CUT_LOG
+    stz a:LOG_WRITES
+    stz a:LOG_HALTED
+.endif
     jsr load_log
     lda a:LOG_SLOT
     eor #16
     tax
     lda #0
-    sta f:LOG_BASE,x
+    store_log_word 0
     lda a:LOG_SEQ
     inc a
-    sta f:LOG_BASE+2,x
+    store_log_word 2
     eor #$ffff
-    sta f:LOG_BASE+8,x
+    store_log_word 8
     lda a:LOG_COUNT
     cmp #4
     bcs :+
     inc a
 :
-    sta f:LOG_BASE+4,x
+    store_log_word 4
     eor #$ffff
-    sta f:LOG_BASE+10,x
+    store_log_word 10
     lda a:LOG_ENTRIES
     asl a
     asl a
@@ -108,11 +152,11 @@ LOG_MAGIC = $4c4e
     beq :+
     ora #2
 :
-    sta f:LOG_BASE+6,x
+    store_log_word 6
     eor #$ffff
-    sta f:LOG_BASE+12,x
+    store_log_word 12
     lda #LOG_MAGIC
-    sta f:LOG_BASE,x
+    store_log_word 0
     rts
 .endproc
 

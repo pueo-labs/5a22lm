@@ -1239,7 +1239,7 @@ fn verify_night(
     capture: Option<&Path>,
 ) -> Result<String, String> {
     let RadioScript { tokenizer: tok, language } = script;
-    crate::midnight::verify_battery(core, rom, language)?;
+    crate::midnight::verify_battery(core, rom, language, None)?;
     let mut ids = Vec::new();
     let mut residuals = Vec::new();
     let mut logits = Vec::new();

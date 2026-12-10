@@ -381,3 +381,9 @@ Add `--language ja` to the Midnight Signal build and replay commands. The title,
 Both Mesen-S and Snes9x replayed the routes. The eight-token T1/T2 CRC is `F8AC` for both live images. The SlowROM line finishes at frame 6009 and the FastROM line at 5011. The replay checks kana shapes in the framebuffer, clue and ending in WRAM, and equality of all 32 KiB of battery data for each filing across receiver modes and languages. The physical-console run remains a separate follow-up.
 
 [Japanese watch log at frame 48](screens/cape-orion-ja.png) was captured on Mesen-S using the tape image above. Reproduce with `midnight-check --language ja --core /usr/lib/libretro/mesen-s_libretro.so --capture build/cape-orion-ja.png`.
+
+### Interrupting the logbook writer
+
+The authored cartridge replay now checks 96 interrupted writes per language and emulator. Six filings cover first use, the second slot, reuse of the first slot, reaching four nights, eviction of the oldest night, and the generation counter rolling from 65535 to zero. At each of the 16 byte boundaries, the diagnostic edition stops the 65816 inside the save routine. The test verifies the stop index and compares all 32,768 SRAM bytes with the expected interrupted image. It then reboots the ordinary edition with the observed bytes and reads every logbook row using Select. The new filing becomes visible only after the second byte of the final commit marker.
+
+The diagnostic expands each 16-bit store into low and high byte stores so the core can stop between them. Release cartridges use the original native word stores. This exercises save recovery in emulation. Physical battery retention and electrical behavior during power loss remain unmeasured.

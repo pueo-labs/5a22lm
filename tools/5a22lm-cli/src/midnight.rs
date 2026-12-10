@@ -269,7 +269,17 @@ pub(crate) fn scene_bank(
     tokenizer: Option<&crate::ref_model::Tokenizer>,
     language: Language,
 ) -> Result<Vec<u8>, String> {
+    scene_image(repo, tokenizer, language, false)
+}
+
+fn scene_image(
+    repo: &Path,
+    tokenizer: Option<&crate::ref_model::Tokenizer>,
+    language: Language,
+    cut_log: bool,
+) -> Result<Vec<u8>, String> {
     let mut defines = Vec::new();
+    if cut_log { defines.push("CUT_LOG"); }
     if tokenizer.is_some() { defines.push("LIVE_NIGHT"); }
     let (font_bytes, include) = match language {
         Language::English => (480, None),
@@ -442,14 +452,34 @@ pub(crate) fn verify(repo: &Path, core: &Path, language: Language, capture: Opti
         let frame = crate::emu::crop_black(run.frame.as_ref().ok_or("missing archive reel")?);
         language.check(&frame, row, text)?;
     }
-    verify_battery(core, &rom, language)?;
+    let diagnostic = scene_image(repo, None, language, true)?;
+    verify_battery(core, &rom, language, Some(&diagnostic))?;
     Ok(format!(
-        "Midnight Signal {}: both authored clues and endings, Back, replay, rendered text and all 32768 shore pixels matched; battery log survived reboot and torn writes",
+        "Midnight Signal {}: both authored clues and endings, Back, replay, rendered text and all 32768 shore pixels matched; battery log survived reboot and all 96 interrupted stores",
         sfc::sha256_hex(&rom)
     ))
 }
 
-pub(crate) fn verify_battery(core: &Path, rom: &[u8], language: Language) -> Result<(), String> {
+pub(crate) fn verify_battery(
+    core: &Path,
+    rom: &[u8],
+    language: Language,
+    cut_rom: Option<&[u8]>,
+) -> Result<(), String> {
+    let marker = b"MIDNIGHT-CUT-BYTE\0";
+    let cut_image = cut_rom
+        .map(|image| {
+            let mut offsets = image
+                .windows(marker.len())
+                .enumerate()
+                .filter(|(_, w)| *w == marker);
+            let (at, _) = offsets.next().ok_or("missing save interruption index")?;
+            if offsets.next().is_some() {
+                return Err("ambiguous save interruption index");
+            }
+            Ok((image, at + marker.len()))
+        })
+        .transpose()?;
     let mut save = vec![0xff; 32768];
     let read = |snapshot: &[u8], rows: &[&str]| -> Result<(), String> {
         let mut battery = snapshot.to_vec();
@@ -487,7 +517,12 @@ pub(crate) fn verify_battery(core: &Path, rom: &[u8], language: Language) -> Res
     // including each half of the final commit marker.
     let mut three = save.clone();
     crate::emu::drive_battery(core, rom, 65, replay, &mut three)?;
-    let check_cuts = |old: &[u8], new: &[u8], slot: usize, prior: &[&str], next: &[&str]| {
+    let check_cuts = |old: &[u8],
+                      new: &[u8],
+                      slot: usize,
+                      prior: &[&str],
+                      next: &[&str],
+                      buttons: fn(u32) -> u16| {
         let mut torn = old.to_vec();
         for (step, word_byte) in [0, 1, 2, 3, 8, 9, 4, 5, 10, 11, 6, 7, 12, 13, 0, 1]
             .into_iter()
@@ -495,26 +530,83 @@ pub(crate) fn verify_battery(core: &Path, rom: &[u8], language: Language) -> Res
         {
             let off = slot + word_byte;
             torn[off] = if step < 2 { 0 } else { new[off] };
-            read(&torn, if step < 15 { prior } else { next })?;
+            if let Some((image, index)) = cut_image {
+                let mut candidate = image.to_vec();
+                let cut = (step + 1) as u8;
+                candidate[index] = cut;
+                sfc::fix_lorom_checksum(&mut candidate)?;
+                let mut observed = old.to_vec();
+                let run = crate::emu::drive_battery(core, &candidate, 125, buttons, &mut observed)?;
+                if run.wram[0x156a] != cut || observed != torn {
+                    return Err(format!(
+                        "save interruption at byte {cut} differs from the journal contract"
+                    ));
+                }
+                read(&observed, if step < 15 { prior } else { next })?;
+            } else {
+                read(&torn, if step < 15 { prior } else { next })?;
+            }
         }
         if torn != new {
             return Err("filing changed battery bytes outside the modeled stores".to_string());
         }
         Ok(())
     };
-    check_cuts(&before, &once, 0, &["NO NIGHTS FILED"], &[first])?;
-    check_cuts(&once, &save, 16, &[first], &[second, first])?;
-    check_cuts(&save, &three, 0, &[second, first], &[first, second, first])?;
-    crate::emu::drive_battery(core, rom, 145, replay, &mut three)?;
-    read(&three, &[second, first, first, second])?;
+    check_cuts(
+        &before,
+        &once,
+        0,
+        &["NO NIGHTS FILED"],
+        &[first],
+        filing_buttons::<true, false, false>,
+    )?;
+    check_cuts(
+        &once,
+        &save,
+        16,
+        &[first],
+        &[second, first],
+        filing_buttons::<false, true, false>,
+    )?;
+    check_cuts(
+        &save,
+        &three,
+        0,
+        &[second, first],
+        &[first, second, first],
+        filing_buttons::<true, false, false>,
+    )?;
+    let mut four = three.clone();
+    crate::emu::drive_battery(core, rom, 65, replay, &mut four)?;
+    let full = [first, first, second, first];
+    check_cuts(
+        &three,
+        &four,
+        16,
+        &[first, second, first],
+        &full,
+        filing_buttons::<true, false, false>,
+    )?;
+    let mut five = four.clone();
+    let raw = filing_buttons::<false, true, false>;
+    crate::emu::drive_battery(core, rom, 125, raw, &mut five)?;
+    check_cuts(&four, &five, 0, &full, &[second, first, first, second], raw)?;
     // A valid generation immediately before wrap must still be the predecessor.
     once[2..4].copy_from_slice(&u16::MAX.to_le_bytes());
     once[8..10].copy_from_slice(&0u16.to_le_bytes());
-    crate::emu::drive_battery(core, rom, 65, replay, &mut once)?;
-    if once[18..20] != [0; 2] {
+    let mut wrapped = once.clone();
+    crate::emu::drive_battery(core, rom, 65, replay, &mut wrapped)?;
+    if wrapped[18..20] != [0; 2] {
         return Err("log generation failed to wrap".into());
     }
-    read(&once, &[first, first])?;
+    check_cuts(
+        &once,
+        &wrapped,
+        16,
+        &[first],
+        &[first, first],
+        filing_buttons::<true, false, false>,
+    )?;
     for offset in 16..30 {
         let mut damaged = save.clone();
         damaged[offset] ^= 1;

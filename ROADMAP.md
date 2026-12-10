@@ -148,12 +148,12 @@ The standalone Midnight Signal build now provides the English and Japanese opera
 Zero-wait controller-first title, Act 1 choice, bounded live bursts, safe layer-boundary `B`-cancel, explicit no-result messaging, instant `MODEL: OFF` authored mode.
 **Exit:** a scripted pad replay reaches the Act 1 choice and a live burst in two emulators; `B`-cancel leaves zero stale tokens; `MODEL: OFF` shows only authored text; parity tier recorded for every generated line.
 
-## Wave 8: finish the small game [two endings and battery log playable]
+## Wave 8: finish the small game [two endings and byte-cut save replays verified]
 
 Starts from: [`ricohlm` Wave 8](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md): two-path adventure, two endings, checksummed battery save. Pushes: 32 KiB battery SRAM, DMA save copies, SPC700 music.
 
 Two-path adventure with Act 2 decision and two distinct endings, separate world and narration seeds, model inspector, power-loss-safe dual-slot save.
-**Exit:** both endings reachable by replay; a power cut at every byte boundary of the save leaves the old or new save valid, as ricohlm tests for `MS02`.
+Both endings are reachable by replay. The diagnostic stops the filing routine after every byte written, then the regular cartridge displays the old or new log on reboot. Testing covers the first five filings and counter wrap. Generated-line history and the model inspector remain open. [Save recovery receipts](docs/verification.md#interrupting-the-logbook-writer).
 
 ## Wave 9: package the claimed scope [EN and JA replays and captures available]
 
