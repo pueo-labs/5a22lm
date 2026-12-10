@@ -1024,6 +1024,9 @@ pub(crate) fn build_terminal(repo: &Path, args: &[String]) -> Result<String, Str
 }
 
 pub fn sequence(repo: &Path, args: &[String]) -> Result<String, String> {
+    if args.iter().any(|s| s == "--cancel-pad") {
+        return sequence_case(repo, args, Some(("AQ", cancel_buttons, 250)));
+    }
     if args.iter().any(|s| s == "--live-pad") {
         // Only A is held across two frames in each cycle. Each new edge
         // commits Q at the initial cursor, exercising held-button debounce.
@@ -1032,8 +1035,8 @@ pub fn sequence(repo: &Path, args: &[String]) -> Result<String, String> {
             80..=83 => 1 << 3,
             _ => 0,
         };
-        let first = sequence_case(repo, args, Some(("AS", editor_buttons)))?;
-        let second = sequence_case(repo, args, Some(("QQ", only_a)))?;
+        let first = sequence_case(repo, args, Some(("AS", editor_buttons, 110)))?;
+        let second = sequence_case(repo, args, Some(("QQ", only_a, 80)))?;
         return Ok(format!("{first}\n{second}"));
     }
     sequence_case(repo, args, None)
@@ -1050,7 +1053,16 @@ fn editor_buttons(frame: u32) -> u16 {
     }
 }
 
-type KeyboardReplay = (&'static str, fn(u32) -> u16);
+fn cancel_buttons(frame: u32) -> u16 {
+    match frame {
+        150..=163 | 190..=194 => 1, // Cancel inference, then erase S after releasing B.
+        215..=220 => 1 << 8,       // Append Q to the retained A.
+        250..=254 => 1 << 3,
+        _ => editor_buttons(frame),
+    }
+}
+
+type KeyboardReplay = (&'static str, fn(u32) -> u16, u32);
 
 fn sequence_case(
     repo: &Path,
@@ -1086,7 +1098,7 @@ fn sequence_case(
     convert::convert_stock(&model, &tok, dir.path(), false, false)?;
     let pack = layout::from_tables(dir.path())?;
     let tokenizer = crate::ref_model::Tokenizer::load(&dir.path().join("tokenizer.bin"))?;
-    let prompt = if let Some((text, _)) = replay {
+    let prompt = if let Some((text, _, _)) = replay {
         tokenizer.encode(text, true, false)
     } else if let Some(i) = args.iter().position(|a| a == "--prompt") {
         tokenizer.encode(args.get(i + 1).ok_or("--prompt needs text")?, true, false)
@@ -1199,7 +1211,7 @@ fn sequence_case(
                     &rom,
                     count,
                     !live && name == "snes9x",
-                    replay.map(|(_, buttons)| buttons),
+                    replay.map(|(_, buttons, _)| buttons),
                 )?;
                 if run.wram.is_empty() {
                     continue;
@@ -1207,7 +1219,7 @@ fn sequence_case(
                 verify_sequence(&run.wram, &ids, &cache, &logits, skipped, restored)?;
                 verify_tool_trace(&run.wram, &choices, skipped, restored)?;
                 let crc = verify_layer_trace(&run.wram, &residuals, &ids, prompt.len(), restored)?;
-                if let Some((text, _)) = replay {
+                if let Some((text, _, submit_frame)) = replay {
                     if run.wram.get(0x1f70..0x1f72) != Some(&(text.len() as u16).to_le_bytes())
                         || run.wram.get(0x1f72..0x1f72 + text.len()) != Some(text.as_bytes())
                     {
@@ -1228,7 +1240,7 @@ fn sequence_case(
                         Some((0x1f42, 1)),
                         1500 * u32::from(count),
                         false,
-                        replay.map(|(_, buttons)| buttons),
+                        replay.map(|(_, buttons, _)| buttons),
                     )?;
                     if partial.wram.get(0x10) == Some(&1) || partial.frames >= run.frames {
                         return Err(format!("{name} first fragment did not precede completion"));
@@ -1239,7 +1251,6 @@ fn sequence_case(
                         &first_text,
                         prompt.len(),
                     )?;
-                    let submit_frame = if text == "AS" { 110 } else { 80 };
                     lines.push(format!("{mode} {name}: T1/T2 matched, first decoded piece {first_text:?} visible by emulator frame {}, Start supplied at zero-based frame {submit_frame}", partial.frames));
                     let mut decoded = String::new();
                     let mut previous = *prompt.last().ok_or("missing prompt")?;
@@ -1402,6 +1413,14 @@ pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, Str
         next = model.sample_next(&logits, 1, 16, 0, &[], false).0;
         ids.push(next);
         choices.push(crate::tools::rank_dispatch(&logits, &dispatch)?);
+    }
+    // The first Start has been accepted. B interrupts the actual model before
+    // its first classifier. Holding B through the return must keep both letters.
+    for (frames, hint) in [(118, "WRITING  B EDIT"), (180, "A TYPE  B ERASE  START RUN")] {
+        let state = emu::drive(core, &rom, None, frames, false, Some(cancel_buttons))?;
+        let picture = state.frame.as_ref().ok_or("missing cancel replay frame")?;
+        emu::terminal_text_row(picture, 1, hint)?;
+        emu::terminal_text_row(picture, 3, "AS")?;
     }
     let run = emu::drive(
         core,

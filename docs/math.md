@@ -263,7 +263,7 @@ use byte fallback, one ID per byte. BOS and EOS are optional.
 A 252-byte prompt plus prefix, BOS and EOS fits 255 16-bit IDs at
 `$0400..$05FD`. Each merge shortens the live array by one ID.
 The cartridge sets a fault before reading an oversized prompt. Host input
-is embedded in the diagnostic ROM. Live keyboard integration remains open.
+is embedded in the diagnostic ROM. The playable keyboard passes its composed ASCII directly to the cartridge encoder.
 On the pinned vocabulary, the Rust 65816 core, Mesen-S and Snes9x agreed
 on all 16 IDs for `Once upon a time, café ` followed by U+1F989 with BOS and EOS, and on
 255 IDs for 63 four-byte fallback scalars. CI uses a synthetic 512-piece

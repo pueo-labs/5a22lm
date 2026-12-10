@@ -6,10 +6,23 @@
     .i8
     stz a:CUR_R
     stz a:CUR_C
-    stz a:PLEN
+    lda a:$1f70
+    sta a:PLEN
+    tax
+@draft:
+    cpx #0
+    beq @restored
+    dex
+    lda a:$1f72,x
+    sec
+    sbc #64
+    sta a:PROMPT,x
+    bra @draft
+@restored:
     rep #$20
     .a16
-    stz a:$0540
+    lda a:$4218
+    sta a:$0540
     sep #$20
     .a8
     lda #1
@@ -24,6 +37,7 @@
     iny
     cpy #edit_hint_end-edit_hint
     bne @label
+    jsr draw_prompt
     jsr draw_keys
     jsr program_ppu
     lda #1
@@ -144,9 +158,27 @@
     sep #$20
     .a8
     stz NMITIMEN
+    ; Auto-read just completed inside VBlank. Replace the editor hint
+    ; before starting the tokenizer so the button has visible feedback.
+    rep #$20
+    .a16
+    lda #32
+    sta VMADD
+    sep #$20
+    .a8
+    ldx #0
+@status:
+    lda writing_hint,x
+    sta VMDATAL
+    stz VMDATAL+1
+    inx
+    cpx #32
+    bne @status
     rts
 .endproc
 
 ; A TYPE   B ERASE   START RUN
 edit_hint: .byte 1,0,20,25,16,5,0,0,2,0,5,18,1,19,5,0,0,19,20,1,18,20,0,18,21,14
 edit_hint_end:
+writing_hint: .byte 0,23,18,9,20,9,14,7,0,0,2,0,5,4,9,20
+.res 16,0

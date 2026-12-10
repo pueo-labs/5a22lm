@@ -48,6 +48,14 @@
     inx
     cpx #2048
     bne @clear
+    ldx #0
+@edit_hint:
+    lda result_hint,x
+    sta f:$7e2842,x
+    inx
+    inx
+    cpx #12
+    bne @edit_hint
     ; Prompt tile numbers are contiguous A..Z. Keep the prompt on row 3.
     ldx #0
     ldy #0
@@ -297,6 +305,7 @@
 @done:
     rts
 .endproc
+result_hint: .word 2,0,5,4,9,20
 budget_label: .word 3,15,14,20,5,24,20
 full_label: .word 6,21,12,12
 unknown_glyph: .byte $e0,$20,$40,0,$40,0,0,0

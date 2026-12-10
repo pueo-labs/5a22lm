@@ -291,6 +291,40 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
 .include "rom_prefix.inc"
 .endif
 
+.ifdef TERMINAL_INPUT
+; Native VBlank may interrupt a matrix with any accumulator width, direct
+; page or weight bank. Only read system I/O and the saved input bit here.
+.proc terminal_nmi
+    rep #$20
+    .a16
+    pha
+    sep #$20
+    .a8
+    lda f:$004210
+@auto_read:
+    lda f:$004212
+    and #1
+    bne @auto_read
+    lda f:$004219
+    and #$80
+    beq @released
+    lda f:$7e3204
+    bne @return
+    ; Discard the interrupted turn. The editor enters on a fresh stack.
+    lda #0
+    sta f:$004200
+    jmp edit_again
+@released:
+    lda #0
+    sta f:$7e3204
+@return:
+    rep #$20
+    .a16
+    pla
+    rti
+.endproc
+.endif
+
 .proc reset
     sei
     clc
@@ -299,6 +333,15 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
     rep #$30
     .a16
     .i16
+.ifdef TERMINAL_INPUT
+    stz a:$1f70
+edit_entry:
+    rep #$30
+    .a16
+    .i16
+    phk
+    plb
+.endif
     ldx #$01ff
     txs
 .ifdef TERMINAL_INPUT
@@ -312,6 +355,14 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
     phk
     plb
     stz a:$0010
+    sep #$20
+    .a8
+    lda #$80
+    sta f:$7e3204
+    lda #$81
+    sta a:$4200
+    rep #$20
+    .a16
 .endif
 .ifdef WRAM_DP
     lda #0
@@ -555,6 +606,9 @@ done:
     bra done
 .endproc
 
+.ifdef TERMINAL_INPUT
+edit_again = reset::edit_entry
+.endif
 layer_body = reset::body
 .ifdef FIRST_LAYER
     .if FIRST_LAYER = 4
@@ -618,6 +672,8 @@ x2: .res 172, 0
 .word 0,0,rti_stub,rti_stub,rti_stub
 .ifdef TIMED
 .word count_nmi
+.elseif .defined(TERMINAL_INPUT)
+.word terminal_nmi
 .else
 .word rti_stub
 .endif

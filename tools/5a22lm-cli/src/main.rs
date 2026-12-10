@@ -505,7 +505,7 @@ VERBS:
             Dry-run a compact bank map and compare every payload with canonical-v1.
   pad-live  Verify auto-joypad transitions on the rendered screen with local emulators.
   tokenize --text <prompt> [--tokenizer <path>] [--no-bos] [--eos] [--emu] [--json]
-  sequence [--mapping slow|fast] [--scene-prefix cold|dma] [--prompt <text> | --live-pad] [--count 2..256] [--model <path>] [--tokenizer <path>] [--emu] [--json]
+  sequence [--mapping slow|fast] [--scene-prefix cold|dma] [--prompt <text> | --live-pad | --cancel-pad] [--count 2..256] [--model <path>] [--tokenizer <path>] [--emu] [--json]
             Generate greedy tokens and compare the resident cache. --live-pad verifies two
             real controller sequences with the on-cartridge tokenizer (6 to 256 positions).
   snes9x-check --core <libretro.so> [--json]

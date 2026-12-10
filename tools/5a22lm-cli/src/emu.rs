@@ -328,6 +328,28 @@ pub fn picture_title(frame: &EmuFrame) -> Result<(), String> {
     Ok(())
 }
 
+/// Check a complete text row, including erased cells, after a pad transition.
+pub(crate) fn terminal_text_row(frame: &EmuFrame, row: usize, text: &str) -> Result<(), String> {
+    let active = crop_black(frame);
+    if (active.width, active.height) != (256, 224) || row >= 28 || text.len() > 31 {
+        return Err("invalid terminal text row".into());
+    }
+    let glyphs = crate::padbench::golden_glyphs();
+    for y in 0..8 {
+        for x in 0_usize..256 {
+            let ch = (x / 8).checked_sub(1).and_then(|col| text.as_bytes().get(col));
+            let ink = ch.filter(|c| c.is_ascii_uppercase()).is_some_and(|c| {
+                glyphs[usize::from(c - b'A' + 1)][2*y] & (0x80 >> (x % 8)) != 0
+            });
+            let pixel = active.rgb[(8*row + y)*256+x];
+            if (ink && !is_cream(pixel)) || (!ink && !is_field(pixel)) {
+                return Err(format!("terminal row {row} differs at x={x}, y={y} for {text:?}"));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Independently compose the prompt and decoded result in the period font.
 pub(crate) fn terminal_picture(
     frame: &EmuFrame,
@@ -343,7 +365,7 @@ pub(crate) fn terminal_picture(
     let glyphs = crate::padbench::golden_glyphs();
     let question = [0xe0, 0x20, 0x40, 0, 0x40];
     let full_label = if used == 256 { "FULL" } else { "" };
-    for (base, start, text) in [(3, 1, prompt), (6, 1, continuation), (24, 1, "CONTEXT"), (24, 26, full_label)] {
+    for (base, start, text) in [(1, 1, "B EDIT"), (3, 1, prompt), (6, 1, continuation), (24, 1, "CONTEXT"), (24, 26, full_label)] {
         let skipped_rows = text.chars().count().div_ceil(30).saturating_sub(16);
         for (i, c) in text.chars().skip(skipped_rows * 30).enumerate() {
             let col = start + i % 30;

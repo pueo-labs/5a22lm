@@ -151,3 +151,22 @@ receipts. Each image above includes one blob. CI also checks 1,360
 synthetic bytes immediately after DMA and before layer zero can rewrite the
 last slot. Changing its final V exponent and recomputing the ROM checksum
 must fail at the fourth position, fifth layer.
+
+### Interrupting a live turn
+
+`sequence --cancel-pad` types AS, presses Start at frame 110, holds B at
+150 through 163, releases it, erases S, types Q and submits AQ at frame
+250. The VBlank handler reads the controller without changing D, DBR, X, Y
+or the PPU multiplier ports. Ordinary return restores the full accumulator
+and interrupt flags. Cancellation disables NMI, discards the interrupted
+stack and reopens the editor with the saved draft. Starting again resets
+the sequence position and cache write cursor. The new turn only reads slots
+it has populated. B also reopens the draft after the final result.
+
+The independent Snes9x fixture checks WRITING and the original draft at
+frame 118, then the restored editor and both letters at frame 180. On the
+real checkpoint FastROM, Mesen-S and Snes9x both encoded AQ as
+`[1, 410, 447, 473]`, generated `[425, 412, 340]` and displayed
+`uack`. All five layers and the final cache and logits matched a clean
+Rust forward pass for AQ. Its SAY proposal had a 30 Q9 margin and
+requested phrase scoring. This is a measured low-confidence route.
