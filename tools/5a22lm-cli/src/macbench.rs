@@ -21,7 +21,6 @@
 use std::fs;
 use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::audit::find_tool;
 use crate::cpu::{Cpu, RunOptions};
@@ -29,7 +28,6 @@ use crate::mac::{self, decode_acc};
 use crate::sfc;
 
 const MARKER: &[u8] = b"5A22LM-MACBENCH\0";
-static LINK_SEQ: AtomicU64 = AtomicU64::new(0);
 /// Counted delays before the first latch. Each value is one slow-path start
 /// phase. The reset image has no delay.
 pub(crate) const SPIN_COUNTS: [u16; 2] = [2_000, 7_000];
@@ -114,10 +112,8 @@ fn link_bench(
     }
     let ca65 = find_tool("ca65")?;
     let ld65 = find_tool("ld65")?;
-    let seq = LINK_SEQ.fetch_add(1, Ordering::Relaxed);
-    let scratch = std::env::temp_dir().join(format!("a22lm-mac-{}-{seq}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
-    fs::create_dir_all(&scratch).map_err(|e| format!("scratch dir: {e}"))?;
+    let temp = crate::scratch::Scratch::new("mac")?;
+    let scratch = temp.path();
     let src = repo.join("src/bench_mac.s");
     let obj = scratch.join("bench_mac.o");
     let linked = scratch.join("bench.sfc");
@@ -156,7 +152,6 @@ fn link_bench(
     let link_s = linked.to_str().ok_or("link path is not UTF-8")?;
     run_tool(&ld65, &["-C", &cfg_s, "-o", link_s, obj_s])?;
     let mut rom = fs::read(&linked).map_err(|e| format!("read linked bench: {e}"))?;
-    let _ = fs::remove_dir_all(&scratch);
     if !rom.windows(MARKER.len()).any(|w| w == MARKER) {
         return Err("linked bench ROM is missing the 5A22LM-MACBENCH marker".to_string());
     }
@@ -164,7 +159,7 @@ fn link_bench(
     Ok(rom)
 }
 
-fn run_tool(bin: &Path, args: &[&str]) -> Result<(), String> {
+pub(crate) fn run_tool(bin: &Path, args: &[&str]) -> Result<(), String> {
     let out = Command::new(bin)
         .args(args)
         .output()

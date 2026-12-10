@@ -194,3 +194,16 @@ S-CPU work beside an SA-1 (NMI, DMA, the terminal) is priced as SlowROM until it
 ### 5.6 Conclusion
 
 Only `stories260K` fits ROM, WRAM, context and speed at once, in int8, with context up to about 256 planned. `stories15M` fits ROM only at ternary and only by size, holds at most 33 to 42 positions, and takes minutes per token on the stock console (about 135 to 166 s at the 5% assumption, about 147 to 181 s at 15%) and 17 to 34 s on the SA-1 multiply-sum estimate, which carries neither overhead. `stories42M` and `stories110M` are out on every count. The choice is recorded in [decisions.md](decisions.md), D4 and D10. Issues #21 and #23 propose other checkpoints. Their tables are not reproduced here, and they do not change this conclusion (D18).
+
+## Compact projection probe
+
+The optional `projection` command verifies the checkpoint hashes, converts canonical-v1 tables in a private temporary directory and runs the integer forward pass at BOS (ID 1, position 0). It captures the layer-zero RMS-normalized input to Wq and the quantized post-SwiGLU input to W2. The ROM stages each input once at WRAM $0700 and reads signed, unpadded weights in row order from a single LoROM bank. This is a local diagnostic payload. The stock baseline still needs scales, the rest of the layers, a bank map and a tokenizer.
+
+Wq uses 64 rows of width 64. W2 uses 64 rows of width 172. The payload is 15,340 bytes including both vectors. Each MAC adds the sign-extended textbook product. The low word is signed and overflow adjusts a separate signed high byte. The raw sum is high times 65,536 plus the signed low word. Even allowing -128 in both operands, the absolute sum is bounded by 1,048,576 or 2,818,048 respectively. The largest WRAM vector occupies 172 bytes. Both result windows together occupy 384 bytes. Rescaling and saturation are outside the measured operation.
+
+| Local image at BOS | SHA-256 | T0 verification |
+| --- | --- | --- |
+| SlowROM | `18d82c50a30ee5167fae91a0f9f015ea41c7dbcdfd7512d72aecf253328cc5d0` | 128 raw sums matched Rust, mesen-s and snes9x |
+| FastROM | `c746ebd921d15f4eca6b746d2633c91460440fbed02b2f53b98f3037140868a6` | 128 raw sums matched Rust, mesen-s and snes9x |
+
+Run `projection --emu` with the pinned inputs. The local core revisions were mesen-s 1768b4fc83fa and snes9x fae2fea08f74. The model-free regression instead fills every row with products large enough to overflow the low word in either direction and corrupts a W2 result high byte as a negative control. No duration or token parity follows from these raw sums.

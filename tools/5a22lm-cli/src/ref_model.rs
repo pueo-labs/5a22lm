@@ -1216,17 +1216,25 @@ impl IntTransformer {
     }
 
     pub fn forward(&mut self, token: usize, pos: usize) -> Vec<i16> {
-        self.forward_inner(token, pos, false)
+        self.forward_inner(token, pos, false, None)
     }
 
     /// Writes this position's KV, then returns before final RMSNorm and the
     /// tied classifier. The result is empty. The last prompt token, and every
     /// generated token, use `forward`.
     pub fn forward_skip_logits(&mut self, token: usize, pos: usize) -> Vec<i16> {
-        self.forward_inner(token, pos, true)
+        self.forward_inner(token, pos, true, None)
     }
 
-    fn forward_inner(&mut self, token: usize, pos: usize, skip_logits: bool) -> Vec<i16> {
+    /// Capture the two layer-zero activation vectors for the projection ROM.
+    pub fn projection_inputs(&mut self, token: usize) -> [Vec<i8>; 2] {
+        let mut inputs = [Vec::new(), Vec::new()];
+        self.forward_inner(token, 0, true, Some(&mut inputs));
+        inputs
+    }
+
+    fn forward_inner(&mut self, token: usize, pos: usize, skip_logits: bool,
+        mut inputs: Option<&mut [Vec<i8>; 2]>) -> Vec<i16> {
         assert!(pos < MAX_POS, "position {pos} is past the 256 cap");
         let mw = self.emb.sm[token] as i64;
         let shift = (self.emb.se[token] as i32) - Q_RES;
@@ -1243,6 +1251,9 @@ impl IntTransformer {
             let rms_att = self.layers[l].rms_att;
             let (xb_q, mx, ex) = self.rmsnorm_quant(&x, &rms_att);
             let mut other_sat = self.other_sat;
+            if l == 0 && let Some(pair) = inputs.as_deref_mut() {
+                pair[0].clone_from(&xb_q);
+            }
             self.set_fixup_kind(FIX_WQ);
             let mut q =
                 self.matvec_rescale(&self.layers[l].wq, &xb_q, mx, ex, Q_QK, &mut other_sat);
@@ -1359,6 +1370,9 @@ impl IntTransformer {
             let gated_q11 = self.swiglu_q11(&hb, &hb2);
             let (g_q, mg, eg) = self.quantize_vec_i16(&gated_q11, Q_RES);
             let mut other_sat = self.other_sat;
+            if l == 0 && let Some(pair) = inputs.as_deref_mut() {
+                pair[1].clone_from(&g_q);
+            }
             self.set_fixup_kind(FIX_W2);
             let w2_out =
                 self.matvec_rescale(&self.layers[l].w2, &g_q, mg, eg, Q_RES, &mut other_sat);

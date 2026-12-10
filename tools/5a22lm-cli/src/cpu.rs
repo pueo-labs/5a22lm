@@ -906,6 +906,10 @@ impl Cpu {
                 let addr = self.indexed(base, self.x);
                 self.write_m(self.dbr, addr)?;
             }
+            0x8C => {
+                let addr = self.fetch16()?;
+                self.write_xy(self.dbr, addr, self.y)?;
+            }
             0x8E => {
                 let addr = self.fetch16()?;
                 self.write_xy(self.dbr, addr, self.x)?;

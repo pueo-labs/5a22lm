@@ -1,10 +1,10 @@
 # Tokens4SNES
 
-**A stock Super Nintendo inference project in hand-written 65816 assembly.** The host runs the published checkpoint. The cartridge currently runs individual kernels and synthetic matrix rows.
+**A stock Super Nintendo inference project in hand-written 65816 assembly.** The host runs the published checkpoint. The cartridge runs individual kernels. A local projection ROM also runs two complete matrices from the checkpoint.
 
 The stock Ricoh 5A22 (a 65C816 core) is planned to run the unmodified TinyStories `stories260K` checkpoint in int8 on a plain LoROM cartridge (SlowROM or FastROM), with no cloud API, no MCU, and no FPGA coprocessor. Tokens4SNES (formerly `5a22lm`) is the SNES sibling of [`ricohlm`](https://github.com/pueo-labs/ricohlm), which runs the same checkpoint on a NES, and starts from it: same checkpoint, same quantization rule, same parity ladder, same structure. The SNES adds a signed hardware multiplier in the PPU, 128 KiB of work RAM, DMA and HDMA, and plain cartridge ROM mapping with no bank-switching hardware.
 
-> **Status: Wave 2 logical tables, Wave 3 kernels in progress.** A blank SlowROM LoROM, the Rust CLI, canonical int8 tables, and the first 65816 kernels are in the tree. The cartridge has no packed weights, and the games are not built. What is next is [the roadmap](ROADMAP.md). Every speed figure below is an estimate in [docs/math.md](docs/math.md). Nothing has run on a real console.
+> **Status: Wave 2 logical tables, Wave 3 kernels in progress.** A blank SlowROM LoROM, the Rust CLI, canonical int8 tables, and the first 65816 kernels are in the tree. The projection probe compares 128 raw sums with Rust in SlowROM and FastROM. Full-model cartridge inference and the games are still ahead. What is next is [the roadmap](ROADMAP.md). Every speed figure below is an estimate in [docs/math.md](docs/math.md). Nothing has run on a real console.
 
 > **Independent homebrew, made with love for the SNES.** SNES and Super Famicom describe compatibility only; 5a22lm is not affiliated with or endorsed by Nintendo. Build locally from source and verified inputs; no Nintendo ROMs, firmware, logos, or assets are needed.
 
@@ -15,7 +15,7 @@ Two cartridges draw a picture. These frames are mesen-s screenshots, with oversc
 | ![Blank LoROM, 5A22LM in cream on a blue field](docs/screens/boot.png) | ![Pad bench, scripted keyboard, gold cursor on M](docs/screens/pad.png) |
 | ![The title from that blank frame](docs/screens/title.png) | ![The gold cursor from that pad frame](docs/screens/cursor.png) |
 
-The pad bench draws AGENT, the prompt PAD, SCRIPT, NO MODEL, and NO TIME. The games are not built. The cartridge has no packed weights. These frames are not a console photo. The checks behind them are in [docs/feature-parity.md](docs/feature-parity.md).
+The pad bench draws AGENT, the prompt PAD, SCRIPT, NO MODEL, and NO TIME. The games are not built. Neither pictured ROM contains model weights. These frames are not a console photo. The checks behind them are in [docs/feature-parity.md](docs/feature-parity.md).
 
 ## Highlights
 
@@ -34,7 +34,7 @@ cargo test --manifest-path tools/5a22lm-cli/Cargo.toml
 cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- all
 ```
 
-`all` audits the tree, builds the blank ROM, and runs the host checks that do not need the model. The verb list, what each check covers, and what is still open are in [docs/feature-parity.md](docs/feature-parity.md). `stories260K.bin` and `tok512.bin` (MIT, [karpathy/tinyllamas](https://huggingface.co/karpathy/tinyllamas/tree/main/stories260K)) are the inputs to `convert` and `t3`. They are not part of `all`.
+`all` audits the tree, builds the blank ROM, and runs the host checks that do not need the model. The verb list, what each check covers, and what is still open are in [docs/feature-parity.md](docs/feature-parity.md). `stories260K.bin` and `tok512.bin` (MIT, [karpathy/tinyllamas](https://huggingface.co/karpathy/tinyllamas/tree/main/stories260K)) are the inputs to `convert` and `t3`. With both files present, run `cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- projection --emu` for the checkpoint projection check on the installed libretro cores. The [math notes](docs/math.md#compact-projection-probe) record the inputs, bounds and ROM digests.
 
 ## Core Constraints
 

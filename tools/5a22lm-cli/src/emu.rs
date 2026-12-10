@@ -29,6 +29,8 @@ use crate::macbench;
 use crate::rombuild;
 
 const RTLD_NOW: i32 = 2;
+// glibc: a libretro worker may still be returning after retro_deinit.
+const RTLD_NODELETE: i32 = 0x1000;
 const SYSTEM_RAM: u32 = 2;
 const DEVICE_JOYPAD: u32 = 1;
 
@@ -53,7 +55,7 @@ const ENV_SET_CORE_OPTIONS_INTL: u32 = 54;
 const ENV_SET_CORE_OPTIONS_V2: u32 = 67;
 const ENV_SET_CORE_OPTIONS_V2_INTL: u32 = 68;
 
-const CORES: &[(&str, &str)] = &[
+pub(crate) const CORES: &[(&str, &str)] = &[
     ("mesen-s", "/usr/lib/libretro/mesen-s_libretro.so"),
     ("bsnes", "/usr/lib/libretro/bsnes_libretro.so"),
     ("snes9x", "/usr/lib/libretro/snes9x_libretro.so"),
@@ -1750,7 +1752,7 @@ fn mismatch(expect: &[u8], got: &[u8], wram: &[u8]) -> String {
     format!("{} mailbox {hex}", at.join(", "))
 }
 
-fn run_core(
+pub(crate) fn run_core(
     core: &Path,
     rom: &[u8],
     done: usize,
@@ -1772,8 +1774,8 @@ fn drive(
     max_frames: u32,
     clear_wram: bool,
 ) -> Result<EmuRun, String> {
-    let scratch = std::env::temp_dir().join(format!("a22lm-emu-{}", std::process::id()));
-    fs::create_dir_all(&scratch).map_err(|e| format!("emu scratch: {e}"))?;
+    let temp = crate::scratch::Scratch::new("emu")?;
+    let scratch = temp.path();
     let rom_path = scratch.join("rom.sfc");
     fs::write(&rom_path, rom).map_err(|e| format!("write rom: {e}"))?;
     let system = CString::new(scratch.to_str().ok_or("scratch path")?).map_err(|_| "dir")?;
@@ -1805,7 +1807,7 @@ struct Loaded {
 fn load_core(path: &Path) -> Result<Loaded, String> {
     let c_path = CString::new(path.to_str().ok_or("core path")?).map_err(|_| "core path")?;
     // The core stays mapped until execute returns. Symbols are used only inside that window.
-    let handle = unsafe { dlopen(c_path.as_ptr(), RTLD_NOW) };
+    let handle = unsafe { dlopen(c_path.as_ptr(), RTLD_NOW | RTLD_NODELETE) };
     if handle.is_null() {
         return Err(format!("dlopen {}: {}", path.display(), last_dlerror()));
     }
