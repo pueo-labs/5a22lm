@@ -1924,6 +1924,32 @@ pub(crate) fn drive(
     clear_wram: bool,
     pad_replay: Option<fn(u32) -> u16>,
 ) -> Result<EmuRun, String> {
+    drive_with_budget(core_path, rom, done, Budget::Frames(max_frames), clear_wram, pad_replay)
+}
+
+enum Budget {
+    Frames(u32),
+    Sequence(u16),
+}
+
+pub(crate) fn drive_sequence(
+    core: &Path,
+    rom: &[u8],
+    positions: u16,
+    clear_wram: bool,
+    buttons: Option<fn(u32) -> u16>,
+) -> Result<EmuRun, String> {
+    drive_with_budget(core, rom, Some((0x10, 1)), Budget::Sequence(positions), clear_wram, buttons)
+}
+
+fn drive_with_budget(
+    core_path: &Path,
+    rom: &[u8],
+    done: Option<(usize, u8)>,
+    budget: Budget,
+    clear_wram: bool,
+    pad_replay: Option<fn(u32) -> u16>,
+) -> Result<EmuRun, String> {
     let temp = crate::scratch::Scratch::new("emu")?;
     let scratch = temp.path();
     let rom_path = scratch.join("rom.sfc");
@@ -1945,7 +1971,7 @@ pub(crate) fn drive(
         });
     }
     let loaded = load_core(core_path)?;
-    let outcome = unsafe { execute(&loaded, &rom_path, rom, done, max_frames, clear_wram) };
+    let outcome = unsafe { execute(&loaded, &rom_path, rom, done, budget, clear_wram) };
     unsafe { (loaded.fns.deinit)() };
     unsafe { dlclose(loaded.handle) };
     outcome
@@ -2013,7 +2039,7 @@ unsafe fn execute(
     rom_path: &Path,
     rom: &[u8],
     done: Option<(usize, u8)>,
-    max_frames: u32,
+    budget: Budget,
     clear_wram: bool,
 ) -> Result<EmuRun, String> {
     unsafe {
@@ -2046,7 +2072,7 @@ unsafe fn execute(
     if !loaded_ok {
         return Err(format!("core rejected the ROM ({})", tail_log()));
     }
-    let outcome = run_loaded(loaded, done, max_frames, clear_wram);
+    let outcome = run_loaded(loaded, done, budget, clear_wram);
     unsafe { (loaded.fns.unload)() };
     outcome
 }
@@ -2054,7 +2080,7 @@ unsafe fn execute(
 fn run_loaded(
     loaded: &Loaded,
     done: Option<(usize, u8)>,
-    max_frames: u32,
+    budget: Budget,
     clear_wram: bool,
 ) -> Result<EmuRun, String> {
     unsafe { (loaded.fns.set_port)(0, DEVICE_JOYPAD) };
@@ -2064,6 +2090,15 @@ fn run_loaded(
     if clear_wram {
         wipe_wram(loaded);
     }
+    // Long attention visits all earlier keys at each position. Bound each
+    // individual layer/classifier transition and the whole run separately.
+    const STAGE_FRAMES: u32 = 1500;
+    let max_frames = match budget {
+        Budget::Frames(n) => n,
+        Budget::Sequence(n) => u32::from(n) * 6 * STAGE_FRAMES,
+    };
+    let mut previous_stage = 0;
+    let mut stage_frame = 0;
     let mut frames = 0_u32;
     while frames < max_frames {
         if let Some(host) = HOST.lock().map_err(|_| "emu lock")?.as_mut()
@@ -2073,6 +2108,19 @@ fn run_loaded(
         }
         unsafe { (loaded.fns.run)() };
         frames += 1;
+        if matches!(budget, Budget::Sequence(_)) && frames.is_multiple_of(32) {
+            let (stage, pos) = with_wram(loaded, |ram| {
+                ram.get(0x1f46..0x1f48).map(|pos| {
+                    (u16::from_le_bytes([ram[4], ram[5]]), u16::from_le_bytes([pos[0], pos[1]]))
+                })
+            })?.ok_or("sequence progress is outside emulated WRAM")?;
+            if stage != previous_stage {
+                previous_stage = stage;
+                stage_frame = frames;
+            } else if frames - stage_frame > STAGE_FRAMES {
+                return Err(format!("sequence stalled at position {pos}, stage {stage}, frame {frames}"));
+            }
+        }
         if let Some((addr, value)) = done {
             match with_wram(loaded, |bytes| {
                 (bytes.get(addr).copied() == Some(value)).then(|| bytes.to_vec())

@@ -419,15 +419,18 @@ fn mean_logp(
     if ids.is_empty() {
         return Err("empty phrase".to_string());
     }
+    if pos > MAX_POS || ids.len() - 1 > MAX_POS - pos {
+        return Err("phrase crosses the 256 cap".into());
+    }
+    if base_logits.len() != model.emb.n_out || ids.iter().any(|&id| id >= model.emb.n_out) {
+        return Err("phrase or initial logits are outside the model vocabulary".into());
+    }
     model.restore_kv(snap)?;
     let mut logits = base_logits.to_vec();
     let mut sum = 0.0_f64;
     for (i, &tid) in ids.iter().enumerate() {
         sum += token_logp(&logits, tid)?;
         if i + 1 < ids.len() {
-            if pos >= MAX_POS {
-                return Err("phrase crosses the 256 cap".to_string());
-            }
             logits = model.forward(tid, pos);
             pos += 1;
         }
@@ -722,6 +725,23 @@ mod tests {
         let detail = check().expect("tools rule");
         assert!(detail.contains("256"));
         assert!(detail.contains("not the 200-point receipt"));
+    }
+
+    #[test]
+    fn invalid_phrase_keeps_the_live_cache() {
+        let dir = crate::scratch::Scratch::new("phrase-boundary").unwrap();
+        crate::projection::synthetic_pack(dir.path()).unwrap();
+        let mut model = IntTransformer::load(dir.path()).unwrap();
+        let empty = model.snapshot_kv();
+        let logits = model.forward(1, 0);
+        let live = model.pack_prefix_kv(MAX_POS).unwrap();
+        for (pos, ids) in [(255, &[0, 1, 2][..]), (0, &[0, 512]), (usize::MAX, &[0])] {
+            assert!(mean_logp(&mut model, &empty, &logits, ids, pos).is_err());
+            assert_eq!(model.pack_prefix_kv(MAX_POS).unwrap(), live);
+        }
+        let snap = model.snapshot_kv();
+        assert!(mean_logp(&mut model, &snap, &logits, &[0], MAX_POS).unwrap().is_finite());
+        assert_eq!(model.pack_prefix_kv(MAX_POS).unwrap(), live);
     }
 
     #[test]

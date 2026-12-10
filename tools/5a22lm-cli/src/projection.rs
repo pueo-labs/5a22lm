@@ -1129,11 +1129,10 @@ fn sequence_case(
                 if !Path::new(path).is_file() || (live && name == "bsnes") {
                     continue;
                 }
-                let run = emu::drive(
+                let run = emu::drive_sequence(
                     Path::new(path),
                     &rom,
-                    Some((0x10, 1)),
-                    1500 * u32::from(count),
+                    count,
                     !live && name == "snes9x",
                     replay.map(|(_, buttons)| buttons),
                 )?;
@@ -1192,7 +1191,7 @@ fn sequence_case(
                     )?;
                     lines.push(format!("{mode} {name}: keyboard {text}, decoded {decoded:?} framebuffer matched, cartridge prefix {prompt:?}, continuation {:?}, ROM {}", &ids[prompt.len()-1..], sfc::sha256_hex(&rom)));
                 } else {
-                    lines.push(format!("{mode} {name}: matched"));
+                    lines.push(format!("{mode} {name}: matched after {} frames", run.frames));
                 }
                 cores += 1;
             }
@@ -1205,7 +1204,7 @@ fn sequence_case(
 }
 
 /// Deterministic fixture for the kernel tests and independent CI cartridge.
-fn synthetic_pack(dir: &Path) -> Result<layout::Packed, String> {
+pub(crate) fn synthetic_pack(dir: &Path) -> Result<layout::Packed, String> {
     let weights: Vec<_> = (0..convert::WEIGHT_BYTES)
         .map(|i| (i.wrapping_mul(31) ^ (i >> 4) ^ (i >> 11)) as u8)
         .collect();
@@ -1380,7 +1379,7 @@ pub fn first_token(repo: &Path, args: &[String]) -> Result<String, String> {
                 }
                 verify_first(&run.wram, &logits, &kv, token, &dispatch, tools_only)?;
                 matches += 1;
-                lines.push(format!("{mode} {name}: matched"));
+                lines.push(format!("{mode} {name}: matched after {} frames", run.frames));
             }
             if matches < 2 {
                 return Err(format!(
