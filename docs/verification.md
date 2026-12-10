@@ -313,7 +313,7 @@ cmp docs/screens/cape-orion.png build/cape-orion-frame.png
 cmp docs/screens/notices.png build/notice-frame.png
 ```
 
-For the current English Cape Orion capture the ROM SHA256 is `1bce820e41615c9f79e340df623b66b65eacf3473fa0313c5a5d1f930781c251`. The notice cartridge digest and transfer measurements are above. The capture destination must be new. Use the same core for byte-identical RGB; replay logic tolerates native five-bit color expansion differences between cores.
+For the English Cape Orion capture recorded when the gulls were introduced the ROM SHA256 is `1bce820e41615c9f79e340df623b66b65eacf3473fa0313c5a5d1f930781c251`. The notice cartridge digest and transfer measurements are above. The capture destination must be new. Use the same core for byte-identical RGB; replay logic tolerates native five-bit color expansion differences between cores.
 
 The full FastROM two-prompt controller replay (`sequence --live-pad --count 256 --mapping fast`) completed on both cores with one ROM, SHA256 `dca4fecc994dc1743694ade73979437804b1da78069874720e40ca5cf79a364d`. AS encoded as 1,410,447,437 and first displayed “ar” by frame 2075 after Start at 110. QQ encoded as 1,410,473,473 and first displayed “u” by frame 2049 after Start at 80. Both cores matched the full scrolled framebuffer, 253 generated IDs and all 87040 final KV bytes for each prompt. The cancel-and-replace AQ route above has its own cartridge digest.
 
@@ -404,3 +404,13 @@ Start the live receiver with X. The animated beam passes through four angles and
 These eight-token replays end at CRC-16 `F8AC`. The comparison resolves whole video frames. A flash costs CPU instructions even when both replays finish on the same frame.
 
 The gull animation changes only the scene graphics. The beam and birds share 97 four-plane tiles in the existing 4 KiB reservation. A replay compares the bird silhouettes in the native framebuffer at two fields during reception. On the updated English FastROM (`9da83aaf1ac88548f890124eb2234b1fb59ee7591dba6e3f1d32d3dd6d1b4c39`), Snes9x again finished both playing and idle T1/T2 at frame 5011 with CRC `F8AC`. Combined-button replays check that A files and B skips when Y is pressed on the same edge.
+
+### Reading a filed broadcast after reboot
+
+On either live board press X, let the reply finish, then press A to file the night. Select at the title opens Past Nights. Each retained filing with a completed, visible reply has a LIVE line underneath. The cartridge decodes the saved IDs with its resident vocabulary and displays up to the same 24 characters as the receiver. The tape cartridge reads the authored entries. Cancelling, filing while reception is pending, and a completed whitespace-only reply each leave an authored entry without a broadcast.
+
+The original two filing records occupy SRAM offsets 0 through 31. Starting at offset 32, eight 32-byte records use the low three bits of the filing generation as their index. A record holds a commit marker, format version, generation, clue and ending, narration seed (zero for the deterministic greedy receiver), token count, eight ID words and a CRC-16/CCITT-FALSE over bytes 2 through 27. Two bytes are reserved. Format 1 identifies the stock checkpoint and tok512 vocabulary. The reader bounds the count and IDs, checks format, seed, generation and filing identity, and verifies the CRC before indexing the display table. Older saves still show their authored entries.
+
+The writer invalidates a reused destination, stages the new broadcast and publishes its marker before committing the filing. Four generations are visible, and the ring has eight positions, so a staged line cannot replace a visible one. A retry that files the same night without a reply retires the staged line. The regression compares the exact SRAM bytes from a real completed generation, then reboots, reads the line and follows it through four newer filings. Corrupt records with a valid CRC but a bad ID, count, seed, version, clue or generation are also exercised.
+
+The separate interrupted-writer diagnostic supplies the completed token buffer at the normal filing boundary. It stops after each of the 48 byte stores needed to reuse a broadcast record and commit the second filing. Each cut compares the whole 32 KiB battery image to an independent expectation and reboots the ordinary live cartridge. Both visible rows must match the last committed filing. This diagnostic isolates the publication sequence from model latency.

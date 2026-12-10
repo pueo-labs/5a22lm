@@ -79,21 +79,21 @@ LOG_MAGIC = $4c4e
 
 ; The QA build can stop between the two little-endian bus writes of a
 ; native word store. The ordinary cartridge assembles one STA long,X.
-.macro store_log_word offset
+.macro store_battery_word address
 .ifdef CUT_LOG
     php
     sep #$20
     .a8
-    sta f:LOG_BASE+offset,x
+    sta f:address,x
     jsr cut_after_byte
     xba
-    sta f:LOG_BASE+offset+1,x
+    sta f:address+1,x
     jsr cut_after_byte
     xba
     plp
     .a16
 .else
-    sta f:LOG_BASE+offset,x
+    sta f:address,x
 .endif
 .endmacro
 
@@ -117,6 +117,8 @@ LOG_HALTED = $156a
 .byte "MIDNIGHT-CUT-BYTE",0
 cut_index: .byte 0
 .endif
+.include "night_broadcast.inc"
+
 .proc file_night
     .a16
     .i16
@@ -124,25 +126,43 @@ cut_index: .byte 0
     stz a:LOG_WRITES
     stz a:LOG_HALTED
 .endif
+.ifdef CUT_AIR
+    ; The diagnostic supplies the completed receiver state once at filing.
+    ; This keeps interrupted-store replays independent of generation latency.
+    lda #2
+    sta f:VOICE
+    lda #1
+    sta f:VISIBLE_PIECE
+    lda cut_air_tokens
+    sta f:AIR_COUNT
+    ldx #14
+@fixture:
+    lda cut_air_tokens+2,x
+    sta f:AIR_IDS,x
+    dex
+    dex
+    bpl @fixture
+.endif
     jsr load_log
+    jsr prepare_broadcast
     lda a:LOG_SLOT
     eor #16
     tax
     lda #0
-    store_log_word 0
+    store_battery_word LOG_BASE+0
     lda a:LOG_SEQ
     inc a
-    store_log_word 2
+    store_battery_word LOG_BASE+2
     eor #$ffff
-    store_log_word 8
+    store_battery_word LOG_BASE+8
     lda a:LOG_COUNT
     cmp #4
     bcs :+
     inc a
 :
-    store_log_word 4
+    store_battery_word LOG_BASE+4
     eor #$ffff
-    store_log_word 10
+    store_battery_word LOG_BASE+10
     lda a:LOG_ENTRIES
     asl a
     asl a
@@ -152,11 +172,11 @@ cut_index: .byte 0
     beq :+
     ora #2
 :
-    store_log_word 6
+    store_battery_word LOG_BASE+6
     eor #$ffff
-    store_log_word 12
+    store_battery_word LOG_BASE+12
     lda #LOG_MAGIC
-    store_log_word 0
+    store_battery_word LOG_BASE+0
     rts
 .endproc
 
@@ -193,6 +213,14 @@ cut_index: .byte 0
     inx
     bra @word
 @next:
+.ifdef LIVE_NIGHT
+    lda a:LOG_COUNT
+    beq @done
+    phx
+    jsr draw_broadcast
+    plx
+    dec a:LOG_SEQ
+.endif
     lda a:LOG_COUNT
     beq @done
     dec a:LOG_COUNT

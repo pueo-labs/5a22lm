@@ -1,11 +1,9 @@
 ; Persistent radio state lives outside the model's layer scratch.
 ; 0 idle, 1 waiting, 2 live fragment ready, 3 cancelled.
-VOICE = $7e3304
 VOICE_LEN = $7e3306
 VOICE_TEXT = $7e3340
 CUE_EPOCH = $7e33c0
 ARCHIVE_MODE = $7e33c2
-VISIBLE_PIECE = $7e33c4
 ; 29 BG3 words: LIVE, one space and 24 generated tiles.
 VOICE_ROW = VOICE_TEXT-10
 
@@ -59,6 +57,7 @@ VOICE_ROW = VOICE_TEXT-10
     sta f:VOICE
     lda #0
     sta f:VOICE_LEN
+    sta f:AIR_COUNT
     sta f:$7e33c6
     sta f:VISIBLE_PIECE
     ldx #56
@@ -91,6 +90,17 @@ live_tiles: .word $200c,$2009,$2016,$2005
     phb
     phk
     plb
+    lda f:AIR_COUNT
+    cmp #8
+    bcs :+
+    inc a
+    sta f:AIR_COUNT
+    dec a
+    asl a
+    tax
+    lda a:$1f48
+    sta f:AIR_IDS,x
+:
     lda a:$1f48
     asl a
     tax

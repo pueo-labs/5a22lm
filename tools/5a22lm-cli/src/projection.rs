@@ -692,6 +692,7 @@ enum Startup {
 
 #[derive(Clone, Copy)]
 struct RadioScript<'a> {
+    repo: &'a Path,
     tokenizer: &'a crate::ref_model::Tokenizer,
     language: Language,
 }
@@ -1199,7 +1200,7 @@ pub(crate) fn night_image(repo: &Path, args: &[String]) -> Result<Vec<u8>, Strin
             prompt: &prompt,
             blob: &blob,
             model_sha: sfc::EXPECTED_MODEL_SHA256,
-            night: Some(RadioScript { tokenizer: &tok, language: Language::parse(args)? }),
+            night: Some(RadioScript { repo, tokenizer: &tok, language: Language::parse(args)? }),
         },
     )?;
     sfc::preflight(&rom)?;
@@ -1216,7 +1217,7 @@ pub(crate) fn night_check(repo: &Path, args: &[String], core: &Path) -> Result<S
     convert::convert_stock(&model, &vocab, scratch.path(), false, false)?;
     let tok = crate::ref_model::Tokenizer::load(&scratch.path().join("tokenizer.bin"))?;
     let prompt = tok.encode(NIGHT_PROMPT, true, false);
-    let script = RadioScript { tokenizer: &tok, language: Language::parse(args)? };
+    let script = RadioScript { repo, tokenizer: &tok, language: Language::parse(args)? };
     crate::midnight::verify_filing_routes(repo, core, &rom, script.language)?;
     verify_night(
         core,
@@ -1238,7 +1239,7 @@ fn verify_night(
     generated: usize,
     capture: Option<&Path>,
 ) -> Result<String, String> {
-    let RadioScript { tokenizer: tok, language } = script;
+    let RadioScript { repo, tokenizer: tok, language } = script;
     crate::midnight::verify_battery(core, rom, language, None)?;
     let mut ids = Vec::new();
     let mut residuals = Vec::new();
@@ -1362,6 +1363,7 @@ fn verify_night(
         .take(24)
         .map(|c| if c.is_ascii() { c } else { '?' })
         .collect();
+    crate::midnight::verify_saved_broadcast(repo, core, rom, language, run.frames, &ids[restored..], &shown)?;
     let mut first_frame = None;
     let mut word_frame = None;
     if let Some(first) = first_visible {
@@ -2018,7 +2020,7 @@ pub(crate) fn synthetic_prefix(repo: &Path, core: &Path) -> Result<String, Strin
         (false, sfc::MidnightBoard::Live, &silent, Language::Japanese),
         (false, sfc::MidnightBoard::Live, &silent, Language::English),
     ] {
-        let script = RadioScript { tokenizer, language };
+        let script = RadioScript { repo, tokenizer, language };
         let night = forward_image(
             repo, scratch.path(), &pack, fast, &dispatch,
             ForwardMode::Resident {

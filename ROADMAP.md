@@ -10,13 +10,13 @@ Order of the waves follows `ricohlm`: the platform first, then one good scene, t
 
 ## Playable checkpoint and upcoming waves
 
-Cape Orion has English and Japanese authored routes, an optional live English receiver and a four-entry battery journal. The terminal, Action Desk and Village Notice Board also build today. [Build and play](README.md) · [Reproduce the emulator checks](docs/verification.md)
+Cape Orion has English and Japanese authored routes, an optional live English receiver and a four-entry battery journal that can redisplay filed broadcasts from their saved token IDs. The terminal, Action Desk and Village Notice Board also build today. [Build and play](README.md) · [Reproduce the emulator checks](docs/verification.md)
 
 | Work wave | Issues and exit evidence |
 | --- | --- |
 | Stock platform evidence | #16, #17, #22, #28, #29, #44, #45, #46, #48. Compare layouts and kernels against identical model states, qualify render budgets and repeat preflight on both board headers. |
 | Runtime and bounded agents | #1, #14, #18, #24 through #27. Finish the inspector, saved context and on-cart choice comparisons. Replay prompts and legal actions through actual controller input. |
-| Playable lighthouse and reusable kit | #2, #3, #15, #19, #20. Finish logbook content, standalone kit integration and maker route coverage. Compare the same authored outcomes with inference enabled and disabled. |
+| Playable lighthouse and reusable kit | #2, #3, #15, #19, #20. Verify player-specific radio callbacks, standalone kit integration and maker route coverage. Compare the same authored outcomes with inference enabled and disabled. |
 | Game library | #4 through #13. Build each game's independent play loop, native audiovisual work and save behavior. Verify input remains responsive through its longest generated burst. |
 | Audio and model research | #8, #21, #23, #39 through #43, #52. Build on native SPC700 playback. Test each model proposal against a stock board budget and the playable baseline. |
 | Release review | #49. Document rights for the exact distribution. The physical-console run remains a separate owner milestone. |

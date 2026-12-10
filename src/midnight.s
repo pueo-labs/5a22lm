@@ -9,6 +9,8 @@ CLUE = $1544
 PREV = $1546
 ARCHIVE = $1548
 SHADOW = $0800
+VOICE = $7e3304
+VISIBLE_PIECE = $7e33c4
 .segment "CODE"
 .ifdef NIGHT_JA
 .include "night_ja.inc"

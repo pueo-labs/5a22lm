@@ -294,17 +294,16 @@ pub(crate) fn scene_bank(
     tokenizer: Option<&crate::ref_model::Tokenizer>,
     language: Language,
 ) -> Result<Vec<u8>, String> {
-    scene_image(repo, tokenizer, language, false)
+    scene_image(repo, tokenizer, language, &[])
 }
 
 fn scene_image(
     repo: &Path,
     tokenizer: Option<&crate::ref_model::Tokenizer>,
     language: Language,
-    cut_log: bool,
+    diagnostics: &[&str],
 ) -> Result<Vec<u8>, String> {
-    let mut defines = Vec::new();
-    if cut_log { defines.push("CUT_LOG"); }
+    let mut defines = diagnostics.to_vec();
     if tokenizer.is_some() { defines.push("LIVE_NIGHT"); }
     let (font_bytes, include) = match language {
         Language::English => (480, None),
@@ -477,7 +476,7 @@ pub(crate) fn verify(repo: &Path, core: &Path, language: Language, capture: Opti
         let frame = crate::emu::crop_black(run.frame.as_ref().ok_or("missing archive reel")?);
         language.check(&frame, row, text)?;
     }
-    let diagnostic = scene_image(repo, None, language, true)?;
+    let diagnostic = scene_image(repo, None, language, &["CUT_LOG"])?;
     verify_battery(core, &rom, language, Some(&diagnostic))?;
     Ok(format!(
         "Midnight Signal {}: both authored clues and endings, Back, replay, rendered text and all 32768 shore pixels matched; battery log survived reboot and all 96 interrupted stores",
@@ -805,6 +804,199 @@ pub(crate) fn verify_filing_routes(repo: &Path, core: &Path, live: &[u8], langua
             } else {
                 saved = Some(battery);
             }
+        }
+    }
+    Ok(())
+}
+
+/// File the completed checkpoint line on the controller, then boot from its
+/// SRAM. A forged token must never index a tile table outside the vocabulary.
+pub(crate) fn verify_saved_broadcast(
+    repo: &Path,
+    core: &Path,
+    rom: &[u8],
+    language: Language,
+    ready: u32,
+    ids: &[usize],
+    shown: &str,
+) -> Result<(), String> {
+    let mut save = vec![0xff; 32768];
+    crate::emu::drive_battery(
+        core,
+        rom,
+        ready + 40,
+        |frame| {
+            if (ready + 10..ready + 20).contains(&frame) {
+                1 << 8
+            } else {
+                listen_buttons(frame)
+            }
+        },
+        &mut save,
+    )?;
+    if save[..8] != [0x4e, 0x4c, 1, 0, 1, 0, 0, 0] {
+        return Err("finished receiver did not file its authored clue".into());
+    }
+    let reopen = |battery: &[u8], row: usize, expected: &str| -> Result<(), String> {
+        let mut image = battery.to_vec();
+        let run = crate::emu::drive_battery(
+            core,
+            rom,
+            25,
+            |f| if (10..15).contains(&f) { 1 << 2 } else { 0 },
+            &mut image,
+        )?;
+        if image != battery {
+            return Err("reading a broadcast changed the battery".into());
+        }
+        let frame = crate::emu::crop_black(run.frame.as_ref().ok_or("missing broadcast log")?);
+        language.check(&frame, row, expected)
+    };
+    if shown.trim().is_empty() {
+        if save[32..].iter().any(|&b| b != 255) {
+            return Err("empty reception created a saved broadcast".into());
+        }
+        return reopen(&save, 19, "");
+    }
+    let mut record = [0xff; 32];
+    let words = [0x5242, 1, 1, 0, 0, ids.len() as u16];
+    for (pair, word) in record[..12].as_chunks_mut::<2>().0.iter_mut().zip(words) {
+        *pair = word.to_le_bytes();
+    }
+    record[12..28].fill(0);
+    for (pair, &id) in record[12..28].as_chunks_mut::<2>().0.iter_mut().zip(ids) {
+        *pair = (id as u16).to_le_bytes();
+    }
+    let crc = crate::ref_model::crc16_ccitt(&record[2..28], 0xffff);
+    record[28..30].copy_from_slice(&crc.to_le_bytes());
+    if save[64..96] != record || save[32..64].iter().chain(&save[96..]).any(|&b| b != 255) {
+        return Err(format!(
+            "filed token record differs: {:02x?}",
+            &save[64..96]
+        ));
+    }
+    let caption = format!("LIVE {shown}");
+    reopen(&save, 19, &caption)?;
+    verify_broadcast_cuts(
+        repo,
+        core,
+        rom,
+        language,
+        &save,
+        &record,
+        |battery, lines| {
+            reopen(battery, 19, if lines[0] { &caption } else { "" })?;
+            reopen(battery, 21, if lines[1] { &caption } else { "" })
+        },
+    )?;
+    // Invalid metadata with a matching CRC exercises each semantic check.
+    for (offset, word) in [
+        (2, 2u16),
+        (4, 9),
+        (6, 1),
+        (8, 13),
+        (10, 0),
+        (10, 9),
+        (12, 512),
+    ] {
+        let mut bad = save.clone();
+        bad[64 + offset..66 + offset].copy_from_slice(&word.to_le_bytes());
+        let crc = crate::ref_model::crc16_ccitt(&bad[66..92], 0xffff);
+        bad[92..94].copy_from_slice(&crc.to_le_bytes());
+        reopen(&bad, 19, "")?;
+    }
+    let mut bad_crc = save.clone();
+    bad_crc[92] ^= 1;
+    reopen(&bad_crc, 19, "")?;
+    for older in 1..=4 {
+        crate::emu::drive_battery(core, rom, 65, replay, &mut save)?;
+        let row = 19 + 2 * older.min(3);
+        reopen(&save, row, if older < 4 { &caption } else { "" })?;
+    }
+    Ok(())
+}
+
+// Overwrite an old broadcast ring slot while filing a second night. Stop the
+// actual writer after each byte and boot the ordinary live cart from that SRAM.
+fn verify_broadcast_cuts(
+    repo: &Path,
+    core: &Path,
+    live: &[u8],
+    language: Language,
+    once: &[u8],
+    record: &[u8; 32],
+    reopen: impl Fn(&[u8], [bool; 2]) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut diagnostic = scene_image(repo, None, language, &["CUT_LOG", "CUT_AIR"])?;
+    let marker = |name: &[u8]| {
+        diagnostic
+            .windows(name.len())
+            .position(|w| w == name)
+            .map(|p| p + name.len())
+            .ok_or("missing interrupted broadcast fixture")
+    };
+    let fixture = marker(b"MIDNIGHT-CUT-AIR\0")?;
+    let cut_index = marker(b"MIDNIGHT-CUT-BYTE\0")?;
+    diagnostic[fixture..fixture + 18].copy_from_slice(&record[10..28]);
+    let mut before = once.to_vec();
+    // A stale record with the same ring index must lose its commit marker first.
+    let slot = 96;
+    before[slot..slot + 32].copy_from_slice(record);
+    let mut expected = before.clone();
+    let mut second = *record;
+    second[4..6].copy_from_slice(&2u16.to_le_bytes());
+    let crc = crate::ref_model::crc16_ccitt(&second[2..28], 0xffff);
+    second[28..30].copy_from_slice(&crc.to_le_bytes());
+    let mut writes = vec![(slot, 0), (slot + 1, 0)];
+    writes.extend((2..30).chain(0..2).map(|i| (slot + i, second[i])));
+    // For generation two both records describe a corrected voice stamp.
+    for (offset, word) in [
+        (0, 0u16),
+        (2, 2),
+        (8, !2),
+        (4, 2),
+        (10, !2),
+        (6, 0),
+        (12, !0),
+        (0, 0x4c4e),
+    ] {
+        for (byte, value) in word.to_le_bytes().into_iter().enumerate() {
+            writes.push((16 + offset + byte, value));
+        }
+    }
+    for (step, &(off, byte)) in writes.iter().enumerate() {
+        expected[off] = byte;
+        let cut = (step + 1) as u8;
+        diagnostic[cut_index] = cut;
+        sfc::fix_lorom_checksum(&mut diagnostic)?;
+        let mut observed = before.clone();
+        let stopped = crate::emu::drive_battery(
+            core,
+            &diagnostic,
+            125,
+            filing_buttons::<false, false, false>,
+            &mut observed,
+        )?;
+        if stopped.wram[0x156a] != cut || observed != expected {
+            return Err(format!(
+                "broadcast writer differs at interrupted byte {cut}"
+            ));
+        }
+        reopen(&observed, [true, step + 1 == writes.len()])?;
+        if cut == 32 {
+            // A reset after the broadcast marker but before the filing can be
+            // followed by a different player choice on the next boot.
+            crate::emu::drive_battery(
+                core,
+                live,
+                125,
+                filing_buttons::<false, true, true>,
+                &mut observed,
+            )?;
+            if observed[slot..slot + 2] != [0, 0] || observed[22] != 2 {
+                return Err("authored retry retained an abandoned broadcast".into());
+            }
+            reopen(&observed, [false, true])?;
         }
     }
     Ok(())

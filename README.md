@@ -21,7 +21,7 @@ cli=tools/5a22lm-cli/target/release/5a22lm-cli
 "$cli" rom-check build/midnight.sfc --midnight-tape
 ```
 
-Open `build/midnight.sfc` in a SNES emulator. **A** takes the watch. Choose the voice stamp or the service pulses with the D-pad, then press **A** to inspect it. **X** plays the archived message. File a correction or keep the original entry. **Select** at the title reads the last four filings. Add `--language ja` to build `build/midnight-ja.sfc`.
+Open `build/midnight.sfc` in a SNES emulator. **A** takes the watch. Choose the voice stamp or the service pulses with the D-pad, then press **A** to inspect it. **X** plays the archived message. File a correction or keep the original entry. **Select** at the title reads the last four filings. On a live cartridge, filing a completed radio reply also saves its token IDs. Open Past Nights after a reboot to read the line again. Add `--language ja` to build `build/midnight-ja.sfc`.
 
 ### Put the live receiver on the same cartridge
 

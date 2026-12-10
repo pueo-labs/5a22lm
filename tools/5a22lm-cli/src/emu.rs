@@ -1985,7 +1985,7 @@ pub(crate) fn drive_pad(core: &Path, rom: &[u8], done: Option<(usize, u8)>, fram
     drive_with_budget(core, rom, done, Budget::Frames(frames), false, Some(buttons))
 }
 
-pub(crate) fn drive_battery(core: &Path, rom: &[u8], frames: u32, buttons: fn(u32) -> u16, save: &mut [u8]) -> Result<EmuRun, String> {
+pub(crate) fn drive_battery(core: &Path, rom: &[u8], frames: u32, buttons: impl Fn(u32) -> u16, save: &mut [u8]) -> Result<EmuRun, String> {
     drive_with_budget(core, rom, None, Budget::Battery(frames, save), false, Some(buttons))
 }
 
