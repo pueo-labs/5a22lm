@@ -433,6 +433,20 @@ pub(crate) fn verify(repo: &Path, core: &Path, capture: Option<&Path>) -> Result
             publish_capture(&frame, path)?;
         }
     }
+    for (frames, row, text) in [
+        (7, 22, "MODEL OFF   ARCHIVE REEL"),
+        (46, 20, "X  HEAR THE ARCHIVE"),
+        (54, 20, "TAPE  THREE BELLS THEN HOME"),
+        (65, 17, "CORRECTION FILED"),
+        (119, 20, "TAPE  I KEPT THE LAMP LIT"),
+        (145, 17, "RAW ENTRY KEPT"),
+    ] {
+        let run = crate::emu::drive(core, &rom, None, frames, false, Some(|f| {
+            if (47..52).contains(&f) || (111..117).contains(&f) { 1 << 9 } else { replay(f) }
+        }))?;
+        let frame = crate::emu::crop_black(run.frame.as_ref().ok_or("missing archive reel")?);
+        verify_caption(&frame, row, text)?;
+    }
     verify_battery(core, &rom)?;
     Ok(format!(
         "Midnight Signal {}: both authored clues and endings, Back, replay, rendered text and all 32768 shore pixels matched; battery log survived reboot and torn writes",

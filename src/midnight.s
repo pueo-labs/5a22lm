@@ -7,6 +7,7 @@ PAGE = $1540
 PICK = $1542
 CLUE = $1544
 PREV = $1546
+ARCHIVE = $1548
 SHADOW = $0800
 .segment "CODE"
 
@@ -55,6 +56,7 @@ SHADOW = $0800
 .endif
     stz a:PICK
     stz a:CLUE
+    stz a:ARCHIVE
     stz a:PREV
     lda #0
     sta f:$7e3310
@@ -158,15 +160,19 @@ input_loop:
     and a:$4218
     ldx a:$4218
     stx a:PREV
-.ifdef LIVE_NIGHT
     bit #$0040
     beq @ordinary
     ldx a:PAGE
     cpx #2
     bne @ordinary
+.ifdef LIVE_NIGHT
     jmp request_voice
-@ordinary:
+.else
+    lda #1
+    sta a:ARCHIVE
+    jmp @paint
 .endif
+@ordinary:
     bit #$2000
     beq :+
     ldx a:PAGE
@@ -221,6 +227,7 @@ input_loop:
     stz a:PAGE
     stz a:CLUE
 @default_pick:
+    stz a:ARCHIVE
 .ifdef LIVE_NIGHT
     lda #0
     sta f:VOICE
@@ -257,6 +264,10 @@ poll_watch = reset::input_loop
 @line:
     lda $0000,y
     beq @end
+    cmp #$fffe
+    bne :+
+    jmp @transfer_page
+:
     cmp #$ffff
     beq @upload
     tax
@@ -304,6 +315,27 @@ poll_watch = reset::input_loop
     ldy #pulse
     bra @line
 @upload:
+.ifndef LIVE_NIGHT
+    lda a:PAGE
+    cmp #2
+    bne @other
+    lda a:ARCHIVE
+    beq @hint
+    lda a:CLUE
+    bne @bells
+    ldy #old_voice
+    bra @archive
+@bells:
+    ldy #old_bells
+    bra @archive
+@hint:
+    ldy #archive_hint
+@archive:
+    ; These final lines terminate at the common transfer path.
+    jmp @line
+@other:
+.endif
+@transfer_page:
     lda a:PAGE
     cmp #5
     bne :+
@@ -345,6 +377,11 @@ pages: .word title, watch, entry, corrected, original, logbook
 title:
     line 17,2,"MIDNIGHT SIGNAL"
     line 20,2,"CAPE ORION IS CALLING"
+.ifdef LIVE_NIGHT
+    line 22,2,"LIVE RELAY AVAILABLE"
+.else
+    line 22,2,"MODEL OFF   ARCHIVE REEL"
+.endif
     line 24,2,"A  TAKE THE NIGHT WATCH"
     line 26,2,"SELECT  PAST NIGHTS"
     .word 0
@@ -367,6 +404,17 @@ stamp:
 pulse:
     line 18,2,"THREE PULSES FROM AN OLD TAPE"
     .word $ffff
+.ifndef LIVE_NIGHT
+archive_hint:
+    line 20,2,"X  HEAR THE ARCHIVE"
+    .word $fffe
+old_voice:
+    line 20,2,"TAPE  I KEPT THE LAMP LIT"
+    .word $fffe
+old_bells:
+    line 20,2,"TAPE  THREE BELLS THEN HOME"
+    .word $fffe
+.endif
 corrected:
     line 17,2,"CORRECTION FILED"
     line 20,2,"DAY WATCH CHANGES THE CHART"

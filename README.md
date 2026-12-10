@@ -53,7 +53,8 @@ and open `build/midnight.sfc`. Press A to take the watch. Choose whether to
 check the operator stamp or count the service pulses. File a correction or
 leave the tape unresolved. B goes back. This first English scene contains
 the authored route and both endings in a 32 KiB SlowROM. It runs without
-model files. Add `--model-on` to build `build/midnight-live.sfc` with the
+model files. X on the watch log plays an immediate written archive line
+for the clue you inspected. Add `--model-on` to build `build/midnight-live.sfc` with the
 stock checkpoint. X on the watch log requests an eight-token live relay.
 While the relay is receiving, the D-pad still selects either filing and
 A files it immediately. B skips only the radio reply. Both editions keep the four

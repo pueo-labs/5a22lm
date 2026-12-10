@@ -259,3 +259,9 @@ Both Mesen-S and Snes9x completed at frame 6,030 from reset. The native NMI pref
 follows direct branches across a 256-byte window and rejects a reachable
 instruction that would fall through or straddle its end. The reset
 trampoline keeps its separate 96-byte inspection bound.
+
+The standalone title explicitly marks the model off. X on its watch log
+reveals an authored archive transcript on the same row used for the live
+relay. The pulse route reads "THREE BELLS THEN HOME" and the stamp route
+reads "I KEPT THE LAMP LIT". The model-free replay checks both transcripts
+and both endings after reading them.
