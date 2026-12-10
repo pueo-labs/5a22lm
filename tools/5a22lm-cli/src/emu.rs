@@ -2319,6 +2319,88 @@ pub fn pad_live(repo: &Path) -> Result<String, String> {
     ))
 }
 
+/// Compare the same 1024 absolute indexed loads at one code address in four
+/// images. Report raw endpoints and whole scanline boundaries.
+pub(crate) fn index_read(repo: &Path) -> Result<String, String> {
+    let mut images = Vec::new();
+    for (wide, crossing) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut defs = Vec::new();
+        if !wide {
+            defs.push("INDEX_8");
+        }
+        if crossing {
+            defs.push("CROSS_PAGE");
+        }
+        let rom = crate::rombuild::diagnostic(repo, "bench_index.s", &defs, b"5A22-INDEX\0")?;
+        let want = if crossing { 0xaa } else { 0x55 };
+        let cpu = crate::cpu::Cpu::run(
+            &rom,
+            &crate::cpu::RunOptions {
+                fast: false,
+                nmi_at: None,
+                bad_nmi: false,
+            },
+        )?;
+        if cpu.wram[0x40] != want {
+            return Err("index-read loaded the wrong byte".into());
+        }
+        images.push((wide, crossing, rom, want));
+    }
+    let mut lines = Vec::new();
+    let mut cores = 0;
+    for &(name, path) in CORES {
+        if !Path::new(path).is_file() {
+            continue;
+        }
+        let mut start = None;
+        let mut spans = Vec::new();
+        for (wide, crossing, rom, want) in &images {
+            let r = run_core(Path::new(path), rom, 0x10, 1, 5, name == "snes9x")?;
+            if r.wram.is_empty() {
+                break;
+            }
+            if r.wram[0x40] != *want || r.wram[0x38] & 0x10 != 0 {
+                return Err(format!("{name}: wrong data byte or region"));
+            }
+            let a = hv_counters(&r.wram[0x30..0x34]).ok_or("invalid start")?;
+            let b = hv_counters(&r.wram[0x34..0x38]).ok_or("invalid end")?;
+            if start.get_or_insert(a) != &a
+                || !(1..200).contains(&a.1)
+                || !(a.1 + 1..224).contains(&b.1)
+                || r.frames > 2
+            {
+                return Err(format!(
+                    "{name}: unmatched phase or ambiguous interval {a:?} to {b:?}"
+                ));
+            }
+            let span = b.1 - a.1;
+            spans.push(span);
+            let width = if *wide { 16 } else { 8 };
+            let placement = if *crossing { "crossing" } else { "same page" };
+            let digest = crate::sfc::sha256_hex(rom);
+            lines.push(format!("{name}: index {width} {placement} {a:?} to {b:?}, {span} scanline boundaries, byte {want:02X}, SHA-256 {digest}"));
+        }
+        if let [narrow, wide, cross, wide_cross] = spans.as_slice() {
+            let signature = if *wide >= narrow + 3
+                && wide.abs_diff(*cross) <= 1
+                && wide.abs_diff(*wide_cross) <= 1
+            {
+                "16-bit same-page matches crossing cost"
+            } else if wide.abs_diff(*narrow) <= 1 && *cross >= narrow + 3 {
+                "same-page widths have comparable cost"
+            } else {
+                "mixed timing"
+            };
+            lines.push(format!("{name}: {signature}"));
+            cores += 1;
+        }
+    }
+    if cores < 2 {
+        return Err("need two independent timing receipts".into());
+    }
+    Ok(lines.join("\n"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

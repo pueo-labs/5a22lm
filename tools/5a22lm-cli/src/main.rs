@@ -1,5 +1,5 @@
 //! Offline host CLI for 5a22lm. Verbs: doctor, audit, hygiene, build,
-//! rom-check, mac-check, layout, tokenize, attention-replay, sequence, first-token, projection, convert, t3, t0, fixup, prefill, context, tools,
+//! rom-check, mac-check, layout, tokenize, index-read, attention-replay, sequence, first-token, projection, convert, t3, t0, fixup, prefill, context, tools,
 //! prefix, stress, agent, emu, and all.
 
 mod agent;
@@ -65,6 +65,7 @@ fn dispatch() -> Result<(), String> {
         "layout" => finish("layout", json, layout::check(&repo, &args)),
         "pad-live" => finish("pad-live", json, emu::pad_live(&repo)),
         "tokenize" => finish("tokenize", json, tokenizer_cart::check(&repo, &args)),
+        "index-read" => finish("index-read", json, emu::index_read(&repo)),
         "attention-replay" => finish("attention-replay", json, attnbench::checkpoint(&repo, &args)),
         "sequence" => finish("sequence", json, projection::sequence(&repo, &args)),
         "first-token" => finish("first-token", json, projection::first_token(&repo, &args)),
@@ -82,7 +83,7 @@ fn dispatch() -> Result<(), String> {
         "emu" => finish("emu", json, emu::check(&repo)),
         "all" => cmd_all(&repo, json),
         other => Err(format!(
-            "unknown verb '{other}'. Verbs: doctor, audit, hygiene, build, rom-check, mac-check, layout, tokenize, attention-replay, sequence, first-token, projection, convert, t3, t0, fixup, prefill, context, tools, prefix, stress, agent, emu, all"
+            "unknown verb '{other}'. Verbs: doctor, audit, hygiene, build, rom-check, mac-check, layout, tokenize, index-read, attention-replay, sequence, first-token, projection, convert, t3, t0, fixup, prefill, context, tools, prefix, stress, agent, emu, all"
         )),
     }
 }
@@ -499,6 +500,8 @@ VERBS:
   tokenize --text <prompt> [--tokenizer <path>] [--no-bos] [--eos] [--emu] [--json]
   sequence [--prompt <text>] [--count 2..16] [--model <path>] [--tokenizer <path>] [--emu] [--json]
             Generate greedy tokens from BOS on cartridge and compare the resident cache.
+  index-read [--json]
+            Compare same-page and crossing indexed WRAM reads in two emulators.
   attention-replay [--model <path>] [--tokenizer <path>] [--emu] [--json]
             Compare eight heads over resident checkpoint records at 1, 50 and 255.
   first-token [--model <path>] [--tokenizer <path>] [--tools-only] [--emu] [--json]

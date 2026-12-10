@@ -102,6 +102,44 @@ pub fn build_blank(
     Ok(report)
 }
 
+pub(crate) fn diagnostic(
+    repo: &Path,
+    source: &str,
+    defines: &[&str],
+    marker: &[u8],
+) -> Result<Vec<u8>, String> {
+    let ca65 = crate::audit::find_tool("ca65")?;
+    let ld65 = crate::audit::find_tool("ld65")?;
+    let temp = crate::scratch::Scratch::new("diagnostic")?;
+    let scratch = temp.path();
+    let src = repo.join("src").join(source);
+    let obj = scratch.join("bench.o");
+    let linked = scratch.join("bench.sfc");
+    let src_s = src.to_str().ok_or("source path is not UTF-8")?;
+    let obj_s = obj.to_str().ok_or("object path is not UTF-8")?;
+    let cfg_s = repo
+        .join("cfg/lorom32.cfg")
+        .to_str()
+        .ok_or("cfg path is not UTF-8")?
+        .to_string();
+    let inc = repo.join("src");
+    let inc_s = inc.to_str().ok_or("src path is not UTF-8")?;
+    let mut args = vec!["--cpu", "65816", "-I", inc_s, "-o", obj_s];
+    for name in defines {
+        args.extend(["-D", name]);
+    }
+    args.push(src_s);
+    crate::macbench::run_tool(&ca65, &args)?;
+    let link_s = linked.to_str().ok_or("link path is not UTF-8")?;
+    crate::macbench::run_tool(&ld65, &["-C", &cfg_s, "-o", link_s, obj_s])?;
+    let mut rom = fs::read(&linked).map_err(|err| format!("read linked bench: {err}"))?;
+    if !rom.windows(marker.len()).any(|window| window == marker) {
+        return Err(format!("{source} image is missing its diagnostic marker"));
+    }
+    crate::sfc::fix_lorom_checksum(&mut rom)?;
+    Ok(rom)
+}
+
 pub fn tool_version(name: &str) -> Result<String, String> {
     let bin = find_tool(name)?;
     let out = Command::new(&bin)

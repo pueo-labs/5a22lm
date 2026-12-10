@@ -243,6 +243,29 @@ the earlier source passes. The following entries complete the manual review.
 The programming manual covers the CPU. SNES refresh, MEMSEL and PPU
 multiply behavior use the platform references in the preceding table.
 
+### Same-page indexed-read experiment
+
+Run `index-read` for #54. Four SlowROM builds execute 1,024 unrolled
+`LDA $07FE,X` instructions with an 8-bit accumulator. X is 1 for a read at
+$07FF and 2 for a crossing read at $0800. All images preserve identical
+instruction placement and use the same forced-blank start delay. The Rust
+core, Mesen-S and Snes9x returned $55 and $AA respectively for the two
+addresses. These are T0 load-value checks with local emulator H/V timing.
+
+| Core | Start (H,V) | 8-bit same page end | 16-bit same page end | 8-bit crossing end | 16-bit crossing end |
+| --- | --- | --- | --- | --- | --- |
+| Mesen-S | (97,17) | (92,42) | (314,46) | (314,46) | (314,46) |
+| Snes9x | (156,17) | (151,42) | (22,47) | (22,47) | (22,47) |
+
+On each core the 16-bit same-page case ends at exactly the same H/V
+coordinates as both crossing cases. Only the 8-bit same-page case ends
+earlier. This supports the datasheet's X=0 condition for this instruction.
+The bench prints all four ROM hashes. Core SHA-256 values were
+`019a4ff2cd8d8c5284dc707934f6663d04ca674030ab0e54ae4adab8526739d7`
+(Mesen-S) and
+`0931034edd8296bc36e1e42ddbc3d443195528e9f05dba20b70053ddf98c36d8`
+(Snes9x).
+
 ## 10. SA-1 track (optional, mostly unverified)
 
 From fullsnes "SNES Cart SA-1" ([source]):

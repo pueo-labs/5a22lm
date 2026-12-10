@@ -2,8 +2,6 @@
 //! The host composes the same nametable from those bytes. The core does not
 //! draw the PPU, and it does not publish a console time.
 
-use crate::macbench::run_tool;
-use std::fs;
 use std::path::Path;
 
 use crate::cpu::{Cpu, RunOptions};
@@ -445,36 +443,8 @@ pub fn linked_rom(repo: &Path) -> Result<Vec<u8>, String> {
 }
 
 pub(crate) fn link_screen(repo: &Path, defines: &[&str]) -> Result<Vec<u8>, String> {
-    let ca65 = crate::audit::find_tool("ca65")?;
-    let ld65 = crate::audit::find_tool("ld65")?;
-    let temp = crate::scratch::Scratch::new("pad")?;
-    let scratch = temp.path();
-    let src = repo.join("src/bench_pad.s");
-    let obj = scratch.join("bench_pad.o");
-    let linked = scratch.join("bench.sfc");
-    let src_s = src.to_str().ok_or("source path is not UTF-8")?;
-    let obj_s = obj.to_str().ok_or("object path is not UTF-8")?;
-    let cfg_s = repo
-        .join("cfg/lorom32.cfg")
-        .to_str()
-        .ok_or("cfg path is not UTF-8")?
-        .to_string();
-    let inc = repo.join("src");
-    let inc_s = inc.to_str().ok_or("src path is not UTF-8")?;
-    let mut args = vec!["--cpu", "65816", "-I", inc_s, "-o", obj_s];
-    for name in defines {
-        args.extend(["-D", name]);
-    }
-    args.push(src_s);
-    run_tool(&ca65, &args)?;
-    let link_s = linked.to_str().ok_or("link path is not UTF-8")?;
-    run_tool(&ld65, &["-C", &cfg_s, "-o", link_s, obj_s])?;
-    let mut rom = fs::read(&linked).map_err(|err| format!("read linked bench: {err}"))?;
-    if !rom.windows(MARKER.len()).any(|window| window == MARKER) {
-        return Err("linked bench ROM is missing the 5A22LM-PADSCREEN marker".to_string());
-    }
-    crate::sfc::fix_lorom_checksum(&mut rom)?;
-    Ok(rom)
+    crate::rombuild::diagnostic(repo, "bench_pad.s", defines, MARKER)
+
 }
 
 #[cfg(test)]
