@@ -288,3 +288,11 @@ layer receipts. Token CRC is C63A. Both external cores finish at frame
 The independent fixture checks the maximum DRY penalty on token 401.
 The AQ cancellation and resubmission replay also passes with the switch
 enabled at 24 positions.
+
+### Notice Board active display budget
+
+The 32 KiB authored archive initializes the full 2048-byte BG1 tilemap. On later input the 65816 compares the old and new text for rows 19, 21 and 23 in WRAM, stages up to three complete transfer descriptors, then waits for VBlank. Each changed row transfers just its first through last changed word. The room tiles, palette, title and controller legend stay resident. The scratch allocation is 320 bytes for the old HUD rows, 18 bytes for descriptors, eight bytes for H/V samples and 14 bytes of direct-page counters. The scene has no OBJ or audio transfers.
+
+Run `notice-check --core <library>`. The route checks every room pixel, the key text rows, clue ownership, refusal of a bogus source and the exact transferred byte count calculated independently from the expected captions. For ROM `2e91648554934b901a856783d88fbfc1350d6d25a8d760a0af99404ab0775c9e`, the six active updates transfer 50, 74, 50, 78, 80 and 44 bytes. The largest update is the return to Mira, previously a full 2048-byte transfer. Its latched interval is scanline 225 dot 25 through 226 dot 254 in Snes9x and scanline 225 dot 26 through 226 dot 256 in Mesen-S. Every sampled transfer finished in NTSC VBlank on both cores. These are emulator counters spanning setup, DMA and loop work. Production of the queue occurs before the opening latch.
+
+For a proposed row schedule, use `tile-spans --setup 48 --cell 16 --dirty 1,2,6,7,8,20,21,30`. With those illustrative clock costs, the optimal spans are 1 through 8, 20 through 21 and 30 alone. They cost 320 units versus 512 for isolated cells and 560 for the full row. The offline tool only combines cells in one legal row. The native game uses the simpler one-span-per-changed-row rule measured above.

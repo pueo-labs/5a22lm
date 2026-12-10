@@ -215,22 +215,63 @@ pub(crate) fn verify_image(
         );
     }
     let room = Room::paint();
-    for ((f, seen, filed, row), text) in [
-        (7, 0, 0, 16),
-        (20, 1, 0, 21),
-        (48, 3, 0, 21),
-        (80, 3, 1, 23),
-        (100, 3, 1, 21),
-    ]
-    .into_iter()
-    .zip(captions)
-    {
+    let prompt = captions[4];
+    let missing = "POSTING   LOST KETTLE";
+    let lamp = "POSTING   EVENING LAMP";
+    let door = "POSTING   RETURN TO MIRA";
+    let mut previous = [missing, prompt, ""];
+    let mut peak = 0;
+    let mut samples = Vec::new();
+    for (f, seen, filed, hud) in [
+        (7, 0, 0, previous),
+        (20, 1, 0, [missing, captions[1], ""]),
+        (35, 1, 0, [lamp, prompt, ""]),
+        (48, 3, 0, [lamp, captions[2], ""]),
+        (65, 3, 0, [door, prompt, ""]),
+        (80, 3, 1, [door, "MIRA WAITS BY THE DOOR", captions[3]]),
+        (100, 3, 1, [door, prompt, captions[3]]),
+    ] {
         let run = emu::drive(core, rom, None, f, false, Some(buttons))?;
         if run.wram.get(0x1242) != Some(&seen) || run.wram.get(0x1248) != Some(&filed) {
             return Err(format!("notice route mismatch at frame {f}"));
         }
         let frame = emu::crop_black(run.frame.as_ref().ok_or("missing notice screen")?);
-        crate::scene_tiles::verify_caption(&frame, row, text)?;
+        crate::scene_tiles::verify_caption(&frame, 16, captions[0])?;
+        let mut bytes = 0;
+        for ((row, old), text) in [19, 21, 23].into_iter().zip(previous).zip(hud) {
+            crate::scene_tiles::verify_caption(&frame, row, text)?;
+            let mut changed = (0..28).filter(|&i| {
+                old.as_bytes().get(i).copied().unwrap_or(b' ')
+                    != text.as_bytes().get(i).copied().unwrap_or(b' ')
+            });
+            if let Some(first) = changed.next() {
+                bytes += 2 * (changed.next_back().unwrap_or(first) - first + 1) as u16;
+            }
+        }
+        peak = peak.max(bytes);
+        if run.wram[0x124c..0x124e] != bytes.to_le_bytes()
+            || run.wram[0x124e..0x1250] != peak.to_le_bytes()
+        {
+            return Err(format!(
+                "notice frame {f} expected {bytes} DMA bytes, peak {peak}"
+            ));
+        }
+        if f != 7 {
+            let word = |a: usize| u16::from_le_bytes([run.wram[a], run.wram[a + 1]]);
+            let (h0, v0, h1, v1) = (word(0x1378), word(0x137a), word(0x137c), word(0x137e));
+            if !(225..=260).contains(&v0)
+                || !(v0..=260).contains(&v1)
+                || h0 > 340
+                || h1 > 340
+                || (v0, h0) >= (v1, h1)
+            {
+                return Err(format!(
+                    "HUD upload outside NTSC VBlank at frame {f}: {v0},{h0} to {v1},{h1}"
+                ));
+            }
+            samples.push(format!("{f}={bytes}B {v0},{h0}..{v1},{h1}"));
+        }
+        previous = hud;
         for (i, &color) in room.0.iter().enumerate() {
             let expected = COLORS[color as usize].map(|c| (c * 255 / 31) as u8);
             if frame.rgb[i]
@@ -260,7 +301,8 @@ pub(crate) fn verify_image(
         )?;
     }
     Ok(format!(
-        "Notice Board {}: three postings, two evidence IDs, returned kettle, closed fragment and bogus source checked",
-        sfc::sha256_hex(rom)
+        "Notice Board {}: three postings, two evidence IDs, returned kettle, closed fragment and bogus source checked, peak active HUD DMA {peak} bytes. Frame=bytes and latched V,H: {}",
+        sfc::sha256_hex(rom),
+        samples.join(" / ")
     ))
 }

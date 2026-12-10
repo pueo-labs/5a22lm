@@ -12,6 +12,16 @@ SEEN = $42
 CHOICE = $44
 PREVIOUS = $46
 FILED = $48
+MAP_READY = $4a
+UPLOAD_BYTES = $4c
+UPLOAD_PEAK = $4e
+; Old HUD rows 19 through 23, indexed by their original tilemap offset.
+OLD_ROWS = $1600
+FIRST_BYTE = $50
+END_BYTE = $52
+ROW_BASE = $54
+SPAN_COUNT = $56
+QUEUE = $1360
 
 ; The archive backend accepts only the three ROM evidence identifiers. The
 ; game owns the clue bits and the return. A rejected ID cannot grant either.
@@ -92,12 +102,16 @@ unknown: .asciiz "NO SUCH POSTING"
     stz z:SEEN
     stz z:CHOICE
     stz z:FILED
+    stz z:MAP_READY
+    stz z:UPLOAD_PEAK
     stz z:PREVIOUS
     sep #$20
     .a8
     lda #$8f
     sta a:$2100
     stz a:$4200
+    lda #$80
+    sta a:$4201
     stz a:$420c
     stz a:$2133
     stz a:$2106
@@ -245,9 +259,37 @@ unknown: .asciiz "NO SUCH POSTING"
     jmp @active
 .endproc
 
+; Read both halves while the same latched pair is held. The top seven
+; bits on the second read are open bus and are discarded.
+.macro sample_hv destination
+    .a8
+    lda a:SLHV
+    lda a:OPHCT
+    sta a:destination
+    lda a:OPHCT
+    and #1
+    sta a:destination+1
+    lda a:OPVCT
+    sta a:destination+2
+    lda a:OPVCT
+    and #1
+    sta a:destination+3
+.endmacro
 .proc paint
     .a16
     .i16
+    lda z:MAP_READY
+    beq @cold
+    ; Snapshot the old HUD before composing. Rows 19, 21 and 23 are mutable.
+    ldx #19*64
+@old:
+    lda a:DISPLAY,x
+    sta a:OLD_ROWS-19*64,x
+    inx
+    inx
+    cpx #24*64
+    bne @old
+@cold:
     ldx #1024
     lda #0
 @clear:
@@ -290,6 +332,21 @@ unknown: .asciiz "NO SUCH POSTING"
     ldy #pad_text
     ldx #26*64+4
     jsr write_line
+    stz z:SPAN_COUNT
+    stz z:UPLOAD_BYTES
+    lda z:MAP_READY
+    beq @wait
+    lda #19*64
+    jsr stage_row
+    lda #21*64
+    jsr stage_row
+    lda #23*64
+    jsr stage_row
+    lda z:UPLOAD_BYTES
+    cmp z:UPLOAD_PEAK
+    bcc @wait
+    sta z:UPLOAD_PEAK
+@wait:
     sep #$20
     .a8
 @out:
@@ -298,7 +355,97 @@ unknown: .asciiz "NO SUCH POSTING"
 @in:
     lda a:$4212
     bpl @in
+    lda z:MAP_READY
+    bne @spans
     transfer DISPLAY,$7e,0,2048
+    lda #1
+    sta z:MAP_READY
+    rts
+@spans:
+    sample_hv $1378
+    lda #$7e
+    sta a:$4304
+    ldx #0
+@next:
+    rep #$20
+    .a16
+    txa
+    cmp z:SPAN_COUNT
+    beq @done
+    lda a:QUEUE,x
+    sta a:$4302
+    lda a:QUEUE+2,x
+    sta a:$2116
+    lda a:QUEUE+4,x
+    sta a:$4305
+    sep #$20
+    .a8
+    lda #1
+    sta a:$420b
+    rep #$20
+    .a16
+    txa
+    clc
+    adc #6
+    tax
+    bra @next
+@done:
+    sep #$20
+    .a8
+    sample_hv $137c
+    rts
+.endproc
+; Stage one contiguous span from the first to the last modified word.
+; Rows stay independent, so updates never bridge a title or artwork row.
+.proc stage_row
+    .a16
+    .i16
+    sta z:ROW_BASE
+    clc
+    adc #64
+    sta z:END_BYTE
+    lda z:ROW_BASE
+    tax
+@first:
+    lda a:DISPLAY,x
+    cmp a:OLD_ROWS-19*64,x
+    bne @found
+    inx
+    inx
+    txa
+    cmp z:END_BYTE
+    bne @first
+    rts
+@found:
+    stx z:FIRST_BYTE
+    ldx z:END_BYTE
+@last:
+    dex
+    dex
+    lda a:DISPLAY,x
+    cmp a:OLD_ROWS-19*64,x
+    beq @last
+    txa
+    sec
+    sbc z:FIRST_BYTE
+    inc a
+    inc a
+    ldx z:SPAN_COUNT
+    sta a:QUEUE+4,x
+    clc
+    adc z:UPLOAD_BYTES
+    sta z:UPLOAD_BYTES
+    lda z:FIRST_BYTE
+    lsr a
+    sta a:QUEUE+2,x
+    lda z:FIRST_BYTE
+    clc
+    adc #DISPLAY
+    sta a:QUEUE,x
+    txa
+    clc
+    adc #6
+    sta z:SPAN_COUNT
     rts
 .endproc
 .proc write_line

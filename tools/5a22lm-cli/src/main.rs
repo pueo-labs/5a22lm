@@ -40,6 +40,7 @@ mod t0;
 mod tokbench;
 mod tokenizer_cart;
 mod tools;
+mod tile_spans;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -74,6 +75,7 @@ fn dispatch() -> Result<(), String> {
         "build" => cmd_build(&repo, &args, json),
         "rom-check" => cmd_rom_check(&args, json),
         "mac-check" => finish("mac-check", json, macbench::check(&repo)),
+        "tile-spans" => finish("tile-spans", json, tile_spans::run(&args)),
         "layout" => finish("layout", json, layout::check(&repo, &args)),
         "pad-live" => finish("pad-live", json, emu::pad_live(&repo)),
         "tokenize" => finish("tokenize", json, tokenizer_cart::check(&repo, &args)),
@@ -537,6 +539,7 @@ VERBS:
   snes9x-check --core <libretro.so> [--json]
             Cold boot the title, reject a swapped title and verify scalar kernel outputs.
   midnight-check [--model-on] [--core <libretro.so>] [--capture <file.ppm>] [--json]
+  tile-spans --setup <clocks> --cell <clocks> --dirty <sorted cells in one row>
   game-maker lineage --source <sibling game directory> --out <new plan file>
   game-maker scaffold --project <new-directory>
   game-maker verify --project <directory> --core <libretro.so> --out <new-directory>
