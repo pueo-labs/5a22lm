@@ -193,3 +193,24 @@ Publish a completed WRAM transfer list to the VBlank handler. Finish the destina
 A crowd can fit in OAM and still lose objects along one horizontal band. Stage the cursor, actors and effects on the same scanline. Test the limits of 32 objects and 34 eight-pixel sprite slivers separately. Capture the crowded line and replay the ordinary scene with input acknowledgement visible. This qualifies the scene art and its sprite ordering in addition to the host packing algorithm. [SNESdev sprites](https://snes.nesdev.org/wiki/OAM)
 
 During a projection, the PPU multiplier and the shared Mode 7 latch belong to the kernel. Include the VBlank handler and its DMA destinations in the ownership check. Test one allowed display update and one deliberately clobbered product, then compare the projection outputs and the rendered frame. The clean screen and the exact dot product are separate observations.
+
+
+### Verifying the joypad read during a visible frame
+
+The automatic controller poll can begin after VBlank starts. Reading JOY1
+when the busy bit first looks idle can return the preceding frame's buttons.
+The `pad-live` ROM enables auto-read at $4200 and waits for a new VBlank,
+then observes $4212 bit 0 become set and clear in that same blank. If the
+blank ends first it retries at the next edge. It reads the word at $4218
+only after completion. The rendered keyboard stays on screen throughout.
+[SNESdev VBlank routine](https://snes.nesdev.org/wiki/VBlank_routine)
+and [ares CPU timing](https://github.com/ares-emulator/ares/blob/master/ares/sfc/cpu/timing.cpp).
+
+Mesen-S and Snes9x both returned all 16 expected port-one words, including
+presses, releases and a simultaneous shoulder and face button. The callback
+changes buttons once per emulator frame. A second build reads JOY1 during
+the preceding active display. Both cores rejected that build on its sample
+sequence. This receipt covers input timing on the displayed keyboard.
+Applying the input to the composer and budgeting it during model work are
+the next integration steps. The original 38-event scripted screen remains
+the composer and pixel regression.

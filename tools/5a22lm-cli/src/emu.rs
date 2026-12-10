@@ -75,6 +75,8 @@ struct HostState {
     height: u32,
     format: u32,
     log: Vec<String>,
+    pad_replay: bool,
+    buttons: u16,
 }
 
 static HOST: Mutex<Option<HostState>> = Mutex::new(None);
@@ -1758,11 +1760,18 @@ pub(crate) fn run_core(
     max_frames: u32,
     clear_wram: bool,
 ) -> Result<EmuRun, String> {
-    drive(core, rom, Some((done, value)), max_frames, clear_wram)
+    drive(
+        core,
+        rom,
+        Some((done, value)),
+        max_frames,
+        clear_wram,
+        false,
+    )
 }
 
 fn run_frames(core: &Path, rom: &[u8], frames: u32, clear_wram: bool) -> Result<EmuRun, String> {
-    drive(core, rom, None, frames, clear_wram)
+    drive(core, rom, None, frames, clear_wram, false)
 }
 
 fn drive(
@@ -1771,6 +1780,7 @@ fn drive(
     done: Option<(usize, u8)>,
     max_frames: u32,
     clear_wram: bool,
+    pad_replay: bool,
 ) -> Result<EmuRun, String> {
     let temp = crate::scratch::Scratch::new("emu")?;
     let scratch = temp.path();
@@ -1788,6 +1798,8 @@ fn drive(
             height: 0,
             format: 0,
             log: Vec::new(),
+            pad_replay,
+            buttons: 0,
         });
     }
     let loaded = load_core(core_path)?;
@@ -1912,6 +1924,11 @@ fn run_loaded(
     }
     let mut frames = 0_u32;
     while frames < max_frames {
+        if let Some(host) = HOST.lock().map_err(|_| "emu lock")?.as_mut()
+            && host.pad_replay
+        {
+            host.buttons = pad_buttons(frames);
+        }
         unsafe { (loaded.fns.run)() };
         frames += 1;
         if let Some((addr, value)) = done {
@@ -2197,13 +2214,120 @@ unsafe extern "C" fn audio_batch(_data: *const i16, frames: usize) -> usize {
 
 unsafe extern "C" fn poll_input() {}
 
-unsafe extern "C" fn input_state(_port: u32, _device: u32, _index: u32, _id: u32) -> i16 {
-    0
+// libretro joypad ID order: B, Y, Select, Start, Up, Down, Left, Right, A, X, L, R.
+// Reverse the low 12 bits to compare with the serial order of SNES JOY1.
+fn pad_buttons(frame: u32) -> u16 {
+    const BUTTONS: [u16; 8] = [
+        0,
+        1 << 7,
+        1 << 8,
+        0,
+        1 << 6,
+        (1 << 11) | (1 << 1),
+        1 << 3,
+        0,
+    ];
+    BUTTONS[frame as usize % BUTTONS.len()]
+}
+
+unsafe extern "C" fn input_state(port: u32, device: u32, index: u32, id: u32) -> i16 {
+    if port != 0 || device != DEVICE_JOYPAD || index != 0 {
+        return 0;
+    }
+    let Ok(lock) = HOST.lock() else { return 0 };
+    let Some(host) = lock.as_ref() else { return 0 };
+    match id {
+        256 => host.buttons as i16,
+        0..=15 => ((host.buttons >> id) & 1) as i16,
+        _ => 0,
+    }
+}
+
+fn verify_pad_samples(w: &[u8], frames: u32) -> Result<(), String> {
+    let raw = w.get(0x500..0x520).ok_or("missing joypad samples")?;
+    let marks = w.get(0x520..0x540).ok_or("missing busy-edge witnesses")?;
+    if marks.iter().step_by(2).any(|&m| m != 1) {
+        return Err("joypad sample missed the busy edge".into());
+    }
+    let samples: Vec<_> = raw
+        .as_chunks::<2>().0.iter().copied()
+        .map(u16::from_le_bytes)
+        .collect();
+    let start = frames.checked_sub(16).ok_or("short controller replay")?;
+    if !samples
+        .iter()
+        .enumerate()
+        .all(|(i, &v)| v == pad_buttons(start + i as u32).reverse_bits())
+    {
+        return Err(format!(
+            "JOY1 sequence disagrees with consecutive pad states: {samples:04X?}"
+        ));
+    }
+    Ok(())
+}
+
+pub fn pad_live(repo: &Path) -> Result<String, String> {
+    let rom = crate::padbench::link_screen(repo, &["LIVE_PAD"])?;
+    let early = crate::padbench::link_screen(repo, &["LIVE_PAD", "EARLY_PAD"])?;
+    let mut names = Vec::new();
+    for &(name, path) in CORES {
+        if !Path::new(path).is_file() {
+            continue;
+        }
+        let run = drive(
+            Path::new(path),
+            &rom,
+            Some((0x10, 1)),
+            160,
+            name == "snes9x",
+            true,
+        )?;
+        if run.wram.is_empty() {
+            continue;
+        }
+        verify_pad_samples(&run.wram, run.frames).map_err(|e| format!("{name}: {e}"))?;
+        picture_pad(run.frame.as_ref().ok_or("missing pad frame")?)?;
+        let stale = drive(
+            Path::new(path),
+            &early,
+            Some((0x10, 1)),
+            160,
+            name == "snes9x",
+            true,
+        )?;
+        match verify_pad_samples(&stale.wram, stale.frames) {
+            Err(reason) if reason.starts_with("JOY1 sequence disagrees") => {}
+            other => return Err(format!("{name}: early-read control returned {other:?}")),
+        }
+        names.push(name);
+    }
+    if names.len() < 2 {
+        return Err("live pad verification requires two independent WRAM results".into());
+    }
+    Ok(format!(
+        "{} matched 16 consecutive JOY1 samples during visible pad display and rejected the early-read control, ROM {}",
+        names.join(", "),
+        crate::sfc::sha256_hex(&rom)
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pad_samples_bind_each_button_to_its_completed_frame() {
+        let mut wram = vec![0; 0x540];
+        for i in 0..16 {
+            let word = pad_buttons(i as u32 + 4).reverse_bits();
+            wram[0x500 + 2*i..0x502 + 2*i].copy_from_slice(&word.to_le_bytes());
+            wram[0x520 + 2*i] = 1;
+        }
+        assert!(verify_pad_samples(&wram, 20).is_ok());
+        assert!(verify_pad_samples(&wram, 21).is_err());
+        wram[0x520] = 0;
+        assert!(verify_pad_samples(&wram, 20).is_err());
+    }
 
     #[test]
     fn matrix_spans_agree_only_when_every_core_matches() {

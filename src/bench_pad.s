@@ -966,6 +966,9 @@ bench_main:
     jsr program_ppu
     jsr crc_prompt
     jsr save_meta
+.ifdef LIVE_PAD
+    jsr sample_pads
+.endif
     sep #$20
     .a8
     lda #$01
@@ -999,6 +1002,60 @@ pad_fault:
     lda #$01
     sta a:$0010
     bra bench_forever
+
+.ifdef LIVE_PAD
+; The scene is visible. Observe a new auto-read in VBlank before accepting
+; JOY1. A late entry misses the sample and tries again on the next frame.
+.proc sample_pads
+    sep #$20
+    .a8
+    rep #$10
+    .i16
+    lda #1
+    sta a:$4200
+    ldx #0
+@display:
+    lda a:$4212
+    bmi @display
+.ifdef EARLY_PAD
+    rep #$20
+    .a16
+    lda a:$4218
+    sta a:$0500,x
+    sep #$20
+    .a8
+.endif
+@blank:
+    lda a:$4212
+    bpl @blank
+@start:
+    lda a:$4212
+    bpl @display
+    and #1
+    beq @start
+    sta a:$0520,x
+@complete:
+    lda a:$4212
+    bpl @display
+    and #1
+    bne @complete
+.ifndef EARLY_PAD
+    rep #$20
+    .a16
+    lda a:$4218
+    sta a:$0500,x
+    sep #$20
+    .a8
+.endif
+    inx
+    inx
+    cpx #32
+    bne @display
+    sep #$10
+    .i8
+    rts
+.endproc
+.endif
 
 ; The marker and each table are one data line. The auditor judges the first
 ; instruction on a data line and does not read a later instruction in those

@@ -2,9 +2,9 @@
 //! The host composes the same nametable from those bytes. The core does not
 //! draw the PPU, and it does not publish a console time.
 
+use crate::macbench::run_tool;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 use crate::cpu::{Cpu, RunOptions};
 
@@ -32,13 +32,12 @@ const LATCH_CLOSE: &[u8] = &[
 ];
 
 const KEYS: [u8; KEYS_N] = [
-    17, 23, 5, 18, 20, 25, 21, 9, 15, 16, 1, 19, 4, 6, 7, 8, 10, 11, 12, 26, 24, 3, 22, 2, 14,
-    13,
+    17, 23, 5, 18, 20, 25, 21, 9, 15, 16, 1, 19, 4, 6, 7, 8, 10, 11, 12, 26, 24, 3, 22, 2, 14, 13,
 ];
 const WIDTHS: [u8; ROW_N] = [10, 9, 7];
 const EVENTS: [u8; 38] = [
-    1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 2, 1, 1, 1, 1, 1, 1, 1, 1, 4, 0, 0, 4, 2, 2, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 4,
+    1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 2, 1, 1, 1, 1, 1, 1, 1, 1, 4, 0, 0, 4, 2, 2, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 4,
 ];
 
 pub fn check(repo: &Path) -> Result<String, String> {
@@ -152,7 +151,9 @@ fn expect_script(script: &Script) -> Result<(), String> {
     }
     for (i, (got, want)) in script.glyphs.iter().zip(golden.iter()).enumerate() {
         if got != want {
-            return Err(format!("pad glyph {i} does not match the reference picture"));
+            return Err(format!(
+                "pad glyph {i} does not match the reference picture"
+            ));
         }
     }
     if script.keys != KEYS {
@@ -230,7 +231,10 @@ fn compose(script: &Script) -> Result<Frame, String> {
             put(&mut map, 6 + row * 2, 2 + col * 2, tile, pal);
         }
     }
-    let tokens: Vec<usize> = prompt[..usize::from(plen)].iter().map(|b| usize::from(*b)).collect();
+    let tokens: Vec<usize> = prompt[..usize::from(plen)]
+        .iter()
+        .map(|b| usize::from(*b))
+        .collect();
     let crc = crate::agent::token_crc(&tokens)?;
     let mut palette = [0_u8; 16];
     palette[0] = 0xC2;
@@ -412,10 +416,16 @@ fn take_blob(rest: &mut &[u8]) -> Result<Vec<u8>, String> {
 }
 
 fn expect_latch_program(rom: &[u8]) -> Result<(), String> {
-    if !rom.windows(LATCH_OPEN.len()).any(|window| window == LATCH_OPEN) {
+    if !rom
+        .windows(LATCH_OPEN.len())
+        .any(|window| window == LATCH_OPEN)
+    {
         return Err("pad ROM is missing the $2137 bookend at $0600".to_string());
     }
-    if !rom.windows(LATCH_CLOSE.len()).any(|window| window == LATCH_CLOSE) {
+    if !rom
+        .windows(LATCH_CLOSE.len())
+        .any(|window| window == LATCH_CLOSE)
+    {
         return Err("pad ROM is missing the $2137 bookend at $0604".to_string());
     }
     Ok(())
@@ -431,11 +441,14 @@ fn take(rest: &mut &[u8]) -> Result<u8, String> {
 }
 
 pub fn linked_rom(repo: &Path) -> Result<Vec<u8>, String> {
+    link_screen(repo, &[])
+}
+
+pub(crate) fn link_screen(repo: &Path, defines: &[&str]) -> Result<Vec<u8>, String> {
     let ca65 = crate::audit::find_tool("ca65")?;
     let ld65 = crate::audit::find_tool("ld65")?;
-    let scratch = std::env::temp_dir().join(format!("a22lm-pad-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
-    fs::create_dir_all(&scratch).map_err(|err| format!("scratch dir: {err}"))?;
+    let temp = crate::scratch::Scratch::new("pad")?;
+    let scratch = temp.path();
     let src = repo.join("src/bench_pad.s");
     let obj = scratch.join("bench_pad.o");
     let linked = scratch.join("bench.sfc");
@@ -448,29 +461,20 @@ pub fn linked_rom(repo: &Path) -> Result<Vec<u8>, String> {
         .to_string();
     let inc = repo.join("src");
     let inc_s = inc.to_str().ok_or("src path is not UTF-8")?;
-    run_tool(&ca65, &["--cpu", "65816", "-I", inc_s, "-o", obj_s, src_s])?;
+    let mut args = vec!["--cpu", "65816", "-I", inc_s, "-o", obj_s];
+    for name in defines {
+        args.extend(["-D", name]);
+    }
+    args.push(src_s);
+    run_tool(&ca65, &args)?;
     let link_s = linked.to_str().ok_or("link path is not UTF-8")?;
     run_tool(&ld65, &["-C", &cfg_s, "-o", link_s, obj_s])?;
     let mut rom = fs::read(&linked).map_err(|err| format!("read linked bench: {err}"))?;
-    let _ = fs::remove_dir_all(&scratch);
     if !rom.windows(MARKER.len()).any(|window| window == MARKER) {
         return Err("linked bench ROM is missing the 5A22LM-PADSCREEN marker".to_string());
     }
     crate::sfc::fix_lorom_checksum(&mut rom)?;
     Ok(rom)
-}
-
-fn run_tool(bin: &Path, args: &[&str]) -> Result<(), String> {
-    let out = Command::new(bin)
-        .args(args)
-        .output()
-        .map_err(|err| format!("spawn {}: {err}", bin.display()))?;
-    if out.status.success() {
-        return Ok(());
-    }
-    let err = String::from_utf8_lossy(&out.stderr);
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    Err(format!("{} failed:\n{stdout}{err}", bin.display()))
 }
 
 #[cfg(test)]
