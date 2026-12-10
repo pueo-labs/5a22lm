@@ -462,21 +462,25 @@ fn assemble(
             .ok_or_else(|| "projection path is not UTF-8".to_string())
     }
     let mut args = vec!["--cpu", "65816", "-I", path(&inc)?, "-o", path(&obj)?];
-    if matches!(startup, Startup::Keyboard | Startup::Night(_)) {
+    if matches!(startup, Startup::Keyboard(_) | Startup::Night(_)) {
         args.extend(["-D", "KEYBOARD_MODEL"]);
     }
     if matches!(startup, Startup::Night(_)) {
         if layer == Some(0) { args.extend(["-D", "NIGHT_ENTRY"]); }
         if layer == Some(4) { args.extend(["-D", "NIGHT_OUTPUT"]); }
     }
-    if matches!(startup, Startup::Keyboard) && layer == Some(0) {
+    if matches!(startup, Startup::Keyboard(_)) && layer == Some(0) {
         args.extend(["-D", "TERMINAL_INPUT"]);
     }
-    if !matches!(startup, Startup::Cold) && layer == Some(4) {
+    if !matches!(startup, Startup::Cold | Startup::Dry) && layer == Some(4) {
         args.extend(["-D", "SKIP_PROMPT_LOGITS"]);
     }
-    if matches!(startup, Startup::Keyboard) && layer == Some(4) {
+    if matches!(startup, Startup::Keyboard(_)) && layer == Some(4) {
         args.extend(["-D", "TERMINAL_OUTPUT"]);
+    }
+    if matches!(startup, Startup::Keyboard(true) | Startup::Dry) {
+        if layer == Some(0) { args.extend(["-D", "DRY_HISTORY"]); }
+        if layer == Some(4) { args.extend(["-D", "DRY_OUTPUT"]); }
     }
     if tools_only {
         args.extend(["-D", "TOOL_ONLY"]);
@@ -669,7 +673,8 @@ const FIRST_CODE_BANKS: [usize; 5] = [0, 10, 11, 12, 13];
 #[derive(Clone, Copy)]
 enum Startup {
     Cold,
-    Keyboard,
+    Keyboard(bool),
+    Dry,
     Resident(usize),
     Night(usize),
     SceneCold,
@@ -677,8 +682,8 @@ enum Startup {
 
 enum ForwardMode<'a> {
     First { tools_only: bool },
-    Keyboard { positions: u16, tokenizer: &'a crate::ref_model::Tokenizer },
-    Sequence { positions: u16, prompt: &'a [usize] },
+    Keyboard { dry: bool, positions: u16, tokenizer: &'a crate::ref_model::Tokenizer },
+    Sequence { dry: bool, positions: u16, prompt: &'a [usize] },
     SceneCold { positions: u16, prompt: &'a [usize] },
     Resident { positions: u16, prompt: &'a [usize], blob: &'a [u8], model_sha: &'a str, night: Option<&'a crate::ref_model::Tokenizer> },
 }
@@ -698,7 +703,7 @@ fn forward_image(
     let (tools_only, positions, prompt) = match mode {
         ForwardMode::Keyboard { positions, .. } => (false, positions, &[][..]),
         ForwardMode::First { tools_only } => (tools_only, 1, &[][..]),
-        ForwardMode::Sequence { positions, prompt } | ForwardMode::SceneCold { positions, prompt } | ForwardMode::Resident { positions, prompt, .. } => {
+        ForwardMode::Sequence { positions, prompt, .. } | ForwardMode::SceneCold { positions, prompt } | ForwardMode::Resident { positions, prompt, .. } => {
             if !(2..=256).contains(&positions)
                 || prompt.len() > 16
                 || prompt.len() > usize::from(positions)
@@ -751,7 +756,8 @@ fn forward_image(
             }
         }
         ForwardMode::SceneCold { .. } => Startup::SceneCold,
-        ForwardMode::Keyboard { .. } => Startup::Keyboard,
+        ForwardMode::Keyboard { dry, .. } => Startup::Keyboard(dry),
+        ForwardMode::Sequence { dry: true, .. } => Startup::Dry,
         _ => Startup::Cold,
     };
     if let Some(tok) = keyboard {
@@ -1190,6 +1196,7 @@ pub(crate) fn build_terminal(repo: &Path, args: &[String]) -> Result<String, Str
         fast,
         &rows,
         ForwardMode::Keyboard {
+            dry: args.iter().any(|a| a == "--dry"),
             positions: count,
             tokenizer: &tokenizer,
         },
@@ -1310,10 +1317,20 @@ fn sequence_case(
     let mut choices = Vec::new();
     let mut residuals = Vec::new();
     let (mut token, mut ids, mut logits) = (1, Vec::new(), Vec::new());
+    let dry = args.iter().any(|a| a == "--dry");
+    if dry && scene.is_some() { return Err("--dry supports cold sequences and the keyboard".into()); }
+    let mut history = Vec::new();
     for pos in 0..usize::from(count) {
         token = prompt.get(pos).copied().unwrap_or(token);
         logits = reference.forward_layers(token, pos, &mut residuals);
-        token = reference.sample_next(&logits, 1, 16, 0, &[], false).0;
+        history.push(token);
+        if dry {
+            let mut adjusted = logits.clone();
+            crate::decoding_eval::dry(&mut adjusted, &history);
+            token = reference.sample_next(&adjusted, 1, 16, 0, &[], false).0;
+        } else {
+            token = reference.sample_next(&logits, 1, 16, 0, &[], false).0;
+        }
         ids.push(token);
         choices.push(crate::tools::rank_dispatch(&logits, &dispatch)?);
     }
@@ -1333,6 +1350,7 @@ fn sequence_case(
             &dispatch,
             if live {
                 ForwardMode::Keyboard {
+                    dry: args.iter().any(|a| a == "--dry"),
                     positions: count,
                     tokenizer: &tokenizer,
                 }
@@ -1342,6 +1360,7 @@ fn sequence_case(
                 ForwardMode::SceneCold { positions: count, prompt: &prompt }
             } else {
                 ForwardMode::Sequence {
+                    dry: args.iter().any(|a| a == "--dry"),
                     positions: count,
                     prompt: &prompt,
                 }
@@ -1361,6 +1380,7 @@ fn sequence_case(
                 },
                 count,
             )?;
+            if dry { check_dry_scores(&cpu.wram, &logits, &history)?; }
             verify_sequence(&cpu.wram, &ids, &cache, &logits, skipped, 0)?;
             verify_tool_trace(&cpu.wram, &choices, skipped, 0)?;
             let crc = verify_layer_trace(&cpu.wram, &residuals, &ids, prompt.len(), 0)?;
@@ -1397,6 +1417,7 @@ fn sequence_case(
                 if run.wram.is_empty() {
                     continue;
                 }
+                if dry { check_dry_scores(&run.wram, &logits, &history)?; }
                 verify_sequence(&run.wram, &ids, &cache, &logits, skipped, restored)?;
                 verify_tool_trace(&run.wram, &choices, skipped, restored)?;
                 let crc = verify_layer_trace(&run.wram, &residuals, &ids, prompt.len(), restored)?;
@@ -1486,10 +1507,47 @@ pub(crate) fn synthetic_pack(dir: &Path) -> Result<layout::Packed, String> {
     layout::plan(&weights, &scales, &norms, &luts, &[1])
 }
 
+fn check_dry_scores(ram: &[u8], logits: &[i16], history: &[usize]) -> Result<(), String> {
+    let mut adjusted = logits.to_vec();
+    crate::decoding_eval::dry(&mut adjusted, history);
+    for (i, &expected) in adjusted.iter().enumerate() {
+        let off = 0x3400 + i * 2;
+        if ram.get(off..off + 2) != Some(&expected.to_le_bytes()) {
+            return Err(format!("DRY-adjusted logit {i} differs"));
+        }
+    }
+    Ok(())
+}
+
+fn synthetic_dry(repo: &Path, core: &Path, tables: &Path, pack: &layout::Packed) -> Result<(), String> {
+    // The final suffix has six tokens and an earlier continuation above ID 255.
+    let prompt = [1,2,3,4,5,6,7,401,2,3,4,5,6,7];
+    let rom = forward_image(repo, tables, pack, false, &[0,7,511,200,4],
+        ForwardMode::Sequence { dry: true, positions: prompt.len() as u16, prompt: &prompt })?;
+    let run = emu::drive_sequence(core, &rom, prompt.len() as u16, false, None)?;
+    let mut model = IntTransformer::load(tables)?;
+    let mut logits = Vec::new();
+    let mut ids = Vec::new();
+    for (pos,&id) in prompt.iter().enumerate() {
+        logits = model.forward(id,pos);
+        let mut adjusted = logits.clone();
+        crate::decoding_eval::dry(&mut adjusted, &prompt[..=pos]);
+        ids.push(model.sample_next(&adjusted,1,16,0,&[],false).0);
+    }
+    check_dry_scores(&run.wram, &logits, &prompt)?;
+    verify_sequence(&run.wram, &ids, &model.pack_prefix_kv(prompt.len())?, &logits, 0, 0)?;
+    let capped = logits[401].saturating_sub(6720);
+    if capped == logits[401] || run.wram.get(0x3400+802..0x3402+802) != Some(&capped.to_le_bytes()) {
+        return Err("native DRY did not reach its capped six-token penalty".into());
+    }
+    Ok(())
+}
+
 /// Cross-check the complete ROM-to-WRAM transfer on a core with normal power-on RAM.
 pub(crate) fn synthetic_prefix(repo: &Path, core: &Path) -> Result<String, String> {
     let scratch = Scratch::new("synthetic-prefix")?;
     let pack = synthetic_pack(scratch.path())?;
+    synthetic_dry(repo, core, scratch.path(), &pack)?;
     let model_sha = sfc::sha256_hex(&pack.image);
     let prompt = [1, 31, 257, 400];
     let count = 6;
@@ -1583,6 +1641,7 @@ pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, Str
         false,
         &dispatch,
         ForwardMode::Keyboard {
+            dry: false,
             positions: POSITIONS as u16,
             tokenizer: &tok,
         },
@@ -2128,6 +2187,7 @@ mod tests {
             true,
             &dispatch,
             ForwardMode::Sequence {
+                dry: false,
                 positions: 2,
                 prompt: &[1, 7],
             },

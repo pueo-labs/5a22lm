@@ -94,6 +94,19 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     let tables = crate::scratch::Scratch::new("corpus")?;
     crate::convert::convert_stock(&model, &tok, tables.path(), false, false)?;
     let tokenizer = Tokenizer::load(&tok)?;
+    if args.iter().any(|a| a == "--samplers") {
+        if crate::sfc::sha256_hex(&bytes) != SOURCE || recent != usize::MAX || sinks != 0 {
+            return Err(
+                "--samplers requires the full pinned validation source and full context".into(),
+            );
+        }
+        return crate::decoding_eval::study(
+            std::str::from_utf8(&bytes).map_err(|e| e.to_string())?,
+            &records,
+            tables.path(),
+            &tokenizer,
+        );
+    }
     let window = AttentionWindow { recent, sinks };
     let mut f = FloatTransformer::load(&model)?;
     let mut i = IntTransformer::for_validation(tables.path(), window)?;

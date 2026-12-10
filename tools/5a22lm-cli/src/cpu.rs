@@ -940,16 +940,17 @@ impl Cpu {
                 let value = self.read_m(self.dbr, addr)?;
                 self.load_a(value);
             }
-            0xBF => {
+            0xAF | 0xBF | 0xDF => {
                 let low = u32::from(self.fetch16()?);
                 let bank = u32::from(self.fetch()?);
-                let address = (bank << 16) + low + u32::from(self.x);
+                let index = if op == 0xAF { 0 } else { u32::from(self.x) };
+                let address = (bank << 16) + low + index;
                 let mut value = u16::from(self.read((address >> 16) as u8, address as u16)?);
                 if !self.m8() {
                     let next = address + 1;
                     value |= u16::from(self.read((next >> 16) as u8, next as u16)?) << 8;
                 }
-                self.load_a(value);
+                if op == 0xDF { self.cmp_a(value); } else { self.load_a(value); }
             }
             0x9F => {
                 let low = u32::from(self.fetch16()?);
@@ -985,6 +986,11 @@ impl Cpu {
             0xE0 => {
                 let imm = self.fetch_x()?;
                 self.cmp_index(self.x, imm);
+            }
+            0xCC => {
+                let addr = self.fetch16()?;
+                let value = self.read_x_at(self.dbr, addr)?;
+                self.cmp_index(self.y, value);
             }
             0xC0 => {
                 let imm = self.fetch_x()?;

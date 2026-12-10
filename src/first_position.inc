@@ -139,13 +139,22 @@
     scale_rows $1100, $1800, ES_ADDR, ES_BANK, N_M, N_E, 9, 512, 1
     rep #$20
     .a16
+.ifdef DRY_OUTPUT
+    jsr dry_logits
+    lda f:$7e3400
+.else
     lda a:$1800
+.endif
     eor #$8000
     sta a:$1c02
     stz a:$1c00
     ldx #2
 @argmax:
+.ifdef DRY_OUTPUT
+    lda f:$7e3400,x
+.else
     lda a:$1800,x
+.endif
     eor #$8000
     cmp a:$1c02
     bcc @next

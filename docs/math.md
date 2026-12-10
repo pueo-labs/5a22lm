@@ -579,3 +579,48 @@ two's complement. Otherwise a strongly disfavored token can wrap to a
 positive score. Both assembled sampler kernels use this bound. The
 512-row greedy test includes a repeated -32,768 next to ordinary
 negative alternatives.
+
+### Comparing stock decoding strategies
+
+`eval --samplers --corpus <TinyStories-valid.txt>` uses the first four
+whitespace-delimited words of every fifteenth excerpt among the first
+300. Each of the 20 prompts gets up to 96 generated tokens. Every
+stochastic run starts at LFSR seed $1234. EOS stops a turn. Dictionary
+membership and the add-one word trigram model use only validation records
+from index 2,000 onward. The trigram model resets at story boundaries.
+Distinct bigrams and repeated trigrams refer to generated token IDs and
+are averaged over prompts. The sentence measure counts a capitalized
+first letter and terminal punctuation, including an unfinished tail in
+the denominator. The rubric averages one minus repeat rate, dictionary
+coverage and that sentence measure. These proxies cannot judge whether
+a line helps the player.
+
+| Host strategy | Distinct bigrams | Repeated trigrams | Dictionary | Sentence measure | Word trigram PPL | Rubric |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Greedy | 0.7932 | 14.79% | 1.0000 | 0.8376 | 57.46 | 0.8966 |
+| Greedy + DRY | 0.8711 | 5.96% | 1.0000 | 0.8362 | 71.76 | 0.9255 |
+| Top 4, T 0.7 + repetition penalty | 0.9800 | 0.43% | 0.9989 | 0.7957 | 213.84 | 0.9301 |
+| Top 4, T 1 | 0.9289 | 2.39% | 0.9990 | 0.8197 | 77.41 | 0.9316 |
+| Min-P 0.08 + DRY | 0.9353 | 2.13% | 0.9990 | 0.8214 | 218.80 | 0.9330 |
+
+All five generated 1,920 tokens. The CLI also prints the digest of the
+generated ID stream with explicit turn delimiters. These prompts and word
+metrics define this experiment. The exploratory scores in #24 have a
+different basis. The results do not change the default cart sampler.
+
+### Native greedy DRY
+
+The optional terminal build and cold sequence scan the actual input ID
+history, including the prompt. For each candidate ID, use the longest
+prior nonoverlapping match to the current suffix. Lengths two through six
+subtract 420, 840, 1,680, 3,360 or 6,720 Q9 units. Longer matches use the
+six-token penalty. Clamp at -32,768 and retain the lowest ID on a tie.
+The unmodified 512 signed logits still drive the legal-tool proposal.
+
+The 65816 keeps 256 words of history at $7E3C00 and a 1,024-byte adjusted
+score buffer at $7E3400. It derives the existing penalty from the difference
+between the original and adjusted score. This removes a separate 1,024-byte
+penalty array and its per-position clear. No training or cartridge table is
+needed. A synthetic six-token suffix exercises the maximum penalty on ID
+401. The verifier compares every adjusted word as well as the underlying
+logits and cache.

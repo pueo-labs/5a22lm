@@ -46,6 +46,12 @@ cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- build --targe
 
 Open `build/terminal.sfc` in a SNES emulator. Move with the D-pad, type with A, erase with B, and press Start to run. The keyboard accepts up to three letters and waits for the player. The default build computes six positions including the prompt. Use `--count 6` through `--count 256` to choose the total position budget. The answer pane scrolls after sixteen 30-character lines. The CONTEXT gauge advances one mark per position used in the 256-position cache. Use `--count 16` for a short replay or `--fastrom --out build/terminal-fast.sfc` for the other stock mapping. Existing files require `--force` to replace. The first generated piece replaces the keyboard with the result pane. Later pieces appear there as the cartridge generates them. Press B while the cartridge is writing, or from the finished result, to edit the saved draft and start another turn.
 
+For an optional repetition-aware terminal, add `--dry` to
+`build --target terminal`. For a long local session, use
+`--count 256 --fastrom`. Greedy DRY scores the same 512 logits after each
+position and discounts tokens that would extend a repeated phrase. The host
+comparison and native memory costs are in [the math notes](docs/math.md#native-greedy-dry).
+
 ### Play the Cape Orion night watch
 
 Build `cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- build --target midnight`

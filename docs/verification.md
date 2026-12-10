@@ -276,3 +276,15 @@ continuation IDs, the 87,040-byte final cache, 512 logits and layer
 receipts. Both cores displayed the first piece at frame 2,217 after Start
 at frame 250, and matched the final scrolled transcript and FULL gauge.
 The model repeated several sentences during this turn.
+
+### Greedy DRY on the stock cartridge
+
+The fixed prefix "She said she said she said" produces 18 generated IDs
+in a 24-position FastROM replay. The Rust CPU, Mesen-S and Snes9x match
+all adjusted and original final logits, all 8,160 KV bytes and T1/T2
+layer receipts. Token CRC is C63A. Both external cores finish at frame
+15,531 with ROM SHA-256
+`c0b8de9cc900104d2b60a18267a6ba725577cf04133314faa8a9bbe85fd81e1a`.
+The independent fixture checks the maximum DRY penalty on token 401.
+The AQ cancellation and resubmission replay also passes with the switch
+enabled at 24 positions.

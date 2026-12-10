@@ -311,6 +311,10 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
 .include "sequence_attention.inc"
 .endif
 
+.ifdef DRY_OUTPUT
+.include "dry_sampler.inc"
+.endif
+
 .ifdef PREFIX_LENGTH
 .include "rom_prefix.inc"
 .endif
@@ -577,6 +581,13 @@ phase:
 .endif
                 sta a:SEQ_TOKEN
 @generated:
+.ifdef DRY_HISTORY
+                lda a:SEQ_POS
+                asl a
+                tax
+                lda a:SEQ_TOKEN
+                sta f:$7e3c00,x
+.endif
                 sep #$20
                 .a8
                 ldy a:SEQ_TOKEN

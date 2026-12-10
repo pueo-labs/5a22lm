@@ -54,7 +54,7 @@ SA-1 (#36) and PAL have separate verification requirements. A stock NTSC result 
 
 At BOS the stock agent proposal diagnostic (#27) now ranks five real checkpoint logits on the 65816. A five-row classifier matches the full classifier in both mappings. Next compare narrow-gap routing and full-phrase fallback on real scene prompts, then measure a complete turn with live input and display.
 
-Issue #24 now has a dependency-free Rust `eval` for the stock model. It checks the same 300 held-out excerpts at full context and four recent-window sizes with zero or four sinks. The full-context float BPB is 0.817696 and the integer BPB is 0.823991. The integer top-one agreement misses the preliminary target. The separate flagship and sampler study remain open. [Context measurements](docs/math.md#teacher-forced-quality-by-retained-context).
+Issue #24 now has a dependency-free Rust `eval` for the stock model. It checks the same 300 held-out excerpts at full context and four recent-window sizes with zero or four sinks. The full-context float BPB is 0.817696 and the integer BPB is 0.823991. The integer top-one agreement misses the preliminary target. The five-strategy stock sampler study is measured. The terminal now offers native greedy DRY. The separate flagship and the remaining save/replay work stay open. [Context measurements](docs/math.md#teacher-forced-quality-by-retained-context).
 
 Issue #52 adds an Afterimage Sessions prototype alongside the Wave 21 to 25 music work. Its first slice is a replayable 16-bar arrangement with an authored control. The sequencer and mailbox depend on the SPC700 decision in #13. See [native agent research](docs/native-agent-research.md).
 
