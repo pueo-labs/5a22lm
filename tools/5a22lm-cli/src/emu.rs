@@ -968,7 +968,9 @@ pub fn snes9x_check(repo: &Path, core: &Path) -> Result<String, String> {
     lines.push(crate::maker::check(repo, core)?);
     lines.push(crate::lifecycle::check(repo, Some(core))?);
     lines.push(crate::phrase::check(repo, Some(core))?);
-    lines.push(crate::midnight::verify(repo, core, None)?);
+    for language in [crate::midnight::Language::English, crate::midnight::Language::Japanese] {
+        lines.push(crate::midnight::verify(repo, core, language, None)?);
+    }
     Ok(lines.join("\n"))
 }
 

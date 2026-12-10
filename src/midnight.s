@@ -10,6 +10,14 @@ PREV = $1546
 ARCHIVE = $1548
 SHADOW = $0800
 .segment "CODE"
+.ifdef NIGHT_JA
+.include "night_ja.inc"
+.else
+NIGHT_FONT_BYTES = 480
+.macro caption message
+    .asciiz message
+.endmacro
+.endif
 
 .macro upload source, target, size
     rep #$20
@@ -121,7 +129,7 @@ SHADOW = $0800
 .endif
     upload scene_map, 0, 2048
     upload scene_tiles, $1000, 8192
-    upload font, $4000, 480
+    upload font, $4000, NIGHT_FONT_BYTES
     upload beam_tiles, $2000, 4096
     ; Fill the four 32x32 maps first so random VRAM cannot show below the beam.
     lda #9
@@ -402,7 +410,7 @@ poll_watch = reset::input_loop
     .local caption_start
     .word row*64+col*2
 caption_start:
-    .byte message,0
+    caption message
     .assert * - caption_start + col <= 33, error, "caption exceeds tilemap row"
 .endmacro
 pages: .word title, watch, entry, corrected, original, logbook
@@ -472,7 +480,7 @@ rti_stub: rti
 colors: .res 64
 scene_map: .res 2048
 scene_tiles: .res 8192
-font: .res 480
+font: .res NIGHT_FONT_BYTES
 beam_tiles: .res 4096
 beam_maps: .res 2048
 zero_byte: .byte 0

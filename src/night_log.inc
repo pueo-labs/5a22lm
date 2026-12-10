@@ -164,9 +164,9 @@ LOG_MAGIC = $4c4e
 @done:
     rts
 log_lines: .word stamp_fix,pulse_fix,stamp_raw,pulse_raw
-stamp_fix: .asciiz "VOICE STAMP   CORRECTED"
-pulse_fix: .asciiz "THREE PULSES  CORRECTED"
-stamp_raw: .asciiz "VOICE STAMP   KEPT RAW"
-pulse_raw: .asciiz "THREE PULSES  KEPT RAW"
-empty_text: .asciiz "NO NIGHTS FILED"
+stamp_fix: caption "VOICE STAMP   CORRECTED"
+pulse_fix: caption "THREE PULSES  CORRECTED"
+stamp_raw: caption "VOICE STAMP   KEPT RAW"
+pulse_raw: caption "THREE PULSES  KEPT RAW"
+empty_text: caption "NO NIGHTS FILED"
 .endproc

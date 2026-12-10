@@ -276,7 +276,9 @@ restore_watch:
     beq @text
     sec
     sbc #64
+.ifndef NIGHT_JA
     and #31
+.endif
     ora #$2000
     sta a:SHADOW,x
     inx
@@ -304,9 +306,9 @@ restore_watch:
 @done:
     rts
 voice_labels: .word quiet, pending, live, skipped
-quiet: .byte "X  HEAR THE RELAY",0
-pending: .byte "RECEIVING  B SKIP",0
-live: .byte "LIVE",0
-no_line: .byte "NO LINE RECEIVED",0
-skipped: .byte "RELAY SKIPPED",0
+quiet: caption "X  HEAR THE RELAY"
+pending: caption "RECEIVING  B SKIP"
+live: caption "LIVE"
+no_line: caption "NO LINE RECEIVED"
+skipped: caption "RELAY SKIPPED"
 .endproc

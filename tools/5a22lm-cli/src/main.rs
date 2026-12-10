@@ -19,6 +19,7 @@ mod hygiene;
 mod mac;
 mod macbench;
 mod midnight;
+mod night_ja;
 mod notice;
 mod maker;
 mod layout;
@@ -90,7 +91,7 @@ fn dispatch() -> Result<(), String> {
             let core = flag_path(&args, "--core").unwrap_or_else(|| PathBuf::from("/usr/lib/libretro/snes9x_libretro.so"));
             if args.iter().any(|s| s == "--model-on") { return finish("midnight-check", json, projection::night_check(&repo, &args, &core)); }
             if args.iter().any(|s| s == "--fastrom") { return Err("--fastrom needs --model-on for Midnight Signal".into()); }
-            finish("midnight-check", json, midnight::verify(&repo, &core, flag_path(&args, "--capture").as_deref()))
+            finish("midnight-check", json, midnight::verify(&repo, &core, midnight::Language::parse(&args)?, flag_path(&args, "--capture").as_deref()))
         }
         "lifecycle" => finish("lifecycle", json, lifecycle::check(&repo,flag_path(&args,"--core").as_deref())),
         "eval" => finish("eval", json, corpus_eval::run(&repo, &args)),
@@ -530,7 +531,7 @@ VERBS:
             A text fifo is rejected and not opened.
   build     --target terminal [--count 6..256] [--fastrom] [--dry] [--out <file.sfc>] [--force] [--dry-run]
   build     --target action-desk|notice-board|station-sound [--out <file.sfc>] [--force] [--dry-run]
-  build     --target midnight [--model-on [--fastrom]] [--out <file.sfc>] [--force] [--dry-run]
+  build     --target midnight [--language en|ja] [--model-on [--fastrom]] [--out <file.sfc>] [--force] [--dry-run]
   build     --target blank [--out <file.sfc>] [--force] [--dry-run] [--json]
             Assemble the blank SlowROM LoROM and patch its checksum.
   rom-check <file.sfc> [--midnight-live | --midnight-fast | --midnight-tape] [--json]
@@ -581,7 +582,7 @@ VERBS:
             real controller sequences with the on-cartridge tokenizer (6 to 256 positions).
   snes9x-check --core <libretro.so> [--json]
             Cold boot the title, reject a swapped title and verify scalar kernel outputs.
-  midnight-check [--model-on [--fastrom]] [--core <libretro.so>] [--capture <file.png|file.ppm>] [--json]
+  midnight-check [--language en|ja] [--model-on [--fastrom]] [--core <libretro.so>] [--capture <file.png|file.ppm>] [--json]
   sound-check --core <libretro.so> [--capture <file.wav>]
   action-desk-check --core <libretro.so> [--capture <file.png|file.ppm>]
   phrase-replay --core <libretro.so> [--prompt <text>]

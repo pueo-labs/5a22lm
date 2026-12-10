@@ -6,6 +6,29 @@ use crate::{
 };
 use std::{collections::BTreeMap, path::Path};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Language { English, Japanese }
+
+impl Language {
+    pub(crate) fn parse(args: &[String]) -> Result<Self,String> {
+        match args.iter().position(|s| s == "--language") {
+            None => Ok(Self::English),
+            Some(i) => match args.get(i+1).map(String::as_str) {
+                Some("en") => Ok(Self::English),
+                Some("ja") => Ok(Self::Japanese),
+                _ => Err("--language requires en or ja".into()),
+            }
+        }
+    }
+
+    pub(crate) fn check(self, frame: &crate::emu::RgbImage, row: usize, text: &str) -> Result<(),String> {
+        match self {
+            Self::English => verify_caption(frame,row,text),
+            Self::Japanese => crate::night_ja::verify(frame,row,text),
+        }
+    }
+}
+
 const MARKER: &[u8] = b"TOKENS4SNES-MIDNIGHT\0";
 const WIDTH: usize = 256;
 const HEIGHT: usize = 128;
@@ -244,13 +267,19 @@ fn beam_assets() -> Result<(Vec<u8>, Vec<u8>), String> {
 pub(crate) fn scene_bank(
     repo: &Path,
     tokenizer: Option<&crate::ref_model::Tokenizer>,
+    language: Language,
 ) -> Result<Vec<u8>, String> {
-    let defines: &[&str] = if tokenizer.is_some() {
-        &["LIVE_NIGHT"]
-    } else {
-        &[]
+    let mut defines = Vec::new();
+    if tokenizer.is_some() { defines.push("LIVE_NIGHT"); }
+    let (font_bytes, include) = match language {
+        Language::English => (480, None),
+        Language::Japanese => {
+            defines.push("NIGHT_JA");
+            (crate::night_ja::FONT_BYTES, Some(crate::night_ja::assembler()?))
+        }
     };
-    let mut rom = rombuild::diagnostic(repo, "midnight.s", defines, MARKER)?;
+    let mut rom = rombuild::diagnostic_with_include(repo, "midnight.s", &defines, MARKER,
+        include.as_deref().map(|text| ("night_ja.inc", text)))?;
     if let Some(tok) = tokenizer {
         crate::sound::install(repo, &mut rom)?;
         crate::padbench::install_piece_tiles(&mut rom, tok, |ch| if ch == '.' { 29 } else { 28 })?;
@@ -261,7 +290,7 @@ pub(crate) fn scene_bank(
         .ok_or("missing night assets")?
         + MARKER.len();
     let dst = rom
-        .get_mut(at..at + 64 + 2048 + 8192 + 480 + 4096 + 2048)
+        .get_mut(at..at + 64 + 2048 + 8192 + font_bytes + 4096 + 2048)
         .ok_or("night assets exceed bank")?;
     let (colors, rest) = dst.split_at_mut(64);
     let rgb = |[r, g, b]: [u16; 3]| r | g << 5 | b << 10;
@@ -289,9 +318,10 @@ pub(crate) fn scene_bank(
     }
     font[29 * 16 + 10] = 0x60;
     font[29 * 16 + 12] = 0x60;
+    if language == Language::Japanese { crate::night_ja::install(font); }
     let (beam_maps, beam_tiles) = beam_assets()?;
-    font[480..480 + beam_tiles.len()].copy_from_slice(&beam_tiles);
-    font[480 + 4096..].copy_from_slice(&beam_maps);
+    font[font_bytes..font_bytes + beam_tiles.len()].copy_from_slice(&beam_tiles);
+    font[font_bytes + 4096..].copy_from_slice(&beam_maps);
     sfc::fix_lorom_checksum(&mut rom)?;
     if tokenizer.is_none() {
         sfc::preflight(&rom)?;
@@ -301,6 +331,7 @@ pub(crate) fn scene_bank(
 }
 
 pub(crate) fn build(repo: &Path, args: &[String]) -> Result<String, String> {
+    let language = Language::parse(args)?;
     let live = args.iter().any(|s| s == "--model-on");
     let name = if live {
         "bounded live radio"
@@ -318,7 +349,10 @@ pub(crate) fn build(repo: &Path, args: &[String]) -> Result<String, String> {
     } else {
         "build/midnight.sfc"
     };
-    let path = crate::flag_path(args, "--out").unwrap_or_else(|| repo.join(default));
+    let path = crate::flag_path(args, "--out").unwrap_or_else(|| match language {
+        Language::English => repo.join(default),
+        Language::Japanese => repo.join(default.replace(".sfc","-ja.sfc")),
+    });
     if path.extension().and_then(|s| s.to_str()) != Some("sfc") {
         return Err("expected .sfc output".into());
     }
@@ -328,7 +362,7 @@ pub(crate) fn build(repo: &Path, args: &[String]) -> Result<String, String> {
     let rom = if live {
         crate::projection::night_image(repo, args)?
     } else {
-        scene_bank(repo, None)?
+        scene_bank(repo, None, language)?
     };
     rombuild::publish_file(&path, &rom, args.iter().any(|a| a == "--force"))?;
     Ok(format!(
@@ -350,8 +384,8 @@ fn replay(frame: u32) -> u16 {
     }
 }
 
-pub(crate) fn verify(repo: &Path, core: &Path, capture: Option<&Path>) -> Result<String, String> {
-    let rom = scene_bank(repo, None)?;
+pub(crate) fn verify(repo: &Path, core: &Path, language: Language, capture: Option<&Path>) -> Result<String, String> {
+    let rom = scene_bank(repo, None, language)?;
     for (frames, page, clue, row, title) in [
         (7, 0, 0, 17, "MIDNIGHT SIGNAL"),
         (20, 1, 0, 16, "CAPE ORION"),
@@ -376,7 +410,7 @@ pub(crate) fn verify(repo: &Path, core: &Path, capture: Option<&Path>) -> Result
             ));
         }
         verify_beam(&frame, run.wram[0x3310])?;
-        verify_caption(&frame, row, title)?;
+        language.check(&frame, row, title)?;
         if frames == 48
             && let Some(path) = capture
         {
@@ -406,16 +440,16 @@ pub(crate) fn verify(repo: &Path, core: &Path, capture: Option<&Path>) -> Result
             }),
         )?;
         let frame = crate::emu::crop_black(run.frame.as_ref().ok_or("missing archive reel")?);
-        verify_caption(&frame, row, text)?;
+        language.check(&frame, row, text)?;
     }
-    verify_battery(core, &rom)?;
+    verify_battery(core, &rom, language)?;
     Ok(format!(
         "Midnight Signal {}: both authored clues and endings, Back, replay, rendered text and all 32768 shore pixels matched; battery log survived reboot and torn writes",
         sfc::sha256_hex(&rom)
     ))
 }
 
-pub(crate) fn verify_battery(core: &Path, rom: &[u8]) -> Result<(), String> {
+pub(crate) fn verify_battery(core: &Path, rom: &[u8], language: Language) -> Result<(), String> {
     let mut save = vec![0xff; 32768];
     let read = |snapshot: &[u8], rows: &[&str]| -> Result<(), String> {
         let mut battery = snapshot.to_vec();
@@ -430,9 +464,9 @@ pub(crate) fn verify_battery(core: &Path, rom: &[u8]) -> Result<(), String> {
             return Err("opening the logbook changed the battery".into());
         }
         let frame = crate::emu::crop_black(run.frame.as_ref().ok_or("missing logbook")?);
-        verify_caption(&frame, 16, "PAST NIGHTS")?;
+        language.check(&frame, 16, "PAST NIGHTS")?;
         for i in 0..4 {
-            verify_caption(&frame, 18 + i * 2, rows.get(i).copied().unwrap_or(""))?;
+            language.check(&frame, 18 + i * 2, rows.get(i).copied().unwrap_or(""))?;
         }
         Ok(())
     };
@@ -539,8 +573,13 @@ fn filing_buttons<const PULSES: bool, const RAW: bool, const TAPE: bool>(frame: 
     }
 }
 
-pub(crate) fn verify_filing_routes(repo: &Path, core: &Path, live: &[u8]) -> Result<(), String> {
-    let archive = scene_bank(repo, None)?;
+pub(crate) fn verify_filing_routes(repo: &Path, core: &Path, live: &[u8], language: Language) -> Result<(), String> {
+    let archive = scene_bank(repo, None, language)?;
+    let english = if language == Language::Japanese {
+        Some(scene_bank(repo, None, Language::English)?)
+    } else {
+        None
+    };
     type Buttons = fn(u32) -> u16;
     let routes: [(Buttons, Buttons, u8, u8); 4] = [
         (
@@ -588,15 +627,18 @@ pub(crate) fn verify_filing_routes(repo: &Path, core: &Path, live: &[u8]) -> Res
             }),
         )?;
         let frame = crate::emu::crop_black(title.frame.as_ref().ok_or("missing receiver mode")?);
-        verify_caption(&frame, 22, label)?;
+        language.check(&frame, 22, label)?;
     }
     for (buttons, tape_buttons, clue, pick) in routes {
         let mut saved = None;
-        for (rom, live_mode, replay) in [
-            (archive.as_slice(), false, buttons),
-            (live, false, tape_buttons),
-            (live, true, buttons),
-        ] {
+        let cases = [
+            (archive.as_slice(), false, buttons, language),
+            (live, false, tape_buttons, language),
+            (live, true, buttons, language),
+        ];
+        for (rom, live_mode, replay, language) in cases.into_iter().chain(
+            english.as_deref().map(|rom| (rom, false, buttons, Language::English))
+        ) {
             let mut battery = vec![0xff; 32768];
             let selected = crate::emu::drive_battery(core, rom, 95, replay, &mut battery)?;
             let frame =
@@ -606,7 +648,7 @@ pub(crate) fn verify_filing_routes(repo: &Path, core: &Path, live: &[u8]) -> Res
                 (false, 0) => "TAPE  I KEPT THE LAMP LIT",
                 _ => "TAPE  THREE BELLS THEN HOME",
             };
-            verify_caption(&frame, 20, label)?;
+            language.check(&frame, 20, label)?;
             for (row, visible) in [(22, pick == 0), (24, pick == 1)] {
                 if (frame.rgb[(row * 8) * WIDTH + 16][0] > 160) != visible {
                     return Err(format!(
@@ -619,7 +661,7 @@ pub(crate) fn verify_filing_routes(repo: &Path, core: &Path, live: &[u8]) -> Res
             }
             let filed = crate::emu::drive_battery(core, rom, 125, replay, &mut battery)?;
             let frame = crate::emu::crop_black(filed.frame.as_ref().ok_or("missing filed entry")?);
-            verify_caption(
+            language.check(
                 &frame,
                 17,
                 if pick == 0 {
@@ -641,7 +683,7 @@ pub(crate) fn verify_filing_routes(repo: &Path, core: &Path, live: &[u8]) -> Res
             }
             if let Some(expected) = &saved {
                 if expected != &battery {
-                    return Err("model changed the filed battery image".into());
+                    return Err("filed battery image differs between editions or receiver modes".into());
                 }
             } else {
                 saved = Some(battery);

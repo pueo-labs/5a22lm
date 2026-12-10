@@ -367,3 +367,17 @@ The receiver publishes each nonempty piece to one BG3 row at VBlank. Text after 
 | FastROM | `42b2ceb4272056bdc5a365c6d7ebd3f6abf6fc39c6e67e2d62f88144cbb1a125` | 648 | 2457 | 5011 |
 
 Numbers are emulator frames from reset, with X first pressed at frame 55. For the two intermediate captures the test waits for publication, advances two frames, compares the actual lettering and checks that inference is still running. These are upper bounds on first visibility. The decoded line is ` loud noise.` on both boards (T1/T2, CRC `F8AC`). The partial captures show `LIVE  L` and `LIVE  LOUD N`. A separate replay presses B immediately after the first capture and verifies the skipped caption and cleared text buffer. The full FastROM replay now takes six more frames than the earlier single-update build.
+
+### Japanese Midnight Signal
+
+Add `--language ja` to the Midnight Signal build and replay commands. The title, both clues, both endings, tape dialogue, receiver status and four-entry logbook use original katakana tiles. The live title identifies the English model. Its generated pieces retain the LIVE label. The cartridge stores clue and ending IDs independently of the display language.
+
+| Japanese cartridge | ROM bytes | SHA-256 |
+| --- | ---: | --- |
+| Tape | 32,768 | `96c364f864e5ea5b7e915b02c70ea964be3fcf78d453897c0e33b049f67d5447` |
+| Live SlowROM | 524,288 | `466fce14cac71f373e2b5a700cd07007a0be3345de7ab6d22ee7c9b5ab05d953` |
+| Live FastROM | 524,288 | `4acb017e960e143caf5c13b85dd34eb292bff5304c6791f3090d2307ce6d1595` |
+
+Both Mesen-S and Snes9x replayed the routes. The eight-token T1/T2 CRC is `F8AC` for both live images. The SlowROM line finishes at frame 6009 and the FastROM line at 5011. The replay checks kana shapes in the framebuffer, clue and ending in WRAM, and equality of all 32 KiB of battery data for each filing across receiver modes and languages. The physical-console run remains a separate follow-up.
+
+[Japanese watch log at frame 48](screens/cape-orion-ja.png) was captured on Mesen-S using the tape image above. Reproduce with `midnight-check --language ja --core /usr/lib/libretro/mesen-s_libretro.so --capture build/cape-orion-ja.png`.

@@ -123,6 +123,16 @@ pub(crate) fn diagnostic(
     defines: &[&str],
     marker: &[u8],
 ) -> Result<Vec<u8>, String> {
+    diagnostic_with_include(repo, source, defines, marker, None)
+}
+
+pub(crate) fn diagnostic_with_include(
+    repo: &Path,
+    source: &str,
+    defines: &[&str],
+    marker: &[u8],
+    generated: Option<(&str, &str)>,
+) -> Result<Vec<u8>, String> {
     let ca65 = crate::audit::find_tool("ca65")?;
     let ld65 = crate::audit::find_tool("ld65")?;
     let temp = crate::scratch::Scratch::new("diagnostic")?;
@@ -140,6 +150,10 @@ pub(crate) fn diagnostic(
     let inc = repo.join("src");
     let inc_s = inc.to_str().ok_or("src path is not UTF-8")?;
     let mut args = vec!["--cpu", "65816", "-I", inc_s, "-o", obj_s];
+    if let Some((name, contents)) = generated {
+        fs::write(scratch.join(name), contents).map_err(|e| format!("write assembly include: {e}"))?;
+        args.extend(["-I", scratch.to_str().ok_or("scratch path is not UTF-8")?]);
+    }
     for name in defines {
         args.extend(["-D", name]);
     }

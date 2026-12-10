@@ -1,4 +1,5 @@
 //! Cartridge probes for checkpoint projections and the complete first position.
+use crate::midnight::Language;
 use crate::{
     audit::find_tool,
     convert,
@@ -689,6 +690,12 @@ enum Startup {
     SceneCold,
 }
 
+#[derive(Clone, Copy)]
+struct RadioScript<'a> {
+    tokenizer: &'a crate::ref_model::Tokenizer,
+    language: Language,
+}
+
 enum ForwardMode<'a> {
     First { tools_only: bool },
     ActionDesk { tokenizer: &'a crate::ref_model::Tokenizer, actions: &'a [Vec<usize>;5] },
@@ -696,7 +703,7 @@ enum ForwardMode<'a> {
     Keyboard { dry: bool, positions: u16, tokenizer: &'a crate::ref_model::Tokenizer },
     Sequence { dry: bool, positions: u16, prompt: &'a [usize] },
     SceneCold { positions: u16, prompt: &'a [usize] },
-    Resident { positions: u16, prompt: &'a [usize], blob: &'a [u8], model_sha: &'a str, night: Option<&'a crate::ref_model::Tokenizer> },
+    Resident { positions: u16, prompt: &'a [usize], blob: &'a [u8], model_sha: &'a str, night: Option<RadioScript<'a>> },
 }
 
 fn install_observations(pad: &mut [u8], tok: &crate::ref_model::Tokenizer) -> Result<(), String> {
@@ -771,8 +778,8 @@ fn forward_image(
                 return Err("resident prefix would overlap bank 14".into());
             }
             bank.get_mut(..blob.len()).ok_or("prefix exceeds bank 14")?.copy_from_slice(blob);
-            if let Some(tok) = night {
-                let game = crate::midnight::scene_bank(repo, Some(tok))?;
+            if let Some(script) = night {
+                let game = crate::midnight::scene_bank(repo, Some(script.tokenizer), script.language)?;
                 let slot = &mut rom[15*32768..16*32768];
                 if slot.iter().any(|&b| b != 0xff) || pack.offsets.values().any(|&off| off / 32768 == 15) {
                     return Err("night watch overlaps bank 15".into());
@@ -1192,7 +1199,7 @@ pub(crate) fn night_image(repo: &Path, args: &[String]) -> Result<Vec<u8>, Strin
             prompt: &prompt,
             blob: &blob,
             model_sha: sfc::EXPECTED_MODEL_SHA256,
-            night: Some(&tok),
+            night: Some(RadioScript { tokenizer: &tok, language: Language::parse(args)? }),
         },
     )?;
     sfc::preflight(&rom)?;
@@ -1209,12 +1216,13 @@ pub(crate) fn night_check(repo: &Path, args: &[String], core: &Path) -> Result<S
     convert::convert_stock(&model, &vocab, scratch.path(), false, false)?;
     let tok = crate::ref_model::Tokenizer::load(&scratch.path().join("tokenizer.bin"))?;
     let prompt = tok.encode(NIGHT_PROMPT, true, false);
-    crate::midnight::verify_filing_routes(repo, core, &rom)?;
+    let script = RadioScript { tokenizer: &tok, language: Language::parse(args)? };
+    crate::midnight::verify_filing_routes(repo, core, &rom, script.language)?;
     verify_night(
         core,
         &rom,
         IntTransformer::load(scratch.path())?,
-        &tok,
+        script,
         &prompt,
         NIGHT_TOKENS,
         flag_path(args, "--capture").as_deref(),
@@ -1225,12 +1233,13 @@ fn verify_night(
     core: &Path,
     rom: &[u8],
     mut reference: IntTransformer,
-    tok: &crate::ref_model::Tokenizer,
+    script: RadioScript<'_>,
     prompt: &[usize],
     generated: usize,
     capture: Option<&Path>,
 ) -> Result<String, String> {
-    crate::midnight::verify_battery(core, rom)?;
+    let RadioScript { tokenizer: tok, language } = script;
+    crate::midnight::verify_battery(core, rom, language)?;
     let mut ids = Vec::new();
     let mut residuals = Vec::new();
     let mut logits = Vec::new();
@@ -1259,7 +1268,7 @@ fn verify_night(
             Some(crate::midnight::listen_buttons),
         )?;
         let frame = emu::crop_black(state.frame.as_ref().ok_or("missing station state")?);
-        crate::scene_tiles::verify_caption(&frame, 20, caption)?;
+        language.check(&frame, 20, caption)?;
         let phase = crate::midnight::verify_beam(&frame, state.wram[0x3310])?;
         if frames >= 95 {
             pending_phases.push(phase);
@@ -1312,7 +1321,7 @@ fn verify_night(
     let mut first_frame = None;
     let mut word_frame = None;
     if let Some(first) = first_visible {
-        crate::scene_tiles::verify_caption(&frame, 20, &format!("LIVE {shown}"))?;
+        language.check(&frame, 20, &format!("LIVE {shown}"))?;
         let check_fragment = |expected: &str| -> Result<u32, String> {
             let mark = emu::drive(core, rom, Some((0x33c4, expected.chars().count() as u8)), run.frames, false,
                 Some(crate::midnight::listen_buttons))?;
@@ -1321,7 +1330,7 @@ fn verify_night(
                 return Err("radio fragment appeared only after model completion".into());
             }
             let partial = emu::crop_black(visible.frame.as_ref().ok_or("missing partial radio line")?);
-            crate::scene_tiles::verify_caption(&partial, 20, &format!("LIVE {expected}"))?;
+            language.check(&partial, 20, &format!("LIVE {expected}"))?;
             Ok(visible.frames)
         };
         let visible = check_fragment(&first)?;
@@ -1333,14 +1342,14 @@ fn verify_night(
             if (visible..visible + 10).contains(&frame) { 1 } else { crate::midnight::listen_buttons(frame) }
         })?;
         let screen = emu::crop_black(cancelled.frame.as_ref().ok_or("missing cancelled partial line")?);
-        crate::scene_tiles::verify_caption(&screen, 20, "RELAY SKIPPED")?;
+        language.check(&screen, 20, "RELAY SKIPPED")?;
         if cancelled.wram[0x33c4] != 0 || cancelled.wram[0x3340..0x3370].iter().any(|&b| b != 0) {
             return Err("cancelled fragment survived in receiver memory".into());
         }
     } else {
-        crate::scene_tiles::verify_caption(&frame, 20, "NO LINE RECEIVED")?;
+        language.check(&frame, 20, "NO LINE RECEIVED")?;
     }
-    crate::scene_tiles::verify_caption(&frame, 18, "THE VOICE STAMP PREDATES YOU")?;
+    language.check(&frame, 18, "THE VOICE STAMP PREDATES YOU")?;
     if let Some(path) = capture {
         crate::scene_tiles::publish_capture(&frame, path)?;
     }
@@ -1349,7 +1358,7 @@ fn verify_night(
     let (cancel, audio) = emu::drive_audio(core, rom, 210, crate::midnight::cancelled_buttons)?;
     let cue = crate::sound::verify_windows(&audio, &[(30, 45, 0), (90, 120, 500), (153, 168, 0)])?;
     let frame = emu::crop_black(cancel.frame.as_ref().ok_or("missing cancelled watch")?);
-    crate::scene_tiles::verify_caption(&frame, 17, "RAW ENTRY KEPT")?;
+    language.check(&frame, 17, "RAW ENTRY KEPT")?;
     if cancel.wram.get(0x1544) != Some(&0) || cancel.wram.get(0x3306) != Some(&0) {
         return Err("cancelled radio changed the clue or retained generated text".into());
     }
@@ -1957,21 +1966,24 @@ pub(crate) fn synthetic_prefix(repo: &Path, core: &Path) -> Result<String, Strin
     let tokenizer = crate::ref_model::Tokenizer { vocab: vec![b"the sea.".to_vec();512], scores: vec![1.0;512] };
     let mut receipts = Vec::new();
     let silent = crate::ref_model::Tokenizer { vocab: vec![b" ".to_vec(); 512], scores: vec![1.0; 512] };
-    for (fast, board, tokenizer) in [
-        (false, sfc::MidnightBoard::Live, &tokenizer),
-        (true, sfc::MidnightBoard::FastLive, &tokenizer),
-        (false, sfc::MidnightBoard::Live, &silent),
+    for (fast, board, tokenizer, language) in [
+        (false, sfc::MidnightBoard::Live, &tokenizer, Language::English),
+        (true, sfc::MidnightBoard::FastLive, &tokenizer, Language::English),
+        (true, sfc::MidnightBoard::FastLive, &tokenizer, Language::Japanese),
+        (false, sfc::MidnightBoard::Live, &silent, Language::Japanese),
+        (false, sfc::MidnightBoard::Live, &silent, Language::English),
     ] {
+        let script = RadioScript { tokenizer, language };
         let night = forward_image(
             repo, scratch.path(), &pack, fast, &dispatch,
             ForwardMode::Resident {
-                positions: 7, prompt: &prompt, blob: &blob, model_sha: &model_sha, night: Some(tokenizer),
+                positions: 7, prompt: &prompt, blob: &blob, model_sha: &model_sha, night: Some(script),
             },
         )?;
         sfc::midnight_board(&night, board)?;
         sfc::preflight(&night)?;
-        crate::midnight::verify_filing_routes(repo, core, &night)?;
-        receipts.push(verify_night(core, &night, IntTransformer::load(scratch.path())?, tokenizer, &prompt, 4, None)?);
+        crate::midnight::verify_filing_routes(repo, core, &night, language)?;
+        receipts.push(verify_night(core, &night, IntTransformer::load(scratch.path())?, script, &prompt, 4, None)?);
     }
     let night_proof = receipts.join("\n");
     Ok(format!(
