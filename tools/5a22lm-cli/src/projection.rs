@@ -1173,6 +1173,7 @@ fn sequence_case(
                         partial.frame.as_ref().ok_or("missing first fragment")?,
                         text,
                         &first_text,
+                        prompt.len(),
                     )?;
                     let submit_frame = if text == "AS" { 110 } else { 80 };
                     lines.push(format!("{mode} {name}: T1/T2 matched, first decoded piece {first_text:?} visible by emulator frame {}, Start supplied at zero-based frame {submit_frame}", partial.frames));
@@ -1188,6 +1189,7 @@ fn sequence_case(
                         run.frame.as_ref().ok_or("missing terminal frame")?,
                         text,
                         &decoded,
+                        usize::from(count),
                     )?;
                     lines.push(format!("{mode} {name}: keyboard {text}, decoded {decoded:?} framebuffer matched, cartridge prefix {prompt:?}, continuation {:?}, ROM {}", &ids[prompt.len()-1..], sfc::sha256_hex(&rom)));
                 } else {
@@ -1302,13 +1304,17 @@ pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, Str
         partial.frame.as_ref().ok_or("missing intermediate frame")?,
         "AS",
         &tok.decode(0, output[0]),
+        prompt.len(),
     )?;
     let frame = run
         .frame
         .as_ref()
         .ok_or("missing synthetic terminal framebuffer")?;
-    emu::terminal_picture(frame, "AS", &text)?;
-    if emu::terminal_picture(frame, "QQ", &text).is_ok() {
+    emu::terminal_picture(frame, "AS", &text, POSITIONS)?;
+    if emu::terminal_picture(frame, "AS", &text, POSITIONS - 1).is_ok() {
+        return Err("synthetic terminal accepted a stale context gauge".into());
+    }
+    if emu::terminal_picture(frame, "QQ", &text, POSITIONS).is_ok() {
         return Err("synthetic terminal accepted a stale prompt".into());
     }
     Ok(format!(

@@ -156,10 +156,9 @@
     txa
     sec
     sbc a:$6c
-    bne @size
-    jmp @presented
 @size:
     sta a:$6e
+    jsr draw_budget
     sep #$20
     .a8
 @wait_visible:
@@ -183,7 +182,7 @@
     sta VMDATAL
     stz VMDATAL+1
     iny
-    cpy #8
+    cpy #budget_glyph_end-unknown_glyph
     bne @glyph
 @map:
     rep #$20
@@ -209,8 +208,30 @@
     .a8
     lda #$7e
     sta a:$4304
+    rep #$20
+    .a16
+    lda a:$6e
+    beq @meter_dma
+    sep #$20
+    .a8
     lda #1
     sta a:$420b
+    lda a:$1f42
+    beq @field
+    rep #$20
+    .a16
+@meter_dma:
+    lda #24*32+1
+    sta VMADD
+    lda #$2e02
+    sta a:$4302
+    lda #60
+    sta a:$4305
+    sep #$20
+    .a8
+    lda #1
+    sta a:$420b
+@field:
     ; Let a full visible field present the result before publishing done.
     ldy #1
 @visible:
@@ -221,7 +242,6 @@
     bpl @vblank
     dey
     bne @visible
-@presented:
     rep #$20
     .a16
     inc a:$1f42
@@ -229,7 +249,61 @@
     plb
     rtl
 .endproc
+; The 16 cells each show 16 positions. Each pixel column has two
+; independently fillable rows, so even one new position changes the gauge.
+.proc draw_budget
+    .a16
+    .i16
+    ldx #0
+@label:
+    lda budget_label,x
+    sta f:$7e2e02,x
+    inx
+    inx
+    cpx #14
+    bne @label
+    ldx #0
+    lda a:$1f46
+@cell:
+    cmp #16
+    bcc @tail
+    sec
+    sbc #16
+    tay
+    lda #44
+    bra @put
+@tail:
+    clc
+    adc #28
+    ldy #0
+@put:
+    sta f:$7e2e12,x
+    tya
+    inx
+    inx
+    cpx #32
+    bne @cell
+    lda a:$1f46
+    cmp #256
+    bne @done
+    ldx #0
+@full:
+    lda full_label,x
+    sta f:$7e2e34,x
+    inx
+    inx
+    cpx #8
+    bne @full
+@done:
+    rts
+.endproc
+budget_label: .word 3,15,14,20,5,24,20
+full_label: .word 6,21,12,12
 unknown_glyph: .byte $e0,$20,$40,0,$40,0,0,0
+.repeat 17,I
+    .byte 0, $81, <($ff00 >> ((I+1)/2)), <($ff00 >> (I/2)), $81, 0, 0, 0
+.endrepeat
+budget_glyph_end:
 .byte "5A22LM-DISPLAY",0
 display_offsets: .res 1024,0
 display_pieces: .res 8192,0

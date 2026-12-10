@@ -44,7 +44,7 @@ With the pinned model and tokenizer in `models/`, build a local SlowROM image:
 cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- build --target terminal
 ```
 
-Open `build/terminal.sfc` in a SNES emulator. Move with the D-pad, type with A, erase with B, and press Start to run. The keyboard accepts up to three letters and waits for the player. The default build computes six positions including the prompt. Use `--count 6` through `--count 256` to choose the total position budget. The answer pane scrolls after sixteen 30-character lines. Use `--count 16` for a short replay or `--fastrom --out build/terminal-fast.sfc` for the other stock mapping. Existing files require `--force` to replace. The first generated piece replaces the keyboard with the result pane. Later pieces appear there as the cartridge generates them. Each turn currently ends at the result screen. Reset to enter another prompt.
+Open `build/terminal.sfc` in a SNES emulator. Move with the D-pad, type with A, erase with B, and press Start to run. The keyboard accepts up to three letters and waits for the player. The default build computes six positions including the prompt. Use `--count 6` through `--count 256` to choose the total position budget. The answer pane scrolls after sixteen 30-character lines. The CONTEXT gauge advances one mark per position used in the 256-position cache. Use `--count 16` for a short replay or `--fastrom --out build/terminal-fast.sfc` for the other stock mapping. Existing files require `--force` to replace. The first generated piece replaces the keyboard with the result pane. Later pieces appear there as the cartridge generates them. Each turn currently ends at the result screen. Reset to enter another prompt.
 
 ## Core Constraints
 

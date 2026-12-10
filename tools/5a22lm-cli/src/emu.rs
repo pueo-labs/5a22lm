@@ -333,6 +333,7 @@ pub(crate) fn terminal_picture(
     frame: &EmuFrame,
     prompt: &str,
     continuation: &str,
+    used: usize,
 ) -> Result<(), String> {
     let active = crop_black(frame);
     if (active.width, active.height) != (256, 224) {
@@ -341,10 +342,11 @@ pub(crate) fn terminal_picture(
     let mut ink = vec![false; 256 * 224];
     let glyphs = crate::padbench::golden_glyphs();
     let question = [0xe0, 0x20, 0x40, 0, 0x40];
-    for (base, text) in [(3, prompt), (6, continuation)] {
+    let full_label = if used == 256 { "FULL" } else { "" };
+    for (base, start, text) in [(3, 1, prompt), (6, 1, continuation), (24, 1, "CONTEXT"), (24, 26, full_label)] {
         let skipped_rows = text.chars().count().div_ceil(30).saturating_sub(16);
         for (i, c) in text.chars().skip(skipped_rows * 30).enumerate() {
-            let col = 1 + i % 30;
+            let col = start + i % 30;
             let row = base + i / 30;
             for (y, &fallback) in question.iter().enumerate() {
                 let bits = match c.to_ascii_uppercase() {
@@ -357,6 +359,14 @@ pub(crate) fn terminal_picture(
                 }
             }
         }
+    }
+    for column in 0..128 {
+        let x = 9 * 8 + column;
+        for row in [1, 4] {
+            ink[(24 * 8 + row) * 256 + x] = matches!(column % 8, 0 | 7);
+        }
+        ink[(24 * 8 + 2) * 256 + x] = column * 2 < used;
+        ink[(24 * 8 + 3) * 256 + x] = column * 2 + 1 < used;
     }
     for (i, (&pixel, expected)) in active.rgb.iter().zip(ink).enumerate() {
         if !(if expected {

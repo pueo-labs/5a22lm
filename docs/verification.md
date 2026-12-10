@@ -114,3 +114,14 @@ The position-zero rotary identity shortcut preserved the AS and QQ T1/T2 runs an
 ### Long-sequence diagnostic
 
 For more than 16 positions the ROM stores one CRC-16 over all 128 raw residual bytes for each layer at each position. It additionally retains exact residual words at positions 0 through 15, 84, 255 and the final requested position. Every KV record, greedy ID, running generated-token CRC, tool decision and final logit still has an exact comparison. The stage counter is 16-bit. A test changes an intermediate layer CRC, milestone residual words and the last token CRC and requires each change to fail. The first 17-position BOS run on the Rust CPU matched 5,780 KV bytes and ended with token 401 and CRC 9360 in both mappings. The keyboard accepts 6 through 256 positions. Long keyboard builds use a separate ID buffer at $7e3000 and keep the display cursor above it. The independent Snes9x fixture drives 17 positions through the controller path and checks the scrolled text, prompt, cache, logits, tool results and CRC B78C.
+
+The response pane occupies rows 6 through 21. A character beyond the
+sixteenth line shifts the fifteen retained rows and clears the bottom
+line in WRAM. The next VBlank uploads 1,024 bytes for the scrolled pane.
+An ordinary append sends only its changed span. A separate 60-byte
+tilemap span updates the context gauge even when the generated piece is
+empty. Its sixteen cells represent sixteen positions apiece, with two
+independent ink rows per pixel column. The Snes9x fixture compares every
+pixel at four and seventeen used positions. The first draw uploads the
+whole tilemap. See [VRAM access](https://snes.nesdev.org/wiki/Reading_and_writing_PPU_memory)
+and [tilemap entry size](https://wiki.superfamicom.org/backgrounds).
