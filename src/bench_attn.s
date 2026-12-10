@@ -927,6 +927,9 @@ EXP_OFF = 2048
     stz a:$001e
     stz a:$001f
 @divw:
+.ifdef KEYBOARD_MODEL
+    check_edit
+.endif
     .a8
     rep #$20
     .a16
@@ -1127,6 +1130,10 @@ EXP_OFF = 2048
     lda #0
     sta a:$001a
 @key:
+.ifdef KEYBOARD_MODEL
+    check_edit
+    rep #$20
+.endif
     .a16
     lda a:$001a
     cmp a:$0056
@@ -1385,6 +1392,10 @@ EXP_OFF = 2048
     lda #0
     sta a:$001a
 @key:
+.ifdef KEYBOARD_MODEL
+    check_edit
+    rep #$20
+.endif
     .a16
     lda a:$001a
     cmp a:$0056

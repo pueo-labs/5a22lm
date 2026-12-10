@@ -462,6 +462,9 @@ fn assemble(
             .ok_or_else(|| "projection path is not UTF-8".to_string())
     }
     let mut args = vec!["--cpu", "65816", "-I", path(&inc)?, "-o", path(&obj)?];
+    if matches!(startup, Startup::Keyboard) {
+        args.extend(["-D", "KEYBOARD_MODEL"]);
+    }
     if matches!(startup, Startup::Keyboard) && layer == Some(0) {
         args.extend(["-D", "TERMINAL_INPUT"]);
     }
@@ -1400,6 +1403,7 @@ pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, Str
             tokenizer: &tok,
         },
     )?;
+    sfc::preflight(&rom)?;
     let prompt = tok.encode("AS", true, false);
     let mut model = IntTransformer::load(scratch.path())?;
     let mut ids = Vec::new();

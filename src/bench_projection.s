@@ -7,7 +7,24 @@
 .segment "CODE"
 .ifdef FIRST_LAYER
     jmp layer_body
+.ifdef TERMINAL_INPUT
+    ; All layer banks reach the editor through this fixed bank-zero entry.
+    jmp edit_again
 .endif
+.endif
+
+; At these boundaries the accumulator is disposable. Leave an interrupted
+; matrix only after the NMI has returned with all caller registers restored.
+.macro check_edit
+.ifdef KEYBOARD_MODEL
+    sep #$20
+    .a8
+    lda f:$7e3205
+    beq :+
+    jml f:$008003
+:
+.endif
+.endmacro
 
 ; Select the instruction addressing mode as well as the register address.
 ; WRAM operands are valid in both cartridge mirrors.
@@ -170,6 +187,7 @@ correction:
     stz RESULT_INDEX_LOW
     stz RESULT_INDEX_HIGH
 row:
+    check_edit
 .ifdef CHAIN
     lda a:$0700 + width - 1
     sta MAC_B
@@ -310,10 +328,9 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
     beq @released
     lda f:$7e3204
     bne @return
-    ; Discard the interrupted turn. The editor enters on a fresh stack.
-    lda #0
-    sta f:$004200
-    jmp edit_again
+    lda #1
+    sta f:$7e3205
+    bra @return
 @released:
     lda #0
     sta f:$7e3204
@@ -345,6 +362,11 @@ edit_entry:
     ldx #$01ff
     txs
 .ifdef TERMINAL_INPUT
+    sep #$20
+    .a8
+    stz NMITIMEN
+    rep #$20
+    .a16
     stz a:$1f42
     lda #0
     tcd
@@ -355,10 +377,10 @@ edit_entry:
     phk
     plb
     stz a:$0010
+    lda #$0080
+    sta f:$7e3204
     sep #$20
     .a8
-    lda #$80
-    sta f:$7e3204
     lda #$81
     sta a:$4200
     rep #$20
@@ -603,6 +625,7 @@ phase:
     lda #1
     sta a:$0010
 done:
+    check_edit
     bra done
 .endproc
 
