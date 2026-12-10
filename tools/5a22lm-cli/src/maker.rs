@@ -119,8 +119,21 @@ pub(crate) fn check(repo: &Path, core: &Path) -> Result<String, String> {
     if receipts[0] != receipts[1] {
         return Err("edited replay was not reproducible".into());
     }
+    // A single-button walkthrough still passes if A takes precedence over B.
+    // Plant that regression in this disposable scaffold and require the mixed route to catch it.
+    let original = fs::read_to_string(&source).map_err(|e| e.to_string())?;
+    let changed = original.replace("    bit #$8000\n    bne @back", "    bit #$0080\n    bne @read\n    bit #$8000\n    bne @back");
+    if original == changed {
+        return Err("could not plant the notice pad priority regression".into());
+    }
+    rombuild::publish_file(&source, changed.as_bytes(), true)?;
+    let planted = notice::image(&project, false)?;
+    match notice::verify_image(&project, core, None, &planted) {
+        Err(e) if e.contains("mask 101") && e.contains("differs") => (),
+        other => return Err(format!("mixed pad replay missed the A+B priority plant: {other:?}")),
+    }
     Ok(format!(
-        "Fresh scaffold, stale caption rejection and two edited replays passed. {}",
+        "Fresh scaffold, stale caption and pad priority rejection, and two edited replays passed. {}",
         receipts[0]
     ))
 }

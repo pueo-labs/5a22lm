@@ -18,7 +18,7 @@ cmp edited-replay/notice.sfc repeat-replay/notice.sfc
 cmp edited-replay/receipt.txt repeat-replay/receipt.txt
 ```
 
-Each run rebuilds from the named assembly, plays the route with a controller and checks the rendered captions, room pixels and clue state. A deliberately invalid posting must leave the ending locked. The receipt identifies the ROM, emulator core, buttons, frame numbers and capture. Open `notice.ppm` to see the edited line at frame 48. The frame numbers describe this replay on an emulator. A player can read at their own pace.
+Each run rebuilds from the named assembly, plays the route with a controller and checks the rendered captions, room pixels and clue state. A deliberately invalid posting must leave the ending locked. The verifier also drives 31 mixed-controller checkpoints with seed 5A22, including all twelve buttons, held presses and conflicting actions. At every checkpoint it compares the three HUD rows and the authored clue and ending state. The scaffold regression check plants reversed A+B priority and requires this route to reject the changed cartridge. The receipt identifies the ROM, emulator core, buttons, frame numbers and capture. Open `notice.ppm` to see the edited line at frame 48. The frame numbers describe this replay on an emulator. A player can read at their own pace.
 
 A caption mismatch after a source edit gives the first differing pixel. Check the expected caption against the intended story beat. If assembly fails, check that both ca65 and ld65 are installed; a linker segment overflow means code and assets exceeded the bank map. Each receipt directory must be fresh so earlier captures remain available. For a second emulator, repeat the command with its core and a new receipt directory.
 
