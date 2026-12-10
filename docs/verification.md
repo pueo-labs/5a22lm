@@ -29,6 +29,7 @@ require locally installed libretro cores.
 | Does the token ID produce the correct attention inputs? | `"$cli" projection --from-token --kernel chain --position 50 --emu` | All normalized bytes, query/key/value projections, rotated query and key, and the packed query and 68-byte KV record match Rust. W2 still uses a supplied activation. |
 | Does BOS produce the checkpoint's first greedy choice? | `"$cli" first-token --emu` | Both stock mappings match the Rust model on 340 cache bytes, 512 signed logits and token 403. Model-free CI repeats the comparison on synthetic weights. |
 | Can the agent rank its five actions with a compact classifier? | `"$cli" first-token --tools-only --emu` | At BOS both cores match the full Rust classifier on all five logits, the winning tool, the gap and the decision to accept or request phrase scoring. |
+| Can all eight query heads use the resident KV block? | `"$cli" attention-replay --emu` | All 64 layer-zero mixed lanes at positions 1, 50 and 255. Rust supplies the packed checkpoint operands. |
 | Does the controller sample belong to the current frame? | `"$cli" pad-live` | Sixteen consecutive port-one button masks under a visible display, checked against the exact frames sent. A second ROM reads one poll early and must fail. |
 | Does the rendered screen or an arithmetic control regress? | `"$cli" emu` | Cold title and pad pixels, result windows, planted checks and labeled timing spans. A core with no exported WRAM contributes framebuffer evidence only. |
 

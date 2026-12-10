@@ -1418,8 +1418,10 @@ impl IntTransformer {
                 x[i] = clamp_i16((x[i] as i64) + (wo_out[i] as i64), &mut self.residual_sat);
                 self.max_abs_res_q11 = self.max_abs_res_q11.max((x[i] as i32).abs());
             }
-            if l == 0 && pos == 0 && let Some(pair) = inputs.as_deref_mut() {
+            if l == 0 && let Some(pair) = inputs.as_deref_mut() {
                 pair[0].attention_mix.extend_from_slice(&att_out_q11);
+            }
+            if l == 0 && pos == 0 && let Some(pair) = inputs.as_deref_mut() {
                 pair[0].wo.clone_from(&wo_out);
                 pair[0].post_attention.clone_from(&x);
                 pair[0].attention_clamps = [after_heads-before_heads, other_sat-after_heads,self.residual_sat-before_residual];

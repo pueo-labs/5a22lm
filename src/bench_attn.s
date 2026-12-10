@@ -1317,7 +1317,14 @@ EXP_OFF = 2048
     rts
 .endproc
 
+.ifdef CACHE_REPLAY
+.include "attention_replay.inc"
+.endif
+
 .proc one_head
+.ifdef CACHE_REPLAY
+    jsr load_replay_query
+.else
     rep #$20
     .a16
     lda #0
@@ -1339,6 +1346,7 @@ EXP_OFF = 2048
     sta a:$00a8
     jsr exp_byte
     sta a:$00a9
+.endif
     rep #$20
     .a16
     lda #0
@@ -1350,6 +1358,9 @@ EXP_OFF = 2048
     bcc @keybody
     jmp @keysdone
 @keybody:
+.ifdef CACHE_REPLAY
+    jsr load_replay_slot
+.else
     .a16
     sep #$30
     .a8
@@ -1406,6 +1417,7 @@ EXP_OFF = 2048
     sta a:$0f00, x
     jsr exp_byte
     sta a:$1000, x
+.endif
     jsr mac8
     ; The dot is in A. Test the fault byte only after saving A.
     pha
@@ -1564,6 +1576,14 @@ EXP_OFF = 2048
     stz a:$003d
     lda #8
     sta a:$001c
+.ifdef CACHE_REPLAY
+    jsr stage_cache
+    jsr one_head
+    sep #$30
+    .a8
+    .i8
+    bra @finished
+.endif
     lda mix_mode
     beq @heads
     jsr mix_controls
@@ -1594,6 +1614,13 @@ dir:
     .word 255
 
 .include "attn_luts.inc"
+.ifdef CACHE_REPLAY
+    .byte "5A22-CACHE-HEAD", 0
+cache_count: .word 0
+cache_head: .byte 0
+cache_query: .res 66
+cache_records: .res 256 * 68
+.endif
 
 .assert * < $ffc0, error, "attn bench overflowed the header"
 

@@ -23,7 +23,7 @@ const WORD_BYTES: usize = 660;
 
 pub fn check(repo: &Path) -> Result<String, String> {
     let luts = convert::build_luts();
-    let rom = link_bench(repo, &luts)?;
+    let rom = link_bench(repo, &luts, false)?;
     sfc::inspect(&rom)?;
     let cpu = Cpu::run(
         &rom,
@@ -75,7 +75,7 @@ fn exp_table(luts: &[u8]) -> Vec<u16> {
 }
 
 pub(crate) fn linked_rom(repo: &Path) -> Result<Vec<u8>, String> {
-    link_bench(repo, &convert::build_luts())
+    link_bench(repo, &convert::build_luts(), false)
 }
 
 /// Word count at `$1200` once this WRAM matches `attend_head`.
@@ -84,7 +84,7 @@ pub(crate) fn prove(_rom: &[u8], wram: &[u8]) -> Result<usize, String> {
     check_results(wram, &exp_table(&luts))
 }
 
-fn link_bench(repo: &Path, luts: &[u8]) -> Result<Vec<u8>, String> {
+fn link_bench(repo: &Path, luts: &[u8], replay: bool) -> Result<Vec<u8>, String> {
     let ca65 = crate::audit::find_tool("ca65")?;
     let ld65 = crate::audit::find_tool("ld65")?;
     let temp = crate::scratch::Scratch::new("attn")?;
@@ -108,12 +108,12 @@ fn link_bench(repo: &Path, luts: &[u8]) -> Result<Vec<u8>, String> {
     let inc = repo.join("src");
     let inc_s = inc.to_str().ok_or("src path is not UTF-8")?;
     let scratch_s = scratch.to_str().ok_or("scratch path is not UTF-8")?;
-    run_tool(
-        &ca65,
-        &[
-            "--cpu", "65816", "-I", scratch_s, "-I", inc_s, "-o", obj_s, src_s,
-        ],
-    )?;
+    let mut args = vec!["--cpu", "65816", "-I", scratch_s, "-I", inc_s, "-o", obj_s];
+    if replay {
+        args.extend(["-D", "CACHE_REPLAY"]);
+    }
+    args.push(src_s);
+    run_tool(&ca65, &args)?;
     let link_s = linked.to_str().ok_or("link path is not UTF-8")?;
     run_tool(&ld65, &["-C", &cfg_s, "-o", link_s, obj_s])?;
     let mut rom = fs::read(&linked).map_err(|e| format!("read linked bench: {e}"))?;
@@ -122,6 +122,121 @@ fn link_bench(repo: &Path, luts: &[u8]) -> Result<Vec<u8>, String> {
     }
     sfc::fix_lorom_checksum(&mut rom)?;
     Ok(rom)
+}
+
+const REPLAY_MARKER: &[u8] = b"5A22-CACHE-HEAD\0";
+
+fn replay_image(base: &[u8], head: usize, query: &[u8], records: &[u8]) -> Result<Vec<u8>, String> {
+    let count = records.len() / 68;
+    if !(1..=256).contains(&count) || records.len() != count * 68 || query.len() != 66 || head >= 8
+    {
+        return Err("invalid packed attention shape".into());
+    }
+    let mut rom = base.to_vec();
+    let start = rom
+        .windows(REPLAY_MARKER.len())
+        .position(|w| w == REPLAY_MARKER)
+        .ok_or("missing attention replay directory")?
+        + REPLAY_MARKER.len();
+    let dst = rom
+        .get_mut(start..start + 69 + records.len())
+        .ok_or("attention fixture outside image")?;
+    dst[..2].copy_from_slice(&(count as u16).to_le_bytes());
+    dst[2] = head as u8;
+    dst[3..69].copy_from_slice(query);
+    dst[69..].copy_from_slice(records);
+    sfc::fix_lorom_checksum(&mut rom)?;
+    Ok(rom)
+}
+
+fn verify_replay(wram: &[u8], records: &[u8], want: &[i16]) -> Result<(), String> {
+    if wram.get(0x10..0x12) != Some(&[1, 0])
+        || wram.get(0x18) != Some(&16)
+        || wram.get(0x4000..0x4000 + records.len()) != Some(records)
+    {
+        return Err("attention replay cache or mailbox mismatch".into());
+    }
+    for (i, &v) in want.iter().enumerate() {
+        let actual = word(wram, RESULT + i * 2)? as i16;
+        if actual != v {
+            return Err(format!("attention lane {i}: got {actual}, expected {v}"));
+        }
+    }
+    Ok(())
+}
+
+pub fn checkpoint(repo: &Path, args: &[String]) -> Result<String, String> {
+    let dir = crate::scratch::Scratch::new("attention-replay")?;
+    let model =
+        crate::flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
+    let tok =
+        crate::flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
+    convert::convert_stock(&model, &tok, dir.path(), false, false)?;
+    let tokenizer = crate::ref_model::Tokenizer::load(&dir.path().join("tokenizer.bin"))?;
+    let prompt = tokenizer.encode("Once upon a time", true, false);
+    let mut model = crate::ref_model::IntTransformer::load(dir.path())?;
+    let luts = convert::build_luts();
+    let base = link_bench(repo, &luts[..2048 + 768 * 2], true)?;
+    let mut token = prompt[0];
+    let mut lines = Vec::new();
+    for pos in 0..256 {
+        let logits = model.forward(token, pos);
+        if [1, 50, 255].contains(&pos) {
+            let [q, _] = model.projection_inputs(token, pos);
+            let cache = model.pack_prefix_kv(pos + 1)?;
+            let records: Vec<u8> = cache
+                .as_chunks::<340>()
+                .0
+                .iter()
+                .flat_map(|r| r[..68].iter().copied())
+                .collect();
+            for head in 0..8 {
+                let rom = replay_image(&base, head, &q.packed_query, &records)?;
+                let lanes = &q.attention_mix[head * 8..head * 8 + 8];
+                let cpu = Cpu::run(
+                    &rom,
+                    &RunOptions {
+                        fast: false,
+                        nmi_at: None,
+                        bad_nmi: false,
+                    },
+                )?;
+                verify_replay(&cpu.wram, &records, lanes)
+                    .map_err(|e| format!("position {pos} head {head}: {e}"))?;
+                if args.iter().any(|arg| arg == "--emu") {
+                    let mut cores = 0;
+                    for &(name, path) in crate::emu::CORES {
+                        if !Path::new(path).is_file() {
+                            continue;
+                        }
+                        let run = crate::emu::run_core(
+                            Path::new(path),
+                            &rom,
+                            0x10,
+                            1,
+                            600,
+                            name == "snes9x",
+                        )?;
+                        if run.wram.is_empty() {
+                            continue;
+                        }
+                        verify_replay(&run.wram, &records, lanes)
+                            .map_err(|e| format!("{name} position {pos} head {head}: {e}"))?;
+                        cores += 1;
+                    }
+                    if cores < 2 {
+                        return Err("need two independent WRAM receipts".into());
+                    }
+                }
+            }
+            lines.push(format!("position {pos}, token {token}: {} resident records, 8 heads and 64 mixed Q11 words match",pos+1));
+        }
+        token = prompt
+            .get(pos + 1)
+            .copied()
+            .unwrap_or_else(|| model.sample_next(&logits, 1, 16, 0, &[], false).0);
+    }
+    Ok(lines.join("\n"))
 }
 
 fn word(wram: &[u8], off: usize) -> Result<u16, String> {
@@ -312,6 +427,42 @@ mod tests {
         }
     }
 
+    #[test]
+    fn replay_reads_last_slot_and_the_selected_head_pair() {
+        let luts = convert::build_luts();
+        let base = link_bench(&repo_root_from_manifest(), &luts[..2048 + 768 * 2], true).unwrap();
+        let mut query = [0u8; 66];
+        query[64] = 128;
+        query[65] = 10;
+        let mut records = vec![0; 68 * 256];
+        // Only the last slot has a nonzero V scale. Give its four KV heads
+        // different lane values so a wrong GQA head or stride is observable.
+        let slot = &mut records[255 * 68..];
+        slot[66] = 255;
+        slot[67] = 6;
+        for (lane, b) in slot[34..66].iter_mut().enumerate() {
+            *b = (lane + 1) as u8;
+        }
+        for h in 0..8 {
+            let rom = replay_image(&base, h, &query, &records).unwrap();
+            let cpu = Cpu::run(
+                &rom,
+                &RunOptions {
+                    fast: false,
+                    nmi_at: None,
+                    bad_nmi: false,
+                },
+            )
+            .unwrap();
+            // Uniform scores over 256 slots round to probability 1.
+            let want: Vec<_> = (0..8).map(|i| ((1 + h / 2 * 8 + i) * 32) as i16).collect();
+            verify_replay(&cpu.wram, &records, &want).unwrap();
+            let mut damaged = cpu.wram;
+            damaged[RESULT + 14] ^= 1;
+            assert!(verify_replay(&damaged, &records, &want).is_err());
+        }
+        assert!(replay_image(&base, 8, &query, &records).is_err());
+    }
     #[test]
     fn attn_bench_matches_the_integer_reference() {
         let repo = repo_root_from_manifest();

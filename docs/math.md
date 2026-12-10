@@ -434,3 +434,15 @@ an unsigned word up to 65,535. Equal top scores produce a zero gap and
 request phrase scoring. Mesen-S and Snes9x matched Rust for both mappings
 on the five scores, action index, gap, routing flag and cache. This checks
 proposal ranking. A scene observation and action execution remain open.
+
+### Checkpoint attention cache replay
+
+The cartridge walks 68-byte layer-zero KV slots beginning at $7E:4000.
+Eight query heads use four KV heads, with query heads 2j and 2j+1 sharing
+the eight lanes at offset 8j. The 256th slot ends at $7E:83FF. The replay
+loads a real packed query and previous records from a host fixture, then
+computes QK scores, the 8-bit softmax and the Q11 value mix on the 65816.
+The longest walk stages 2,048 value bytes and 512 value scale bytes.
+At positions 1, 50 and 255 on the Once upon a time trajectory, all 192
+output words matched the complete integer forward pass on Mesen-S and
+Snes9x. CI also checks the final slot with four distinct KV heads.
