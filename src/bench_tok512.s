@@ -4,6 +4,9 @@
 .p816
 .smart
 .segment "CODE"
+.ifdef TERMINAL_INPUT
+    jmp reset
+.endif
 
 T_COUNT = $20
 T_POS   = $22
@@ -61,7 +64,11 @@ T_BUF   = $0400
     lda unicode,x
     and #255
     sta a:T_BYTE
-    lda prompt,y
+    .ifdef TERMINAL_INPUT
+        lda a:$1f72,y
+    .else
+        lda prompt,y
+    .endif
     and #255
     cmp a:T_BYTE
     bne @next
@@ -82,7 +89,11 @@ T_BUF   = $0400
     bra @record
 @fallback:
     ldy a:T_POS
-    lda prompt,y
+    .ifdef TERMINAL_INPUT
+        lda a:$1f72,y
+    .else
+        lda prompt,y
+    .endif
     and #255
     clc
     adc #3
@@ -168,14 +179,24 @@ T_BUF   = $0400
     rep #$30
     .a16
     .i16
+.ifndef TERMINAL_INPUT
     ldx #$01ff
     txs
+.endif
     phk
     plb
     stz a:T_COUNT
     stz a:T_POS
     stz a:$0010
-    lda prompt_len
+    .ifdef TERMINAL_INPUT
+        lda a:$1f70
+        cmp #4
+        bcc @valid_keyboard
+        jmp @invalid
+@valid_keyboard:
+    .else
+        lda prompt_len
+    .endif
     cmp #253
     bcc @length
     lda #1
@@ -200,7 +221,11 @@ T_BUF   = $0400
     tya
     cmp a:T_LEN
     bcs @merge
-    lda prompt,y
+    .ifdef TERMINAL_INPUT
+        lda a:$1f72,y
+    .else
+        lda prompt,y
+    .endif
     and #255
     cmp #128
     bcs @wide
@@ -222,6 +247,27 @@ T_BUF   = $0400
     beq @finish
     jsr push
 @finish:
+.ifdef TERMINAL_INPUT
+    lda a:T_COUNT
+    beq @invalid
+    cmp #11
+    bcs @invalid
+    lsr a
+    sta a:$1f4e
+    ldx a:T_COUNT
+@copy:
+    dex
+    dex
+    lda a:T_BUF,x
+    sta a:$1f76,x
+    cpx #0
+    bne @copy
+    rtl
+@invalid:
+    lda #2
+    sta a:$0010
+    bra @invalid
+.endif
     lda #1
     sta a:$0010
 @park:

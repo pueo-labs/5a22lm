@@ -297,6 +297,17 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
     .i16
     ldx #$01ff
     txs
+.ifdef TERMINAL_INPUT
+    lda #0
+    tcd
+    jsl f:$0e8000
+    rep #$30
+    .a16
+    .i16
+    phk
+    plb
+    stz a:$0010
+.endif
 .ifdef WRAM_DP
     lda #0
 .else
@@ -307,8 +318,10 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
     stz a:SEQ_POS
     stz a:SEQ_HEADS_DONE
     .if ::FIRST_LAYER = 0
+.ifndef TERMINAL_INPUT
         lda seq_prompt_len
         sta a:SEQ_PREFIX_LEN
+.endif
     .endif
     lda #$ffff
     sta a:SEQ_CRC
@@ -391,11 +404,15 @@ phase:
                 rep #$20
                 .a16
                 lda a:SEQ_POS
-                cmp seq_prompt_len
+                cmp a:SEQ_PREFIX_LEN
                 bcs @generated
                 asl a
                 tax
+.ifdef TERMINAL_INPUT
+                lda a:$1f76,x
+.else
                 lda seq_prompt_ids,x
+.endif
                 sta a:SEQ_TOKEN
 @generated:
                 sep #$20

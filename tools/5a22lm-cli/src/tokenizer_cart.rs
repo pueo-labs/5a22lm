@@ -141,6 +141,11 @@ fn image(
     Ok(rom)
 }
 
+pub(crate) fn live_image(repo: &Path, tok: &Tokenizer) -> Result<Vec<u8>, String> {
+    let rom = crate::rombuild::diagnostic(repo, "bench_tok512.s", &["TERMINAL_INPUT"], MARKER)?;
+    image(rom, tables(tok)?, "", true, false)
+}
+
 fn verify(w: &[u8], ids: &[usize]) -> Result<(), String> {
     let get = |i| -> Result<usize, String> {
         let bytes = w.get(i..i + 2).ok_or("missing tokenizer WRAM")?;

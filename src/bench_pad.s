@@ -57,6 +57,9 @@ KEY_N    = 26
 ROW_N    = 3
 
 .segment "CODE"
+.ifdef TERMINAL_INPUT
+    jmp reset
+.endif
 
 .proc rti_stub
     rti
@@ -935,8 +938,10 @@ ROW_N    = 3
     rep #$30
     .a16
     .i16
+.ifndef TERMINAL_INPUT
     ldx #$01ff
     txs
+.endif
     ldx #$00ff
     lda #0
     tcd
@@ -970,6 +975,29 @@ bench_main:
     jsr sample_pads
 .ifdef LIVE_COMPOSE
     jsr compose_samples
+.ifdef TERMINAL_INPUT
+    ; Hand actual keyboard bytes to the tokenizer in the next cartridge bank.
+    rep #$30
+    .a16
+    .i16
+    lda a:PLEN
+    and #$ff
+    sta a:$1f70
+    tax
+    sep #$20
+    .a8
+@ascii:
+    cpx #0
+    beq @encode
+    dex
+    lda a:PROMPT,x
+    clc
+    adc #64
+    sta a:$1f72,x
+    bra @ascii
+@encode:
+    jml f:$0f8000
+.endif
 .endif
 .endif
     sep #$20

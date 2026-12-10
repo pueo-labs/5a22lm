@@ -75,7 +75,7 @@ struct HostState {
     height: u32,
     format: u32,
     log: Vec<String>,
-    pad_replay: bool,
+    pad_replay: Option<fn(u32) -> u16>,
     buttons: u16,
 }
 
@@ -1840,21 +1840,21 @@ pub(crate) fn run_core(
         Some((done, value)),
         max_frames,
         clear_wram,
-        false,
+        None,
     )
 }
 
 fn run_frames(core: &Path, rom: &[u8], frames: u32, clear_wram: bool) -> Result<EmuRun, String> {
-    drive(core, rom, None, frames, clear_wram, false)
+    drive(core, rom, None, frames, clear_wram, None)
 }
 
-fn drive(
+pub(crate) fn drive(
     core_path: &Path,
     rom: &[u8],
     done: Option<(usize, u8)>,
     max_frames: u32,
     clear_wram: bool,
-    pad_replay: bool,
+    pad_replay: Option<fn(u32) -> u16>,
 ) -> Result<EmuRun, String> {
     let temp = crate::scratch::Scratch::new("emu")?;
     let scratch = temp.path();
@@ -1999,9 +1999,9 @@ fn run_loaded(
     let mut frames = 0_u32;
     while frames < max_frames {
         if let Some(host) = HOST.lock().map_err(|_| "emu lock")?.as_mut()
-            && host.pad_replay
+            && let Some(buttons) = host.pad_replay
         {
-            host.buttons = pad_buttons(frames);
+            host.buttons = buttons(frames);
         }
         unsafe { (loaded.fns.run)() };
         frames += 1;
@@ -2290,7 +2290,7 @@ unsafe extern "C" fn poll_input() {}
 
 // libretro joypad ID order: B, Y, Select, Start, Up, Down, Left, Right, A, X, L, R.
 // Reverse the low 12 bits to compare with the serial order of SNES JOY1.
-fn pad_buttons(frame: u32) -> u16 {
+pub(crate) fn pad_buttons(frame: u32) -> u16 {
     const BUTTONS: [u16; 8] = [
         0,
         1 << 7,
@@ -2359,7 +2359,7 @@ fn controller_check(repo: &Path, core: &Path, clear: bool) -> Result<String, Str
     let rom = crate::padbench::link_screen(repo, &["LIVE_PAD"])?;
     let early = crate::padbench::link_screen(repo, &["LIVE_PAD", "EARLY_PAD"])?;
     let composer = crate::padbench::link_screen(repo, &["LIVE_PAD", "LIVE_COMPOSE"])?;
-    let poll = |image: &[u8]| drive(core, image, Some((0x10, 1)), 160, clear, true);
+    let poll = |image: &[u8]| drive(core, image, Some((0x10, 1)), 160, clear, Some(pad_buttons));
     let run = poll(&rom)?;
     verify_pad_samples(&run.wram, run.frames)?;
     picture_pad(run.frame.as_ref().ok_or("missing pad frame")?)?;
@@ -2368,7 +2368,7 @@ fn controller_check(repo: &Path, core: &Path, clear: bool) -> Result<String, Str
         Err(reason) if reason.starts_with("JOY1 sequence disagrees") => {}
         other => return Err(format!("early-read control returned {other:?}")),
     }
-    let rendered = drive(core, &composer, None, 64, clear, true)?;
+    let rendered = drive(core, &composer, None, 64, clear, Some(pad_buttons))?;
     verify_pad_samples(&rendered.wram, run.frames)?;
     if rendered.wram.get(0x10) != Some(&1) { return Err("composer did not finish".into()); }
     let mut previous = 0;
