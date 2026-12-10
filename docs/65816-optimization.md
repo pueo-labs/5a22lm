@@ -34,8 +34,8 @@ A cycle count is therefore not enough. Each kernel below is counted byte by byte
 
 From the WDC opcode table notes ([source] WDC, notes 1, 2, 4 and 8):
 
-- **16-bit data (M=0 or X=0) adds 1 cycle** to every instruction that moves data through that register, and 1 byte to immediates.
-- **`REP` and `SEP` are 3 cycles** each (one opcode, one operand, one internal). A width flip and flop inside a loop is 6 cycles, 36 master clocks.
+- **16-bit operands (M=0 or X=0) add a data-high cycle** on entries marked with WDC note 1. A 16-bit immediate also needs one more instruction byte. Implied transfers such as TAX remain two cycles (Table 5-7, entry 19a).
+- **`REP` and `SEP` are 3 cycles** each (one opcode, one operand, one internal). A width flip and flop takes six CPU cycles. With four instruction bytes fetched from FastROM and two internal cycles this totals 36 master clocks. SlowROM instruction fetches raise that total to 44.
 - **The direct-page penalty is 1 cycle whenever the low byte of D (DL) is not zero.** It applies to every direct-page mode. A page-aligned D costs nothing.
 - **Indexed absolute and `(dp),Y` reads add 1 cycle when X=0** (16-bit index), or when the index crosses a page, or on any write (note 4). With 8-bit index registers, `abs,X` and `abs,Y` reads cost the same as plain `abs` unless a page is crossed. `dp,X` has no such cycle. elya-snes measured this as a 20% cut from narrowing the index registers on a gather kernel ([reported]).
 - **A and the index registers have separate width flags.** The best inner loops below run M=0 (16-bit A) and X=1 (8-bit X and Y) for a whole matrix, with zero width changes inside it ([derived] from the notes above; [reported] elya-snes reached the same split).

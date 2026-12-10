@@ -14,21 +14,19 @@ jobs:
     name: Rust host and 65816 blank LoROM
     runs-on: ubuntu-latest
     env:
+      RUSTUP_TOOLCHAIN: stable
       CC65_COMMIT: 555282497c3ecf8b313d87d5973093af19c35bd5
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Install Rust stable when the runner has none
+      - name: Select current stable Rust and record the build host
         run: |
-          if ! command -v cargo >/dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
-          fi
-          if command -v rustup >/dev/null 2>&1; then
-            rustup component add clippy
-          fi
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustup toolchain install stable --profile minimal --component clippy --no-self-update
+          rustc --version --verbose
+          cargo --version
+          cargo clippy --version
 
       - name: Cache Rust cargo dependencies
         uses: actions/cache@v6
@@ -36,8 +34,7 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            tools/5a22lm-cli/target
-          key: cargo-${{ runner.os }}-${{ hashFiles('tools/5a22lm-cli/Cargo.lock') }}
+          key: cargo-sources-v1-${{ runner.os }}-${{ hashFiles('tools/5a22lm-cli/Cargo.lock') }}
 
       - name: Cache pinned cc65 toolchain
         id: cc65-cache
@@ -60,6 +57,7 @@ jobs:
           echo "$HOME/.local/cc65/bin" >> "$GITHUB_PATH"
           ~/.local/cc65/bin/ca65 --version
           ~/.local/cc65/bin/ld65 --version
+          sha256sum ~/.local/cc65/bin/{ca65,ld65}
 
       - name: Test, lint, and run the Wave 2 pipeline
         run: |
@@ -68,3 +66,4 @@ jobs:
           cargo build --release --manifest-path tools/5a22lm-cli/Cargo.toml
           tools/5a22lm-cli/target/release/5a22lm-cli all
           tools/5a22lm-cli/target/release/5a22lm-cli rom-check build/blank.sfc
+          sha256sum build/blank.sfc

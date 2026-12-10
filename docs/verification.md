@@ -1,0 +1,35 @@
+# Reproducing the stock platform checks
+
+Run these commands from the repository root. The host requires Rust and the
+project's ca65 and ld65. The executable is under the CLI crate's target
+directory. The [lineage verification guide](https://github.com/pueo-labs/ricohlm/blob/main/docs/verification.md)
+is the starting point for the parity tiers.
+
+```sh
+cargo test --manifest-path tools/5a22lm-cli/Cargo.toml
+cargo clippy --manifest-path tools/5a22lm-cli/Cargo.toml --all-targets -- -D warnings
+cargo build --release --manifest-path tools/5a22lm-cli/Cargo.toml
+cli=tools/5a22lm-cli/target/release/5a22lm-cli
+"$cli" all
+"$cli" rom-check build/blank.sfc
+```
+
+The public CI job runs the model-free cases, logs its Rust host triple,
+assembler and linker hashes, and hashes the exact checked blank image.
+A green job covers the synthetic inputs in that revision. Checkpoint tests
+require local pinned files in `models/`. The full emulator checks also
+require locally installed libretro cores.
+
+| Question | Run after building | Evidence |
+| --- | --- | --- |
+| Does the integer host stay close to float? | `"$cli" t3` | T3 top-1 agreement, KL and saturation counts on the pinned checkpoint. |
+| Do the packed data fit? | `"$cli" layout` | Logical range readback, bank addresses and image capacity. |
+| Does the full tokenizer run on cartridge? | `"$cli" tokenize --text "Once upon a time" --emu` | Exact ID sequence from the independent cores that expose WRAM. Only the pinned tokenizer is needed. |
+| Do the banked Wq and W2 rows match the integer forward pass? | `"$cli" projection --scaled --kernel chain --position 50 --emu` | Both stock mappings, every raw and scaled row, saturation count. Repeat at positions 0 and 255. Host supplies the two input activations. |
+| Does the rendered screen or an arithmetic control regress? | `"$cli" emu` | Cold title and pad pixels, result windows, planted checks and labeled timing spans. A core with no exported WRAM contributes framebuffer evidence only. |
+
+The next parity gates are the first complete layer trace (T1), followed by
+a cartridge-generated token and repeatable token sequences (T2). The stock
+hardware receipt also needs board and region, cartridge and memory setup,
+image digest, input sequence and output IDs. See the [wave plan](../ROADMAP.md)
+and [measured projection and attention bounds](math.md).

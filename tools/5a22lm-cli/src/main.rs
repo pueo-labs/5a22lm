@@ -1,5 +1,5 @@
 //! Offline host CLI for 5a22lm. Verbs: doctor, audit, hygiene, build,
-//! rom-check, mac-check, layout, projection, convert, t3, t0, fixup, prefill, context, tools,
+//! rom-check, mac-check, layout, tokenize, projection, convert, t3, t0, fixup, prefill, context, tools,
 //! prefix, stress, agent, emu, and all.
 
 mod agent;
@@ -78,7 +78,7 @@ fn dispatch() -> Result<(), String> {
         "emu" => finish("emu", json, emu::check(&repo)),
         "all" => cmd_all(&repo, json),
         other => Err(format!(
-            "unknown verb '{other}'. Verbs: doctor, audit, hygiene, build, rom-check, mac-check, layout, projection, convert, t3, t0, fixup, prefill, context, tools, prefix, stress, agent, emu, all"
+            "unknown verb '{other}'. Verbs: doctor, audit, hygiene, build, rom-check, mac-check, layout, tokenize, projection, convert, t3, t0, fixup, prefill, context, tools, prefix, stress, agent, emu, all"
         )),
     }
 }

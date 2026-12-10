@@ -22,7 +22,7 @@ This document lists every feature `ricohlm` has and the SNES counterpart planned
 | 8 | [`docs/math.md`](https://github.com/pueo-labs/ricohlm/blob/main/docs/math.md) | [docs/math.md](math.md) | 1 | planned (docs) | Signed multiply, so no offset-binary correction. Adds a model-sizing survey (section 5). |
 | 9 | [`docs/research.md`](https://github.com/pueo-labs/ricohlm/blob/main/docs/research.md) | [docs/research.md](research.md) | 1 | planned (docs) | Sources merged in (ricohlm keeps sources inside research too). |
 | 10 | [`docs/prior-art.md`](https://github.com/pueo-labs/ricohlm/blob/main/docs/prior-art.md) | [docs/prior-art.md](prior-art.md) | 1 | planned (docs) | none |
-| 11 | [`docs/verification.md`](https://github.com/pueo-labs/ricohlm/blob/main/docs/verification.md) | verification receipts | 5 | planned | Written when receipts exist. |
+| 11 | [`docs/verification.md`](https://github.com/pueo-labs/ricohlm/blob/main/docs/verification.md) | verification receipts | 5 | partial | [Stock verification](verification.md) covers the exact checks. T1, T2 and a console receipt remain open. |
 | 12 | [`docs/harness-and-evals.md`](https://github.com/pueo-labs/ricohlm/blob/main/docs/harness-and-evals.md) | harness and evals | 17 to 20 | planned | Larger context makes longer stress runs possible. |
 | 13 | [`docs/kit-guide.md`](https://github.com/pueo-labs/ricohlm/blob/main/docs/kit-guide.md) | 65816 kit guide | 10 | planned | WRAM workspace and DMA copy contracts. |
 | 14 | [`docs/captures.md`](https://github.com/pueo-labs/ricohlm/blob/main/docs/captures.md) gallery | capture gallery | 9 | planned | SNES resolutions (256x224). |
