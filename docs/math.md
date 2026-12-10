@@ -515,3 +515,20 @@ On Tim the exact-mass control lost eight float top-1 agreements. The
 production cartridge keeps nearest-byte rounding. Both alternatives are
 host experiments. Cartridge timing, held-out retention, and the effect on
 individual value-mix channels remain open under #46.
+
+The cartridge computes the softmax numerator as
+`(w << 8) - w + floor(Z/2)` in two words. For at most 256 keys,
+`w <= 65535`, `Z <= 16776960`, and the numerator is at most
+25,099,905. An unsigned comparison skips the division exactly when the
+rounded byte would be zero, including odd denominators. Every LUT weight
+still contributes to Z. All nonzero V mantissas still participate in the
+minimum-exponent reduction. Once that minimum is known, a byte probability
+times a byte mantissa is at most 65,025, below the 65,536 needed to round
+up at exponent gap 9. Larger gaps also contribute exactly zero.
+
+In the 35-position FastROM Lily DMA replay, T1/T2 matched on Mesen-S and
+Snes9x with the same 32 IDs, CRC 2162 and 11,900 KV bytes. The two cores
+agreed on 24,216 emulator frames for the previous kernel and 22,732 for
+the exact cutoff. The optimized ROM digest is
+`bef4563e270b57ccaea1d8d9e62853c31dae542d2f7e588e1287c786f839c21c`.
+This measures the entire fixed-scene run through the last decision.

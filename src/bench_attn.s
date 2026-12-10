@@ -941,29 +941,46 @@ EXP_OFF = 2048
     .i16
     asl a
     tax
-    sep #$20
-    .a8
-    lda a:$0400, x
+    ; Compute 255*w as (w << 8) - w in two 16-bit halves.
+    lda a:$0400,x
     sta a:$0020
-    lda a:$0401, x
-    sta a:$0021
-    lda #255
-    sta a:$0022
-    stz a:$0023
-    jsr mul_u16
+    xba
+    and #$00ff
+    sta a:$0032
+    lda a:$0020
+    xba
+    and #$ff00
+    sec
+    sbc a:$0020
+    sta a:$0030
+    lda a:$0032
+    sbc #0
+    sta a:$0032
     clc
-    lda a:$0024
+    lda a:$0030
     adc a:$0080
     sta a:$0030
-    lda a:$0025
-    adc a:$0081
-    sta a:$0031
-    lda a:$0026
+    lda a:$0032
     adc a:$0082
     sta a:$0032
-    lda a:$0027
-    adc a:$0083
-    sta a:$0033
+    ; A rounded numerator below Z has quotient zero. Keep its original
+    ; LUT weight in Z and its V exponent in the later alignment pass.
+    cmp a:$0062
+    bcc @zero_prob
+    bne @nonzero_prob
+    lda a:$0030
+    cmp a:$0060
+    bcs @nonzero_prob
+@zero_prob:
+    sep #$30
+    .a8
+    .i8
+    lda #0
+    bra @pbyte
+@nonzero_prob:
+    sep #$30
+    .a8
+    .i8
     lda a:$0060
     sta a:$0034
     lda a:$0061
@@ -1139,7 +1156,8 @@ EXP_OFF = 2048
     lda a:$1000, x
     sec
     sbc a:$00c0
-    cmp #16
+    ; 255*255 is below the first rounding threshold for gap 9.
+    cmp #9
     bcc @live
     jmp @keynext
 @live:

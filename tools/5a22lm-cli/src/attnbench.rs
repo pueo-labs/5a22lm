@@ -491,7 +491,24 @@ mod arithmetic_controls {
                     let got = av_pw(p as i64, m as u8, gap, 0);
                     assert_eq!(got, want as i64);
                     assert_eq!(got == 0, 2 * product < divisor);
+                    if gap >= 9 {
+                        assert_eq!(got, 0);
+                    }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn rounded_probability_cutoff_matches_division_at_odd_and_even_boundaries() {
+        for w in 0..=u16::MAX {
+            let product = u32::from(w) * 255;
+            let halfway = product * 2;
+            for z in [halfway.saturating_sub(1), halfway, halfway + 1, 256 * 65535] {
+                if z == 0 { continue; }
+                let numerator = product + z / 2;
+                assert_eq!(numerator < z, halfway < z);
+                assert_eq!(numerator < z, numerator / z == 0);
             }
         }
     }
