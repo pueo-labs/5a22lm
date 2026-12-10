@@ -285,8 +285,8 @@ legal result. The diagnostic checks the unshifted accumulator as well as all
 eight output lanes. A host regression checks all 2,097,152 combinations of
 byte probability, byte mantissa and alignment gap 0 through 31 against
 unsigned quotient and remainder rounding. Gaps of at least nine always yield
-zero. The runtime keeps its baseline arithmetic pending measurements on
-checkpoint data with ordinary display work.
+zero. The cartridge uses the exact probability and gap cutoffs. The checkpoint and
+visible replay measurements appear below under the attention mass study.
 
 ### Direct page with a visible Mode 1 backdrop
 
@@ -532,6 +532,26 @@ agreed on 24,216 emulator frames for the previous kernel and 22,732 for
 the exact cutoff. The optimized ROM digest is
 `bef4563e270b57ccaea1d8d9e62853c31dae542d2f7e588e1287c786f839c21c`.
 This measures the entire fixed-scene run through the last decision.
+
+On five 256-position float-greedy histories, `mass-study` counts the first
+applicable rejection for each stock value-mix term. The prompts were
+"Once upon a time", "One day, a little", "Lily had a", "Tim went to the",
+and "There was a big". Instrumented and ordinary Rust produced identical
+Q9 logits at every position and identical final KV bytes in all five runs.
+
+| Layer | Zero probability | Zero mantissa | Gap at least 9 after the first two checks | Rounded to zero below gap 9 | Contributing terms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0 | 1,053,999 | 0 | 0 | 58,507 | 203,334 |
+| 1 | 1,188,912 | 0 | 0 | 28,218 | 98,710 |
+| 2 | 1,059,436 | 0 | 0 | 88,666 | 167,738 |
+| 3 | 1,126,815 | 0 | 0 | 63,833 | 125,192 |
+| 4 | 907,306 | 0 | 0 | 132,716 | 275,818 |
+
+The gap check alone eliminated no additional terms on these trajectories.
+The zero-probability branch skipped division for 5,336,468 terms. Consequently
+the combined native frame measurement above cannot be credited to the gap
+check. These counts describe the arithmetic, independent of the cartridge's
+physical KV layout or the number of bus reads it performs.
 
 ### Teacher-forced quality by retained context
 

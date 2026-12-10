@@ -24,7 +24,7 @@ pub(crate) struct Study {
     bands: [Band; 4],
     worst: (i32, usize, usize, usize),
     peak_acc: u64,
-    terms: [u64; 5],
+    terms: [[u64; 6]; 5],
 }
 
 impl Study {
@@ -34,7 +34,7 @@ impl Study {
             bands: Default::default(),
             worst: (0, 0, 0, 0),
             peak_acc: 0,
-            terms: [0; 5],
+            terms: [[0; 6]; 5],
         }
     }
 
@@ -89,24 +89,28 @@ impl Study {
 
     pub(crate) fn observe_term(
         &mut self,
+        layer: usize,
         p: i64,
         mantissa: u8,
         exponent: u8,
         min: u8,
         weight: i64,
     ) {
+        if !matches!(self.mode, Mode::Nearest) { return; }
         let class = if p == 0 {
             0
         } else if mantissa == 0 {
             1
         } else if exponent - min >= 16 {
             2
-        } else if weight == 0 {
+        } else if exponent - min >= 9 {
             3
-        } else {
+        } else if weight == 0 {
             4
+        } else {
+            5
         };
-        self.terms[class] += 1;
+        self.terms[layer][class] += 1;
     }
 
     pub(crate) fn observe_acc(&mut self, acc: &[i64; 8]) {
@@ -198,7 +202,10 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
         }
         write!(out,"\n{mode:?}: float top-1 {float_agree}/256, stock top-1 {stock_agree}/256, max logit drift {max_logit_drift} Q9, residual saturations {}, other saturations {}, peak absolute AV accumulator {}, instrumented host {millis} ms.",model.residual_sat,model.other_sat,study.peak_acc).unwrap();
         if matches!(mode, Mode::Nearest) {
-            writeln!(out,"\nAV terms (zero probability, zero mantissa, exponent gap >=16, rounded to zero, live): {:?}.",study.terms).unwrap();
+            writeln!(out,"\nAV terms by layer (zero probability, zero mantissa, gap >=16, gap 9..15, other rounded zero, live):").unwrap();
+            for (layer, classes) in study.terms.iter().enumerate() {
+                writeln!(out, "Layer {layer}: {classes:?}").unwrap();
+            }
             for (i, b) in study.bands.iter().enumerate() {
                 write!(out,"\nPositions {}..{}: {} rows, mass error {}..{}, mean absolute {:.3}, zero bytes {}/{}.",i*64,i*64+63,b.rows,b.min,b.max,b.abs_error as f64/b.rows as f64,b.zero,b.entries).unwrap();
             }

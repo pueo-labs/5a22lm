@@ -1436,7 +1436,7 @@ impl IntTransformer {
                         let ts = l * stride + t;
                         let pw = av_pw(pt, self.v_cache_m[ts], self.v_cache_e[ts], min_ev);
                         if let Some(s) = study.as_deref_mut() {
-                            s.observe_term(pt,self.v_cache_m[ts],self.v_cache_e[ts],min_ev,pw);
+                            s.observe_term(l,pt,self.v_cache_m[ts],self.v_cache_e[ts],min_ev,pw);
                         }
                         if pw == 0 {
                             continue;
