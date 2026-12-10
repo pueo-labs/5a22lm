@@ -615,7 +615,7 @@ fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
 }
 
 /// RGB PNG, no interlace, stored deflate blocks. No extra crate.
-fn encode_png(image: &RgbImage) -> Result<Vec<u8>, String> {
+pub(crate) fn encode_png(image: &RgbImage) -> Result<Vec<u8>, String> {
     let width = image.width as usize;
     let height = image.height as usize;
     if width == 0 || height == 0 || image.rgb.len() != width * height {

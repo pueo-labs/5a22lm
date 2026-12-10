@@ -538,12 +538,12 @@ VERBS:
             real controller sequences with the on-cartridge tokenizer (6 to 256 positions).
   snes9x-check --core <libretro.so> [--json]
             Cold boot the title, reject a swapped title and verify scalar kernel outputs.
-  midnight-check [--model-on] [--core <libretro.so>] [--capture <file.ppm>] [--json]
+  midnight-check [--model-on] [--core <libretro.so>] [--capture <file.png|file.ppm>] [--json]
   tile-spans --setup <clocks> --cell <clocks> --dirty <sorted cells in one row>
   game-maker lineage --source <sibling game directory> --out <new plan file>
   game-maker scaffold --project <new-directory>
   game-maker verify --project <directory> --core <libretro.so> --out <new-directory>
-  notice-check --core <libretro.so> [--capture <file.ppm>] [--json]
+  notice-check --core <libretro.so> [--capture <file.png|file.ppm>] [--json]
             Check the village postings, evidence, ending and original room pixels.
   lifecycle [--core <libretro.so>] [--json]
             Run the shared ABI fixture at two WRAM direct pages.

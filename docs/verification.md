@@ -296,3 +296,18 @@ The 32 KiB authored archive initializes the full 2048-byte BG1 tilemap. On later
 Run `notice-check --core <library>`. The route checks every room pixel, the key text rows, clue ownership, refusal of a bogus source and the exact transferred byte count calculated independently from the expected captions. For ROM `2e91648554934b901a856783d88fbfc1350d6d25a8d760a0af99404ab0775c9e`, the six active updates transfer 50, 74, 50, 78, 80 and 44 bytes. The largest update is the return to Mira, previously a full 2048-byte transfer. Its latched interval is scanline 225 dot 25 through 226 dot 254 in Snes9x and scanline 225 dot 26 through 226 dot 256 in Mesen-S. Every sampled transfer finished in NTSC VBlank on both cores. These are emulator counters spanning setup, DMA and loop work. Production of the queue occurs before the opening latch.
 
 For a proposed row schedule, use `tile-spans --setup 48 --cell 16 --dirty 1,2,6,7,8,20,21,30`. With those illustrative clock costs, the optimal spans are 1 through 8, 20 through 21 and 30 alone. They cost 320 units versus 512 for isolated cells and 560 for the full row. The offline tool only combines cells in one legal row. The native game uses the simpler one-span-per-changed-row rule measured above.
+
+### Playable scene captures
+
+The README shows the actual emulator framebuffer at frame 48 of each authored route. Both were recorded from the Mesen-S libretro core with SHA256 `019a4ff2cd8d8c5284dc707934f6663d04ca674030ab0e54ae4adab8526739d7`. The CLI removes overscan and writes lossless native-size RGB. The images contain the cartridge's original generated tiles, font and captions. They need no model or external artwork.
+
+```sh
+cli=tools/5a22lm-cli/target/release/5a22lm-cli
+core=/usr/lib/libretro/mesen-s_libretro.so
+"$cli" midnight-check --core "$core" --capture build/cape-orion-frame.png
+"$cli" notice-check --core "$core" --capture build/notice-frame.png
+cmp docs/screens/cape-orion.png build/cape-orion-frame.png
+cmp docs/screens/notices.png build/notice-frame.png
+```
+
+For Cape Orion the ROM SHA256 is `76797f9a94b4efcac647e60e7a2fa484a2c47c760d9e5b190586c28690a63f34`. The notice cartridge digest and transfer measurements are above. The capture destination must be new. Use the same core for byte-identical RGB; replay logic tolerates native five-bit color expansion differences between cores.

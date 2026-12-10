@@ -92,8 +92,10 @@ pub(crate) fn verify_caption(
 }
 
 pub(crate) fn publish_capture(frame: &crate::emu::RgbImage, path: &Path) -> Result<(), String> {
-    if path.extension().and_then(|s| s.to_str()) != Some("ppm") {
-        return Err("capture must end in .ppm".into());
+    match path.extension().and_then(|s| s.to_str()) {
+        Some("png") => return rombuild::publish_file(path, &crate::emu::encode_png(frame)?, false),
+        Some("ppm") => (),
+        _ => return Err("capture must end in .png or .ppm".into()),
     }
     let mut data = b"P6\n256 224\n255\n".to_vec();
     for pixel in &frame.rgb {

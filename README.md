@@ -2,26 +2,25 @@
 
 **A stock Super Nintendo inference project in hand-written 65816 assembly.** A 512 KiB diagnostic LoROM runs all five transformer layers, keeps the attention cache in SNES work RAM and feeds each generated token back into the next step. SlowROM and FastROM both begin with token IDs 403 and 407.
 
-The stock Ricoh 5A22 (a 65C816 core) is planned to run the unmodified TinyStories `stories260K` checkpoint in int8 on a plain LoROM cartridge (SlowROM or FastROM), with no cloud API, no MCU, and no FPGA coprocessor. Tokens4SNES (formerly `5a22lm`) is the SNES sibling of [`ricohlm`](https://github.com/pueo-labs/ricohlm), which runs the same checkpoint on a NES, and starts from it: same checkpoint, same quantization rule, same parity ladder, same structure. The SNES adds a signed hardware multiplier in the PPU, 128 KiB of work RAM, DMA and HDMA, and plain cartridge ROM mapping with no bank-switching hardware.
+The cartridge runs the unmodified TinyStories `stories260K` checkpoint in int8 using the stock Ricoh 5A22 and plain LoROM mapping (SlowROM or FastROM), with no cloud API, no MCU, and no FPGA coprocessor. Tokens4SNES (formerly `5a22lm`) is the SNES sibling of [`ricohlm`](https://github.com/pueo-labs/ricohlm), which runs the same checkpoint on a NES, and starts from it: same checkpoint, same quantization rule, same parity ladder, same structure. The SNES adds a signed hardware multiplier in the PPU, 128 KiB of work RAM, DMA and HDMA, and plain cartridge ROM mapping with no bank-switching hardware.
 
-> **Playable now.** The stock terminal accepts controller input, encodes it with the 512-piece tokenizer and streams generated text from all five transformer layers. B returns to the draft during inference. A 256-position FastROM replay matched the Rust reference, Mesen-S and Snes9x through the final token, with 87,040 live KV bytes and a token CRC of `74F4`. The first Midnight Signal cartridge plays both authored English endings on the SNES. The remaining waves, including game narration and the broader agent kit, are tracked in [ROADMAP.md](ROADMAP.md). Physical-console testing can follow the emulator work. See [verification receipts](docs/verification.md).
+> **Playable now.** The stock terminal accepts controller input, encodes it with the 512-piece tokenizer and streams generated text from all five transformer layers. B returns to the draft during inference. A 256-position FastROM replay matched the Rust reference, Mesen-S and Snes9x through the final token, with 87,040 live KV bytes and a token CRC of `74F4`. Midnight Signal has two English endings, an optional eight-token live radio line and a battery-backed log. Village Notice Board is the first independent game built against the reusable 65816 story controller. The remaining games and runtime work are tracked in [ROADMAP.md](ROADMAP.md). Physical-console testing can follow the emulator work. See [verification receipts](docs/verification.md).
 
 > **Independent homebrew, made with love for the SNES.** Tokens4SNES is not affiliated with, sponsored by, endorsed by, or licensed by Nintendo. SNES and Super Famicom identify the compatibility targets only. Build locally from source and verified inputs; no commercial game ROMs, Nintendo firmware, logos, or assets are required.
 
-## Picture
+## From the cartridges
 
-Two cartridges draw a picture. These frames are mesen-s screenshots, with overscan removed and each pixel doubled. The field is BGR555 `$38C2`, the ink is `$433D`, the shadow is `$1840`, and the cursor is `$129F`.
+| Cape Orion, Midnight Signal | Village Notice Board |
+| --- | --- |
+| ![A lighthouse beam sweeps the water as the operator reads three pulses from an old tape](docs/screens/cape-orion.png) | ![Three paper notices hang above a copper kettle as Mira waits by the doorway](docs/screens/notices.png) |
 
-| ![Blank LoROM, 5A22LM in cream on a blue field](docs/screens/boot.png) | ![Pad bench, scripted keyboard, gold cursor on M](docs/screens/pad.png) |
-| ![The title from that blank frame](docs/screens/title.png) | ![The gold cursor from that pad frame](docs/screens/cursor.png) |
-
-The pad bench draws AGENT, the prompt PAD, SCRIPT, NO MODEL, and NO TIME. The games are not built. Neither pictured ROM contains model weights. These frames are not a console photo. The checks behind them are in [docs/feature-parity.md](docs/feature-parity.md).
+These are native 256 by 224 Mesen-S frames taken after controller input on the authored cartridges. Read the [capture recipes](docs/verification.md#playable-scene-captures) or build either scene below. The earlier [blank boot](docs/screens/boot.png) and [keyboard diagnostic](docs/screens/pad.png) are preserved as platform references.
 
 ## Highlights
 
 - **Same model, same rule as ricohlm:** unmodified `stories260K`, int8 per-row scales. The first greedy choice matches the Rust integer reference. The sequence diagnostic checks every greedy choice and every stored key/value record against Rust.
 - **Estimated speed, not measured:** about 2.6 s/token (FastROM, tuned PPU multiplier) to 4.8 s/token (SlowROM, textbook form) at position 50, at the 5% overhead assumption. The same clocks at ricohlm's 15% are about 2.8 to 5.2 s. ricohlm measured 15.1 to 21.9 s/token in emulation ([docs/math.md](docs/math.md) section 4).
-- **Longer context:** 256 positions planned in 128 KiB WRAM, against 84 on the NES.
+- **Longer context:** the 256-position terminal keeps 87,040 bytes of packed KV in the stock 128 KiB WRAM. The NES baseline used 84 positions.
 - **Same games, SNES picture, full agent harness:** every ricohlm cartridge comes back as a Super version, redrawn with 4bpp layers and sprites. The terminal and Midnight Signal use that same period palette. The agent work is context, constrained tools, and evals, not a chat box ([docs/feature-parity.md](docs/feature-parity.md)).
 - **Honest prior art:** not the first language model on a SNES. [elya-snes](https://github.com/Scottcjn/elya-snes) runs a custom-trained ternary model at a reported several tokens per second. The question here is ricohlm's: can a standard open Llama checkpoint run as published? ([docs/prior-art.md](docs/prior-art.md))
 
