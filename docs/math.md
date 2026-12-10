@@ -234,3 +234,9 @@ Run `projection --timing --kernel FORM --phase N` for each of `textbook`, `word`
 At these inputs the compact chain crosses fewer scanlines and keeps one byte per weight. The word form would use 518,656 bytes for the entire checkpoint's weights before scales, tables, code or graphics. These results support testing compact rows for the first token. Direct-page placement, bank transitions, other inputs and timing while a player interacts still need separate evidence.
 
 For #28, `layout` packs and reads back 288,067 canonical bytes in memory. The 512 KiB candidate reserves all of bank 00 and uses nine data banks. Matrix and scale ranges, header reservation and space for the presentation are listed in [the architecture map](architecture.md#2-rom-allocation-512-kib-lorom-16-x-32-kib-banks).
+
+### Executing from the compact bank map
+
+`projection --banked --kernel chain --timing` places the entire canonical payload in the 512 KiB candidate and links the instrumented code in bank 00. It reads all 4,096 Wq weights starting at $03:D600 and all 11,008 W2 weights at $03:AB00. FastROM executes in bank $80 and reads the same ranges through $83. The host trace checks every weight read in order against that mapping. Each matrix restores DBR to the code bank on return. The linker inputs assert that the entire matrix fits its window. The scale blocks are present but this probe returns raw sums.
+
+At the 620-count start, T0 passed all 128 raw sums on mesen-s and snes9x in both mappings. The SlowROM image SHA-256 is `67a419218831f1fb853f2e902d7296ddd3a42de1d5f398e382aed742f2cc30ac`; the FastROM image SHA-256 is `8ab1064705590cc4ec8a64f68ad7c71bb283f62f62d24a758b197702da79c3fb`. No image or checkpoint is distributed.

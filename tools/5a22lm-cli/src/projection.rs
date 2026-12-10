@@ -3,7 +3,7 @@ use crate::{
     audit::find_tool,
     convert,
     cpu::{Cpu, RunOptions},
-    emu, flag_path, mac,
+    emu, flag_path, layout, mac,
     macbench::run_tool,
     ref_model::IntTransformer,
     scratch::Scratch,
@@ -51,16 +51,39 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
         Some(Some("chain")) => Kernel::Chain,
         _ => return Err("--kernel requires textbook, word or chain".into()),
     };
+    let packed = if args.iter().any(|a| a == "--banked") {
+        if kernel == Kernel::Word {
+            return Err("word weights exceed the compact allocation".into());
+        }
+        Some(layout::from_tables(temp.path())?)
+    } else {
+        None
+    };
     for fast in [false, true] {
-        let (rom, sums) = build(repo, temp.path(), fast, timed, phase, kernel, matrices)?;
-        let cpu = Cpu::run(
-            &rom,
-            &RunOptions {
-                fast: false,
-                nmi_at: None,
-                bad_nmi: false,
+        let (rom, sums) = build(
+            repo,
+            temp.path(),
+            &Build {
+                fast,
+                timed,
+                phase,
+                kernel,
+                packed: packed.as_ref(),
             },
+            matrices,
         )?;
+        let opts = RunOptions {
+            fast: false,
+            nmi_at: None,
+            bad_nmi: false,
+        };
+        let cpu = if let Some(pack) = &packed {
+            let traced = Cpu::run_traced(&rom, &opts)?;
+            check_banks(&traced, pack, fast)?;
+            traced
+        } else {
+            Cpu::run(&rom, &opts)?
+        };
         compare(&cpu.wram, &sums)?;
         let mode = if fast { "FastROM" } else { "SlowROM" };
         lines.push(format!(
@@ -111,6 +134,28 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
     Ok(lines.join("\n"))
 }
 
+fn check_banks(cpu: &Cpu, pack: &layout::Packed, fast: bool) -> Result<(), String> {
+    let mirror = if fast { 0x80 } else { 0 };
+    let mut reads = cpu.rom_reads.iter().filter(|r| r.op == 0xbd);
+    for (key, len) in [("l0_wq weights", 64 * 64), ("l0_w2 weights", 64 * 172)] {
+        let base = *pack.offsets.get(key).ok_or("missing weight range")?;
+        for off in base..base + len {
+            let read = reads.next().ok_or("missing indexed weight read")?;
+            let bank = mirror + (off / 32768) as u8;
+            let addr = 0x8000 + (off % 32768) as u16;
+            if (read.op_bank, read.bank, read.addr) != (mirror, bank, addr) {
+                return Err(format!(
+                    "{key}: expected data at ${bank:02X}:${addr:04X}, got {read:?}"
+                ));
+            }
+        }
+    }
+    if reads.next().is_some() {
+        return Err("extra indexed weight read".into());
+    }
+    Ok(())
+}
+
 // A frame serial referenced to line zero, derived from the VBlank NMI.
 #[derive(Debug)]
 struct Stamp {
@@ -156,15 +201,27 @@ impl Stamp {
     }
 }
 
-fn build(
-    repo: &Path,
-    scratch: &Path,
+struct Build<'a> {
     fast: bool,
     timed: bool,
     phase: Option<u16>,
     kernel: Kernel,
+    packed: Option<&'a layout::Packed>,
+}
+
+fn build(
+    repo: &Path,
+    scratch: &Path,
+    options: &Build<'_>,
     matrices: [(&[i8], &[i8]); 2],
 ) -> Result<(Vec<u8>, Vec<i32>), String> {
+    let Build {
+        fast,
+        timed,
+        phase,
+        kernel,
+        packed,
+    } = *options;
     let ca = find_tool("ca65")?;
     let ld = find_tool("ld65")?;
     let src = repo.join("src/bench_projection.s");
@@ -192,6 +249,21 @@ fn build(
     if let Some(ref def) = delay {
         args.extend(["-D", def]);
     }
+    let mut bank_defs = Vec::new();
+    if let Some(pack) = packed {
+        bank_defs.push("BANKED".to_string());
+        for (name, key) in [("WQ", "l0_wq weights"), ("W2", "l0_w2 weights")] {
+            let off = *pack.offsets.get(key).ok_or("missing packed projection")?;
+            bank_defs.push(format!(
+                "{name}_BANK={}",
+                off / 32768 + if fast { 128 } else { 0 }
+            ));
+            bank_defs.push(format!("{name}_ADDR={}", 32768 + off % 32768));
+        }
+    }
+    for def in &bank_defs {
+        args.extend(["-D", def]);
+    }
     args.push(path(&src)?);
     run_tool(&ca, &args)?;
     run_tool(&ld, &["-C", path(&cfg)?, "-o", path(&out)?, path(&obj)?])?;
@@ -206,10 +278,16 @@ fn build(
         if weights.len() != 64 * width || input.len() != width {
             return Err("projection shape mismatch".into());
         }
-        for (data, stride) in [
+        for (index, (data, stride)) in [
             (weights, if kernel == Kernel::Word { 2 } else { 1 }),
             (input, 1),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if packed.is_some() && index == 0 {
+                continue;
+            }
             let end = cursor + stride * data.len();
             if end > 0x7fc0 {
                 return Err("projection payload crosses the header".into());
@@ -224,6 +302,9 @@ fn build(
             cursor = end;
         }
         sums.extend(weights.chunks_exact(width).map(|row| mac::dot(row, input)));
+    }
+    if let Some(pack) = packed {
+        rom.extend_from_slice(&pack.image[32768..]);
     }
     sfc::fix_lorom_checksum(&mut rom)?;
     if sfc::inspect(&rom)?.fastrom != fast {
@@ -267,6 +348,60 @@ mod tests {
     }
 
     #[test]
+    fn both_mirrors_read_the_complete_packed_weight_ranges() {
+        let dir = Scratch::new("projection-banks").unwrap();
+        let repo = crate::rombuild::repo_root_from_manifest();
+        let weights = (0..convert::WEIGHT_BYTES)
+            .map(|n| (n ^ (n >> 8)) as u8)
+            .collect::<Vec<_>>();
+        let pack = layout::plan(
+            &weights,
+            &vec![1; convert::SCALE_BYTES],
+            &[2; convert::NORM_BYTES],
+            &[3; convert::LUT_BYTES],
+            &[4; 6227],
+        )
+        .unwrap();
+        let wq: Vec<i8> = weights[32768..32768 + 4096]
+            .iter()
+            .map(|&x| x as i8)
+            .collect();
+        let w2_start = 32768 + 4096 + 2048 + 2048 + 4096 + 11008 + 11008;
+        let w2: Vec<i8> = weights[w2_start..w2_start + 11008]
+            .iter()
+            .map(|&x| x as i8)
+            .collect();
+        for fast in [false, true] {
+            let opts = Build {
+                fast,
+                timed: true,
+                phase: None,
+                kernel: Kernel::Chain,
+                packed: Some(&pack),
+            };
+            let (rom, sums) = build(
+                &repo,
+                dir.path(),
+                &opts,
+                [(&wq, &[17; 64]), (&w2, &[-29; 172])],
+            )
+            .unwrap();
+            let cpu = Cpu::run_traced(
+                &rom,
+                &RunOptions {
+                    fast: false,
+                    nmi_at: None,
+                    bad_nmi: false,
+                },
+            )
+            .unwrap();
+            check_banks(&cpu, &pack, fast).unwrap();
+            assert!(check_banks(&cpu, &pack, !fast).is_err());
+            compare(&cpu.wram, &sums).unwrap();
+        }
+    }
+
+    #[test]
     fn both_mappings_match_positive_and_negative_overflows() {
         let dir = Scratch::new("projection-test").unwrap();
         let repo = crate::rombuild::repo_root_from_manifest();
@@ -279,10 +414,13 @@ mod tests {
             let (rom, sums) = build(
                 &repo,
                 dir.path(),
-                fast,
-                false,
-                None,
-                kernel,
+                &Build {
+                    fast,
+                    timed: false,
+                    phase: None,
+                    kernel,
+                    packed: None,
+                },
                 [(&wq, &[127; 64]), (&w2, &[127; 172])],
             )
             .unwrap();

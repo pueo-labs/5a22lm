@@ -62,7 +62,7 @@ again:
 .endproc
 .endif
 
-.macro projection weights, vector, width, result
+.macro projection weights, vector, width, result, data_bank
 .local copy, row, term, positive, sign, keep, negative, correction
     .a8
     .i16
@@ -84,6 +84,11 @@ copy:
     iny
     cpy #width
     bne copy
+.ifdef BANKED
+    lda #data_bank
+    pha
+    plb
+.endif
 .ifdef CHAIN
     ; With the same cyclic seed, the zero-weight pass gives exactly E.
     ; Accumulate -E once per input. Its magnitude is at most width*128.
@@ -206,6 +211,10 @@ keep:
     sty a:$0018
     cpy #64*3
     bne row
+.ifdef BANKED
+    phk
+    plb
+.endif
 .endmacro
 
 .proc reset
@@ -254,12 +263,20 @@ phase:
     ldx #0
     jsr mark
 .endif
-    projection wq, xq, 64, $0400
+.ifdef BANKED
+    projection WQ_ADDR, xq, 64, $0400, WQ_BANK
+.else
+    projection wq, xq, 64, $0400, 0
+.endif
 .ifdef TIMED
     ldx #7
     jsr mark
 .endif
-    projection w2, x2, 172, $04c0
+.ifdef BANKED
+    projection W2_ADDR, x2, 172, $04c0, W2_BANK
+.else
+    projection w2, x2, 172, $04c0, 0
+.endif
 .ifdef TIMED
     ldx #14
     jsr mark
@@ -272,14 +289,21 @@ done:
 .endproc
 
 .byte "5A22LM-PROJECTIONS", 0
+.ifdef BANKED
+    .assert WQ_ADDR >= $8000 && WQ_ADDR + 64*64 <= $10000, error, "Wq bank crossing"
+    .assert W2_ADDR >= $8000 && W2_ADDR + 64*172 <= $10000, error, "W2 bank crossing"
+.else
 wq: .res 64*64, 0
 .ifdef WORDMAC
     .res 64*64, 0
 .endif
+.endif
 xq: .res 64, 0
+.ifndef BANKED
 w2: .res 64*172, 0
 .ifdef WORDMAC
     .res 64*172, 0
+.endif
 .endif
 x2: .res 172, 0
 
@@ -290,7 +314,13 @@ x2: .res 172, 0
 .else
 .byte $20
 .endif
-.byte $00,$05,$00,$01,$00,$00
+.byte $00
+.ifdef BANKED
+.byte $09
+.else
+.byte $05
+.endif
+.byte $00,$01,$00,$00
 .word 0,0
 .segment "VECTORS"
 .word 0,0,rti_stub,rti_stub,rti_stub

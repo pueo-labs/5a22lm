@@ -1,6 +1,6 @@
 //! Check a compact stock LoROM allocation entirely in memory.
 use crate::{convert, flag_path, scratch::Scratch, sfc};
-use std::{fmt::Write, path::Path};
+use std::{collections::BTreeMap, fmt::Write, path::Path};
 
 const BANK: usize = 32 * 1024;
 const BANKS: usize = 16;
@@ -11,12 +11,22 @@ struct Piece<'a> {
     offset: usize,
 }
 
+pub struct Packed {
+    pub image: Vec<u8>,
+    pub offsets: BTreeMap<String, usize>,
+    report: String,
+}
+
 pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
     let temp = Scratch::new("layout")?;
     let model = flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
     let tok = flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
     convert::convert_stock(&model, &tok, temp.path(), false, false)?;
-    let read = |name, cap| sfc::read_capped(&temp.path().join(name), cap);
+    Ok(from_tables(temp.path())?.report)
+}
+
+pub fn from_tables(dir: &Path) -> Result<Packed, String> {
+    let read = |name, cap| sfc::read_capped(&dir.join(name), cap);
     let weights = read("weights.i8", convert::WEIGHT_BYTES)?;
     let scales = read("scales.u8", convert::SCALE_BYTES)?;
     let norms = read("norms.i16", convert::NORM_BYTES)?;
@@ -25,13 +35,13 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
     plan(&weights, &scales, &norms, &luts, &tokenizer)
 }
 
-fn plan(
+pub(crate) fn plan(
     weights: &[u8],
     scales: &[u8],
     norms: &[u8],
     luts: &[u8],
     tok: &[u8],
-) -> Result<String, String> {
+) -> Result<Packed, String> {
     if weights.len() != convert::WEIGHT_BYTES
         || scales.len() != convert::SCALE_BYTES
         || norms.len() != convert::NORM_BYTES
@@ -110,7 +120,12 @@ fn plan(
         )
         .unwrap();
     }
-    Ok(out)
+    let offsets = pieces.into_iter().map(|p| (p.name, p.offset)).collect();
+    Ok(Packed {
+        image: packed,
+        offsets,
+        report: out,
+    })
 }
 
 fn verify(image: &[u8], pieces: &[Piece<'_>]) -> Result<(), String> {
@@ -149,7 +164,10 @@ mod tests {
             &[5; 6227],
         )
         .unwrap();
-        assert!(text.contains("01:8000 (81:8000 fast) 32768 bytes emb weights"));
+        assert!(
+            text.report
+                .contains("01:8000 (81:8000 fast) 32768 bytes emb weights")
+        );
     }
     #[test]
     fn invalid_placements_and_damaged_data_fail() {

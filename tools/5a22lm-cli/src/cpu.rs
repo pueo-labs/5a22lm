@@ -96,8 +96,8 @@ impl Cpu {
     }
 
     fn run_inner(rom: &[u8], opts: &RunOptions, trace: bool) -> Result<Cpu, String> {
-        if rom.len() != 32 * 1024 {
-            return Err(format!("bench ROM is {} bytes, expected 32768", rom.len()));
+        if !matches!(rom.len(), 32768 | 524288) {
+            return Err(format!("bench ROM is {} bytes, expected 32768 or 524288", rom.len()));
         }
         let mut cpu = Cpu {
             rom: rom.to_vec(),
@@ -207,8 +207,9 @@ impl Cpu {
         if lorom && (0x4200..=0x421F).contains(&addr) {
             return Ok(Region::CpuReg(addr));
         }
-        if lorom && addr >= 0x8000 && (bank & 0x7F) == 0 {
-            return Ok(Region::Rom((addr - 0x8000) as usize));
+        if lorom && addr >= 0x8000 {
+            let offset = usize::from(bank & 0x7F)*32768 + usize::from(addr-0x8000);
+            if offset < self.rom.len() { return Ok(Region::Rom(offset)); }
         }
         Err(format!("unmapped ${bank:02X}:{addr:04X}"))
     }

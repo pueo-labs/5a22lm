@@ -1,6 +1,6 @@
 # Tokens4SNES
 
-**A stock Super Nintendo inference project in hand-written 65816 assembly.** The host runs the published checkpoint. The cartridge runs individual kernels. A local projection ROM also runs two complete matrices from the checkpoint.
+**A stock Super Nintendo inference project in hand-written 65816 assembly.** The host runs the published checkpoint. The cartridge runs individual kernels. A 512 KiB diagnostic ROM holds the full canonical payload and runs two complete matrices from the checkpoint.
 
 The stock Ricoh 5A22 (a 65C816 core) is planned to run the unmodified TinyStories `stories260K` checkpoint in int8 on a plain LoROM cartridge (SlowROM or FastROM), with no cloud API, no MCU, and no FPGA coprocessor. Tokens4SNES (formerly `5a22lm`) is the SNES sibling of [`ricohlm`](https://github.com/pueo-labs/ricohlm), which runs the same checkpoint on a NES, and starts from it: same checkpoint, same quantization rule, same parity ladder, same structure. The SNES adds a signed hardware multiplier in the PPU, 128 KiB of work RAM, DMA and HDMA, and plain cartridge ROM mapping with no bank-switching hardware.
 
