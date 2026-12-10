@@ -6,7 +6,7 @@ The stock Ricoh 5A22 (a 65C816 core) is planned to run the unmodified TinyStorie
 
 > **Status: Wave 2 logical tables, Wave 3 kernels in progress.** A blank SlowROM LoROM, the Rust CLI, canonical int8 tables, and the first 65816 kernels are in the tree. The projection probe compares 128 raw sums with Rust in SlowROM and FastROM. Full-model cartridge inference and the games are still ahead. What is next is [the roadmap](ROADMAP.md). Every speed figure below is an estimate in [docs/math.md](docs/math.md). Nothing has run on a real console.
 
-> **Independent homebrew, made with love for the SNES.** SNES and Super Famicom describe compatibility only; 5a22lm is not affiliated with or endorsed by Nintendo. Build locally from source and verified inputs; no Nintendo ROMs, firmware, logos, or assets are needed.
+> **Independent homebrew, made with love for the SNES.** Tokens4SNES is not affiliated with, sponsored by, endorsed by, or licensed by Nintendo. SNES and Super Famicom identify the compatibility targets only. Build locally from source and verified inputs; no commercial game ROMs, Nintendo firmware, logos, or assets are required.
 
 ## Picture
 
@@ -53,4 +53,4 @@ cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- all
 
 ## License
 
-Apache 2.0 ([LICENSE](LICENSE)). Independent homebrew project, not affiliated with or endorsed by Nintendo. Upstream model files (`stories260K.bin`, `tok512.bin`) are separate MIT-licensed inputs not redistributed here.
+The project code is Apache-2.0 ([LICENSE](LICENSE)). The upstream checkpoint and tokenizer are separate inputs fetched locally from [TinyLlamas](https://huggingface.co/karpathy/tinyllamas/tree/main/stories260K); the project license does not cover those inputs. Releases are source-only by default. Locally generated test ROMs are not release artifacts. Public ROMs or physical cartridges require a separate [release review](https://github.com/pueo-labs/tokens4snes/issues/49).
