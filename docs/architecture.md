@@ -91,22 +91,34 @@ A weight row, a KV record, and a DMA burst each end before their window ends. A 
 
 The mirror is not faster RAM. Direct-page and stack accesses are 8 master clocks, the same as the rest of WRAM ([source] [research.md](research.md) section 2.1). The win is the addressing: absolute and direct-page operands reach the mirror from the weight bank, and a long pointer is reserved for the KV array.
 
-The desk is the set of bytes the inner loop wants in that mirror. Sizes are the model dimensions or the host record. Addresses are not assigned. This is a [plan], and it fits in 8,192 bytes with room to spare.
+The low mirror has 8,192 bytes. For issue #29, count elements at the
+width that `IntTransformer::forward_inner` actually consumes. The table
+gives payload sizes for materialized buffers. The final linker map, alias
+choices and interrupt stack high-water mark remain open.
 
-| Role | Bytes | Where the size comes from |
+| Role | Bytes | Lifetime or calculation |
 | --- | ---: | --- |
-| Direct page | 256 | [plan] One page, so the low byte of D is 0. Flags live here: cancel, display-dirty, position. |
-| Stack | 256 | [plan] S = `$01FF`, the stack the blank ROM already sets, above the direct page. |
-| Activation | 64 | [source] dim, [math.md](math.md) section 1 |
-| Hidden | 172 | [source] hidden, same |
-| Residual | 64 | [source] dim. Budgeted together with the hidden vector, which is the overlap the FFN needs. |
-| Logits | 512 | [source] vocab 512 |
-| Live token ids | 512 | [derived] 256 positions times 2 bytes. The host save stores u16 ids. Id 511 does not fit in one byte. |
-| Layer record under construction | 68 | [derived] 340 bytes per position divided by 5 layers. |
-| State card | 48 | [derived] 24 tokens times 2 bytes, the top of the 16 to 24 token card. |
-| One nametable row | 64 | [plan] 32 entries times 2 bytes. The picture itself lives in VRAM. |
+| Direct page and stack | 256 + 256 | Existing blank-ROM convention, with initial S at `$01FF`. An interrupt can arrive during a matrix. |
+| Residual | 128 | 64 signed Q11 words, live across attention and feed-forward work. |
+| Normalized activation | 64 + 2 | 64 signed bytes plus mantissa and exponent, retained across Wq/Wk/Wv or W1/W3. |
+| Query, key and value | 128 + 64 + 64 | 64, 32 and 32 signed words before RoPE and requantization. |
+| KV record | 68 | 32 signed K bytes, 32 signed V bytes and four scale bytes. |
+| Attention output | 128 | 64 signed words across eight heads, then quantized for Wo. |
+| Attention score and probability arrays | 512 + 256 | One head at position 255, 256 signed Q6 words and 256 unsigned bytes. |
+| Feed-forward products | 344 + 344 | W1 and W3 each produce 172 signed Q11 words. Both are live when SwiGLU starts. |
+| Gated feed-forward output | 344 + 172 + 2 | 172 signed words, then 172 signed bytes and a scale pair for W2. An in-place gate needs a parity check before budgeting reuse. |
+| Dense row accumulator | 4 | Signed raw dot. Rescale needs its own intermediate workspace. |
+| Logits | 1,024 | 512 signed words for the sampler and inspector. |
+| Live token IDs and state card | 512 + 48 | 256 u16 IDs and up to 24 u16 card IDs. |
+| One queued nametable row | 64 | 32 tile entries, retained until VBlank can consume the queue. |
 
-Those rows add to 2,016 bytes [derived]. The mirror has 6,176 bytes left [derived]. That spare is BPE scratch and terminal text that is still worth short addressing. The other 8 KiB of the 16 KiB reserve (`$7E:2000-$7E:3FFF`) is outside the mirror. It holds warm buffers the inner loop does not touch.
+The table spans several phases. It excludes kernel temporaries, queue metadata
+and terminal text, so summing it gives neither a peak nor a proven amount of
+free mirror space. The other 8 KiB of the 16 KiB reserve
+(`$7E:2000-$7E:3FFF`) is outside the mirror. For the direct-page decision,
+compare both D settings on the same row with the display running, record D,
+DBR and width restoration across an interrupt, and verify stack and scratch
+addresses against the linked map.
 
 The KV array is layer-major, because a walk has to stay inside one 64 KiB WRAM bank. `MVN` takes a source bank and a destination bank and is not asked to leave either. One layer is 32 K bytes, a K scale, a K exponent, 32 V bytes, a V scale, and a V exponent: 68 bytes ([derived] from the 340-byte record in [math.md](math.md) section 3). At 256 positions a layer block is 256 times 68 = 17,408 bytes [derived].
 
