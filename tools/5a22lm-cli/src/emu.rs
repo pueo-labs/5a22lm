@@ -359,6 +359,14 @@ fn picture_field(frame: &EmuFrame) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn projection_backdrop(frame: &EmuFrame) -> Result<(), String> {
+    let active = crop_black(frame);
+    if (active.width, active.height) != (256, 224) || !active.rgb.iter().all(|&px| is_field(px)) {
+        return Err("projection display did not retain the blue 256x224 backdrop".into());
+    }
+    Ok(())
+}
+
 fn is_field(px: [u8; 3]) -> bool {
     let (r, g, b) = (px[0], px[1], px[2]);
     b > 80 && b > r.saturating_add(40) && b > g.saturating_add(20) && r < 40 && g < 80

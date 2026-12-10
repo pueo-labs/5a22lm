@@ -287,3 +287,33 @@ byte probability, byte mantissa and alignment gap 0 through 31 against
 unsigned quotient and remainder rounding. Gaps of at least nine always yield
 zero. The runtime keeps its baseline arithmetic pending measurements on
 checkpoint data with ordinary display work.
+
+### Direct page with a visible Mode 1 backdrop
+
+On the compact chain diagnostic, `--direct-page wram` sets D to zero and
+uses direct-page operands for the low accumulator, correction and row-offset
+bytes. The PPU ports then use absolute addresses. The default
+`--direct-page ppu` sets D to $2100 and reverses those choices. Both use
+the same indexed activation copy at $0700, bank reads, row order and
+counter-only VBlank handler. This compares the addressing variants in the
+counted loop. A different loop that moves the indexed activation is a
+separate experiment.
+
+The `--display` timing option enables Mode 1 with an original blue backdrop.
+The independent emulator check requires the full 256 by 224 active picture
+to retain that color. At positions 0, 50 and 255 and start delays 620, 1600
+and 3000, every raw and scaled row and the saturation count matched the
+integer reference in both stock mappings on Mesen-S and Snes9x.
+The ranges below are **emulator scanline boundaries crossed per full matrix**
+across those inputs, phases and cores. T0 projection parity passed. The
+timed region includes activation setup and raw multiplication. Scaling is
+verified separately after the second closing latch.
+
+| Direct page | SlowROM Wq | SlowROM W2 | FastROM Wq | FastROM W2 |
+| --- | ---: | ---: | ---: | ---: |
+| WRAM $0000 | 1258 to 1260 | 3332 to 3333 | 1038 to 1040 | 2751 to 2752 |
+| PPU $2100 | 1234 to 1236 | 3266 to 3267 | 1021 to 1023 | 2702 to 2703 |
+
+The PPU direct page leads in every paired case here. The visible screen is
+static. Controller service, queued uploads, call-site D restoration, full
+runtime memory pressure and a physical cartridge remain open in #22 and #29.

@@ -6,6 +6,42 @@
 .include "hw.inc"
 .segment "CODE"
 
+; Select the instruction addressing mode as well as the register address.
+; WRAM operands are valid in both cartridge mirrors.
+.ifdef WRAM_DP
+.define MAC_WORD_PORT a:$211a
+.define MAC_A a:$211b
+.define MAC_B a:$211c
+.define PRODUCT_LOW a:$2134
+.define PRODUCT_MID a:$2135
+.define LATCH_HV a:$2137
+.define HCOUNT a:$213c
+.define VCOUNT a:$213d
+.define ACC_LOW z:$12
+.define ACC_MID z:$13
+.define ACC_HIGH z:$14
+.define RESULT_INDEX_LOW z:$18
+.define RESULT_INDEX_HIGH z:$19
+.define CORRECTION_LOW z:$1a
+.define CORRECTION_HIGH z:$1b
+.else
+.define MAC_WORD_PORT z:$1a
+.define MAC_A z:$1b
+.define MAC_B z:$1c
+.define PRODUCT_LOW z:$34
+.define PRODUCT_MID z:$35
+.define LATCH_HV z:$37
+.define HCOUNT z:$3c
+.define VCOUNT z:$3d
+.define ACC_LOW a:$0012
+.define ACC_MID a:$0013
+.define ACC_HIGH a:$0014
+.define RESULT_INDEX_LOW a:$0018
+.define RESULT_INDEX_HIGH a:$0019
+.define CORRECTION_LOW a:$001a
+.define CORRECTION_HIGH a:$001b
+.endif
+
 .proc rti_stub
     rti
 .endproc
@@ -40,14 +76,14 @@ again:
     sep #$20
     .a8
     lda a:$213f
-    lda z:$37
-    lda z:$3c
+    lda LATCH_HV
+    lda HCOUNT
     sta a:$0032,x
-    lda z:$3c
+    lda HCOUNT
     sta a:$0033,x
-    lda z:$3d
+    lda VCOUNT
     sta a:$0034,x
-    lda z:$3d
+    lda VCOUNT
     sta a:$0035,x
     lda a:$213f
     sta a:$0036,x
@@ -97,20 +133,20 @@ copy:
     ; With the same cyclic seed, the zero-weight pass gives exactly E.
     ; Accumulate -E once per input. Its magnitude is at most width*128.
     lda a:$0700 + width - 1
-    sta z:$1c
+    sta MAC_B
     ldy #0
-    stz a:$001a
-    stz a:$001b
+    stz CORRECTION_LOW
+    stz CORRECTION_HIGH
 correction:
-    stz z:$1b
+    stz MAC_A
     lda a:$0700,y
-    sta z:$1c
+    sta MAC_B
     rep #$20
     .a16
-    lda a:$001a
+    lda CORRECTION_LOW
     sec
-    sbc z:$35
-    sta a:$001a
+    sbc PRODUCT_MID
+    sta CORRECTION_LOW
     sep #$20
     .a8
     iny
@@ -118,68 +154,68 @@ correction:
     bne correction
 .endif
     ldx #0
-    stz a:$0018
-    stz a:$0019
+    stz RESULT_INDEX_LOW
+    stz RESULT_INDEX_HIGH
 row:
 .ifdef CHAIN
     lda a:$0700 + width - 1
-    sta z:$1c
+    sta MAC_B
     rep #$20
     .a16
-    lda a:$001a
-    sta a:$0012
+    lda CORRECTION_LOW
+    sta ACC_LOW
     sep #$20
     .a8
 .else
-    stz a:$0012
-    stz a:$0013
+    stz ACC_LOW
+    stz ACC_MID
 .endif
-    stz a:$0014
+    stz ACC_HIGH
     ldy #0
 .ifdef WORDMAC
     ; Seed old=0. Each 16-bit activation store leaves it zero for the next MAC.
-    stz z:$1c
+    stz MAC_B
 .endif
 term:
 .ifdef WORDMAC
     rep #$20
     .a16
     lda weights,x
-    sta z:$1a
+    sta MAC_WORD_PORT
     lda a:$0700,y
-    sta z:$1c
-    lda a:$0012
+    sta MAC_B
+    lda ACC_LOW
     clc
-    adc z:$35
+    adc PRODUCT_MID
 .elseif .defined(CHAIN)
     lda weights,x
-    sta z:$1b
+    sta MAC_A
     lda a:$0700,y
-    sta z:$1c
+    sta MAC_B
     rep #$20
     .a16
-    lda a:$0012
+    lda ACC_LOW
     clc
-    adc z:$35
+    adc PRODUCT_MID
 .else
     lda a:$0700,y
-    sta z:$1b
+    sta MAC_A
     bpl positive
     lda #$ff
     bra sign
 positive:
     lda #0
 sign:
-    sta z:$1b
+    sta MAC_A
     lda weights,x
-    sta z:$1c
+    sta MAC_B
     rep #$20
     .a16
-    lda a:$0012
+    lda ACC_LOW
     clc
-    adc z:$34
+    adc PRODUCT_LOW
 .endif
-    sta a:$0012
+    sta ACC_LOW
     sep #$20
     .a8
     bvc keep
@@ -203,11 +239,11 @@ keep:
     ldy a:$0018
     rep #$20
     .a16
-    lda a:$0012
+    lda ACC_LOW
     sta result,y
     sep #$20
     .a8
-    lda a:$0014
+    lda ACC_HIGH
     sta result+2,y
     iny
     iny
@@ -231,7 +267,11 @@ keep:
     .i16
     ldx #$01ff
     txs
+.ifdef WRAM_DP
+    lda #0
+.else
     lda #$2100
+.endif
     tcd
     sep #$20
     .a8
@@ -252,6 +292,22 @@ body:
     stz a:$0021
     lda #$80
     sta a:$2100
+.ifdef DISPLAY
+    lda #1
+    sta a:$2105
+    stz a:$212c
+    stz a:$212d
+    stz a:$2130
+    stz a:$2131
+    stz a:$2121
+    lda #$c2
+    sta a:$2122
+    lda #$38
+    sta a:$2122
+    lda #$0f
+    sta a:$2100
+    lda #$80
+.endif
     sta a:$4201
     lda a:$4210
     lda #$80

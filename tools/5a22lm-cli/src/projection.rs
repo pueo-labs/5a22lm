@@ -73,6 +73,16 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
         Some(Some("chain")) => Kernel::Chain,
         _ => return Err("--kernel requires textbook, word or chain".into()),
     };
+    let direct_page = args.iter().position(|v| v == "--direct-page");
+    let wram_dp = match direct_page.map(|i| args.get(i + 1).map(String::as_str)) {
+        None | Some(Some("ppu")) => false,
+        Some(Some("wram")) => true,
+        _ => return Err("--direct-page requires ppu or wram".into()),
+    };
+    let display = args.iter().any(|v| v == "--display");
+    if display && !timed {
+        return Err("--display requires --timing".into());
+    }
     let scaled = args.iter().any(|arg| arg == "--scaled");
     let packed = if scaled || args.iter().any(|a| a == "--banked") {
         if kernel == Kernel::Word {
@@ -88,6 +98,8 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
             temp.path(),
             &Build {
                 fast,
+                wram_dp,
+                display,
                 timed,
                 phase,
                 kernel,
@@ -130,6 +142,9 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
                 let run = emu::run_core(Path::new(path), &rom, 0x10, 1, 600, name == "snes9x")?;
                 if run.wram.is_empty() {
                     continue;
+                }
+                if display {
+                    emu::projection_backdrop(run.frame.as_ref().ok_or("missing projection framebuffer")?)?;
                 }
                 compare(&run.wram, &sums).map_err(|e| format!("{name} {mode}: {e}"))?;
                 verify_scale(&run.wram)?;
@@ -259,6 +274,8 @@ impl Stamp {
 }
 
 struct Build<'a> {
+    display: bool,
+    wram_dp: bool,
     fast: bool,
     timed: bool,
     phase: Option<u16>,
@@ -274,6 +291,8 @@ fn build(
     matrices: [(&[i8], &[i8]); 2],
 ) -> Result<(Vec<u8>, Vec<i32>), String> {
     let Build {
+        display,
+        wram_dp,
         fast,
         timed,
         phase,
@@ -295,6 +314,12 @@ fn build(
     let mut args = vec!["--cpu", "65816", "-I", path(&inc)?, "-o", path(&obj)?];
     if fast {
         args.extend(["-D", "FASTPATH"]);
+    }
+    if display {
+        args.extend(["-D", "DISPLAY"]);
+    }
+    if wram_dp {
+        args.extend(["-D", "WRAM_DP"]);
     }
     if timed {
         args.extend(["-D", "TIMED"]);
@@ -479,9 +504,11 @@ mod tests {
             .iter()
             .map(|&x| x as i8)
             .collect();
-        for fast in [false, true] {
+        for (fast, wram_dp) in [(false, false), (false, true), (true, false), (true, true)] {
             let opts = Build {
                 fast,
+                wram_dp,
+                display: wram_dp,
                 timed: true,
                 phase: None,
                 kernel: Kernel::Chain,
@@ -539,6 +566,8 @@ mod tests {
                 dir.path(),
                 &Build {
                     fast,
+                    wram_dp: false,
+                    display: false,
                     timed: false,
                     phase: None,
                     kernel,

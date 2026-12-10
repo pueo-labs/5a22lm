@@ -128,13 +128,13 @@ row:
     .a8
     ; M7B is signed. For m_w >= 128 add m_x * 256 to its product.
     lda #xm
-    sta z:$1b
-    stz z:$1b
+    sta MAC_A
+    stz MAC_A
     lda scales,x
-    sta z:$1c
+    sta MAC_B
     rep #$20
     .a16
-    lda z:$34
+    lda PRODUCT_LOW
     bpl unsigned
     clc
     adc #(xm*256)
