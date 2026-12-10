@@ -328,6 +328,39 @@ pub fn picture_title(frame: &EmuFrame) -> Result<(), String> {
     Ok(())
 }
 
+/// Independently compose the prompt and decoded result in the period font.
+pub(crate) fn terminal_picture(frame: &EmuFrame, prompt: &str, continuation: &str) -> Result<(), String> {
+    let active = crop_black(frame);
+    if (active.width, active.height) != (256, 224) {
+        return Err("missing terminal framebuffer".into());
+    }
+    let mut ink = vec![false; 256 * 224];
+    let glyphs = crate::padbench::golden_glyphs();
+    let question = [0xe0, 0x20, 0x40, 0, 0x40];
+    for (base, text) in [(3, prompt), (6, continuation)] {
+        for (i, c) in text.chars().take(30 * 16).enumerate() {
+            let col = 1 + i % 30;
+            let row = base + i / 30;
+            for (y, &fallback) in question.iter().enumerate() {
+                let bits = match c.to_ascii_uppercase() {
+                    ' ' => 0,
+                    letter @ 'A'..='Z' => glyphs[letter as usize - 'A' as usize + 1][y * 2],
+                    _ => fallback,
+                };
+                for x in 0..8 {
+                    ink[(8 * row + y) * 256 + 8 * col + x] = bits & (0x80 >> x) != 0;
+                }
+            }
+        }
+    }
+    for (i, (&pixel, expected)) in active.rgb.iter().zip(ink).enumerate() {
+        if !(if expected { is_cream(pixel) } else { is_field(pixel) }) {
+            return Err(format!("terminal pixel differs at ({}, {})", i % 256, i / 256));
+        }
+    }
+    Ok(())
+}
+
 /// The field is BGR555 $38C2 and the ink is $433D, however a core expands 5-bit color.
 fn picture_field(frame: &EmuFrame) -> Result<(), String> {
     if frame.width < 256 || frame.height < 224 {
@@ -849,6 +882,7 @@ pub fn snes9x_check(repo: &Path, core: &Path) -> Result<String, String> {
     )];
     lines.extend(cross_kernels(repo, &[("snes9x", core.to_str().ok_or("invalid core path")?)], 1)?);
     lines.push(controller_check(repo, core, true)?);
+    lines.push(crate::projection::synthetic_terminal(repo, core)?);
     Ok(lines.join("\n"))
 }
 

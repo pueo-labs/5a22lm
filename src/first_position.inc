@@ -180,5 +180,8 @@
         jml f:$008000
     .endif
 @seq_done:
+.ifdef TERMINAL_OUTPUT
+    jsl f:$0e8003
+.endif
 .endif
 .endif

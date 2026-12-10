@@ -463,6 +463,7 @@ fn assemble(
     }
     let mut args = vec!["--cpu", "65816", "-I", path(&inc)?, "-o", path(&obj)?];
     if live && layer == Some(0) { args.extend(["-D", "TERMINAL_INPUT"]); }
+    if live && layer == Some(4) { args.extend(["-D", "TERMINAL_OUTPUT"]); }
     if tools_only {
         args.extend(["-D", "TOOL_ONLY"]);
     }
@@ -699,7 +700,8 @@ fn forward_image(
     let mut rom = pack.image.clone();
     if let Some(tok) = keyboard {
         if !(6..=16).contains(&positions) { return Err("live keyboard needs 6 to 16 positions".into()); }
-        let pad = crate::padbench::link_screen(repo, &["LIVE_PAD", "LIVE_COMPOSE", "TERMINAL_INPUT"])?;
+        let mut pad = crate::padbench::link_screen(repo, &["LIVE_PAD", "LIVE_COMPOSE", "TERMINAL_INPUT"])?;
+        crate::padbench::install_display_pieces(&mut pad, tok)?;
         let encoder = crate::tokenizer_cart::live_image(repo, tok)?;
         for (bank, code) in [(14, pad), (15, encoder)] {
             let block = &mut rom[bank * 32768..(bank + 1) * 32768];
@@ -1025,7 +1027,14 @@ fn sequence_case(repo: &Path, args: &[String], replay: Option<KeyboardReplay>) -
                             return Err(format!("{name} keyboard tokenizer ID {i} differs"));
                         }
                     }
-                    lines.push(format!("{mode} {name}: keyboard {text}, cartridge prefix {prompt:?}, continuation {:?}, ROM {}", &ids[prompt.len()-1..], sfc::sha256_hex(&rom)));
+                    let mut decoded = String::new();
+                    let mut previous = *prompt.last().ok_or("missing prompt")?;
+                    for &id in &ids[prompt.len()-1..] {
+                        if id != 1 && id != 2 { decoded.push_str(&tokenizer.decode(previous, id)); }
+                        previous = id;
+                    }
+                    emu::terminal_picture(run.frame.as_ref().ok_or("missing terminal frame")?, text, &decoded)?;
+                    lines.push(format!("{mode} {name}: keyboard {text}, decoded {decoded:?} framebuffer matched, cartridge prefix {prompt:?}, continuation {:?}, ROM {}", &ids[prompt.len()-1..], sfc::sha256_hex(&rom)));
                 } else { lines.push(format!("{mode} {name}: matched")); }
                 cores += 1;
             }
@@ -1035,6 +1044,72 @@ fn sequence_case(repo: &Path, args: &[String], replay: Option<KeyboardReplay>) -
         }
     }
     Ok(lines.join("\n"))
+}
+
+/// Deterministic fixture for the kernel tests and independent CI cartridge.
+fn synthetic_pack(dir: &Path) -> Result<layout::Packed, String> {
+    let weights: Vec<_> = (0..convert::WEIGHT_BYTES)
+        .map(|i| (i.wrapping_mul(31) ^ (i >> 4) ^ (i >> 11)) as u8)
+        .collect();
+    let mut scales = Vec::new();
+    for m in convert::matrix_shapes() {
+        scales.extend((0..m.n_out).map(|i| 128 + (i % 127) as u8));
+        scales.extend((0..m.n_out).map(|i| 11 + (i % 4) as u8));
+    }
+    let norms: Vec<_> = (0..convert::NORM_BYTES / 2)
+        .flat_map(|i| [2048_i16, -512, 4096, 3072][i % 4].to_le_bytes())
+        .collect();
+    let luts = convert::build_luts();
+    for (file, data) in [
+        ("weights.i8", &weights),
+        ("scales.u8", &scales),
+        ("norms.i16", &norms),
+        ("luts.bin", &luts),
+    ] {
+        fs::write(dir.join(file), data).map_err(|e| e.to_string())?;
+    }
+    layout::plan(&weights, &scales, &norms, &luts, &[1])
+}
+
+pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, String> {
+    let scratch = Scratch::new("synthetic-terminal")?;
+    let pack = synthetic_pack(scratch.path())?;
+    // Long pieces exercise wrapping, spaces and the fallback glyph even
+    // with only three generated IDs. Reserve single-letter keyboard inputs.
+    let mut vocab: Vec<_> = (0..512).map(|i| format!("ring {i} bell ").into_bytes()).collect();
+    for (id, text) in [(400, " "), (401, "A"), (402, "S")] {
+        vocab[id] = text.as_bytes().to_vec();
+    }
+    let tok = crate::ref_model::Tokenizer { vocab, scores: vec![1.0; 512] };
+    let dispatch = [0, 7, 511, 200, 4];
+    let rom = forward_image(repo, scratch.path(), &pack, false, &dispatch,
+        ForwardMode::Keyboard { positions: 6, tokenizer: &tok })?;
+    let prompt = tok.encode("AS", true, false);
+    let mut model = IntTransformer::load(scratch.path())?;
+    let mut ids = Vec::new();
+    let mut residuals = Vec::new();
+    let mut choices = Vec::new();
+    let mut logits = Vec::new();
+    let mut next = 1;
+    for pos in 0..6 {
+        let input = prompt.get(pos).copied().unwrap_or(next);
+        logits = model.forward_layers(input, pos, &mut residuals);
+        next = model.sample_next(&logits, 1, 16, 0, &[], false).0;
+        ids.push(next);
+        choices.push(crate::tools::rank_dispatch(&logits, &dispatch)?);
+    }
+    let run = emu::drive(core, &rom, Some((0x10, 1)), 9000, true, Some(emu::pad_buttons))?;
+    verify_sequence(&run.wram, &ids, &model.pack_prefix_kv(6)?, &logits)?;
+    verify_tool_trace(&run.wram, &choices)?;
+    let crc = verify_layer_trace(&run.wram, &residuals, &ids, prompt.len())?;
+    let output = &ids[prompt.len()-1..];
+    let text: String = output.iter().map(|&id| tok.decode(0,id)).collect();
+    let frame = run.frame.as_ref().ok_or("missing synthetic terminal framebuffer")?;
+    emu::terminal_picture(frame, "AS", &text)?;
+    if emu::terminal_picture(frame, "QQ", &text).is_ok() {
+        return Err("synthetic terminal accepted a stale prompt".into());
+    }
+    Ok(format!("Synthetic terminal ROM {} frame {}: AS, prefix {prompt:?}, generated {output:?}, CRC {crc:04X}, decoded {text:?}; five layers, cache, logits and framebuffer matched", sfc::sha256_hex(&rom), run.frames))
 }
 
 pub fn first_token(repo: &Path, args: &[String]) -> Result<String, String> {
@@ -1412,30 +1487,11 @@ mod tests {
     #[test]
     fn synthetic_bos_layer_matches_the_full_forward_pass() {
         let dir = Scratch::new("full-bos-layer").unwrap();
-        let weights: Vec<_> = (0..convert::WEIGHT_BYTES)
-            .map(|i| (i.wrapping_mul(31) ^ (i >> 4) ^ (i >> 11)) as u8)
-            .collect();
-        let mut scales = Vec::new();
-        for m in convert::matrix_shapes() {
-            scales.extend((0..m.n_out).map(|i| 128 + (i % 127) as u8));
-            scales.extend((0..m.n_out).map(|i| 11 + (i % 4) as u8));
-        }
-        let norms: Vec<_> = (0..convert::NORM_BYTES / 2)
-            .flat_map(|i| [2048_i16, -512, 4096, 3072][i % 4].to_le_bytes())
-            .collect();
-        let luts = convert::build_luts();
-        for (file, data) in [
-            ("weights.i8", &weights),
-            ("scales.u8", &scales),
-            ("norms.i16", &norms),
-            ("luts.bin", &luts),
-        ] {
-            fs::write(dir.path().join(file), data).unwrap();
-        }
+        let pack = synthetic_pack(dir.path()).unwrap();
         let mut model = IntTransformer::load(dir.path()).unwrap();
         let [q, f] = model.projection_inputs(1, 0);
         assert!(f.gated.iter().any(|&v| v != 0));
-        let pack = layout::plan(&weights, &scales, &norms, &luts, &[1]).unwrap();
+
         let opts = Build {
             position: 0,
             token: 1,

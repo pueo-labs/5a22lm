@@ -83,5 +83,5 @@ jobs:
           make -C "$RUNNER_TEMP/snes9x/libretro" -j"$(nproc)"
           install -Dm755 "$RUNNER_TEMP/snes9x/libretro/snes9x_libretro.so" "$HOME/.local/libretro/snes9x_libretro.so"
 
-      - name: Cold boot the title and compare kernel receipts in Snes9x
+      - name: Verify title, kernels and controller-to-text inference in Snes9x
         run: tools/5a22lm-cli/target/release/5a22lm-cli snes9x-check --core "$HOME/.local/libretro/snes9x_libretro.so"

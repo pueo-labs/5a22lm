@@ -59,6 +59,7 @@ ROW_N    = 3
 .segment "CODE"
 .ifdef TERMINAL_INPUT
     jmp reset
+    jmp show_result
 .endif
 
 .proc rti_stub
@@ -1156,6 +1157,10 @@ pad_fault:
     jsr save_meta
     rts
 .endproc
+.endif
+
+.ifdef TERMINAL_INPUT
+.include "terminal_output.inc"
 .endif
 
 ; The marker and each table are one data line. The auditor judges the first

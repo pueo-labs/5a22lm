@@ -102,7 +102,7 @@ fn glyph(rows: [u8; 5]) -> [u8; 16] {
     out
 }
 
-fn golden_glyphs() -> Vec<[u8; 16]> {
+pub(crate) fn golden_glyphs() -> Vec<[u8; 16]> {
     let mut out = vec![glyph([0, 0, 0, 0, 0])];
     let rows = [
         [0x40, 0xA0, 0xE0, 0xA0, 0xA0],
@@ -384,6 +384,33 @@ pub(crate) fn composed_picture(rom: &[u8], wram: &[u8], events: Vec<u8>) -> Resu
     }
     let text = frame.prompt[..usize::from(frame.plen)].iter().map(|v| char::from(b'A' + v - 1)).collect();
     Ok((text, pixels))
+}
+
+/// One bounded display entry per vocabulary ID. Tile zero is space and
+/// tiles 1 through 26 use the keyboard alphabet. Tile 27 marks other glyphs.
+pub(crate) fn install_display_pieces(rom: &mut [u8], tok: &crate::ref_model::Tokenizer) -> Result<(), String> {
+    let marker = b"5A22LM-DISPLAY\0";
+    let start = rom.windows(marker.len()).position(|b| b == marker).ok_or("missing display directory")? + marker.len();
+    let directory = rom.get_mut(start..start + 1024 + 8192).ok_or("truncated display directory")?;
+    let (offsets, pieces) = directory.split_at_mut(1024);
+    let mut used = 0;
+    for (id, entry) in offsets.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        entry.copy_from_slice(&(used as u16).to_le_bytes());
+        let text = if id == 1 || id == 2 { String::new() } else { tok.decode(0, id) };
+        let length = u8::try_from(text.chars().count()).map_err(|_| "piece exceeds 255 characters")?;
+        let end = used + 1 + usize::from(length);
+        let dst = pieces.get_mut(used..end).ok_or("display pieces exceed bank reservation")?;
+        dst[0] = length;
+        for (slot, c) in dst[1..].iter_mut().zip(text.chars()) {
+            *slot = match c.to_ascii_uppercase() {
+                ' ' => 0,
+                letter @ 'A'..='Z' => letter as u8 - b'A' + 1,
+                _ => 27,
+            };
+        }
+        used = end;
+    }
+    Ok(())
 }
 
 fn parse_script(rom: &[u8]) -> Result<Script, String> {

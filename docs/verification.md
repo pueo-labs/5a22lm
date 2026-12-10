@@ -85,3 +85,11 @@ Run `sequence --live-pad` with the pinned checkpoint and tokenizer. Each stock m
 | QQ | 1, 410, 473, 473 | 425, 412, 340 | SAY, 348 |
 
 Both Mesen-S and Snes9x matched all five layer residuals, the resident KV records, generated IDs and CRCs, final logits, and per-position tool decisions in both mappings. The QQ replay holds A across successive frames. The composer commits once per press. At six positions the SlowROM SHA-256 was `3d01edd76f0baa35bbac81f5758e05a174b145e0815c58282a4fcb0ee0e51208` and FastROM was `ec03de23003c0b411ab9b7dec15f3824232fffc5638fd4055d7f835ab5c028db`. Both input schedules used the same image for their mapping. These are local emulation receipts.
+
+### Visible generated text
+
+After the last greedy choice, the 65816 looks up each generated ID in a display table derived from the pinned tokenizer. It writes the prompt and result into a 2 KiB WRAM tilemap at `$7E2200`. At the next VBlank, DMA channel 0 transfers the complete map to BG1. The diagnostic uses 30 columns and up to 16 output rows, uppercase A through Z, space and a question-mark glyph for other characters. It presents the completed turn in one transfer. Streaming while the model runs remains open.
+
+The AS replay displays `ARAH` and the QQ replay displays `UACK`. The decoded strings from the reference are `arah` and `uack`. Every active pixel matched the reference on Mesen-S and Snes9x in both mappings. The six-position display ROM digests are `dc5c4926a048ad919ec1b3b369156f8c2d7b777fb031e3276b3682c1bff5f962` (SlowROM) and `6d1a0b662554e3130d230b829c8d076b7473106b8c04e562c7c641097a50de41` (FastROM). The short fragments test the data path. A useful writing experience needs longer, player-paced turns.
+
+CI also assembles a complete cartridge from deterministic synthetic matrices and a 512-piece test vocabulary. It enters AS in pinned Snes9x, checks all five layers, cache records, logits, generated CRCs and tool rankings against Rust, renders the generated pieces across a line break, and rejects a stale prompt. The synthetic check runs without either checkpoint file.
