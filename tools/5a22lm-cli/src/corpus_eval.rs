@@ -69,6 +69,64 @@ impl Metrics {
     }
 }
 
+fn paired_float_study(
+    records: &[&str],
+    tokenizer: &Tokenizer,
+    stock: &mut FloatTransformer,
+    candidate: &mut FloatTransformer,
+) -> Result<String, String> {
+    // Frozen independently with the upstream llama2.c forward path at
+    // 350e04fe35433e6d2941dce5a1f53308f87058eb and the pinned tiny1m weights.
+    let probes = [
+        (1, 403, 13.0828505, -5.5897760),
+        (403, 407, 15.5383234, -5.6522589),
+        (407, 261, 17.0425606, -9.9466562),
+        (278, 309, 11.4905510, -3.3307037),
+        (277, 418, 13.2461281, -6.5408688),
+    ];
+    for (pos, (token, best, high, control)) in probes.into_iter().enumerate() {
+        let logits = candidate.forward(token, pos);
+        if logits.iter().any(|&x| !x.is_finite() || x > logits[best])
+            || (f64::from(logits[best]) - high).abs() > 0.001
+            || (f64::from(logits[17]) - control).abs() > 0.001
+        {
+            return Err(format!("tiny1m float oracle differs at position {pos}"));
+        }
+    }
+    let mut bits = [0.0; 2];
+    let (mut included, mut byte_count, mut positions) = (0, 0, 0);
+    let mut candidate_wins = 0;
+    for record in records {
+        let ids = tokenizer.encode(record, true, false);
+        if ids.len() > 257 {
+            continue;
+        }
+        included += 1;
+        byte_count += record.len();
+        positions += ids.len() - 1;
+        stock.reset_cache();
+        candidate.reset_cache();
+        let mut loss = [0.0; 2];
+        for (pos, pair) in ids.windows(2).enumerate() {
+            for (sum, net) in loss.iter_mut().zip([&mut *stock, &mut *candidate]) {
+                let scores = net.forward(pair[0], pos);
+                let scores: Vec<_> = scores.into_iter().map(f64::from).collect();
+                *sum -= softmax_f64(&scores)[pair[1]].log2();
+            }
+        }
+        candidate_wins += usize::from(loss[1] < loss[0]);
+        for (sum, part) in bits.iter_mut().zip(loss) {
+            *sum += part;
+        }
+    }
+    Ok(format!(
+        "Float teacher forcing on {included}/{} complete held-out excerpts fitting 256 positions, {byte_count} bytes, {positions} positions. Stock {:.6} BPB, tiny1m {:.6} BPB, candidate lower loss on {candidate_wins} excerpts.",
+        records.len(),
+        bits[0] / byte_count as f64,
+        bits[1] / byte_count as f64
+    ))
+}
+
 pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     let corpus =
         crate::flag_path(args, "--corpus").ok_or("eval requires --corpus <validation file>")?;
@@ -91,6 +149,24 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
         crate::flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
     let tok =
         crate::flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
+    if let Some(candidate) = crate::flag_path(args, "--tiny1m") {
+        if recent != usize::MAX || sinks != 0 || args.iter().any(|a| a == "--samplers") {
+            return Err("--tiny1m compares two full-context float models only".into());
+        }
+        if crate::sfc::sha256_hex(&crate::sfc::read_capped(
+            &model,
+            crate::convert::MODEL_READ_CAP,
+        )?) != crate::sfc::EXPECTED_MODEL_SHA256
+            || crate::sfc::sha256_hex(&crate::sfc::read_capped(&tok, 16384)?)
+                != crate::sfc::EXPECTED_TOK_SHA256
+        {
+            return Err("candidate study requires the pinned stock model and tokenizer".into());
+        }
+        let tokenizer = Tokenizer::load(&tok)?;
+        let mut stock = FloatTransformer::load(&model)?;
+        let mut candidate = FloatTransformer::load_tiny1m(&candidate)?;
+        return paired_float_study(&records, &tokenizer, &mut stock, &mut candidate);
+    }
     let tables = crate::scratch::Scratch::new("corpus")?;
     crate::convert::convert_stock(&model, &tok, tables.path(), false, false)?;
     let tokenizer = Tokenizer::load(&tok)?;

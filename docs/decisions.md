@@ -99,6 +99,8 @@ Each call is made from the research in [research.md](research.md) and [math.md](
 
 **Call (Dec 8, 2026):** `stories260K` int8 remains the baseline. Issue #21 proposes `tiny1m` as an optional quality lane on the same tokenizer. Issue #23 proposes `tinyqwen2m` as the flagship, with `stories260K` kept as a fast lineage. The two disagree, and neither table has been reproduced by an in-repo host eval. D1, D4, and D10 are not rewritten from those issues. They stay open until that eval exists and the owner decides.
 
+**Dec 10 evidence.** The [paired Rust study](math.md#paired-tiny1m-candidate-study) now compares the two Llama float models. The larger model improved byte loss on 293 of 296 complete excerpts. Its full int8 KV mantissas alone would require twice the stock work RAM. A cartridge lane remains a separate decision.
+
 The weight converter does not choose a ROM layout until issue #22's matrix bench has chosen one (issue #28) and a direct-page rule (issue #29). Until then [architecture.md](architecture.md) section 2 stays the 512 KiB, 16-bank LoROM plan, and optimization rules 8 and 9 stay as written. The bench ROM may set the direct page to `$2100` because it has no hot vectors. That is a bench choice, not a change to rule 8.
 
 **Amendment (Dec 9, 2026):** `mac-check` matched the integer dot product, which was the gate in front of any table. `convert` now writes canonical-v1 logical tables: signed row-major int8, a per-row scale, norm gains, the tokenizer, and the LUTs ([math.md](math.md) section 2.1). It does not place those bytes in a ROM bank. The bank packer still waits on #28 and #29.

@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::convert::{self, DIM, HIDDEN, MatrixShape, N_LAYERS, VOCAB};
+use crate::convert::{self, DIM, MatrixShape, N_LAYERS, VOCAB};
 
 pub const Q_RES: i32 = 11;
 pub const Q_QK: i32 = 9;
@@ -487,7 +487,19 @@ impl Tokenizer {
     }
 }
 
+#[derive(Clone, Copy)]
+struct FloatShape {
+    dim: usize,
+    hidden: usize,
+    layers: usize,
+    heads: usize,
+    kv_heads: usize,
+    context: usize,
+}
+
 pub struct FloatTransformer {
+    shape: FloatShape,
+    classifier: Option<Vec<f32>>,
     emb: Vec<f32>,
     rms_att: Vec<f32>,
     wq: Vec<f32>,
@@ -548,9 +560,41 @@ impl AttentionWindow {
 impl FloatTransformer {
     pub fn load(model_path: &Path) -> Result<Self, String> {
         let raw = read_capped(model_path, convert::MODEL_READ_CAP)?;
+        Self::decode(&raw, [64, 172, 5, 8, 4, 512, 512])
+    }
+
+    pub(crate) fn load_tiny1m(path: &Path) -> Result<Self, String> {
+        let raw = read_capped(path, 3_805_724)?;
+        if crate::sfc::sha256_hex(&raw)
+            != "80ba15bd7feed5f78c13c33bac83992617ff030661f16abbfed8fba0a6e335c1"
+        {
+            return Err("tiny1m candidate SHA-256 mismatch".into());
+        }
+        Self::decode(&raw, [128, 352, 4, 2, 2, -512, 256])
+    }
+
+    fn decode(raw: &[u8], expected: [i32; 7]) -> Result<Self, String> {
         if raw.len() < 28 {
             return Err("model truncated".to_string());
         }
+        if !raw[..28]
+            .as_chunks::<4>().0.iter()
+            .map(|b| i32::from_le_bytes(*b))
+            .eq(expected)
+        {
+            return Err("unsupported float checkpoint header".into());
+        }
+        let [dim, hidden, layers, heads, kv_heads, _, context] =
+            expected.map(|n| n.unsigned_abs() as usize);
+        let shape = FloatShape {
+            dim,
+            hidden,
+            layers,
+            heads,
+            kv_heads,
+            context,
+        };
+        let kv = dim / heads * kv_heads;
         let rem = raw.len() - 28;
         if !rem.is_multiple_of(4) {
             return Err(format!("model payload length {rem} is not a multiple of 4"));
@@ -570,18 +614,30 @@ impl FloatTransformer {
             pos += n;
             Ok(s)
         };
-        let emb = take(VOCAB * DIM)?;
-        let rms_att = take(N_LAYERS * DIM)?;
-        let wq = take(N_LAYERS * DIM * DIM)?;
-        let wk = take(N_LAYERS * 32 * DIM)?;
-        let wv = take(N_LAYERS * 32 * DIM)?;
-        let wo = take(N_LAYERS * DIM * DIM)?;
-        let rms_ffn = take(N_LAYERS * DIM)?;
-        let w1 = take(N_LAYERS * HIDDEN * DIM)?;
-        let w2 = take(N_LAYERS * DIM * HIDDEN)?;
-        let w3 = take(N_LAYERS * HIDDEN * DIM)?;
-        let rms_final = take(DIM)?;
+        let emb = take(VOCAB * dim)?;
+        let rms_att = take(layers * dim)?;
+        let wq = take(layers * dim * dim)?;
+        let wk = take(layers * kv * dim)?;
+        let wv = take(layers * kv * dim)?;
+        let wo = take(layers * dim * dim)?;
+        let rms_ffn = take(layers * dim)?;
+        let w1 = take(layers * hidden * dim)?;
+        let w2 = take(layers * dim * hidden)?;
+        let w3 = take(layers * hidden * dim)?;
+        let rms_final = take(dim)?;
+        // llama2.c v0 stores two legacy RoPE tables before an untied classifier.
+        let _rope = take(context * (dim / heads))?;
+        let classifier = if expected[5] < 0 {
+            Some(take(VOCAB * dim)?)
+        } else {
+            None
+        };
+        if pos != f.len() {
+            return Err("unexpected trailing float tensors".into());
+        }
         Ok(Self {
+            shape,
+            classifier,
             emb,
             rms_att,
             wq,
@@ -593,8 +649,8 @@ impl FloatTransformer {
             w2,
             w3,
             rms_final,
-            key_cache: vec![0.0; N_LAYERS * 512 * 32],
-            val_cache: vec![0.0; N_LAYERS * 512 * 32],
+            key_cache: vec![0.0; layers * context * kv],
+            val_cache: vec![0.0; layers * context * kv],
         })
     }
 
@@ -607,40 +663,58 @@ impl FloatTransformer {
         self.forward_window(token, pos, AttentionWindow::FULL)
     }
 
-    pub(crate) fn forward_window(&mut self, token: usize, pos: usize, window: AttentionWindow) -> Vec<f32> {
-        let mut x = self.emb[token * DIM..(token + 1) * DIM].to_vec();
-        for l in 0..N_LAYERS {
-            let xb = rmsnorm_f32(&x, &self.rms_att[l * DIM..(l + 1) * DIM]);
-            let mut q = matmul_f32(&self.wq[l * 4096..(l + 1) * 4096], &xb, DIM, DIM);
-            let mut k = matmul_f32(&self.wk[l * 2048..(l + 1) * 2048], &xb, 32, DIM);
-            let v = matmul_f32(&self.wv[l * 2048..(l + 1) * 2048], &xb, 32, DIM);
-            for i in (0..DIM).step_by(2) {
-                let head_dim = i % 8;
-                let freq = 1.0_f64 / 10000.0_f64.powf((head_dim as f64) / 8.0);
+    pub(crate) fn forward_window(
+        &mut self,
+        token: usize,
+        pos: usize,
+        window: AttentionWindow,
+    ) -> Vec<f32> {
+        let FloatShape {
+            dim,
+            hidden,
+            layers,
+            heads,
+            kv_heads,
+            context,
+        } = self.shape;
+        let head_size = dim / heads;
+        let kv = head_size * kv_heads;
+        let q_stride = dim * dim;
+        let kv_stride = kv * dim;
+        let ff_stride = hidden * dim;
+        let mut x = self.emb[token * dim..(token + 1) * dim].to_vec();
+        for l in 0..layers {
+            let xb = rmsnorm_f32(&x, &self.rms_att[l * dim..(l + 1) * dim]);
+            let mut q = matmul_f32(&self.wq[l * q_stride..(l + 1) * q_stride], &xb, dim, dim);
+            let mut k = matmul_f32(&self.wk[l * kv_stride..(l + 1) * kv_stride], &xb, kv, dim);
+            let v = matmul_f32(&self.wv[l * kv_stride..(l + 1) * kv_stride], &xb, kv, dim);
+            for i in (0..dim).step_by(2) {
+                let head_dim = i % head_size;
+                let freq = 1.0_f64 / 10000.0_f64.powf((head_dim as f64) / head_size as f64);
                 let val = (pos as f64) * freq;
                 let (fcr, fci) = (val.cos(), val.sin());
                 let (q0, q1) = (q[i] as f64, q[i + 1] as f64);
                 q[i] = (q0 * fcr - q1 * fci) as f32;
                 q[i + 1] = (q0 * fci + q1 * fcr) as f32;
-                if i < 32 {
+                if i < kv {
                     let (k0, k1) = (k[i] as f64, k[i + 1] as f64);
                     k[i] = (k0 * fcr - k1 * fci) as f32;
                     k[i + 1] = (k0 * fci + k1 * fcr) as f32;
                 }
             }
-            let cache_off = (l * 512 + pos) * 32;
-            self.key_cache[cache_off..cache_off + 32].copy_from_slice(&k);
-            self.val_cache[cache_off..cache_off + 32].copy_from_slice(&v);
-            let mut xb_att = vec![0.0_f32; DIM];
-            let scale = (1.0_f64 / 8.0_f64.sqrt()) as f32;
-            for h in 0..8 {
-                let qh = &q[h * 8..(h + 1) * 8];
-                let kvh = (h / 2) * 8;
+            let cache_off = (l * context + pos) * kv;
+            self.key_cache[cache_off..cache_off + kv].copy_from_slice(&k);
+            self.val_cache[cache_off..cache_off + kv].copy_from_slice(&v);
+            let mut xb_att = vec![0.0_f32; dim];
+            let scale = (1.0_f64 / (head_size as f64).sqrt()) as f32;
+            for h in 0..heads {
+                let qh = &q[h * head_size..(h + 1) * head_size];
+                let kvh = (h / (heads / kv_heads)) * head_size;
                 let mut att = Vec::with_capacity(pos + 1);
                 for t in window.keys(pos) {
-                    let ko = (l * 512 + t) * 32 + kvh;
+                    let ko = (l * context + t) * kv + kvh;
                     let mut s = 0.0_f32;
-                    for d in 0..8 {
+                    for d in 0..head_size {
                         s += self.key_cache[ko + d] * qh[d];
                     }
                     att.push((s * scale) as f64);
@@ -648,32 +722,57 @@ impl FloatTransformer {
                 let probs = softmax_f64(&att);
                 for (t, &p64) in window.keys(pos).zip(&probs) {
                     let p = p64 as f32;
-                    let vo = (l * 512 + t) * 32 + kvh;
-                    for d in 0..8 {
-                        xb_att[h * 8 + d] += p * self.val_cache[vo + d];
+                    let vo = (l * context + t) * kv + kvh;
+                    for d in 0..head_size {
+                        xb_att[h * head_size + d] += p * self.val_cache[vo + d];
                     }
                 }
             }
-            let xb2 = matmul_f32(&self.wo[l * 4096..(l + 1) * 4096], &xb_att, DIM, DIM);
-            for i in 0..DIM {
+            let xb2 = matmul_f32(
+                &self.wo[l * q_stride..(l + 1) * q_stride],
+                &xb_att,
+                dim,
+                dim,
+            );
+            for i in 0..dim {
                 x[i] += xb2[i];
             }
-            let xb = rmsnorm_f32(&x, &self.rms_ffn[l * DIM..(l + 1) * DIM]);
-            let hb = matmul_f32(&self.w1[l * 11008..(l + 1) * 11008], &xb, HIDDEN, DIM);
-            let hb2 = matmul_f32(&self.w3[l * 11008..(l + 1) * 11008], &xb, HIDDEN, DIM);
-            let mut gated = vec![0.0_f32; HIDDEN];
-            for i in 0..HIDDEN {
+            let xb = rmsnorm_f32(&x, &self.rms_ffn[l * dim..(l + 1) * dim]);
+            let hb = matmul_f32(
+                &self.w1[l * ff_stride..(l + 1) * ff_stride],
+                &xb,
+                hidden,
+                dim,
+            );
+            let hb2 = matmul_f32(
+                &self.w3[l * ff_stride..(l + 1) * ff_stride],
+                &xb,
+                hidden,
+                dim,
+            );
+            let mut gated = vec![0.0_f32; hidden];
+            for i in 0..hidden {
                 let v = hb[i] as f64;
                 let silu = (v / (1.0 + (-v).exp())) as f32;
                 gated[i] = silu * hb2[i];
             }
-            let w2o = matmul_f32(&self.w2[l * 11008..(l + 1) * 11008], &gated, DIM, HIDDEN);
-            for i in 0..DIM {
+            let w2o = matmul_f32(
+                &self.w2[l * ff_stride..(l + 1) * ff_stride],
+                &gated,
+                dim,
+                hidden,
+            );
+            for i in 0..dim {
                 x[i] += w2o[i];
             }
         }
         let xf = rmsnorm_f32(&x, &self.rms_final);
-        matmul_f32(&self.emb, &xf, VOCAB, DIM)
+        matmul_f32(
+            self.classifier.as_deref().unwrap_or(&self.emb),
+            &xf,
+            VOCAB,
+            dim,
+        )
     }
 }
 
