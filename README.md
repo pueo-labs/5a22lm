@@ -34,7 +34,7 @@ cargo test --manifest-path tools/5a22lm-cli/Cargo.toml
 cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- all
 ```
 
-`all` audits the tree, builds the blank ROM, and runs the host checks that do not need the model. The verb list, what each check covers, and what is still open are in [docs/feature-parity.md](docs/feature-parity.md). `stories260K.bin` and `tok512.bin` (MIT, [karpathy/tinyllamas](https://huggingface.co/karpathy/tinyllamas/tree/main/stories260K)) are the inputs to `convert` and `t3`. With both files present, run `cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- projection --scaled --kernel chain --emu` for the checkpoint projection check on the installed libretro cores. The [math notes](docs/math.md#compact-projection-probe) record the inputs, bounds and ROM digests.
+`all` audits the tree, builds the blank ROM, and runs the host checks that do not need the model. The verb list, what each check covers, and what is still open are in [docs/feature-parity.md](docs/feature-parity.md). `stories260K.bin` and `tok512.bin` (MIT, [karpathy/tinyllamas](https://huggingface.co/karpathy/tinyllamas/tree/main/stories260K)) are the inputs to `convert` and `t3`. With both files present, run `cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- projection --scaled --kernel chain --emu` for the checkpoint projection check on the installed libretro cores. With the tokenizer alone, `tokenize --text "Once upon a time" --emu` compares every cartridge token ID with Rust. The [math notes](docs/math.md#compact-projection-probe) record the inputs, bounds and ROM digests.
 
 ## Core Constraints
 

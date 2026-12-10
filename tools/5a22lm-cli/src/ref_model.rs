@@ -421,6 +421,10 @@ pub fn bpe_encode(
 impl Tokenizer {
     pub fn load(path: &Path) -> Result<Self, String> {
         let raw = read_capped(path, convert::TOK_READ_CAP)?;
+        Self::from_bytes(&raw)
+    }
+
+    pub(crate) fn from_bytes(raw: &[u8]) -> Result<Self, String> {
         if raw.len() < 4 {
             return Err("tokenizer file truncated".to_string());
         }

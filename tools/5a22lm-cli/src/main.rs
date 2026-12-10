@@ -29,6 +29,7 @@ mod sfc;
 mod stress;
 mod t0;
 mod tokbench;
+mod tokenizer_cart;
 mod tools;
 
 use std::path::{Path, PathBuf};
@@ -62,6 +63,7 @@ fn dispatch() -> Result<(), String> {
         "rom-check" => cmd_rom_check(&args, json),
         "mac-check" => finish("mac-check", json, macbench::check(&repo)),
         "layout" => finish("layout", json, layout::check(&repo, &args)),
+        "tokenize" => finish("tokenize", json, tokenizer_cart::check(&repo, &args)),
         "projection" => finish("projection", json, projection::check(&repo, &args)),
         "t0" => finish("t0", json, t0::check(&repo)),
         "convert" => cmd_convert(&repo, &args, json),
@@ -489,6 +491,7 @@ VERBS:
             or a ROM bank map.
   layout    [--model <path>] [--tokenizer <path>] [--json]
             Dry-run a compact bank map and compare every payload with canonical-v1.
+  tokenize --text <prompt> [--tokenizer <path>] [--no-bos] [--eos] [--emu] [--json]
   projection [--model <path>] [--tokenizer <path>] [--emu] [--timing] [--banked] [--scaled] [--kernel textbook|word|chain] [--phase N] [--position P] [--json]
             Check layer-zero Wq and W2 raw sums at the selected position in both LoROM builds.
   convert   [--model <path>] [--tokenizer <path>] [--out <dir>] [--dry-run]

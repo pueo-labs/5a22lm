@@ -246,3 +246,25 @@ At the 620-count start, T0 passed all 128 raw sums on mesen-s and snes9x in both
 `projection --scaled --kernel chain --position P --emu` also reads the canonical Wq and W2 scales from banks 03 and 05 (83 and 85 in FastROM). The host supplies the input bytes and input scale captured from the integer forward pass. The cartridge calculates each combined mantissa with the PPU multiplier, multiplies the raw magnitude with a 32-bit shift-and-add, rounds on the magnitude and counts each i16 clamp. With width at most 172, the raw magnitude is at most 2,818,048; multiplying by a combined mantissa of at most 254 fits an unsigned 32-bit work pair. Right shift 32 uses the top discarded bit for rounding. A larger shift yields zero. A left shift that would exceed the signed output limit takes the clamp path.
 
 The host first consumes the fixed prompt "Once upon a time" and then greedily generates through the requested position. At positions 0, 50 and 255 (input IDs 1, 282 and 338), both stock mappings returned the same 128 raw sums, 128 scaled outputs and saturation count as the integer reference on mesen-s and snes9x. The Wq output is before RoPE. The W2 output is before the residual add. These are T0 projection receipts. The previous token history, normalization and gated W2 input still come from Rust. The full-layer T1 gate remains open.
+
+### Full-vocabulary cartridge tokenizer
+
+The standalone SlowROM encoder starts from the tokenizer semantics in
+[ricohlm](https://github.com/pueo-labs/ricohlm/blob/main/src/kernels/tokenizer.inc).
+The Rust builder verifies the pinned tokenizer digest and writes ASCII and
+Unicode scalar lookup tables plus a sparse adjacency list for all 512 IDs.
+Each of the 165 pinned merge edges occupies six bytes (right ID, result ID,
+score rank). Offsets are byte offsets and each list is sorted by right ID.
+Positive integer ranks preserve score order and ties. Zero means no merge.
+The cartridge chooses the earliest highest-ranked pair on every pass.
+The highest ID wins duplicate vocabulary lookups. Unknown UTF-8 scalars
+use byte fallback, one ID per byte. BOS and EOS are optional.
+
+A 252-byte prompt plus prefix, BOS and EOS fits 255 16-bit IDs at
+`$0400..$05FD`. Each merge shortens the live array by one ID.
+The cartridge sets a fault before reading an oversized prompt. Host input
+is embedded in the diagnostic ROM. Live keyboard integration remains open.
+On the pinned vocabulary, the Rust 65816 core, Mesen-S and Snes9x agreed
+on all 16 IDs for `Once upon a time, café ` followed by U+1F989 with BOS and EOS, and on
+255 IDs for 63 four-byte fallback scalars. CI uses a synthetic 512-piece
+fixture covering ties, duplicate IDs, UTF-8 fallback and BOS/EOS.
