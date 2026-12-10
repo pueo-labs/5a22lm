@@ -836,13 +836,14 @@ fn verify_first(
     Ok(())
 }
 
-fn verify_sequence(wram: &[u8], ids: &[usize], cache: &[u8], logits: &[i16]) -> Result<(), String> {
+fn verify_sequence(wram: &[u8], ids: &[usize], cache: &[u8], logits: &[i16], skipped: usize) -> Result<(), String> {
     if wram.get(4..6) != Some(&((ids.len() * 6) as u16).to_le_bytes()) || wram.get(0x10) != Some(&1) {
         return Err("incomplete cartridge sequence".into());
     }
     for (pos, &id) in ids.iter().enumerate() {
         let dst = (if ids.len() > 16 { 0x3000 } else { 0x1f50 }) + 2 * pos;
-        if wram.get(dst..dst + 2) != Some(&(id as u16).to_le_bytes()) {
+        let expected = if pos < skipped { u16::MAX } else { id as u16 };
+        if wram.get(dst..dst + 2) != Some(&expected.to_le_bytes()) {
             return Err(format!("greedy sequence differs at position {pos}"));
         }
         for (l, base) in [0x4000, 0x8400, 0x10000, 0x14400, 0x18800]
@@ -912,14 +913,12 @@ fn verify_layer_trace(
     Ok(crc)
 }
 
-fn verify_tool_trace(wram: &[u8], choices: &[(usize, i32)]) -> Result<(), String> {
+fn verify_tool_trace(wram: &[u8], choices: &[(usize, i32)], skipped: usize) -> Result<(), String> {
     for (pos, &(best, gap)) in choices.iter().enumerate() {
         let offset = 0x2000 + pos * 6;
-        let expected = [
-            best as u16,
-            gap as u16,
-            u16::from(gap >= crate::tools::HALF_NAT_Q9),
-        ];
+        let expected = if pos < skipped { [u16::MAX; 3] } else { [
+            best as u16, gap as u16, u16::from(gap >= crate::tools::HALF_NAT_Q9),
+        ] };
         for (word, value) in expected.iter().enumerate() {
             let at = offset + word * 2;
             if wram.get(at..at + 2) != Some(&value.to_le_bytes()) {
@@ -1093,8 +1092,8 @@ fn sequence_case(
                 },
                 count,
             )?;
-            verify_sequence(&cpu.wram, &ids, &cache, &logits)?;
-            verify_tool_trace(&cpu.wram, &choices)?;
+            verify_sequence(&cpu.wram, &ids, &cache, &logits, 0)?;
+            verify_tool_trace(&cpu.wram, &choices, 0)?;
             let crc = verify_layer_trace(&cpu.wram, &residuals, &ids, prompt.len())?;
 
             lines.push(format!(
@@ -1130,8 +1129,9 @@ fn sequence_case(
                 if run.wram.is_empty() {
                     continue;
                 }
-                verify_sequence(&run.wram, &ids, &cache, &logits)?;
-                verify_tool_trace(&run.wram, &choices)?;
+                let skipped = if live { prompt.len() - 1 } else { 0 };
+                verify_sequence(&run.wram, &ids, &cache, &logits, skipped)?;
+                verify_tool_trace(&run.wram, &choices, skipped)?;
                 verify_layer_trace(&run.wram, &residuals, &ids, prompt.len())?;
                 if let Some((text, _)) = replay {
                     if run.wram.get(0x1f70..0x1f72) != Some(&(text.len() as u16).to_le_bytes())
@@ -1267,8 +1267,8 @@ pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, Str
         false,
         Some(editor_buttons),
     )?;
-    verify_sequence(&run.wram, &ids, &model.pack_prefix_kv(6)?, &logits)?;
-    verify_tool_trace(&run.wram, &choices)?;
+    verify_sequence(&run.wram, &ids, &model.pack_prefix_kv(6)?, &logits, prompt.len()-1)?;
+    verify_tool_trace(&run.wram, &choices, prompt.len()-1)?;
     let crc = verify_layer_trace(&run.wram, &residuals, &ids, prompt.len())?;
     let output = &ids[prompt.len() - 1..];
     let text: String = output.iter().map(|&id| tok.decode(0, id)).collect();
@@ -1785,10 +1785,10 @@ mod tests {
             2,
         )
         .unwrap();
-        verify_sequence(&cpu.wram, &[token, next], &cache, &next_logits).unwrap();
+        verify_sequence(&cpu.wram, &[token, next], &cache, &next_logits, 0).unwrap();
         let choices = [&logits, &next_logits]
             .map(|scores| crate::tools::rank_dispatch(scores, &dispatch).unwrap());
-        verify_tool_trace(&cpu.wram, &choices).unwrap();
+        verify_tool_trace(&cpu.wram, &choices, 0).unwrap();
         verify_layer_trace(&cpu.wram, &residuals, &[token, next], 2).unwrap();
         for address in [0xc800 + 2 * 5 * 64 * 2 - 1, 0x2082] {
             let mut damaged = cpu.wram.clone();
@@ -1797,11 +1797,11 @@ mod tests {
         }
         let mut wrong_route = cpu.wram.clone();
         wrong_route[0x2000 + 6 + 4] ^= 1;
-        assert!(verify_tool_trace(&wrong_route, &choices).is_err());
+        assert!(verify_tool_trace(&wrong_route, &choices, 0).is_err());
         for offset in [0x4000, 0x18800 + 135, 0x1f52, 0x1800 + 1023] {
             let mut corrupted = cpu.wram.clone();
             corrupted[offset] ^= 1;
-            assert!(verify_sequence(&corrupted, &[token, next], &cache, &next_logits).is_err());
+            assert!(verify_sequence(&corrupted, &[token, next], &cache, &next_logits, 0).is_err());
         }
     }
 

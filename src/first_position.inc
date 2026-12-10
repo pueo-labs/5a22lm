@@ -107,6 +107,21 @@
 .else
     rep #$20
     .a16
+.ifdef TERMINAL_OUTPUT
+    ; A teacher-forced prefix already supplies the next ID. Future layers
+    ; read only its KV, so omit final normalization and the classifier.
+    lda a:SEQ_POS
+    inc a
+    cmp a:SEQ_PREFIX_LEN
+    bcs @classify
+    lda #$ffff
+    sta a:$1c00
+    sta a:$1c04
+    sta a:$1c0a
+    sta a:$1c0c
+    jmp terminal_record_decision
+@classify:
+.endif
     lda #FF_END
     sta a:N_SOURCE
     lda #256
@@ -188,6 +203,7 @@
 .ifdef SEQUENCE
     rep #$20
     .a16
+terminal_record_decision:
     ; Preserve the decision at each position before the next classifier.
     lda a:SEQ_POS
     asl a
