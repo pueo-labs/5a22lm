@@ -719,13 +719,22 @@ x2: .res 172, 0
 .else
 .byte $20
 .endif
+.ifdef NIGHT_ENTRY
+.byte $02
+.else
 .byte $00
+.endif
 .ifdef BANKED
 .byte $09
 .else
 .byte $05
 .endif
-.byte $00,$01,$00,$00
+.ifdef NIGHT_ENTRY
+.byte $05
+.else
+.byte $00
+.endif
+.byte $01,$00,$00
 .word 0,0
 .segment "VECTORS"
 .word 0,0,rti_stub,rti_stub,rti_stub

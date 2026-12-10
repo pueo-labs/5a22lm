@@ -31,6 +31,7 @@ SHADOW = $0800
     jmp cancel_voice
 .include "midnight_live.inc"
 .endif
+.include "night_log.inc"
 .proc reset
     sei
     clc
@@ -166,6 +167,14 @@ input_loop:
     jmp request_voice
 @ordinary:
 .endif
+    bit #$2000
+    beq :+
+    ldx a:PAGE
+    bne :+
+    lda #5
+    sta a:PAGE
+    bra @paint
+:
     bit #$8000
     bne @back
     bit #$0f00
@@ -202,6 +211,8 @@ input_loop:
     lda a:PAGE
     cmp #3
     bne @default_pick
+    jsr file_night
+    lda #3
     clc
     adc a:PICK
     sta a:PAGE
@@ -293,6 +304,11 @@ poll_watch = reset::input_loop
     ldy #pulse
     bra @line
 @upload:
+    lda a:PAGE
+    cmp #5
+    bne :+
+    jsr draw_log
+:
 .ifdef LIVE_NIGHT
     jsr draw_voice
 .endif
@@ -325,11 +341,12 @@ caption_start:
     .byte message,0
     .assert * - caption_start + col <= 33, error, "caption exceeds tilemap row"
 .endmacro
-pages: .word title, watch, entry, corrected, original
+pages: .word title, watch, entry, corrected, original, logbook
 title:
     line 17,2,"MIDNIGHT SIGNAL"
     line 20,2,"CAPE ORION IS CALLING"
     line 24,2,"A  TAKE THE NIGHT WATCH"
+    line 26,2,"SELECT  PAST NIGHTS"
     .word 0
 watch:
     line 16,2,"CAPE ORION"
@@ -362,6 +379,10 @@ original:
     line 22,2,"YOUR QUESTION STAYS OPEN"
     line 26,2,"A  ANOTHER NIGHT"
     .word 0
+logbook:
+    line 16,2,"PAST NIGHTS"
+    line 26,2,"B  RETURN TO TITLE"
+    .word 0
 rti_stub: rti
 .byte "TOKENS4SNES-MIDNIGHT",0
 colors: .res 64
@@ -378,7 +399,7 @@ display_pieces: .res 8192
 .endif
 .segment "HEADER"
 .byte "SUPER MIDNIGHT SIGNAL"
-.byte $20,$00,$05,$00,$01,$00,$00
+.byte $20,$02,$05,$05,$01,$00,$00
 .word 0,0
 .segment "VECTORS"
 .word 0,0,rti_stub,rti_stub,rti_stub,rti_stub,0,rti_stub

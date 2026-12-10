@@ -433,10 +433,74 @@ pub(crate) fn verify(repo: &Path, core: &Path, capture: Option<&Path>) -> Result
             publish_capture(&frame, path)?;
         }
     }
+    verify_battery(core, &rom)?;
     Ok(format!(
-        "Midnight Signal {}: both authored clues and endings, Back, replay, rendered text and all 32768 shore pixels matched",
+        "Midnight Signal {}: both authored clues and endings, Back, replay, rendered text and all 32768 shore pixels matched; battery log survived reboot and torn writes",
         sfc::sha256_hex(&rom)
     ))
+}
+
+pub(crate) fn verify_battery(core: &Path, rom: &[u8]) -> Result<(), String> {
+    let mut save = vec![0xff; 32768];
+    let read = |snapshot: &mut [u8], rows: &[&str]| -> Result<(), String> {
+        let run = crate::emu::drive_battery(
+            core,
+            rom,
+            25,
+            |f| if (10..15).contains(&f) { 1 << 2 } else { 0 },
+            snapshot,
+        )?;
+        let frame = crate::emu::crop_black(run.frame.as_ref().ok_or("missing logbook")?);
+        verify_caption(&frame, 16, "PAST NIGHTS")?;
+        for (i, label) in rows.iter().enumerate() {
+            verify_caption(&frame, 18 + i * 2, label)?;
+        }
+        Ok(())
+    };
+    let first = "THREE PULSES  CORRECTED";
+    let second = "VOICE STAMP   KEPT RAW";
+    read(&mut save, &["NO NIGHTS FILED"])?;
+    let before = save.clone();
+    crate::emu::drive_battery(core, rom, 65, replay, &mut save)?;
+    read(&mut save, &[first])?;
+    let mut once = save.clone();
+    save.copy_from_slice(&before);
+    crate::emu::drive_battery(core, rom, 145, replay, &mut save)?;
+    read(&mut save, &[second, first])?;
+    if save[32..] != before[32..] || save[..16] != once[..16] {
+        return Err("filing touched bytes outside the destination slot".into());
+    }
+    // Replay the write ordering on an occupied slot. Reset after each byte,
+    // including each half of the final commit marker.
+    let mut three = save.clone();
+    crate::emu::drive_battery(core, rom, 65, replay, &mut three)?;
+    let mut torn = save.clone();
+    for (step, off) in [0, 1, 2, 3, 8, 9, 4, 5, 10, 11, 6, 7, 12, 13, 0, 1]
+        .into_iter()
+        .enumerate()
+    {
+        torn[off] = if step < 2 { 0 } else { three[off] };
+        if step < 15 {
+            read(&mut torn, &[second, first])?;
+        }
+    }
+    read(&mut torn, &[first, second, first])?;
+    crate::emu::drive_battery(core, rom, 145, replay, &mut three)?;
+    read(&mut three, &[second, first, first, second])?;
+    // A valid generation immediately before wrap must still be the predecessor.
+    once[2..4].copy_from_slice(&u16::MAX.to_le_bytes());
+    once[8..10].copy_from_slice(&0u16.to_le_bytes());
+    crate::emu::drive_battery(core, rom, 65, replay, &mut once)?;
+    if once[18..20] != [0; 2] {
+        return Err("log generation failed to wrap".into());
+    }
+    read(&mut once, &[first, first])?;
+    for offset in [16, 18, 20, 22, 24, 26, 28] {
+        let mut damaged = save.clone();
+        damaged[offset] ^= 1;
+        read(&mut damaged, &[first])?;
+    }
+    Ok(())
 }
 
 pub(crate) fn verify_beam(frame: &crate::emu::RgbImage, tick: u8) -> Result<u8, String> {

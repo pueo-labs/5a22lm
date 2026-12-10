@@ -224,3 +224,20 @@ of about 99 seconds at NTSC pace. The radio is optional. B during the
 model run discarded the fragment and the same authored raw-entry ending
 remained available. The four-token, model-free CI fixture tests the
 same bank transition and silent fallback with a synthetic checkpoint.
+
+### Cape Orion battery log
+
+Select at the title reads up to four recent filings, newest first. Each
+records the inspected clue and the player's filing decision. The standalone
+and model-enabled boards declare 32 KiB battery SRAM. Only the first 32
+bytes are reserved for the log. Each 16-byte slot holds a commit marker,
+a wrapping generation, a count and four packed two-bit choices. Each
+payload word has a stored complement. Filing invalidates the destination
+marker and writes it last after the new contents. The previous slot stays
+valid throughout.
+
+The replay copies the cartridge battery bytes between fresh core instances,
+checks the actual logbook lettering, files five nights, and exercises
+generation wrap. It cold-boots every prefix of the occupied-slot write
+sequence and flips individual marker, payload and complement bytes.
+These are emulator power-loss simulations. No battery data is committed.

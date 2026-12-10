@@ -1058,6 +1058,7 @@ fn verify_night(
     generated: usize,
     capture: Option<&Path>,
 ) -> Result<String, String> {
+    crate::midnight::verify_battery(core, rom)?;
     let mut ids = Vec::new();
     let mut residuals = Vec::new();
     let mut logits = Vec::new();

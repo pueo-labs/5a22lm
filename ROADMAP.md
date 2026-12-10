@@ -139,12 +139,12 @@ Starts from: [`ricohlm` Wave 6](https://github.com/pueo-labs/ricohlm/blob/main/R
 
 Starts from: [`ricohlm` Wave 7](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md), Midnight Signal Act 1. Pushes: shorter waits for generated lines (estimated 3x to 9x faster), more colors and layers for the scene.
 
-The standalone Midnight Signal build now provides the English operator-stamp and maintenance-cadence routes with both authored endings. The Mode 1 landscape and interface run on independent emulators. An optional stock image now generates an eight-token radio fragment. B cancels it and the authored filing choices remain available. Both emulator lineages match the reference. The four-phase lighthouse beam sweeps during play and during native inference. Localized routes and the persistent log remain open.
+The standalone Midnight Signal build now provides the English operator-stamp and maintenance-cadence routes with both authored endings. The Mode 1 landscape and interface run on independent emulators. An optional stock image now generates an eight-token radio fragment. B cancels it and the authored filing choices remain available. Both emulator lineages match the reference. The four-phase lighthouse beam sweeps during play and during native inference. Both editions retain the last four filings across resets. The Japanese route remains open.
 
 Zero-wait controller-first title, Act 1 choice, bounded live bursts, safe layer-boundary `B`-cancel, explicit no-result messaging, instant `MODEL: OFF` authored mode.
 **Exit:** a scripted pad replay reaches the Act 1 choice and a live burst in two emulators; `B`-cancel leaves zero stale tokens; `MODEL: OFF` shows only authored text; parity tier recorded for every generated line.
 
-## Wave 8: finish the small game [PLANNED]
+## Wave 8: finish the small game [two endings and battery log playable]
 
 Starts from: [`ricohlm` Wave 8](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md): two-path adventure, two endings, checksummed battery save. Pushes: 32 KiB battery SRAM, DMA save copies, SPC700 music.
 

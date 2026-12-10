@@ -1961,7 +1961,12 @@ pub(crate) fn drive(
     drive_with_budget(core_path, rom, done, Budget::Frames(max_frames), clear_wram, pad_replay)
 }
 
-enum Budget {
+pub(crate) fn drive_battery(core: &Path, rom: &[u8], frames: u32, buttons: fn(u32) -> u16, save: &mut [u8]) -> Result<EmuRun, String> {
+    drive_with_budget(core, rom, None, Budget::Battery(frames, save), false, Some(buttons))
+}
+
+enum Budget<'a> {
+    Battery(u32, &'a mut [u8]),
     Frames(u32),
     Sequence(u16),
 }
@@ -1980,7 +1985,7 @@ fn drive_with_budget(
     core_path: &Path,
     rom: &[u8],
     done: Option<(usize, u8)>,
-    budget: Budget,
+    budget: Budget<'_>,
     clear_wram: bool,
     pad_replay: Option<fn(u32) -> u16>,
 ) -> Result<EmuRun, String> {
@@ -2073,7 +2078,7 @@ unsafe fn execute(
     rom_path: &Path,
     rom: &[u8],
     done: Option<(usize, u8)>,
-    budget: Budget,
+    budget: Budget<'_>,
     clear_wram: bool,
 ) -> Result<EmuRun, String> {
     unsafe {
@@ -2114,7 +2119,7 @@ unsafe fn execute(
 fn run_loaded(
     loaded: &Loaded,
     done: Option<(usize, u8)>,
-    budget: Budget,
+    mut budget: Budget<'_>,
     clear_wram: bool,
 ) -> Result<EmuRun, String> {
     unsafe { (loaded.fns.set_port)(0, DEVICE_JOYPAD) };
@@ -2127,7 +2132,12 @@ fn run_loaded(
     // Long attention visits all earlier keys at each position. Bound each
     // individual layer/classifier transition and the whole run separately.
     const STAGE_FRAMES: u32 = 1500;
+    if let Budget::Battery(_, save) = &budget {
+        let ptr = battery_ptr(loaded, save.len())?;
+        unsafe { ptr::copy_nonoverlapping(save.as_ptr(), ptr, save.len()) };
+    }
     let max_frames = match budget {
+        Budget::Battery(frames, _) => frames,
         Budget::Frames(n) => n,
         Budget::Sequence(n) => u32::from(n) * 6 * STAGE_FRAMES,
     };
@@ -2172,6 +2182,10 @@ fn run_loaded(
             tail_log()
         ));
     }
+    if let Budget::Battery(_, save) = &mut budget {
+        let ptr = battery_ptr(loaded, save.len())?;
+        unsafe { ptr::copy_nonoverlapping(ptr, save.as_mut_ptr(), save.len()) };
+    }
     let wram = with_wram(loaded, |bytes| bytes.to_vec()).unwrap_or_default();
     Ok(finish(frames, wram))
 }
@@ -2212,6 +2226,17 @@ fn variable(data: *mut c_void) -> bool {
     };
     var.value = value.as_ptr().cast();
     true
+}
+
+fn battery_ptr(loaded: &Loaded, expected: usize) -> Result<*mut u8, String> {
+    // Libretro memory ID zero is the battery save region. The pointer belongs
+    // to the loaded game and is queried afresh after advancing the core.
+    let size = unsafe { (loaded.fns.memory_size)(0) };
+    let data = unsafe { (loaded.fns.memory_data)(0) };
+    if size != expected || data.is_null() || expected == 0 {
+        return Err(format!("expected {expected} battery bytes, core exposed {size}"));
+    }
+    Ok(data.cast())
 }
 
 fn wipe_wram(loaded: &Loaded) {
