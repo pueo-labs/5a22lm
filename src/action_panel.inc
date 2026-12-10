@@ -210,6 +210,7 @@
     lda a:$1f4e
     cmp #6
     bcs @stay
+    sta f:$7e38b6
     asl a
     tax
 @append:

@@ -461,6 +461,7 @@ edit_entry:
     sta f:$7e38b0
     sta f:$7e38b2
     sta f:$7e38b4
+    sta f:$7e38b6
 .endif
     lda #0
     tcd
@@ -518,7 +519,14 @@ action_next:
 .endif
     tcd
 .ifdef SEQUENCE
+.ifdef ACTION_INPUT
+    ; Only a confirmed follow-up reaches here with a resident prefix. Later
+    ; speculative phrase slots get overwritten as new observations advance.
+    lda f:$7e38b6
+    sta a:SEQ_POS
+.else
     stz a:SEQ_POS
+.endif
     stz a:SEQ_HEADS_DONE
     .if ::FIRST_LAYER = 0
 .ifndef TERMINAL_INPUT
