@@ -246,6 +246,31 @@ fn beam_pixel(phase: usize, x: usize, y: usize) -> u8 {
     }
 }
 
+// Two distant gulls hold position in the onshore wind. The four silhouettes
+// share the resident sweep maps, with the trailing bird a wingbeat behind.
+fn sky_pixel(phase: usize, x: usize, y: usize) -> u8 {
+    const WINGS: [[u8; 3]; 4] = [
+        [0b1000001, 0b0100010, 0b0011100],
+        [0, 0b1100011, 0b0011100],
+        [0, 0b0011100, 0b1100011],
+        [0b0011100, 0b0100010, 0b1000001],
+    ];
+    if (207..231).contains(&x) && (48..60).contains(&y) {
+        let drift = [0, 1, 2, 2][phase];
+        let lift = [0, 0, 1, 1][phase];
+        let birds = [(207 + drift, 54 - lift, phase, 11),
+                     (219 + drift, 50 - lift, (phase + 3) % 4, 4)];
+        for (left, top, beat, ink) in birds {
+            if (left..left + 7).contains(&x) && (top..top + 3).contains(&y)
+                && WINGS[beat][y - top] & (0x40 >> (x - left)) != 0
+            {
+                return ink;
+            }
+        }
+    }
+    beam_pixel(phase, x, y)
+}
+
 fn beam_assets() -> Result<(Vec<u8>, Vec<u8>), String> {
     let mut maps = Vec::new();
     let mut tiles = vec![0; 32];
@@ -253,7 +278,7 @@ fn beam_assets() -> Result<(Vec<u8>, Vec<u8>), String> {
     for phase in 0..4 {
         for ty in 0..8 {
             for tx in 0..32 {
-                let id = tile_id(&mut ids, &mut tiles, |x, y| beam_pixel(phase, x, y), tx, ty);
+                let id = tile_id(&mut ids, &mut tiles, |x, y| sky_pixel(phase, x, y), tx, ty);
                 maps.extend_from_slice(&(0x2400 | id).to_le_bytes());
             }
         }
@@ -625,7 +650,7 @@ pub(crate) fn verify_beam(frame: &crate::emu::RgbImage, tick: u8) -> Result<u8, 
         let step = (field >> 4) & 7;
         let phase = step.min(7 - step);
         let matches = shore.pixels.iter().enumerate().all(|(i, &background)| {
-            let beam = beam_pixel(phase as usize, i % WIDTH, i / WIDTH);
+            let beam = sky_pixel(phase as usize, i % WIDTH, i / WIDTH);
             let color = if beam == 0 { background } else { beam };
             let expected = PALETTE[color as usize].map(|c| (c * 255 / 31) as u8);
             mismatch = i;
@@ -660,7 +685,7 @@ fn filing_buttons<const PULSES: bool, const RAW: bool, const TAPE: bool>(frame: 
         3..=7 if TAPE => 1 << 1,
         20..=24 if PULSES => 1 << 5,
         80..=86 if RAW => (1 << 5) | (1 << 8),
-        105..=113 => 1 << 8,
+        105..=113 => (1 << 8) | (1 << 1), // File even when Y is pressed on the same edge.
         _ => listen_buttons(frame),
     }
 }
@@ -787,7 +812,7 @@ pub(crate) fn verify_filing_routes(repo: &Path, core: &Path, live: &[u8], langua
 
 pub(crate) fn cancelled_buttons(frame: u32) -> u16 {
     match frame {
-        130..=136 => 1,
+        130..=136 => 1 | (1 << 1), // B skips even on a simultaneous flash.
         170..=174 => 1 << 5,
         190..=194 => 1 << 8,
         _ => listen_buttons(frame),

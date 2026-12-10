@@ -313,7 +313,7 @@ cmp docs/screens/cape-orion.png build/cape-orion-frame.png
 cmp docs/screens/notices.png build/notice-frame.png
 ```
 
-For Cape Orion the ROM SHA256 is `76797f9a94b4efcac647e60e7a2fa484a2c47c760d9e5b190586c28690a63f34`. The notice cartridge digest and transfer measurements are above. The capture destination must be new. Use the same core for byte-identical RGB; replay logic tolerates native five-bit color expansion differences between cores.
+For the current English Cape Orion capture the ROM SHA256 is `1bce820e41615c9f79e340df623b66b65eacf3473fa0313c5a5d1f930781c251`. The notice cartridge digest and transfer measurements are above. The capture destination must be new. Use the same core for byte-identical RGB; replay logic tolerates native five-bit color expansion differences between cores.
 
 The full FastROM two-prompt controller replay (`sequence --live-pad --count 256 --mapping fast`) completed on both cores with one ROM, SHA256 `dca4fecc994dc1743694ade73979437804b1da78069874720e40ca5cf79a364d`. AS encoded as 1,410,447,437 and first displayed “ar” by frame 2075 after Start at 110. QQ encoded as 1,410,473,473 and first displayed “u” by frame 2049 after Start at 80. Both cores matched the full scrolled framebuffer, 253 generated IDs and all 87040 final KV bytes for each prompt. The cancel-and-replace AQ route above has its own cartridge digest.
 
@@ -380,7 +380,7 @@ Add `--language ja` to the Midnight Signal build and replay commands. The title,
 
 Both Mesen-S and Snes9x replayed the routes. The eight-token T1/T2 CRC is `F8AC` for both live images. The SlowROM line finishes at frame 6009 and the FastROM line at 5011. The replay checks kana shapes in the framebuffer, clue and ending in WRAM, and equality of all 32 KiB of battery data for each filing across receiver modes and languages. The physical-console run remains a separate follow-up.
 
-[Japanese watch log at frame 48](screens/cape-orion-ja.png) was captured on Mesen-S using the tape image above. Reproduce with `midnight-check --language ja --core /usr/lib/libretro/mesen-s_libretro.so --capture build/cape-orion-ja.png`.
+[Japanese watch log at frame 48](screens/cape-orion-ja.png) was refreshed on Mesen-S using the tape image with the animated gulls, SHA-256 `dcd122dcf455cbcb370e689d8e5553fc390684520220eae961d3a57827039096`. Reproduce with `midnight-check --language ja --core /usr/lib/libretro/mesen-s_libretro.so --capture build/cape-orion-ja.png`.
 
 ### Interrupting the logbook writer
 
@@ -402,3 +402,5 @@ Start the live receiver with X. The animated beam passes through four angles and
 | JA SlowROM, Mesen-S | `b3ac4f08105009759fb8f5f3804c9a1450f7c87c9f8a83ea2bc1e738ff3a4595` | 6009 / 6009 |
 
 These eight-token replays end at CRC-16 `F8AC`. The comparison resolves whole video frames. A flash costs CPU instructions even when both replays finish on the same frame.
+
+The gull animation changes only the scene graphics. The beam and birds share 97 four-plane tiles in the existing 4 KiB reservation. A replay compares the bird silhouettes in the native framebuffer at two fields during reception. On the updated English FastROM (`9da83aaf1ac88548f890124eb2234b1fb59ee7591dba6e3f1d32d3dd6d1b4c39`), Snes9x again finished both playing and idle T1/T2 at frame 5011 with CRC `F8AC`. Combined-button replays check that A files and B skips when Y is pressed on the same edge.

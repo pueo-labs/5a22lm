@@ -1254,6 +1254,7 @@ fn verify_night(
         ids.push(next);
     }
     let mut pending_phases = Vec::new();
+    let mut bird_frames = Vec::new();
     let mut probe_tick = 0;
     for (frames, caption) in [
         (48, "X  HEAR THE RELAY"),
@@ -1273,9 +1274,17 @@ fn verify_night(
         let phase = crate::midnight::verify_beam(&frame, state.wram[0x3310])?;
         if frames >= 95 {
             pending_phases.push(phase);
+            // Isolate the birds from the beam and text. Comparing displayed
+            // pixels also catches an accidentally blank animation asset.
+            let birds: Vec<_> = frame.rgb.chunks_exact(256).skip(48).take(12)
+                .flat_map(|row| row[207..231].iter().copied()).collect();
+            bird_frames.push(birds);
             language.check(&frame, 21, "Y  LOW HIGH LOW HIGH")?;
             probe_tick = u32::from(state.wram[0x3310]);
         }
+    }
+    if bird_frames[0] == bird_frames[1] {
+        return Err("birds stayed still during live reception".into());
     }
     if pending_phases[0] == pending_phases[1] {
         return Err("relay froze the lighthouse beam".into());
