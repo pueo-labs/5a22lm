@@ -299,9 +299,19 @@ const MAC_SPANS: &[MacSpan] = &[
 /// Cream ink and a gold cursor on the blue field. The cursor glyph is the gold.
 pub fn picture_pad(frame: &EmuFrame) -> Result<(), String> {
     picture_field(frame)?;
-    let gold = frame.rgb.iter().filter(|px| is_gold(**px)).count();
-    if gold < 8 {
-        return Err(format!("gold pixels are {gold}, expected at least 8"));
+    // After removing black overscan, the scripted M is tile (14, 10).
+    let active = crop_black(frame);
+    if (active.width, active.height) != (256, 224) {
+        return Err(format!("pad active area {}x{}", active.width, active.height));
+    }
+    for (i, &px) in active.rgb.iter().enumerate() {
+        let x = i % 256;
+        let y = i / 256;
+        let on_m = (80..85).contains(&y)
+            && (x == 112 || x == 114 || (x == 113 && y == 81));
+        if is_gold(px) != on_m {
+            return Err(format!("pad cursor differs at ({x},{y})"));
+        }
     }
     Ok(())
 }
@@ -808,7 +818,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
             ));
         }
         let mut detail = Vec::new();
-        for (i, span) in MAC_SPANS.iter().enumerate() {
+        for (i, span) in MAC_SPANS[..MAC_SPANS.len() - 1].iter().enumerate() {
             let start = &run.wram[span.from..span.from + 4];
             let end = &run.wram[span.to..span.to + 4];
             match hv_measure(start, end) {
@@ -832,14 +842,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
                 )),
             }
         }
-        let whole = &MAC_SPANS[MAC_SPANS.len() - 1];
-        let clocks = match hv_measure(
-            &run.wram[whole.from..whole.from + 4],
-            &run.wram[whole.to..whole.to + 4],
-        ) {
-            Some(n) => format!("{n} master clocks for the whole bench"),
-            None => "whole-bench H/V latch was not a counter".to_string(),
-        };
+        let clocks = outer_latches(&run.wram);
         let bank = if run.wram[0x000E] == 0 {
             "slow path"
         } else {
@@ -915,7 +918,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
             ));
         }
         let mut detail = Vec::new();
-        for (i, span) in MAC_SPANS.iter().enumerate() {
+        for (i, span) in MAC_SPANS[..MAC_SPANS.len() - 1].iter().enumerate() {
             let start = &run.wram[span.from..span.from + 4];
             let end = &run.wram[span.to..span.to + 4];
             match hv_measure(start, end) {
@@ -939,14 +942,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
                 )),
             }
         }
-        let whole = &MAC_SPANS[MAC_SPANS.len() - 1];
-        let clocks = match hv_measure(
-            &run.wram[whole.from..whole.from + 4],
-            &run.wram[whole.to..whole.to + 4],
-        ) {
-            Some(n) => format!("{n} master clocks for the whole bench"),
-            None => "whole-bench H/V latch was not a counter".to_string(),
-        };
+        let clocks = outer_latches(&run.wram);
         fast_matched += 1;
         lines.push(format!(
             "{name} matched the fast-path image in {} frames (bank {:02X}, {clocks}). {}",
@@ -1320,6 +1316,13 @@ fn require_span(name: &str, which: &str, start: &[u8], end: &[u8]) -> Result<u64
     })
 }
 
+// The outer endpoints can repeat after a whole frame. Even equal values
+// on two cores cannot establish an elapsed time for this pair.
+fn outer_latches(wram: &[u8]) -> String {
+    format!("outer H/V {} to {}, elapsed frames unrecorded",
+        hex_bytes(&wram[0x20..0x24]), hex_bytes(&wram[0x50..0x54]))
+}
+
 fn span_marks<'a>(
     spans: &'a [MacSpan],
     clocks: &'a [Vec<u64>],
@@ -1416,7 +1419,7 @@ fn record_spin(
             ));
         }
         let mut detail = Vec::new();
-        for (i, span) in MAC_SPANS.iter().enumerate() {
+        for (i, span) in MAC_SPANS[..MAC_SPANS.len() - 1].iter().enumerate() {
             let start = &run.wram[span.from..span.from + 4];
             let end = &run.wram[span.to..span.to + 4];
             match hv_measure(start, end) {
@@ -1440,14 +1443,7 @@ fn record_spin(
                 )),
             }
         }
-        let whole = &MAC_SPANS[MAC_SPANS.len() - 1];
-        let clocks = match hv_measure(
-            &run.wram[whole.from..whole.from + 4],
-            &run.wram[whole.to..whole.to + 4],
-        ) {
-            Some(n) => format!("{n} master clocks for the whole bench"),
-            None => "whole-bench H/V latch was not a counter".to_string(),
-        };
+        let clocks = outer_latches(&run.wram);
         matched += 1;
         lines.push(format!(
             "{name} matched the spin-{spin} image in {} frames (bank 00, {clocks}). {}",
@@ -1512,7 +1508,7 @@ fn record_field(
             ));
         }
         let mut detail = Vec::new();
-        for (i, span) in MAC_SPANS.iter().enumerate() {
+        for (i, span) in MAC_SPANS[..MAC_SPANS.len() - 1].iter().enumerate() {
             let start = &run.wram[span.from..span.from + 4];
             let end = &run.wram[span.to..span.to + 4];
             match hv_measure(start, end) {
@@ -1551,14 +1547,7 @@ fn record_field(
             field_text.push(format!("${at:04X}={byte:02X}"));
         }
         field_rows.push(stored);
-        let whole = &MAC_SPANS[MAC_SPANS.len() - 1];
-        let clocks = match hv_measure(
-            &run.wram[whole.from..whole.from + 4],
-            &run.wram[whole.to..whole.to + 4],
-        ) {
-            Some(n) => format!("{n} master clocks for the whole bench"),
-            None => "whole-bench H/V latch was not a counter".to_string(),
-        };
+        let clocks = outer_latches(&run.wram);
         matched += 1;
         lines.push(format!(
             "{name} matched the field image in {} frames (bank 00, {clocks}). {} Field bytes {}.",
@@ -1667,6 +1656,7 @@ fn mac_sentence(parts: &[(&str, &[u64])]) -> String {
     let mut published = Vec::new();
     let mut open = Vec::new();
     for (name, spans) in parts {
+        if *name == "whole bench" { continue; }
         if spans.len() >= 2 && spans[1..].iter().all(|span| *span == spans[0]) {
             published.push(format!("{name} is {} master clocks", spans[0]));
         } else {
@@ -2215,6 +2205,10 @@ mod tests {
         let differ = mac_sentence(&[("whole bench", &[10, 11])]);
         assert!(differ.contains("does not publish one number"));
         assert!(!differ.contains("whole bench is"));
+        let repeated = mac_sentence(&[("whole bench", &[10, 10])]);
+        assert!(!repeated.contains("10 master clocks"));
+        let wram = [0; 0x54];
+        assert!(outer_latches(&wram).contains("elapsed frames unrecorded"));
         let missing = mac_sentence(&[("closing latch", &[8])]);
         assert!(missing.contains("does not publish one number"));
         assert_eq!(MAC_SPANS.len(), 13);
@@ -2385,15 +2379,16 @@ mod tests {
             rgb: rgb.clone(),
         })
         .expect("cream on the field");
-        for px in rgb.iter_mut().skip(40).take(10) {
-            *px = [255, 164, 32];
+        let gold = [255, 164, 32];
+        for y in 80..85 {
+            rgb[y * 256 + 112] = gold;
+            rgb[y * 256 + 114] = gold;
         }
-        picture_pad(&EmuFrame {
-            width: 256,
-            height: 224,
-            rgb: rgb.clone(),
-        })
-        .expect("gold cursor");
+        rgb[81 * 256 + 113] = gold;
+        let mut pad = EmuFrame { width: 256, height: 224, rgb: rgb.clone() };
+        picture_pad(&pad).expect("gold M at the last key");
+        pad.rgb.swap(81 * 256 + 113, 81 * 256 + 105);
+        assert!(picture_pad(&pad).unwrap_err().contains("cursor differs"));
         let mut phosphor = vec![[0, 0, 0]; 256 * 224];
         for px in phosphor.iter_mut().take(30) {
             *px = [24, 213, 41];

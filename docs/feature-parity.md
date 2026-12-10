@@ -208,3 +208,5 @@ Before a wave is pushed to main:
 5. Speed text keeps its parity tier. Hardware text waits for Wave 6.
 
 Waves 26, 27, and 28 in the roadmap are a second bug hunt, a second security pass, and a measured pass over the playbook, after the cartridge list exists. One pass during each wave is not the last pass.
+
+The local pad framebuffer check crops black overscan and verifies every gold pixel of the M at keyboard tile (14, 10). Moving the same number of gold pixels to a different key fails the check. The host nametable check independently verifies tile 13 and its palette at that position.
