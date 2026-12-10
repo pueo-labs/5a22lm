@@ -168,14 +168,16 @@ live_tiles: .word $200c,$2009,$2016,$2005
     ; Channel one transfers this stable WRAM row to alternating VRAM ports.
     lda #$80
     sta VMAIN
+    lda #<VOICE_ROW
+    sta a:$4312
+    lda #>VOICE_ROW
+    sta a:$4313
     lda #^VOICE_ROW
     sta a:$4314
     rep #$20
     .a16
     lda #$1801
     sta a:$4310
-    lda #.loword(VOICE_ROW)
-    sta a:$4312
     lda #58
     sta a:$4315
     lda #$0682
