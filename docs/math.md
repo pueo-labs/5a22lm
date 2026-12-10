@@ -371,3 +371,12 @@ bytes and their scale pair. The latter two are the 68-byte layer record.
 The diagnostic compares all bytes with the reference's cache serialization
 at positions 0, 50 and 255. It materializes the current record in scratch;
 later positions still need a history of records to evaluate attention.
+
+At position zero the causal softmax has one entry with probability 255.
+Its value multiplier is the rounded product of 255 and the V mantissa,
+divided by 256. Each pair of eight-lane query heads shares one value head.
+The cartridge expands the 32 packed value bytes to 64 Q11 lanes, quantizes
+them, computes the 64 Wo outputs from banked weights and adds the embedding
+with signed saturation. The three 64-word arrays and their individual
+saturation counts match Rust on Mesen-S and Snes9x in both stock mappings.
+Later positions need the preceding value and key records.

@@ -939,6 +939,12 @@ impl Cpu {
                 let value = self.fetch_m()?;
                 self.adc(value)?;
             }
+            0x7D => {
+                let base = self.fetch16()?;
+                let addr = self.indexed(base, self.x);
+                let value = self.read_m(self.dbr, addr)?;
+                self.adc(value)?;
+            }
             0x6D => {
                 let addr = self.fetch16()?;
                 let value = self.read_m(self.dbr, addr)?;

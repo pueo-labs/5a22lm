@@ -121,7 +121,14 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
         };
         let cpu = if let Some(pack) = &packed {
             let traced = Cpu::run_traced(&rom, &opts)?;
-            check_banks(&traced, pack, fast, scaled, from_token)?;
+            check_banks(
+                &traced,
+                pack,
+                fast,
+                scaled,
+                from_token,
+                from_token && pos == 0,
+            )?;
             if scaled {
                 check_embedding_reads(&traced, pack, fast, token)?;
             }
@@ -136,6 +143,13 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
                 compare_kv(wram, &xq.keys, &xq.values, xq.kv_saturation)?;
                 compare_rope(wram, &xq.rotated_q, &xq.rotated_k, xq.rope_saturation)?;
                 compare_packed(wram, &xq.packed_query, &xq.packed_kv)?;
+                if pos == 0 {
+                    compare_bos(
+                        wram,
+                        [&xq.attention_mix, &xq.wo, &xq.post_attention],
+                        xq.attention_clamps,
+                    )?;
+                }
             }
             if scaled {
                 compare_embedding(wram, &embedding, embedding_sat)?;
@@ -151,6 +165,9 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
         ));
         if from_token {
             lines.push(format!("{mode}: all 64 RMSNorm bytes and both scale bytes match; all 32 keys, 32 values, 96 rotated Q/K words and packed query/KV bytes match from the same cartridge input"));
+        }
+        if from_token && pos == 0 {
+            lines.push(format!("{mode}: all 64 words at each BOS attention stage (value mix, Wo and residual) and their saturation counts match"));
         }
         if timed || args.iter().any(|arg| arg == "--emu") {
             let mut matches = 0;
@@ -225,6 +242,7 @@ fn check_banks(
     fast: bool,
     scaled: bool,
     from_token: bool,
+    bos: bool,
 ) -> Result<(), String> {
     let mirror = if fast { 0x80 } else { 0 };
     let mut reads = cpu.rom_reads.iter().filter(|r| r.op == 0xbd);
@@ -264,6 +282,24 @@ fn check_banks(
                         return Err(format!("wrong {key} read {r:?}"));
                     }
                 }
+            }
+        }
+    }
+    if bos {
+        let weights = pack.offsets["l0_wo weights"];
+        let scales = pack.offsets["l0_wo scales"];
+        let offsets =
+            (weights..weights + 4096).chain((0..64).flat_map(|i| [scales + i, scales + 64 + i]));
+        for off in offsets {
+            let read = reads.next().ok_or("missing output projection read")?;
+            if (read.op_bank, read.bank, read.addr)
+                != (
+                    mirror,
+                    mirror + (off / 32768) as u8,
+                    0x8000 + (off % 32768) as u16,
+                )
+            {
+                return Err("wrong output projection ROM address".into());
             }
         }
     }
@@ -434,6 +470,7 @@ fn build(
             ("W2", "l0_w2 weights"),
             ("WK", "l0_wk weights"),
             ("WV", "l0_wv weights"),
+            ("WO", "l0_wo weights"),
         ] {
             let off = *pack.offsets.get(key).ok_or("missing packed projection")?;
             bank_defs.push(format!(
@@ -459,6 +496,7 @@ fn build(
             ("l0_w2 scales", "S2"),
             ("l0_wk scales", "SK"),
             ("l0_wv scales", "SV"),
+            ("l0_wo scales", "SO"),
             ("emb weights", "EW"),
             ("emb scales", "ES"),
             ("norms", "NG"),
@@ -471,12 +509,10 @@ fn build(
             ));
             bank_defs.push(format!("{tag}_ADDR={}", 0x8000 + offset % 32768));
         }
-        bank_defs.extend([
-            format!("Q_M={}", q.0),
-            format!("Q_E={}", q.1),
-            format!("F_M={}", f.0),
-            format!("F_E={}", f.1),
-        ]);
+        if !from_token {
+            bank_defs.extend([format!("Q_M={}", q.0), format!("Q_E={}", q.1)]);
+        }
+        bank_defs.extend([format!("F_M={}", f.0), format!("F_E={}", f.1)]);
     }
     for def in &bank_defs {
         args.extend(["-D", def]);
@@ -578,6 +614,32 @@ fn compare_packed(wram: &[u8], query: &[u8], kv: &[u8]) -> Result<(), String> {
     }
     if wram.get(0x1100..0x1144) != Some(kv) {
         return Err("packed KV record differs".into());
+    }
+    Ok(())
+}
+
+fn compare_bos(w: &[u8], expected: [&[i16]; 3], clamps: [usize; 3]) -> Result<(), String> {
+    for (i, (base, values)) in [0x1180, 0x1400, 0x1480]
+        .into_iter()
+        .zip(expected)
+        .enumerate()
+    {
+        let got = w
+            .get(base..base + 128)
+            .ok_or("missing BOS result")?
+            .as_chunks::<2>()
+            .0;
+        if !got
+            .iter()
+            .map(|&v| i16::from_le_bytes(v))
+            .eq(values.iter().copied())
+        {
+            return Err(format!("BOS attention stage {i} differs"));
+        }
+        let at = 0x1500 + 2 * i;
+        if w.get(at..at + 2) != Some(&(clamps[i] as u16).to_le_bytes()) {
+            return Err(format!("BOS stage {i} saturation differs"));
+        }
     }
     Ok(())
 }
@@ -736,13 +798,13 @@ mod tests {
                 },
             )
             .unwrap();
-            check_banks(&cpu, &pack, fast, true, false).unwrap();
+            check_banks(&cpu, &pack, fast, true, false, false).unwrap();
             check_embedding_reads(&cpu, &pack, fast, 511).unwrap();
             assert!(check_embedding_reads(&cpu, &pack, fast, 510).is_err());
             let want_embedding = [i16::MIN, i16::MAX, 4080, 0].repeat(16);
             compare_embedding(&cpu.wram, &want_embedding, 32).unwrap();
             assert!(compare_embedding(&cpu.wram, &want_embedding, 31).is_err());
-            assert!(check_banks(&cpu, &pack, !fast, true, false).is_err());
+            assert!(check_banks(&cpu, &pack, !fast, true, false, false).is_err());
             compare(&cpu.wram, &sums).unwrap();
             let mut sat = 0;
             let want: Vec<i16> = sums
@@ -792,7 +854,13 @@ mod tests {
             scales[start..start + 32].fill(173);
             scales[start + 32..start + 64].fill(10);
         }
-        for (token, exponent) in [(0, 11), (1, 11), (511, 7)] {
+        let output_weights: Vec<i8> = (0..4096).map(|i| (i * 11 + i / 5) as i8).collect();
+        for (a, &b) in weights[kv_start + 4096..].iter_mut().zip(&output_weights) {
+            *a = b as u8;
+        }
+        scales[1280..1344].fill(193);
+        scales[1344..1408].fill(10);
+        for (token, exponent, position) in [(0, 11, 0), (1, 11, 1), (511, 7, 255), (511, 7, 0)] {
             let mut embedding = Vec::new();
             let mut esat = 0;
             for i in 0..64 {
@@ -827,7 +895,7 @@ mod tests {
                 kernel: Kernel::Chain,
                 packed: Some(&pack),
                 token,
-                position: token.min(255),
+                position,
                 scales: Some([(0, 0), (0, 0)]),
             };
             let (rom, sums) =
@@ -890,6 +958,47 @@ mod tests {
             let mut packed_kv = pack_vector(&rotated_k, 9);
             packed_kv.extend(pack_vector(&expected[32..], 11));
             compare_packed(&cpu.wram, &packed_q, &packed_kv).unwrap();
+            if position == 0 {
+                let mut counts = [0; 3];
+                let v = &packed_kv[34..];
+                let weight = crate::ref_model::av_pw(255, v[32], v[33], v[33]);
+                let mix: Vec<i16> = (0..64)
+                    .map(|lane| {
+                        let acc = weight * i64::from(v[lane / 16 * 8 + lane % 8] as i8);
+                        crate::ref_model::clamp_i16(
+                            crate::ref_model::rshift_round_signed(acc, i32::from(v[33]) - 11),
+                            &mut counts[0],
+                        )
+                    })
+                    .collect();
+                let (act, m, e) = reference.quantize_vec_i16(&mix, 11);
+                let wo: Vec<_> = output_weights
+                    .as_chunks::<64>()
+                    .0
+                    .iter()
+                    .map(|row| {
+                        crate::ref_model::rescale_acc(
+                            i64::from(mac::dot(row, &act)),
+                            m,
+                            e,
+                            193,
+                            10,
+                            11,
+                            &mut counts[1],
+                        )
+                    })
+                    .collect();
+                let residual: Vec<_> = embedding
+                    .iter()
+                    .zip(&wo)
+                    .map(|(&a, &b)| {
+                        crate::ref_model::clamp_i16(i64::from(a) + i64::from(b), &mut counts[2])
+                    })
+                    .collect();
+                compare_bos(&cpu.wram, [&mix, &wo, &residual], counts).unwrap();
+                counts[2] += 1;
+                assert!(compare_bos(&cpu.wram, [&mix, &wo, &residual], counts).is_err());
+            }
             packed_kv[67] ^= 1;
             assert!(compare_packed(&cpu.wram, &packed_q, &packed_kv).is_err());
             let rsat = reference.other_sat - before;
@@ -897,7 +1006,7 @@ mod tests {
             assert!(compare_rope(&cpu.wram, &rotated_q, &rotated_k, rsat + 1).is_err());
             compare_kv(&cpu.wram, &expected[..32], &expected[32..], kv_sat).unwrap();
             assert!(compare_kv(&cpu.wram, &expected[..32], &expected[32..], kv_sat + 1).is_err());
-            check_banks(&cpu, &pack, false, true, true).unwrap();
+            check_banks(&cpu, &pack, false, true, true, opts.position == 0).unwrap();
             compare_scaled(&cpu.wram, &query, &[0; 64], sat).unwrap();
             compare(&cpu.wram, &sums).unwrap();
             compare_embedding(&cpu.wram, &embedding, esat).unwrap();

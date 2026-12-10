@@ -103,7 +103,12 @@ again:
 .include "embedding.inc"
 .ifdef FROM_TOKEN
 .include "rms64.inc"
+Q_M = N_M
+Q_E = N_E
 .include "rope64.inc"
+.if ::TOKEN_POSITION = 0
+.include "bos_attention.inc"
+.endif
 .endif
 .endif
 
@@ -389,6 +394,31 @@ phase:
     ldy #TOKEN_POSITION
     jsr rotate_qk
     jsr pack_attention
+.if ::TOKEN_POSITION = 0
+    rep #$20
+    .a16
+    lda a:RS_SAT
+    pha
+    sep #$20
+    .a8
+    jsr mix_first_position
+    projection WO_ADDR, BOS_PACK, 64, BOS_RAW, WO_BANK, 64
+    rep #$20
+    .a16
+    stz a:RS_SAT
+    sep #$20
+    .a8
+    scale_rows BOS_RAW, BOS_WO, SO_ADDR, SO_BANK, PACK_M, PACK_E, 11, 64, 1
+    rep #$20
+    .a16
+    lda a:RS_SAT
+    sta a:BOS_CLAMPS+2
+    pla
+    sta a:RS_SAT
+    sep #$20
+    .a8
+    jsr add_first_residual
+.endif
 .endif
     .ifndef FROM_TOKEN
     ldy #INPUT_TOKEN

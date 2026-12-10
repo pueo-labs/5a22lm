@@ -757,6 +757,10 @@ pub struct ProjectionInput {
     pub rope_saturation: usize,
     pub packed_query: Vec<u8>,
     pub packed_kv: Vec<u8>,
+    pub attention_mix: Vec<i16>,
+    pub wo: Vec<i16>,
+    pub post_attention: Vec<i16>,
+    pub attention_clamps: [usize;3],
     pub bytes: Vec<i8>,
     pub scale: (u8,u8),
     pub output: Vec<i16>,
@@ -1327,6 +1331,7 @@ impl IntTransformer {
                 push_slot(&mut pair[0].packed_kv, &self.v_cache_q, &self.v_cache_m, &self.v_cache_e, kv_slot);
             }
             let mut att_out_q11 = [0_i16; DIM];
+            let before_heads = self.other_sat;
             let mut min_ev = 255_u8;
             for t in 0..=pos {
                 let ts = l * MAX_POS + t;
@@ -1397,6 +1402,8 @@ impl IntTransformer {
                     }
                 }
             }
+            let after_heads = self.other_sat;
+            let before_residual = self.residual_sat;
             let (att_q, ma, ea) = self.quantize_vec_i16(&att_out_q11, Q_RES);
             let mut other_sat = self.other_sat;
             self.set_fixup_kind(FIX_WO);
@@ -1406,6 +1413,12 @@ impl IntTransformer {
             for i in 0..DIM {
                 x[i] = clamp_i16((x[i] as i64) + (wo_out[i] as i64), &mut self.residual_sat);
                 self.max_abs_res_q11 = self.max_abs_res_q11.max((x[i] as i32).abs());
+            }
+            if l == 0 && pos == 0 && let Some(pair) = inputs.as_deref_mut() {
+                pair[0].attention_mix.extend_from_slice(&att_out_q11);
+                pair[0].wo.clone_from(&wo_out);
+                pair[0].post_attention.clone_from(&x);
+                pair[0].attention_clamps = [after_heads-before_heads, other_sat-after_heads,self.residual_sat-before_residual];
             }
             let rms_ffn = self.layers[l].rms_ffn;
             let (xb_q, mx, ex) = self.rmsnorm_quant(&x, &rms_ffn);

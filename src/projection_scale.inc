@@ -128,7 +128,7 @@ row:
     .a8
     ; M7B is signed. For m_w >= 128 add m_x * 256 to its product.
 .if .defined(FROM_TOKEN) && attention_input
-    lda a:N_M
+    lda a:xm
 .else
     lda #xm
 .endif
@@ -143,7 +143,7 @@ row:
     clc
 .if .defined(FROM_TOKEN) && attention_input
     sta a:RS_LOW
-    lda a:N_M
+    lda a:xm
     xba
     adc a:RS_LOW
 .else
@@ -163,7 +163,7 @@ unsigned:
     and #255
     clc
 .if .defined(FROM_TOKEN) && attention_input
-    adc a:N_E
+    adc a:xe
 .else
     adc #xe
 .endif
