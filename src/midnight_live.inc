@@ -108,7 +108,9 @@ live_tiles: .word $200c,$2009,$2016,$2005
     tay
     lda display_pieces,y
     and #255
-    beq @return
+    bne :+
+    jmp @return
+:
     ; X indexes output words. Y walks the length-prefixed token piece.
     clc
     adc f:VOICE_LEN
@@ -162,18 +164,28 @@ live_tiles: .word $200c,$2009,$2016,$2005
 @blank:
     lda a:$4212
     bpl @blank
+    ; Channel zero belongs to model prefix restores and scene repaints.
+    ; Channel one transfers this stable WRAM row to alternating VRAM ports.
+    lda #$80
+    sta VMAIN
+    lda #^VOICE_ROW
+    sta a:$4314
     rep #$20
     .a16
+    lda #$1801
+    sta a:$4310
+    lda #.loword(VOICE_ROW)
+    sta a:$4312
+    lda #58
+    sta a:$4315
     lda #$0682
-    sta a:$2116
-    ldx #0
-@publish:
-    lda f:VOICE_ROW,x
-    sta a:$2118
-    inx
-    inx
-    cpx #58
-    bne @publish
+    sta VMADD
+    sep #$20
+    .a8
+    lda #2
+    sta a:$420b
+    rep #$20
+    .a16
     lda f:VOICE_LEN
     sta f:VISIBLE_PIECE
 @return:
