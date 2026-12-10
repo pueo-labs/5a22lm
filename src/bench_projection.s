@@ -267,6 +267,10 @@ keep:
 .endif
 .endmacro
 
+.ifdef BOS_LAYER
+.include "bos_ff.inc"
+.endif
+
 .proc reset
     sei
     clc
@@ -341,6 +345,13 @@ phase:
     .a8
     ldy #INPUT_TOKEN
     jsr load_embedding
+    rep #$20
+    .a16
+    lda #EMB_OUT
+    sta a:N_SOURCE
+    stz a:N_GAIN_OFFSET
+    sep #$20
+    .a8
     jsr rms64
     projection WQ_ADDR, N_INPUT, 64, $0400, WQ_BANK, 64
 .elseif .defined(BANKED)
@@ -352,6 +363,7 @@ phase:
     ldx #7
     jsr mark
 .endif
+.ifndef BOS_LAYER
 .ifdef BANKED
     projection W2_ADDR, x2, 172, $04c0, W2_BANK, 64
 .else
@@ -360,6 +372,7 @@ phase:
 .ifdef TIMED
     ldx #14
     jsr mark
+.endif
 .endif
 .ifdef FROM_TOKEN
     projection WK_ADDR, N_INPUT, 64, $0c00, WK_BANK, 32
@@ -372,7 +385,9 @@ phase:
     sep #$20
     .a8
     scale_rows $0400, $0900, SQ_ADDR, SQ_BANK, Q_M, Q_E, 9, 64, 1
+    .ifndef BOS_LAYER
     scale_rows $04c0, $0980, S2_ADDR, S2_BANK, F_M, F_E, 11, 64, 0
+    .endif
 .ifdef FROM_TOKEN
     rep #$20
     .a16
@@ -417,7 +432,12 @@ phase:
     sta a:RS_SAT
     sep #$20
     .a8
-    jsr add_first_residual
+    add_residual EMB_OUT, BOS_WO, BOS_RES, BOS_CLAMPS+4
+    jsr finish_bos_layer
+.ifdef TIMED
+    ldx #14
+    jsr mark
+.endif
 .endif
 .endif
     .ifndef FROM_TOKEN
@@ -453,7 +473,9 @@ w2: .res 64*172, 0
     .res 64*172, 0
 .endif
 .endif
+.ifndef BOS_LAYER
 x2: .res 172, 0
+.endif
 
 .segment "HEADER"
 .byte "PROJECTION BENCH     "

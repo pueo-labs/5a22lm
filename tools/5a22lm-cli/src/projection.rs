@@ -144,6 +144,7 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
                 compare_rope(wram, &xq.rotated_q, &xq.rotated_k, xq.rope_saturation)?;
                 compare_packed(wram, &xq.packed_query, &xq.packed_kv)?;
                 if pos == 0 {
+                    compare_ff(wram, &x2)?;
                     compare_bos(
                         wram,
                         [&xq.attention_mix, &xq.wo, &xq.post_attention],
@@ -167,7 +168,7 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
             lines.push(format!("{mode}: all 64 RMSNorm bytes and both scale bytes match; all 32 keys, 32 values, 96 rotated Q/K words and packed query/KV bytes match from the same cartridge input"));
         }
         if from_token && pos == 0 {
-            lines.push(format!("{mode}: all 64 words at each BOS attention stage (value mix, Wo and residual) and their saturation counts match"));
+            lines.push(format!("{mode}: BOS layer zero matches through attention, W1, W3, SwiGLU, W2 and the final residual. The cartridge receives only the token ID"));
         }
         if timed || args.iter().any(|arg| arg == "--emu") {
             let mut matches = 0;
@@ -215,7 +216,15 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
                             0,
                             7,
                         ),
-                        ("W2", 7, 14),
+                        (
+                            if from_token && pos == 0 {
+                                "K/V, attention and feed-forward"
+                            } else {
+                                "W2"
+                            },
+                            7,
+                            14,
+                        ),
                     ] {
                         let a = Stamp::decode(&marks[start..start + 7])?;
                         let b = Stamp::decode(&marks[end..end + 7])?;
@@ -246,7 +255,10 @@ fn check_banks(
 ) -> Result<(), String> {
     let mirror = if fast { 0x80 } else { 0 };
     let mut reads = cpu.rom_reads.iter().filter(|r| r.op == 0xbd);
-    let mut tensors = vec![("l0_wq", 64, 64), ("l0_w2", 64, 172)];
+    let mut tensors = vec![("l0_wq", 64, 64)];
+    if !bos {
+        tensors.push(("l0_w2", 64, 172));
+    }
     if from_token {
         tensors.extend([("l0_wk", 32, 64), ("l0_wv", 32, 64)]);
     }
@@ -286,20 +298,29 @@ fn check_banks(
         }
     }
     if bos {
-        let weights = pack.offsets["l0_wo weights"];
-        let scales = pack.offsets["l0_wo scales"];
-        let offsets =
-            (weights..weights + 4096).chain((0..64).flat_map(|i| [scales + i, scales + 64 + i]));
-        for off in offsets {
-            let read = reads.next().ok_or("missing output projection read")?;
-            if (read.op_bank, read.bank, read.addr)
-                != (
-                    mirror,
-                    mirror + (off / 32768) as u8,
-                    0x8000 + (off % 32768) as u16,
-                )
-            {
-                return Err("wrong output projection ROM address".into());
+        for (name, rows, width) in [
+            ("l0_wo", 64, 64),
+            ("l0_w1", 172, 64),
+            ("l0_w3", 172, 64),
+            ("l0_w2", 64, 172),
+        ] {
+            let weights = pack.offsets[&format!("{name} weights")];
+            let scales = pack.offsets[&format!("{name} scales")];
+            let offsets = (weights..weights + rows * width)
+                .chain((0..rows).flat_map(|i| [scales + i, scales + rows + i]));
+            for off in offsets {
+                let r = reads
+                    .next()
+                    .ok_or_else(|| format!("missing {name} ROM read"))?;
+                if (r.op_bank, r.bank, r.addr)
+                    != (
+                        mirror,
+                        mirror + (off / 32768) as u8,
+                        0x8000 + (off % 32768) as u16,
+                    )
+                {
+                    return Err(format!("wrong {name} ROM read"));
+                }
             }
         }
     }
@@ -471,6 +492,8 @@ fn build(
             ("WK", "l0_wk weights"),
             ("WV", "l0_wv weights"),
             ("WO", "l0_wo weights"),
+            ("W1", "l0_w1 weights"),
+            ("W3", "l0_w3 weights"),
         ] {
             let off = *pack.offsets.get(key).ok_or("missing packed projection")?;
             bank_defs.push(format!(
@@ -488,6 +511,9 @@ fn build(
         if position >= 256 {
             return Err("position exceeds stock context".into());
         }
+        if from_token && position == 0 {
+            bank_defs.push("BOS_LAYER".into());
+        }
         bank_defs.push(format!("TOKEN_POSITION={position}"));
         bank_defs.push(format!("INPUT_TOKEN={token}"));
         bank_defs.push("SCALED".into());
@@ -497,6 +523,8 @@ fn build(
             ("l0_wk scales", "SK"),
             ("l0_wv scales", "SV"),
             ("l0_wo scales", "SO"),
+            ("l0_w1 scales", "S1"),
+            ("l0_w3 scales", "S3"),
             ("emb weights", "EW"),
             ("emb scales", "ES"),
             ("norms", "NG"),
@@ -538,7 +566,9 @@ fn build(
         .into_iter()
         .enumerate()
         {
-            if (packed.is_some() && index == 0) || (from_token && width == 64 && index == 1) {
+            if (packed.is_some() && index == 0)
+                || (from_token && (width == 64 || position == 0) && index == 1)
+            {
                 continue;
             }
             let end = cursor + stride * data.len();
@@ -614,6 +644,48 @@ fn compare_packed(wram: &[u8], query: &[u8], kv: &[u8]) -> Result<(), String> {
     }
     if wram.get(0x1100..0x1144) != Some(kv) {
         return Err("packed KV record differs".into());
+    }
+    Ok(())
+}
+
+fn compare_ff(w: &[u8], trace: &crate::ref_model::ProjectionInput) -> Result<(), String> {
+    for (base, expected) in [
+        (0x1800, &trace.ffn_hidden[0]),
+        (0x1960, &trace.ffn_hidden[1]),
+        (0x1d10, &trace.gated),
+        (0x1e80, &trace.layer_end),
+    ] {
+        let got = w
+            .get(base..base + 2 * expected.len())
+            .ok_or("missing feed-forward output")?
+            .as_chunks::<2>()
+            .0;
+        if !got
+            .iter()
+            .map(|&v| i16::from_le_bytes(v))
+            .eq(expected.iter().copied())
+        {
+            return Err(format!(
+                "feed-forward trace differs at window offset {base:04x}, lane {:?}",
+                got.iter()
+                    .zip(expected)
+                    .position(|(&b, &v)| i16::from_le_bytes(b) != v)
+            ));
+        }
+    }
+    let packed = w.get(0x1510..0x15be).ok_or("missing gated activation")?;
+    if !packed.iter().copied().eq(trace
+        .bytes
+        .iter()
+        .map(|&v| v as u8)
+        .chain([trace.scale.0, trace.scale.1]))
+    {
+        return Err("gated activation bytes or scales differ".into());
+    }
+    for (i, &count) in trace.ffn_clamps.iter().enumerate() {
+        if w.get(0x650 + 2 * i..0x652 + 2 * i) != Some(&(count as u16).to_le_bytes()) {
+            return Err(format!("feed-forward saturation {i} differs"));
+        }
     }
     Ok(())
 }
@@ -821,6 +893,74 @@ mod tests {
             compare_scaled(&cpu.wram, &want[..64], &want[64..], sat).unwrap();
             assert!(compare_scaled(&cpu.wram, &want[..64], &want[64..], sat + 1).is_err());
         }
+    }
+
+    #[test]
+    fn synthetic_bos_layer_matches_the_full_forward_pass() {
+        let dir = Scratch::new("full-bos-layer").unwrap();
+        let weights: Vec<_> = (0..convert::WEIGHT_BYTES)
+            .map(|i| (i.wrapping_mul(31) ^ (i >> 4) ^ (i >> 11)) as u8)
+            .collect();
+        let mut scales = Vec::new();
+        for m in convert::matrix_shapes() {
+            scales.extend((0..m.n_out).map(|i| 128 + (i % 127) as u8));
+            scales.extend((0..m.n_out).map(|i| 11 + (i % 4) as u8));
+        }
+        let norms: Vec<_> = (0..convert::NORM_BYTES / 2)
+            .flat_map(|i| [2048_i16, -512, 4096, 3072][i % 4].to_le_bytes())
+            .collect();
+        let luts = convert::build_luts();
+        for (file, data) in [
+            ("weights.i8", &weights),
+            ("scales.u8", &scales),
+            ("norms.i16", &norms),
+            ("luts.bin", &luts),
+        ] {
+            fs::write(dir.path().join(file), data).unwrap();
+        }
+        let mut model = IntTransformer::load(dir.path()).unwrap();
+        let [q, f] = model.projection_inputs(1, 0);
+        assert!(f.gated.iter().any(|&v| v != 0));
+        let pack = layout::plan(&weights, &scales, &norms, &luts, &[1]).unwrap();
+        let opts = Build {
+            position: 0,
+            token: 1,
+            scales: Some([q.scale, f.scale]),
+            packed: Some(&pack),
+            kernel: Kernel::Chain,
+            phase: None,
+            fast: true,
+            wram_dp: true,
+            timed: false,
+            display: false,
+            from_token: true,
+        };
+        let repo = crate::rombuild::repo_root_from_manifest();
+        let (rom, sums) = build(
+            &repo,
+            dir.path(),
+            &opts,
+            [
+                (&model.layers[0].wq.w, &q.bytes),
+                (&model.layers[0].w2.w, &f.bytes),
+            ],
+        )
+        .unwrap();
+        let cpu = Cpu::run_traced(
+            &rom,
+            &RunOptions {
+                fast: false,
+                nmi_at: None,
+                bad_nmi: false,
+            },
+        )
+        .unwrap();
+        check_banks(&cpu, &pack, true, true, true, true).unwrap();
+        compare(&cpu.wram, &sums).unwrap();
+        compare_ff(&cpu.wram, &f).unwrap();
+        let mut damaged = cpu.wram;
+        damaged[0x1e80 + 126] ^= 1;
+        assert!(compare_ff(&damaged, &f).is_err());
     }
 
     #[test]

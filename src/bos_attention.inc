@@ -77,31 +77,31 @@ BOS_CLAMPS = $1500
     rts
 .endproc
 
-.proc add_first_residual
+.macro add_residual input, addition, output, count
+.local lane, store, min, tally
     rep #$20
     .a16
     .i16
-    stz a:BOS_CLAMPS+4
+    stz a:count
     ldx #0
-@lane:
-    lda a:EMB_OUT,x
+lane:
+    lda a:input,x
     clc
-    adc a:BOS_WO,x
-    bvc @store
-    bpl @min
+    adc a:addition,x
+    bvc store
+    bpl min
     lda #$7fff
-    bra @count
-@min:
+    bra tally
+min:
     lda #$8000
-@count:
-    inc a:BOS_CLAMPS+4
-@store:
-    sta a:BOS_RES,x
+tally:
+    inc a:count
+store:
+    sta a:output,x
     inx
     inx
     cpx #128
-    bne @lane
+    bne lane
     sep #$20
     .a8
-    rts
-.endproc
+ .endmacro

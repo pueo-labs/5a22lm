@@ -30,8 +30,7 @@ require locally installed libretro cores.
 | Does the controller sample belong to the current frame? | `"$cli" pad-live` | Sixteen consecutive port-one button masks under a visible display, checked against the exact frames sent. A second ROM reads one poll early and must fail. |
 | Does the rendered screen or an arithmetic control regress? | `"$cli" emu` | Cold title and pad pixels, result windows, planted checks and labeled timing spans. A core with no exported WRAM contributes framebuffer evidence only. |
 
-The next parity gates are the first complete layer trace (T1), followed by
-a cartridge-generated token and repeatable token sequences (T2). The stock
+At position zero the token-driven path also matches the complete layer-zero residual. The remaining gates are the other four layer traces, the classifier and repeatable generated token sequences. The stock
 hardware receipt also needs board and region, cartridge and memory setup,
 image digest, input sequence and output IDs. See the [wave plan](../ROADMAP.md)
 and [measured projection and attention bounds](math.md).

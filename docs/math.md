@@ -380,3 +380,18 @@ them, computes the 64 Wo outputs from banked weights and adds the embedding
 with signed saturation. The three 64-word arrays and their individual
 saturation counts match Rust on Mesen-S and Snes9x in both stock mappings.
 Later positions need the preceding value and key records.
+
+At BOS the cartridge now uses that residual as the input to the feed-forward
+RMSNorm. It reads both 172-row matrices, computes the sigmoid table index
+from the peak absolute W1 result, rounds the SiLU product at Q8 and the
+signed gate product at Q11, then requantizes all 172 lanes. W2 consumes
+those cartridge bytes and their scale. Its 64 outputs are added to the
+attention residual with signed saturation. The gate product uses at most
+32,768 squared in magnitude. The 516-byte raw row scratch is reused
+between W1 and W3. The layer trace fits below the end of the low WRAM mirror.
+
+The position-zero `--from-token` ROM omits both host activation vectors.
+Both stock mappings match Rust on the complete layer-zero residual in
+Mesen-S and Snes9x. CI runs a nonzero synthetic checkpoint through the same
+path and rejects a changed final word. At positions above zero this
+diagnostic still checks the current Q/K/V record with a separate W2 probe.

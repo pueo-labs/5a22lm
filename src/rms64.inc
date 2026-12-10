@@ -8,7 +8,7 @@ N_R     = $00a0
 N_M     = $00a2
 N_E     = $00a4
 N_GAIN  = $00a6
-N_TMP   = $0b00
+N_TMP   = $1600
 N_INPUT = $0b80
 N_SAT   = $0bc0
 N_LIMIT = $00b2
@@ -16,6 +16,8 @@ N_QBITS = $00b4
 PACK_M  = $00b6
 PACK_E  = $00b8
 PACK_TMP = $0f00
+N_SOURCE = $00c0
+N_GAIN_OFFSET = $00c2
 
 .proc norm_magnitude
     .a16
@@ -95,7 +97,11 @@ PACK_TMP = $0f00
     stz a:N_SHIFT
     ldx #0
 @peak:
-    lda a:EMB_OUT,x
+    txa
+    clc
+    adc a:N_SOURCE
+    tay
+    lda a:$0000,y
     jsr norm_magnitude
     cmp a:N_PEAK
     bcc @next
@@ -123,7 +129,11 @@ PACK_TMP = $0f00
 @square:
     ldx #0
 @lane:
-    lda a:EMB_OUT,x
+    txa
+    clc
+    adc a:N_SOURCE
+    tay
+    lda a:$0000,y
     jsr norm_shift
     jsr clamp_byte
     sta a:N_TMP,x
@@ -198,6 +208,8 @@ PACK_TMP = $0f00
     jsr norm_product
     sta a:N_GAIN
     txa
+    clc
+    adc a:N_GAIN_OFFSET
     tay
     lda NG_ADDR,y
     sta a:RS_MUL
@@ -328,8 +340,11 @@ PACK_TMP = $0f00
     sta a:PACK_TMP,x
     inx
     inx
-    cpx #64
-    bne @clear
+    txa
+    asl a
+    cmp a:N_LIMIT
+    lda #0
+    bcc @clear
 @done:
     rts
 .endproc

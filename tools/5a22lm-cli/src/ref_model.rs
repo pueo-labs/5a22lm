@@ -760,6 +760,10 @@ pub struct ProjectionInput {
     pub attention_mix: Vec<i16>,
     pub wo: Vec<i16>,
     pub post_attention: Vec<i16>,
+    pub ffn_hidden: [Vec<i16>;2],
+    pub gated: Vec<i16>,
+    pub layer_end: Vec<i16>,
+    pub ffn_clamps:[usize;2],
     pub attention_clamps: [usize;3],
     pub bytes: Vec<i8>,
     pub scale: (u8,u8),
@@ -1423,15 +1427,23 @@ impl IntTransformer {
             let rms_ffn = self.layers[l].rms_ffn;
             let (xb_q, mx, ex) = self.rmsnorm_quant(&x, &rms_ffn);
             let mut other_sat = self.other_sat;
+            let before_hidden = other_sat;
             self.set_fixup_kind(FIX_W1);
             let hb = self.matvec_rescale(&self.layers[l].w1, &xb_q, mx, ex, Q_RES, &mut other_sat);
             self.set_fixup_kind(FIX_W3);
             let hb2 = self.matvec_rescale(&self.layers[l].w3, &xb_q, mx, ex, Q_RES, &mut other_sat);
             self.other_sat = other_sat;
             let gated_q11 = self.swiglu_q11(&hb, &hb2);
+            let before_final_residual = self.residual_sat;
             let (g_q, mg, eg) = self.quantize_vec_i16(&gated_q11, Q_RES);
             let mut other_sat = self.other_sat;
             if l == 0 && let Some(pair) = inputs.as_deref_mut() {
+                if pos==0 {
+                    pair[1].ffn_hidden[0].clone_from(&hb);
+                    pair[1].ffn_hidden[1].clone_from(&hb2);
+                    pair[1].gated.clone_from(&gated_q11);
+                    pair[1].ffn_clamps[0]=self.other_sat-before_hidden;
+                }
                 pair[1].bytes.clone_from(&g_q);
                 pair[1].scale=(mg,eg);
             }
@@ -1447,6 +1459,11 @@ impl IntTransformer {
                 x[i] = clamp_i16((x[i] as i64) + (w2_out[i] as i64), &mut self.residual_sat);
                 self.max_abs_res_q11 = self.max_abs_res_q11.max((x[i] as i32).abs());
             }
+            if l==0 && pos==0 && let Some(pair)=inputs.as_deref_mut(){
+                pair[1].layer_end.clone_from(&x);
+                pair[1].ffn_clamps[1]=self.residual_sat-before_final_residual;
+            }
+
         }
         if skip_logits {
             self.logits_skipped += 1;
