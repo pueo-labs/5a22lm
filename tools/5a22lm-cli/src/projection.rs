@@ -462,17 +462,21 @@ fn assemble(
             .ok_or_else(|| "projection path is not UTF-8".to_string())
     }
     let mut args = vec!["--cpu", "65816", "-I", path(&inc)?, "-o", path(&obj)?];
-    if matches!(startup, Startup::Phrases) && layer == Some(4) {
+    if matches!(startup, Startup::PadPhrases) {
+        if layer == Some(0) { args.extend(["-D", "ACTION_INPUT"]); }
+        if layer == Some(4) { args.extend(["-D", "ACTION_UI"]); }
+    }
+    if matches!(startup, Startup::Phrases | Startup::PadPhrases) && layer == Some(4) {
         args.extend(["-D", "SCORE_PHRASES"]);
     }
-    if matches!(startup, Startup::Keyboard(_) | Startup::Night(_)) {
+    if matches!(startup, Startup::Keyboard(_) | Startup::PadPhrases | Startup::Night(_)) {
         args.extend(["-D", "KEYBOARD_MODEL"]);
     }
     if matches!(startup, Startup::Night(_)) {
         if layer == Some(0) { args.extend(["-D", "NIGHT_ENTRY"]); }
         if layer == Some(4) { args.extend(["-D", "NIGHT_OUTPUT"]); }
     }
-    if matches!(startup, Startup::Keyboard(_)) && layer == Some(0) {
+    if matches!(startup, Startup::Keyboard(_) | Startup::PadPhrases) && layer == Some(0) {
         args.extend(["-D", "TERMINAL_INPUT"]);
     }
     if !matches!(startup, Startup::Cold | Startup::Dry) && layer == Some(4) {
@@ -679,6 +683,7 @@ enum Startup {
     Keyboard(bool),
     Dry,
     Phrases,
+    PadPhrases,
     Resident(usize),
     Night(usize),
     SceneCold,
@@ -686,6 +691,7 @@ enum Startup {
 
 enum ForwardMode<'a> {
     First { tools_only: bool },
+    ActionDesk { tokenizer: &'a crate::ref_model::Tokenizer, actions: &'a [Vec<usize>;5] },
     Phrases { positions: u16, prompt: &'a [usize], actions: &'a [Vec<usize>; 5] },
     Keyboard { dry: bool, positions: u16, tokenizer: &'a crate::ref_model::Tokenizer },
     Sequence { dry: bool, positions: u16, prompt: &'a [usize] },
@@ -702,12 +708,13 @@ fn forward_image(
     mode: ForwardMode<'_>,
 ) -> Result<Vec<u8>, String> {
     let keyboard = match mode {
-        ForwardMode::Keyboard { tokenizer, .. } => Some(tokenizer),
+        ForwardMode::Keyboard { tokenizer, .. } | ForwardMode::ActionDesk { tokenizer, .. } => Some(tokenizer),
         _ => None,
     };
     let (tools_only, positions, prompt) = match mode {
         ForwardMode::Keyboard { positions, .. } => (false, positions, &[][..]),
         ForwardMode::First { tools_only } => (tools_only, 1, &[][..]),
+        ForwardMode::ActionDesk { .. } => (false, 10, &[][..]),
         ForwardMode::Sequence { positions, prompt, .. } | ForwardMode::Phrases { positions, prompt, .. } | ForwardMode::SceneCold { positions, prompt } | ForwardMode::Resident { positions, prompt, .. } => {
             if !(2..=256).contains(&positions)
                 || prompt.len() > 16
@@ -762,6 +769,7 @@ fn forward_image(
         }
         ForwardMode::SceneCold { .. } => Startup::SceneCold,
         ForwardMode::Phrases { .. } => Startup::Phrases,
+        ForwardMode::ActionDesk { .. } => Startup::PadPhrases,
         ForwardMode::Keyboard { dry, .. } => Startup::Keyboard(dry),
         ForwardMode::Sequence { dry: true, .. } => Startup::Dry,
         _ => Startup::Cold,
@@ -771,6 +779,7 @@ fn forward_image(
             return Err("live keyboard needs 6 to 256 positions".into());
         }
         let mut defines = vec!["LIVE_PAD", "LIVE_COMPOSE", "TERMINAL_INPUT"];
+        if matches!(mode,ForwardMode::ActionDesk { .. }) { defines.push("ACTION_PANEL"); }
         if positions > 16 {
             defines.push("LONG_TERMINAL");
         }
@@ -822,7 +831,7 @@ fn forward_image(
                 slot.copy_from_slice(&(id as u16).to_le_bytes());
             }
         }
-        if layer == 4 && let ForwardMode::Phrases { actions, .. } = mode {
+        if layer == 4 && let ForwardMode::Phrases { actions, .. } | ForwardMode::ActionDesk {actions, ..} = mode {
             if !fast || actions.iter().any(|a| a.len()!=6 || a.first()!=actions[0].first() || a.iter().any(|&id|id>=512)) { return Err("phrase bench requires FastROM and five six-piece legal candidates sharing the first piece".into()); }
             let marker=b"TOKENS4SNES-ACTION-SCORES\0";
             let at=code.windows(marker.len()).position(|w|w==marker).ok_or("missing phrase table")?+marker.len();
@@ -1288,6 +1297,122 @@ fn verify_night(
         sfc::sha256_hex(rom),
         &ids[restored..],
         run.frames
+    ))
+}
+
+fn accept_as(frame: u32) -> u16 {
+    if (3000..=3015).contains(&frame) {
+        1 << 8
+    } else {
+        editor_buttons(frame)
+    }
+}
+fn accept_aq(frame: u32) -> u16 {
+    if (16500..=16515).contains(&frame) {
+        1 << 8
+    } else {
+        cancel_buttons(frame)
+    }
+}
+
+pub(crate) fn action_desk(repo: &Path, args: &[String], check: bool) -> Result<String, String> {
+    let model = flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
+    let vocab = flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
+    let temp = Scratch::new("action-desk")?;
+    convert::convert_stock(&model, &vocab, temp.path(), false, false)?;
+    let pack = layout::from_tables(temp.path())?;
+    let tok = crate::ref_model::Tokenizer::load(&vocab)?;
+    let rom = forward_image(
+        repo,
+        temp.path(),
+        &pack,
+        true,
+        &crate::tools::dispatch_rows(&tok)?,
+        ForwardMode::ActionDesk {
+            tokenizer: &tok,
+            actions: &crate::tools::phrase_ids(&tok),
+        },
+    )?;
+    sfc::preflight(&rom)?;
+    if check {
+        let core = flag_path(args, "--core").ok_or("action-desk-check needs --core")?;
+        let mut receipts = Vec::new();
+        for (buttons, confirm, at, prompt, route, name, id, observation) in [
+            (
+                editor_buttons as fn(u32) -> u16,
+                accept_as as fn(u32) -> u16,
+                3000,
+                "AS",
+                "FIRST TOKEN",
+                "SEE",
+                0,
+                "ON",
+            ),
+            (
+                cancel_buttons,
+                accept_aq,
+                16500,
+                "AQ",
+                "FULL PHRASE",
+                "HOLD",
+                2,
+                "SET",
+            ),
+        ] {
+            let run = emu::drive(&core, &rom, Some((0x38b0, 1)), 60_000, false, Some(buttons))?;
+            if run.wram[0x38b0] != 1 || run.wram[0x38b2] != 0 || run.wram[0x381c] != id {
+                return Err(format!("incorrect or already committed {prompt} action"));
+            }
+            let frame = run.frame.as_ref().ok_or("missing action screen")?;
+            for (row, line) in [
+                (2, "STATION ACTION DESK"),
+                (4, prompt),
+                (7, route),
+                (10, name),
+                (15, "A  ACCEPT   B  EDIT"),
+            ] {
+                emu::terminal_text_row(frame, row, line)?;
+            }
+            if run.frames >= at {
+                return Err(format!("proposal missed scheduled confirmation at {at}"));
+            }
+            let accepted = emu::drive(&core, &rom, None, at + 40, false, Some(confirm))?;
+            if accepted.wram[0x38b0] != 2 || accepted.wram[0x38b2] != id + 1 {
+                return Err(format!("wrong committed {prompt} observation"));
+            }
+            let frame = accepted
+                .frame
+                .as_ref()
+                .ok_or("missing accepted action screen")?;
+            emu::terminal_text_row(frame, 13, observation)?;
+            emu::terminal_text_row(frame, 15, "ACCEPTED    B  EDIT")?;
+            if prompt == "AQ"
+                && let Some(path) = flag_path(args, "--capture")
+            {
+                crate::scene_tiles::publish_capture(&emu::crop_black(frame), &path)?;
+            }
+            receipts.push(format!(
+                "{prompt}: {name} offered at frame {}, accepted {observation} on input frame {at}",
+                run.frames
+            ));
+        }
+        return Ok(format!(
+            "Action desk {}, {}",
+            sfc::sha256_hex(&rom),
+            receipts.join(" / ")
+        ));
+    }
+    let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/action-desk.sfc"));
+    if out.extension().and_then(|s| s.to_str()) != Some("sfc") {
+        return Err("action desk output must end in .sfc".into());
+    }
+    if !args.iter().any(|s| s == "--dry-run") {
+        crate::rombuild::publish_file(&out, &rom, args.iter().any(|s| s == "--force"))?;
+    }
+    Ok(format!(
+        "{}: FastROM action desk {}",
+        out.display(),
+        sfc::sha256_hex(&rom)
     ))
 }
 
@@ -1788,6 +1913,21 @@ pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, Str
     sfc::preflight(&rom)?;
     let prompt = tok.encode("AS", true, false);
     let mut model = IntTransformer::load(scratch.path())?;
+    // Force a wide margin by assigning the winning row and four lower rows
+    // to distinct legal actions. The source-only CI ROM uses its real logits.
+    let (base,_) = crate::tools::prefill(&mut model,&prompt)?;
+    let mut ranked:Vec<_>=(0..512).collect();
+    ranked.sort_by_key(|&i|base[i]);
+    let legal=[ranked[511],ranked[0],ranked[1],ranked[2],ranked[3]];
+    if crate::tools::rank_dispatch(&base,&legal)?.1 < crate::tools::HALF_NAT_Q9 {return Err("synthetic action desk needs a wide margin".into());}
+    let actions=legal.map(|id|vec![400,id,17,7,399,300]);
+    let desk=forward_image(repo,scratch.path(),&pack,true,&legal,ForwardMode::ActionDesk{tokenizer:&tok,actions:&actions})?;
+    sfc::preflight(&desk)?;
+    let accepted=emu::drive(core,&desk,None,3040,false,Some(accept_as))?;
+    let frame=accepted.frame.as_ref().ok_or("missing synthetic action receipt")?;
+    for (row,line) in [(4,"AS"),(7,"FIRST TOKEN"),(10,"SEE"),(13,"ON"),(15,"ACCEPTED    B  EDIT")] { emu::terminal_text_row(frame,row,line)?; }
+    if accepted.wram[0x38b0..0x38b4]!=[2,0,1,0] {return Err("synthetic action was not confirmed".into());}
+    model.reset_cache();
     let mut ids = Vec::new();
     let mut residuals = Vec::new();
     let mut choices = Vec::new();

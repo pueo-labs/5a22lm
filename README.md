@@ -66,6 +66,12 @@ A files it immediately. B skips only the radio reply. Both editions keep the fou
 most recent filings in battery SRAM. Press Select on the title screen to
 read the logbook, newest night first.
 
+### Try the station action desk
+
+Build `build --target action-desk` with the staged model and tokenizer, then open `build/action-desk.sfc`. Type up to three letters with the pad and press Start. The station offers one of five legal actions. On a close call it scores the entire phrase for every candidate. B interrupts scoring and restores the draft. A accepts the offered action and shows the station's fixed observation. Press B to edit again.
+
+In the AS replay the station offers SEE directly. Cancel that request, change S to Q and the resulting AQ request uses full-phrase scoring to offer HOLD. On both emulators the latter took about four minutes of NTSC frame time from resubmission to the offer. This makes the current scorer suitable for experiments in deliberate decisions; a player-facing conversation still needs a shorter wait. [Controller and timing receipts](docs/verification.md#station-action-desk).
+
 ### Play the village notice board
 
 Build `build --target notice-board` with the same Rust CLI and open

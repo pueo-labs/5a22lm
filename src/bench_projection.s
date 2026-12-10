@@ -453,9 +453,22 @@ edit_entry:
     rep #$20
     .a16
     stz a:$1f42
+.ifdef ACTION_INPUT
+    lda #0
+    sta f:$7e38b0
+    sta f:$7e38b2
+.endif
     lda #0
     tcd
+.ifdef ACTION_INPUT
+    sep #$20
+    .a8
+    lda #1
+    sta a:$420d
+    jsl f:$8e8000
+.else
     jsl f:$0e8000
+.endif
     rep #$30
     .a16
     .i16
@@ -775,6 +788,8 @@ x2: .res 172, 0
 .segment "HEADER"
 .ifdef NIGHT_ENTRY
 .byte "SUPER MIDNIGHT SIGNAL"
+.elseif .defined(ACTION_INPUT)
+.byte "STATION ACTION DESK  "
 .elseif .defined(TERMINAL_INPUT)
 .byte "TOKENS4SNES TERMINAL "
 .else

@@ -214,6 +214,10 @@
     .a8
     jml f:$808000
 @phrase_finished:
+.ifdef ACTION_UI
+    check_edit
+    jml f:$0e8003
+.endif
     sep #$20
     .a8
     lda #1

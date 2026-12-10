@@ -59,7 +59,11 @@ ROW_N    = 3
 .segment "CODE"
 .ifdef TERMINAL_INPUT
     jmp reset
+ .ifdef ACTION_PANEL
+    jmp show_action
+ .else
     jmp show_result
+ .endif
 .endif
 
 .proc rti_stub
@@ -1172,6 +1176,9 @@ pad_fault:
 .endif
 
 .ifdef TERMINAL_INPUT
+.ifdef ACTION_PANEL
+.include "action_panel.inc"
+.endif
 .include "terminal_editor.inc"
 .include "terminal_output.inc"
 .endif

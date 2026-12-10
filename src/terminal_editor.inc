@@ -180,5 +180,9 @@
 ; A TYPE   B ERASE   START RUN
 edit_hint: .byte 1,0,20,25,16,5,0,0,2,0,5,18,1,19,5,0,0,19,20,1,18,20,0,18,21,14
 edit_hint_end:
+.ifdef ACTION_PANEL
+writing_hint: .byte 0,19,3,15,18,9,14,7,0,0,2,0,5,4,9,20
+.else
 writing_hint: .byte 0,23,18,9,20,9,14,7,0,0,2,0,5,4,9,20
+.endif
 .res 16,0
