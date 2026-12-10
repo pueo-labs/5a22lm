@@ -6,6 +6,11 @@ CUE_EPOCH = $7e33c0
 ARCHIVE_MODE = $7e33c2
 ; 29 BG3 words: LIVE, one space and 24 generated tiles.
 VOICE_ROW = VOICE_TEXT-10
+RADIO_DP = $0300
+RT_FRAGMENT_CAP = 2
+.include "story_runtime.inc"
+RADIO_ID = $7e33e0
+RADIO_EPOCH = $7e33e2
 
 ; X tunes the receiver. Install the resident bank only on the first listen.
 ; After boot both commands are single mailbox writes. The SPC owns the voice.
@@ -77,13 +82,83 @@ VOICE_ROW = VOICE_TEXT-10
     sep #$20
     .a8
     jsr tune_receiver
-    jml f:$008006
+    rep #$30
+    .a16
+    .i16
+    lda #RADIO_DP
+    tcd
+    jsl f:$008009
+    sta z:RT_PROMPT_ADDR
+    stz z:RT_PROMPT_BANK
+    stx z:RT_PROMPT_LEN
+    sty z:RT_OUTPUT_LIMIT
+    jsr rt_begin_job
+    bcs @cancel
+    lda z:RT_EPOCH
+    sta f:RADIO_EPOCH
+@step:
+    jsr rt_step
+    lda f:$7e3205
+    and #255
+    bne @cancel
+    lda f:RADIO_EPOCH
+    jsr rt_get_fragment
+    cmp #2
+    bne @cancel
+    jsr receive_piece
+    lda f:$7e3205
+    and #255
+    bne @cancel
+    lda z:RT_STATE
+    cmp #RT_DONE
+    beq @done
+    bra @step
+@cancel:
+    jmp cancel_voice
+@done:
+    jmp return_voice
 .endproc
 
 live_tiles: .word $200c,$2009,$2016,$2005
 
-; The classifier calls this once per generated token with A16 and X/Y16.
-; Keep its DBR, direct page and stack intact across the scene-bank call.
+; Run one position. The first call restores the fixed prompt's KV prefix.
+; The kernel returns directly from its classifier with the new ID at $1f48.
+.proc rt_advance
+    .a16
+    .i16
+    phb
+    lda z:RT_GENERATED
+    bne @resume
+    lda z:RT_ACTIVE_LEN
+    asl a
+    dec a
+    dec a
+    tay
+    lda [RT_ACTIVE_ADDR],y
+    tax
+    ldy z:RT_ACTIVE_LEN
+    jsl f:$008006
+    bra @piece
+@resume:
+    jsl f:$00800c
+@piece:
+    rep #$30
+    .a16
+    .i16
+    plb
+    lda #RADIO_DP
+    tcd
+    lda f:$7e3205
+    and #255
+    sta z:RT_CANCEL_REQ
+    lda a:$1f48
+    sta f:RADIO_ID
+    lda #2
+    clc
+    rts
+.endproc
+
+; Only an epoch-checked, consumed token reaches the log and the BG3 row.
 .proc receive_piece
     .a16
     .i16
@@ -98,10 +173,10 @@ live_tiles: .word $200c,$2009,$2016,$2005
     dec a
     asl a
     tax
-    lda a:$1f48
+    lda f:RADIO_ID
     sta f:AIR_IDS,x
 :
-    lda a:$1f48
+    lda f:RADIO_ID
     asl a
     tax
     lda display_offsets,x
@@ -164,6 +239,14 @@ live_tiles: .word $200c,$2009,$2016,$2005
 @blank:
     lda a:$4212
     bpl @blank
+    lda f:$7e3205
+    beq :+
+    rep #$20
+    .a16
+    plb
+    rts
+:
+    .a8
     ; Channel zero belongs to model prefix restores and scene repaints.
     ; Channel one transfers this stable WRAM row to alternating VRAM ports.
     lda #$80
@@ -192,7 +275,7 @@ live_tiles: .word $200c,$2009,$2016,$2005
     sta f:VISIBLE_PIECE
 @return:
     plb
-    rtl
+    rts
 .endproc
 
 .proc return_voice
@@ -218,10 +301,15 @@ live_tiles: .word $200c,$2009,$2016,$2005
     txs
     phk
     plb
+    lda #RADIO_DP
+    tcd
+    jsr rt_cancel
     lda #0
     tcd
     sta f:VOICE_LEN
     sta f:VISIBLE_PIECE
+    sta f:RADIO_ID
+    sta f:AIR_COUNT
     ldx #46
 @discard:
     sta f:VOICE_TEXT,x

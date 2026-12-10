@@ -19,6 +19,8 @@
 .elseif .defined(NIGHT_ENTRY)
     jmp abort_night
     jmp start_night
+    jmp describe_night
+    jmp resume_night
 .endif
 .endif
 
@@ -486,6 +488,8 @@ night_entry:
     plb
     lda #0
     tcd
+    stx a:SEQ_TOKEN
+    sty a:SEQ_PREFIX_LEN
     stz a:$0010
     lda #$0080
     sta f:$7e3204
@@ -505,8 +509,10 @@ edit_entry:
     phk
     plb
 .endif
+.ifndef NIGHT_ENTRY
     ldx #$01ff
     txs
+.endif
 .ifdef TERMINAL_INPUT
     sep #$20
     .a8
@@ -587,7 +593,7 @@ action_next:
 .endif
     stz a:SEQ_HEADS_DONE
     .if ::FIRST_LAYER = 0
-.ifndef TERMINAL_INPUT
+.if .not (.defined(TERMINAL_INPUT) .or .defined(NIGHT_ENTRY))
         lda seq_prompt_len
         sta a:SEQ_PREFIX_LEN
 .endif
@@ -595,8 +601,10 @@ action_next:
     lda #$ffff
     sta a:SEQ_CRC
     stz a:$0004
+.ifndef NIGHT_ENTRY
     lda #INPUT_TOKEN
     sta a:SEQ_TOKEN
+.endif
 .ifdef PREFIX_LENGTH
     jsr restore_scene_prefix
 .endif
@@ -675,6 +683,7 @@ phase:
             .ifdef SEQUENCE
                 rep #$20
                 .a16
+.ifndef NIGHT_ENTRY
                 lda a:SEQ_POS
                 cmp a:SEQ_PREFIX_LEN
                 bcs @generated
@@ -689,6 +698,7 @@ phase:
 .endif
                 sta a:SEQ_TOKEN
 @generated:
+.endif
 .ifdef DRY_HISTORY
                 lda a:SEQ_POS
                 asl a
@@ -840,6 +850,29 @@ action_next_entry = reset::action_next
 .endif
 .ifdef NIGHT_ENTRY
 start_night = reset::night_entry
+; Supply the immutable prompt that matches the validated bank-14 KV prefix.
+; A = address in bank zero, X = token count, Y = requested output count.
+describe_night:
+    .a16
+    .i16
+    lda #seq_prompt_ids
+    ldx #PREFIX_LENGTH
+    ldy #(SEQ_COUNT-PREFIX_LENGTH+1)
+    rtl
+resume_night:
+.ifdef WRAM_DP
+    lda #0
+.else
+    lda #$2100
+.endif
+    tcd
+    sep #$20
+    .a8
+.ifdef FASTPATH
+    jml f:$808000
+.else
+    jml f:$008000
+.endif
 abort_night:
     jml f:$0f8006
 .endif

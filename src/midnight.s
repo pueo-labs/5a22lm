@@ -40,7 +40,6 @@ NIGHT_FONT_BYTES = 480
     jmp reset
     jmp return_voice
     jmp cancel_voice
-    jmp receive_piece
 .include "midnight_live.inc"
 .include "station_audio.inc"
 .endif
@@ -62,7 +61,12 @@ NIGHT_FONT_BYTES = 480
     stz a:PAGE
 .ifdef LIVE_NIGHT
     stz a:$0010
+    lda #RADIO_DP
+    tcd
+    lda #1
+    jsr rt_init
     lda #0
+    tcd
     sta f:VOICE
     sta f:VOICE_LEN
     sta f:ARCHIVE_MODE

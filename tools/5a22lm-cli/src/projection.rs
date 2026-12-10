@@ -1301,6 +1301,15 @@ fn verify_night(
         false,
         Some(crate::midnight::listen_buttons),
     )?;
+    // Inspect the public ABI at the same completion boundary as the model.
+    let abi_word = |wram: &[u8], offset: usize| u16::from_le_bytes([wram[0x0300 + offset], wram[0x0301 + offset]]);
+    if abi_word(&run.wram, 0) != 4 || abi_word(&run.wram, 2) != 1
+        || abi_word(&run.wram, 6) != 0 || abi_word(&run.wram, 26) as usize != generated
+        || abi_word(&run.wram, 22) as usize != prompt.len()
+        || abi_word(&run.wram, 24) as usize != generated
+    {
+        return Err("live radio did not consume the admitted kit job exactly once per token".into());
+    }
     let restored = prompt.len() - 1;
     verify_sequence(
         &run.wram,
@@ -1392,7 +1401,8 @@ fn verify_night(
         })?;
         let screen = emu::crop_black(cancelled.frame.as_ref().ok_or("missing cancelled partial line")?);
         language.check(&screen, 20, "RELAY SKIPPED")?;
-        if cancelled.wram[0x33c4] != 0 || cancelled.wram[0x3340..0x3370].iter().any(|&b| b != 0) {
+        if abi_word(&cancelled.wram, 0) != 5 || abi_word(&cancelled.wram, 6) != 0
+            || cancelled.wram[0x33c4] != 0 || cancelled.wram[0x3340..0x3370].iter().any(|&b| b != 0) {
             return Err("cancelled fragment survived in receiver memory".into());
         }
     } else {

@@ -1,6 +1,6 @@
 # Add a bounded story job to a SNES game
 
-The stock kit separates a game's decisions from the work that produces text. A game supplies a prompt descriptor and a backend. The 65816 controller admits one job, limits its output and makes each fragment available once. The Village Notice Board is a complete example with an authored backend. Cape Orion separately demonstrates a live transformer and a DMA text row. Connecting that live backend through the public kit interface is still part of issue #15. [Runtime include](../src/story_runtime.inc) · [Notice Board source](../examples/notice_board/notice.s) · [Live radio replay](verification.md#streaming-the-radio-line-during-play)
+The stock kit separates a game's decisions from the work that produces text. A game supplies a prompt descriptor and a backend. The 65816 controller admits one job, limits its output and makes each fragment available once. The Village Notice Board is a complete example with an authored backend. Cape Orion uses the same calls with the stock transformer backend and a DMA text row. [Runtime include](../src/story_runtime.inc) · [Notice Board source](../examples/notice_board/notice.s) · [Live radio replay](verification.md#streaming-the-radio-line-during-play)
 
 ## Place the controller
 
@@ -23,6 +23,12 @@ Prompt length and output limit must both be positive and their sum must fit 256 
 For a multi-layer backend, let NMI request cancellation through `RT_CANCEL_REQ` and poll it between bounded computation steps. Keep the regular controller calls in the main loop. When the backend returns, the controller checks cancellation before accepting its byte count or final flag. Consume or copy a fragment before issuing the next step. A deferred DMA needs a stable source until its VBlank transfer completes.
 
 In the Notice Board, reading a posting returns a bounded caption. The game checks an authored evidence ID before setting a clue bit. Returning the kettle requires both clues. To change a fact and replay both the ordinary route and an unknown posting, follow the [editable cartridge recipe](game-maker.md).
+
+## Follow a live radio token
+
+Cape Orion reserves 28 bytes at D=$0300 for the controller. On X it admits the cartridge prompt and its output limit, then saves the job epoch. The prompt is an immutable sequence of 16-bit tokenizer IDs paired at build time with the resident KV prefix. The first backend call reads the last prompt ID through the admitted bank and address, restores the prefix and runs the five layers. Subsequent calls resume the model at its next position. Each returns a single two-byte ID. An all-space token still counts against the output limit.
+
+The game consumes each ID with the saved epoch. It decodes the token into a 24-tile text buffer, then transfers the 58-byte labeled row on DMA channel one during VBlank. NMI can latch a B or filing edge during a matrix. The kernel checks at row boundaries. Cancellation discards unread output and clears the displayed text. The scene owns the clue, ending and SRAM throughout. [Live backend](../src/midnight_live.inc) · [Controller replay](verification.md#live-model-through-the-game-kit)
 
 ## Verify your integration
 

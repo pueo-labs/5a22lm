@@ -59,7 +59,7 @@ Public CI runs model-free checks and Snes9x controller replays with synthetic we
 | If you want to... | Start here |
 | --- | --- |
 | See what is playable, what is planned, and how each wave earns completion | [Roadmap](ROADMAP.md) · [Feature inventory](docs/feature-parity.md) · [Open issues](https://github.com/pueo-labs/tokens4snes/issues) |
-| Design a game around an on-console model or a bounded agent | [Game design field guide](docs/model-game-design.md) · [Native agent research](docs/native-agent-research.md) · [65816 kit guide](docs/kit-guide.md) · [Offline maker](docs/game-maker.md) |
+| Design a game around an on-console model or a bounded agent | [Game design field guide](docs/model-game-design.md) · [Native agent research](docs/native-agent-research.md) · [65816 kit guide and live radio example](docs/kit-guide.md) · [Offline maker](docs/game-maker.md) |
 | Understand the cartridge layout, integer arithmetic and timing | [Architecture](docs/architecture.md) · [Math and bounds](docs/math.md) · [Optimization rules](docs/optimization.md) · [Measured kernels](docs/65816-optimization.md) |
 | Trace a design choice or compare related work | [Decisions](docs/decisions.md) · [Principles](PRINCIPLES.md) · [Hardware research](docs/research.md) · [Prior art](docs/prior-art.md) · [NES lineage review](docs/ricohlm-review.md) |
 

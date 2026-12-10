@@ -282,12 +282,10 @@ terminal_record_decision:
     inc a:SEQ_POS
     inc a:$0004
 .ifdef NIGHT_OUTPUT
-    lda a:SEQ_POS
-    cmp a:SEQ_PREFIX_LEN
-    bcc :+
-    jsl f:$0f8009
-:
-.endif
+    ; The receiver starts at the last position of its restored prefix.
+    ; Return one completed token to the waiting game kit backend.
+    rtl
+.else
 .ifdef TERMINAL_OUTPUT
     lda a:SEQ_POS
     cmp a:SEQ_PREFIX_LEN
@@ -309,8 +307,6 @@ terminal_record_decision:
         jml f:$008000
     .endif
 @seq_done:
-.ifdef NIGHT_OUTPUT
-    jml f:$0f8003
 .endif
 .endif
 .endif
