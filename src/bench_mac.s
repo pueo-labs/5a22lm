@@ -5,6 +5,9 @@
 ; Textbook and zero-latch store one sum. A good NMI only sets a flag.
 ; A nonzero byte at $000F makes NMI write $211B, which must change a sum.
 ; A nonzero byte at $000E takes the FastROM path (bank $80, MEMSEL set).
+; FASTPATH builds a second image that always takes that path and does not
+; read $000E. It stores the program bank at $0014 before the latches. The
+; default image does not write $0014. That image is one reset phase.
 ; $0020 is the opening H/V latch. $0024 is the next latch, with no row between
 ; them. $0028 through $0048 close the first nine rows, in directory order,
 ; every four bytes. $004C closes the width-172 zero-latch row. $0050 closes
@@ -277,6 +280,15 @@ skip:
     tcd
     sep #$20
     .a8
+.ifdef FASTPATH
+    lda #$01
+    sta MEMSEL
+    rep #$20
+    .a16
+    .byte $5c
+    .word fast_body
+    .byte $80
+.else
     lda a:$000E
     beq slow_bank
     lda #$01
@@ -289,9 +301,21 @@ skip:
 slow_bank:
     rep #$20
     .a16
+.endif
 fast_body:
     phk
     plb
+.ifdef FASTPATH
+    ; The bank byte is the witness that the jump landed in bank $80.
+    ; MEMSEL itself is write-only. This store is before the first latch.
+    phb
+    sep #$20
+    .a8
+    pla
+    sta a:$0014
+    rep #$20
+    .a16
+.endif
     cli
 
     ; Direct page is $2100, so z:$37 is $2137. The stores are absolute.

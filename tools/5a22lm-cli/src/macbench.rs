@@ -8,10 +8,13 @@
 //! The host core reads those counter bytes as zero. That zero is not a duration.
 //! The width-172 zero-latch row is a counted loop. The 32 KiB bank cannot hold
 //! that row unrolled. Its result is still the integer dot product.
+//! `FASTPATH` builds a second image that always jumps to bank $80 and stores
+//! that bank at `$0014`. The default image does not write `$0014`.
 
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::audit::find_tool;
 use crate::cpu::{Cpu, RunOptions};
@@ -19,6 +22,7 @@ use crate::mac::{self, decode_acc};
 use crate::sfc;
 
 const MARKER: &[u8] = b"5A22LM-MACBENCH\0";
+static LINK_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy)]
 struct Case {
@@ -33,7 +37,7 @@ struct Pass {
 }
 
 pub fn check(repo: &Path) -> Result<String, String> {
-    let rom = link_bench(repo)?;
+    let rom = link_bench(repo, false)?;
     sfc::inspect(&rom)?;
     let nmi = sfc::preflight(&rom).err().unwrap_or_default();
     if !nmi.contains("$211B") {
@@ -61,13 +65,18 @@ pub fn check(repo: &Path) -> Result<String, String> {
 }
 
 pub(crate) fn linked_rom(repo: &Path) -> Result<Vec<u8>, String> {
-    link_bench(repo)
+    link_bench(repo, false)
 }
 
-fn link_bench(repo: &Path) -> Result<Vec<u8>, String> {
+pub(crate) fn linked_fast_rom(repo: &Path) -> Result<Vec<u8>, String> {
+    link_bench(repo, true)
+}
+
+fn link_bench(repo: &Path, fast_path: bool) -> Result<Vec<u8>, String> {
     let ca65 = find_tool("ca65")?;
     let ld65 = find_tool("ld65")?;
-    let scratch = std::env::temp_dir().join(format!("a22lm-mac-{}", std::process::id()));
+    let seq = LINK_SEQ.fetch_add(1, Ordering::Relaxed);
+    let scratch = std::env::temp_dir().join(format!("a22lm-mac-{}-{seq}", std::process::id()));
     let _ = fs::remove_dir_all(&scratch);
     fs::create_dir_all(&scratch).map_err(|e| format!("scratch dir: {e}"))?;
     let src = repo.join("src/bench_mac.s");
@@ -82,7 +91,16 @@ fn link_bench(repo: &Path) -> Result<Vec<u8>, String> {
         .to_string();
     let inc = repo.join("src");
     let inc_s = inc.to_str().ok_or("src path is not UTF-8")?;
-    run_tool(&ca65, &["--cpu", "65816", "-I", inc_s, "-o", obj_s, src_s])?;
+    if fast_path {
+        run_tool(
+            &ca65,
+            &[
+                "--cpu", "65816", "-D", "FASTPATH", "-I", inc_s, "-o", obj_s, src_s,
+            ],
+        )?;
+    } else {
+        run_tool(&ca65, &["--cpu", "65816", "-I", inc_s, "-o", obj_s, src_s])?;
+    }
     let link_s = linked.to_str().ok_or("link path is not UTF-8")?;
     run_tool(&ld65, &["-C", &cfg_s, "-o", link_s, obj_s])?;
     let mut rom = fs::read(&linked).map_err(|e| format!("read linked bench: {e}"))?;
@@ -259,5 +277,23 @@ mod tests {
         let repo = repo_root_from_manifest();
         let detail = check(&repo).unwrap();
         assert!(detail.contains("10 rows"));
+    }
+
+    #[test]
+    fn fast_path_image_stores_bank_80_and_matches_the_dot_product() {
+        let repo = repo_root_from_manifest();
+        let slow = link_bench(&repo, false).unwrap();
+        let fast = link_bench(&repo, true).unwrap();
+        let slow_run = run(&slow, false).unwrap();
+        let fast_run = run(&fast, false).unwrap();
+        assert_eq!(slow_run.wram[0x0014], 0);
+        assert_eq!(slow_run.wram[0x0010], 1);
+        assert_eq!(fast_run.wram[0x0014], 0x80);
+        assert_eq!(fast_run.wram[0x000E], 0);
+        assert_eq!(fast_run.wram[0x0010], 1);
+        assert!(fast_run.clocks < slow_run.clocks);
+        let cases = directory(&fast).unwrap();
+        check_rows(&cases, &fast_run.wram).unwrap();
+        assert_eq!(cases.len(), 10);
     }
 }

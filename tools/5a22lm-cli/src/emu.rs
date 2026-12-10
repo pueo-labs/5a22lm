@@ -7,6 +7,8 @@
 //! They are not a console measurement and not a seconds-per-token figure.
 //! The matrix ROM stores a latch after each row. A span is one number only
 //! when the cores agree, and none of those numbers is a per-MAC figure.
+//! A second image forces bank $80 at reset. Work RAM is not written before
+//! the first frame. That image is one start phase.
 //! Scalar kernel ROMs are compared on the host result window only.
 
 use std::ffi::{CStr, CString, c_char, c_void};
@@ -830,6 +832,103 @@ pub fn check(repo: &Path) -> Result<String, String> {
         .map(|(span, part)| (span.name, part.as_slice()))
         .collect();
     lines.push(mac_sentence(&mac_pairs));
+    // The fast image sets MEMSEL and jumps to bank $80. Mesen-S loses its
+    // system-RAM pointer if work RAM is touched before the first frame, so
+    // this image does not use the $000E mailbox.
+    let fast_rom = macbench::linked_fast_rom(repo)?;
+    let fast_host = Cpu::run(
+        &fast_rom,
+        &RunOptions {
+            fast: false,
+            nmi_at: None,
+            bad_nmi: false,
+        },
+    )?;
+    if fast_host.wram[0x0014] != 0x80 || fast_host.wram[0x0010] != 1 {
+        return Err(format!(
+            "fast-path image bank {:02X} done {:02X}",
+            fast_host.wram[0x0014], fast_host.wram[0x0010]
+        ));
+    }
+    let fast_expect = fast_host.wram[0x0400..MAC_RESULTS_END].to_vec();
+    let mut fast_matched = 0_usize;
+    let mut fast_parts: Vec<Vec<u64>> = vec![Vec::new(); MAC_SPANS.len()];
+    for (name, path) in &present {
+        let clear = *name == "snes9x";
+        let run = run_core(Path::new(path), &fast_rom, 0x0010, 1, 600, clear)?;
+        if run.wram.len() < MAC_RESULTS_END {
+            lines.push(format!(
+                "{name} fast-path image does not publish system RAM. The result table was not read."
+            ));
+            continue;
+        }
+        if run.wram[0x0014] != 0x80 {
+            return Err(format!(
+                "{name} fast-path image stored bank {:02X}, expected 80",
+                run.wram[0x0014]
+            ));
+        }
+        let got = &run.wram[0x0400..MAC_RESULTS_END];
+        if !records_match(&fast_expect, got) {
+            return Err(format!(
+                "{name} fast-path result differs from the host core after {} frames. {}",
+                run.frames,
+                mismatch(&fast_expect, got, &run.wram)
+            ));
+        }
+        let mut detail = Vec::new();
+        for (i, span) in MAC_SPANS.iter().enumerate() {
+            let start = &run.wram[span.from..span.from + 4];
+            let end = &run.wram[span.to..span.to + 4];
+            match hv_measure(start, end) {
+                Some(n) => {
+                    fast_parts[i].push(n);
+                    detail.push(format!(
+                        "{}={n} ({} to {})",
+                        span.name,
+                        hex_bytes(start),
+                        hex_bytes(end)
+                    ));
+                }
+                None => detail.push(format!(
+                    "{} unread {} to {}",
+                    span.name,
+                    hex_bytes(start),
+                    hex_bytes(end)
+                )),
+            }
+        }
+        let whole = &MAC_SPANS[MAC_SPANS.len() - 1];
+        let clocks = match hv_measure(
+            &run.wram[whole.from..whole.from + 4],
+            &run.wram[whole.to..whole.to + 4],
+        ) {
+            Some(n) => format!("{n} master clocks for the whole bench"),
+            None => "whole-bench H/V latch was not a counter".to_string(),
+        };
+        fast_matched += 1;
+        lines.push(format!(
+            "{name} matched the fast-path image in {} frames (bank {:02X}, {clocks}). {}",
+            run.frames,
+            run.wram[0x0014],
+            detail.join("; ")
+        ));
+    }
+    if fast_matched < 2 {
+        return Err(format!(
+            "need two cores that publish the fast-path image\n{}",
+            lines.join("\n")
+        ));
+    }
+    let fast_pairs: Vec<(&str, &[u64])> = MAC_SPANS
+        .iter()
+        .zip(fast_parts.iter())
+        .map(|(span, part)| (span.name, part.as_slice()))
+        .collect();
+    lines.push(format!(
+        "Fast-path image, bank $80, one reset phase. {}",
+        mac_sentence(&fast_pairs)
+    ));
     let blank = rombuild::build_blank(repo, &repo.join("build/blank.sfc"), true, false)?;
     let image = fs::read(repo.join("build/blank.sfc")).map_err(|e| format!("read blank rom: {e}"))?;
     let _ = blank;
@@ -1070,7 +1169,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
         shots = " Wrote four mesen-s frames. They are not a game and not a model run.".to_string();
     }
     Ok(format!(
-        "emu: {} cores, {matched} published the result table and matched the host integer rows. A core that returns no system RAM is not a result. The blank ROM shows cream ink and a shadow on a blue field. The pad screen shows that field and ink, and a gold cursor. That picture is an emulator framebuffer, not a console photo. H/V clocks are the latch, not a console time and not a seconds-per-token figure. {upload} It is not the matrix bench. {round} It is not the five-station model round. The scalar windows for t0, math, tok, scan, rescale, and attn matched the host integer reference on every core that published system RAM. Each matrix row has its own H/V latch. A span is one number only when the cores agree. Issue #22 stays open.{shots}\n{}",
+        "emu: {} cores, {matched} published the result table and matched the host integer rows. A core that returns no system RAM is not a result. The blank ROM shows cream ink and a shadow on a blue field. The pad screen shows that field and ink, and a gold cursor. That picture is an emulator framebuffer, not a console photo. H/V clocks are the latch, not a console time and not a seconds-per-token figure. {upload} It is not the matrix bench. {round} It is not the five-station model round. The scalar windows for t0, math, tok, scan, rescale, and attn matched the host integer reference on every core that published system RAM. Each matrix row has its own H/V latch. A span is one number only when the cores agree. A second image forces bank $80 at reset. That image is one start phase. Issue #22 stays open.{shots}\n{}",
         present.len(),
         lines.join("\n")
     ))
