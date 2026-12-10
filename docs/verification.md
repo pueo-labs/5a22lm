@@ -387,3 +387,18 @@ Both Mesen-S and Snes9x replayed the routes. The eight-token T1/T2 CRC is `F8AC`
 The authored cartridge replay now checks 96 interrupted writes per language and emulator. Six filings cover first use, the second slot, reuse of the first slot, reaching four nights, eviction of the oldest night, and the generation counter rolling from 65535 to zero. At each of the 16 byte boundaries, the diagnostic edition stops the 65816 inside the save routine. The test verifies the stop index and compares all 32,768 SRAM bytes with the expected interrupted image. It then reboots the ordinary edition with the observed bytes and reads every logbook row using Select. The new filing becomes visible only after the second byte of the final commit marker.
 
 The diagnostic expands each 16-bit store into low and high byte stores so the core can stop between them. Release cartridges use the original native word stores. This exercises save recovery in emulation. Physical battery retention and electrical behavior during power loss remain unmeasured.
+
+### Playing the lighthouse sweep during inference
+
+Start the live receiver with X. The animated beam passes through four angles and lingers at each end. Press Y at the bottom, top, bottom and top to light the signal lamp. The short bars keep count. A cross marks a miss and the next bottom sweep starts a fresh attempt. The player can leave the controller alone, file either ending, or skip reception.
+
+`midnight-check --model-on` checks the bilingual hint and every pixel of the five feedback tiles. Its controller replay misses once, holds Y across multiple fields, then completes the sequence while the model works. A separate run leaves Y untouched. Both replays compare layer residuals, logits, generated IDs and cached keys and values with the integer reference.
+
+| Stock image | SHA-256 | T1/T2 final video frame, idle / playing |
+| --- | --- | ---: |
+| EN SlowROM, Snes9x | `ba12e51ca521f1c5c8a6c1a62b890d25230d0f819cb879964d2968e13b7ad09c` | 6009 / 6009 |
+| EN FastROM, Snes9x | `72a09a4a3a6f059786c54c009b66122993836865dc55b8b81cf687396be8b79e` | 5011 / 5011 |
+| JA FastROM, Snes9x | `420b04a963377495356e9e5683923f3a5a32b2ae0079099aa173647f6363c8b5` | 5011 / 5011 |
+| JA SlowROM, Mesen-S | `b3ac4f08105009759fb8f5f3804c9a1450f7c87c9f8a83ea2bc1e738ff3a4595` | 6009 / 6009 |
+
+These eight-token replays end at CRC-16 `F8AC`. The comparison resolves whole video frames. A flash costs CPU instructions even when both replays finish on the same frame.

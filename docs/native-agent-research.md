@@ -30,3 +30,7 @@ Patterns, not upstream architecture mandates: [Anthropic's stable session/harnes
 ## Distribution boundary
 
 Independent homebrew; no borrowed samples, Nintendo ROMs, firmware, marks or driver code. Keep per-artifact rights for original sample packs, source, models, tokenizers, training materials and generated artifacts. A local emulator/cart test does not authorize distributing a binary or cartridge. The supported target runs independently; Rust host tools author, inspect, train and verify.
+
+## Keeping control during an agent turn
+
+Cape Orion exercises one concrete scheduling boundary. The main loop generates the next piece. The VBlank routine samples the controller, advances the lighthouse and handles the optional four-flash challenge. Only the filing action can change the ending. The emulator replay completes the challenge and checks every generated ID and the final cache against the same host reference as the idle run. [Playable replay](verification.md#playing-the-lighthouse-sweep-during-inference)

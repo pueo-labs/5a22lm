@@ -1254,6 +1254,7 @@ fn verify_night(
         ids.push(next);
     }
     let mut pending_phases = Vec::new();
+    let mut probe_tick = 0;
     for (frames, caption) in [
         (48, "X  HEAR THE RELAY"),
         (95, "RECEIVING  B SKIP"),
@@ -1272,6 +1273,8 @@ fn verify_night(
         let phase = crate::midnight::verify_beam(&frame, state.wram[0x3310])?;
         if frames >= 95 {
             pending_phases.push(phase);
+            language.check(&frame, 21, "Y  LOW HIGH LOW HIGH")?;
+            probe_tick = u32::from(state.wram[0x3310]);
         }
     }
     if pending_phases[0] == pending_phases[1] {
@@ -1295,6 +1298,38 @@ fn verify_night(
         restored,
     )?;
     let crc = verify_layer_trace(&run.wram, &residuals, &ids, prompt.len(), restored)?;
+    // Aim in the middle of each 32-field window so either core can poll at
+    // either edge of VBlank. Hold Y through several polls to test debouncing.
+    let miss = 125 + (160 - probe_tick) % 128;
+    let low = miss + 32;
+    let flashes = [miss, low, low + 64, low + 128, low + 192];
+    let playing = |frame: u32| {
+        let held = flashes.iter().any(|&start| (start..start + 8).contains(&frame));
+        crate::midnight::listen_buttons(frame) | (u16::from(held) << 1)
+    };
+    for (index, (state, glyph)) in [
+        (10, [0, 0x44, 0x28, 0x10, 0x28, 0x44, 0, 0]),
+        (2, [0, 0, 0x80, 0x80, 0x80, 0, 0, 0]),
+        (4, [0, 0, 0xa0, 0xa0, 0xa0, 0, 0, 0]),
+        (6, [0, 0, 0xa8, 0xa8, 0xa8, 0, 0, 0]),
+        (8, [0x10, 0x54, 0x38, 0x7c, 0x38, 0x10, 0x38, 0]),
+    ].into_iter().enumerate() {
+        let mark = emu::drive_pad(core, rom, None, flashes[index] + 10, playing)?;
+        if mark.wram[0x33c6] != state {
+            return Err(format!("flash {index} expected {state}, saw {} at beam tick {}", mark.wram[0x33c6], mark.wram[0x3310]));
+        }
+        let image = emu::crop_black(mark.frame.as_ref().ok_or("missing flash marker")?);
+        for (y, mask) in glyph.into_iter().enumerate() {
+            for x in 0..8 {
+                if (image.rgb[(21 * 8 + y) * 256 + 29 * 8 + x][0] > 160) != (mask & (128 >> x) != 0) {
+                    return Err(format!("flash {index} marker differs at {x},{y}"));
+                }
+            }
+        }
+    }
+    let active = emu::drive_pad(core, rom, Some((0x10, 1)), 12000, playing)?;
+    verify_sequence(&active.wram, &ids, &reference.pack_prefix_kv(ids.len())?, &logits, restored, restored)?;
+    verify_layer_trace(&active.wram, &residuals, &ids, prompt.len(), restored)?;
     let mut previous = *prompt.last().ok_or("empty scene")?;
     let mut text = String::new();
     let mut first_visible = None;
@@ -1338,7 +1373,7 @@ fn verify_night(
         if let Some(word) = first_word {
             word_frame = Some(check_fragment(&word)?);
         }
-        let cancelled = emu::drive_pad(core, rom, visible + 80, |frame| {
+        let cancelled = emu::drive_pad(core, rom, None, visible + 80, |frame| {
             if (visible..visible + 10).contains(&frame) { 1 } else { crate::midnight::listen_buttons(frame) }
         })?;
         let screen = emu::crop_black(cancelled.frame.as_ref().ok_or("missing cancelled partial line")?);
@@ -1363,10 +1398,11 @@ fn verify_night(
         return Err("cancelled radio changed the clue or retained generated text".into());
     }
     Ok(format!(
-        "Live radio {}: T1/T2 matched, IDs {:?}, CRC {crc:04X}, frame {}, decoded {text:?}, first visible replay frame {first_frame:?}, first word followed by space {word_frame:?}; authored clue and cancelled raw ending matched; stereo before tuning, during inference and after cancel: {cue}",
+        "Live radio {}: T1/T2 matched, IDs {:?}, CRC {crc:04X}, frame {}, decoded {text:?}, flash challenge completed at matching T1/T2 with final frame {active_frames}, first visible replay frame {first_frame:?}, first word followed by space {word_frame:?}; authored clue and cancelled raw ending matched; stereo before tuning, during inference and after cancel: {cue}",
         sfc::sha256_hex(rom),
         &ids[restored..],
-        run.frames
+        run.frames,
+        active_frames = active.frames
     ))
 }
 

@@ -59,6 +59,7 @@ VOICE_ROW = VOICE_TEXT-10
     sta f:VOICE
     lda #0
     sta f:VOICE_LEN
+    sta f:$7e33c6
     sta f:VISIBLE_PIECE
     ldx #56
 @clear:
@@ -258,7 +259,30 @@ restore_watch:
     .i16
     lda a:PAGE
     cmp #2
-    bne @done
+    beq :+
+    rts
+:
+    lda f:VOICE
+    cmp #1
+    bne @status
+    ldx #21*64+4
+    ldy #flash_hint
+@hint:
+    lda $0000,y
+    and #255
+    beq @status
+    sec
+    sbc #64
+.ifndef NIGHT_JA
+    and #31
+.endif
+    ora #$2000
+    sta a:SHADOW,x
+    iny
+    inx
+    inx
+    bra @hint
+@status:
     lda f:VOICE
     asl a
     tax
@@ -306,9 +330,19 @@ restore_watch:
 @done:
     rts
 voice_labels: .word quiet, pending, live, skipped
+flash_hint: caption "Y  LOW HIGH LOW HIGH"
 quiet: caption "X  HEAR THE RELAY"
 pending: caption "RECEIVING  B SKIP"
 live: caption "LIVE"
 no_line: caption "NO LINE RECEIVED"
 skipped: caption "RELAY SKIPPED"
 .endproc
+
+; Single BG3 tile displays completed flashes, a lit lamp or a missed beat.
+flash_tiles:
+    .word 0,0,0,0,0,0,0,0
+    .word 0,0,$80,$80,$80,0,0,0
+    .word 0,0,$a0,$a0,$a0,0,0,0
+    .word 0,0,$a8,$a8,$a8,0,0,0
+    .word $10,$54,$38,$7c,$38,$10,$38,0
+    .word 0,$44,$28,$10,$28,$44,0,0

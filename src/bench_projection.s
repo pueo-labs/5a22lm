@@ -354,10 +354,10 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
     lda f:$004218
     eor f:$7e3312
     and f:$004218
-    sta f:$7e3314
+    pha
     lda f:$004218
     sta f:$7e3312
-    lda f:$7e3314
+    pla
     bit #$0f00
     beq @file
     lda f:$7e3302
@@ -383,7 +383,31 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
     ; A direction consumes this edge, just as it does in the watch input loop.
     bra @return
 @file:
-    lda f:$7e3314
+    ; A filing button or B always wins a simultaneous flash.
+    bit #$9080
+    bne @file_or_back
+    bit #$4000
+    beq @file_or_back
+    rep #$10
+    .i16
+    phx
+    lda f:$7e3310
+    and #$0070
+    ora f:$7e33c6
+    tax
+    lda f:flash_steps,x
+    sta f:$7e33c6
+    lsr a
+    clc
+    adc #$20c0
+    pha
+    lda #$06bd
+    sta f:$002116
+    pla
+    sta f:$002118
+    plx
+    bra @return
+@file_or_back:
     bit #$1080
     sep #$20
     .a8
@@ -410,6 +434,30 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
     pla
     rti
 .endproc
+.ifdef NIGHT_ENTRY
+; Eight sweep intervals. Four flashes alternate the two ends of the beam.
+; State is twice the displayed tile offset. A miss and a win allow a new run.
+flash_steps:
+.repeat 8, phase
+    .repeat 8, step
+        .if step = 1 .or step = 3
+            .if phase = 0 .or phase = 7
+                .word (step+1)*2
+            .else
+                .word 10
+            .endif
+        .elseif phase = 3 .or phase = 4
+            .if step = 2
+                .word 6
+            .else
+                .word 2
+            .endif
+        .else
+            .word 10
+        .endif
+    .endrepeat
+.endrepeat
+.endif
 .endif
 
 .proc reset

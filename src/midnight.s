@@ -130,6 +130,9 @@ NIGHT_FONT_BYTES = 480
     upload scene_map, 0, 2048
     upload scene_tiles, $1000, 8192
     upload font, $4000, NIGHT_FONT_BYTES
+.ifdef LIVE_NIGHT
+    upload flash_tiles, $4600, 96
+.endif
     upload beam_tiles, $2000, 4096
     ; Fill the four 32x32 maps first so random VRAM cannot show below the beam.
     lda #9
