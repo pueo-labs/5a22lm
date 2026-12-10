@@ -21,3 +21,11 @@ cmp edited-replay/receipt.txt repeat-replay/receipt.txt
 Each run rebuilds from the named assembly, plays the route with a controller and checks the rendered captions, room pixels and clue state. A deliberately invalid posting must leave the ending locked. The receipt identifies the ROM, emulator core, buttons, frame numbers and capture. Open `notice.ppm` to see the edited line at frame 48. The frame numbers describe this replay on an emulator. A player can read at their own pace.
 
 A caption mismatch after a source edit gives the first differing pixel. Check the expected caption against the intended story beat. If assembly fails, check that both ca65 and ld65 are installed; a linker segment overflow means code and assets exceeded the bank map. Each receipt directory must be fresh so earlier captures remain available. For a second emulator, repeat the command with its core and a new receipt directory.
+
+## Plan a SNES follow-on
+
+Point the CLI at one of the twelve named game directories in a staged Tokens4NES checkout. Each brief identifies its assembly input by digest and records a player interaction to keep, a scene to redraw for the SNES and a controller regression to run. Proposed functionality still needs a cartridge and a replay.
+
+```sh
+"$CLI" game-maker lineage --source ../Tokens4NES/examples/comet_dispatch --out comet-plan.md
+```

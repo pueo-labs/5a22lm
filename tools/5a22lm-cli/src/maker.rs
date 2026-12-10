@@ -37,6 +37,12 @@ fn scaffold(project: &Path) -> Result<String, String> {
 }
 
 pub(crate) fn run(args: &[String]) -> Result<String, String> {
+    if args.get(1).is_some_and(|s| s == "lineage") {
+        let source =
+            flag_path(args, "--source").ok_or("expected --source <sibling game directory>")?;
+        let out = flag_path(args, "--out").ok_or("expected --out <new plan file>")?;
+        return crate::lineage::write(&source, &out);
+    }
     let project = flag_path(args, "--project").ok_or("expected --project <directory>")?;
     match args.get(1).map(String::as_str) {
         Some("scaffold") => scaffold(&project),
@@ -59,7 +65,7 @@ pub(crate) fn run(args: &[String]) -> Result<String, String> {
             rombuild::publish_file(&out.join("receipt.txt"), receipt.as_bytes(), false)?;
             Ok(receipt)
         }
-        _ => Err("expected game-maker scaffold or verify".into()),
+        _ => Err("expected game-maker scaffold, verify or lineage".into()),
     }
 }
 

@@ -23,6 +23,7 @@ mod notice;
 mod maker;
 mod layout;
 mod lifecycle;
+mod lineage;
 mod projection;
 mod scratch;
 mod mathbench;
@@ -536,6 +537,7 @@ VERBS:
   snes9x-check --core <libretro.so> [--json]
             Cold boot the title, reject a swapped title and verify scalar kernel outputs.
   midnight-check [--model-on] [--core <libretro.so>] [--capture <file.ppm>] [--json]
+  game-maker lineage --source <sibling game directory> --out <new plan file>
   game-maker scaffold --project <new-directory>
   game-maker verify --project <directory> --core <libretro.so> --out <new-directory>
   notice-check --core <libretro.so> [--capture <file.ppm>] [--json]
