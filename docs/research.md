@@ -214,3 +214,5 @@ sequence. This receipt covers input timing on the displayed keyboard.
 Applying the input to the composer and budgeting it during model work are
 the next integration steps. The original 38-event scripted screen remains
 the composer and pixel regression.
+
+The playable editor waits for the automatic JOY1 read to begin and finish. It derives new presses from successive samples. The map transfer selects channel 0, mode 1 and B-bus address $18, which alternates writes to the low and high VRAM data ports. For a 2048-byte map the documented eight master clocks per DMA byte account for 16,384 transfer clocks before startup and synchronization. This is a transfer budget. The framebuffer checks in verification.md establish the resulting pixels. [Controller and DMA timing](https://wiki.superfamicom.org/timing), [DMA mode 1](https://wiki.superfamicom.org/grog%27s-guide-to-dma-and-hdma-on-the-snes).

@@ -588,7 +588,11 @@ x2: .res 172, 0
 .endif
 
 .segment "HEADER"
+.ifdef TERMINAL_INPUT
+.byte "TOKENS4SNES TERMINAL "
+.else
 .byte "PROJECTION BENCH     "
+.endif
 .ifdef FASTPATH
 .byte $30
 .else

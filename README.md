@@ -36,6 +36,16 @@ cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- all
 
 `all` audits the tree, builds the blank ROM, and runs the host checks that do not need the model. The verb list, what each check covers, and what is still open are in [docs/feature-parity.md](docs/feature-parity.md). `stories260K.bin` and `tok512.bin` (MIT, [karpathy/tinyllamas](https://huggingface.co/karpathy/tinyllamas/tree/main/stories260K)) are the inputs to `convert` and `t3`. With both files present, run `cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- projection --scaled --kernel chain --emu` for the checkpoint projection check on the installed libretro cores. Use `projection --from-token --kernel chain --emu` to follow a token through its embedding, 64-lane RMSNorm, query/key/value projections, rotary position encoding and packed layer-zero KV record. At position zero the same cartridge completes the feed-forward sublayer and matches the final layer-zero residual. Run `sequence --count 16 --emu` for uninterrupted greedy generation. Use `sequence --live-pad` to enter two prompts on the emulated controller and run inference directly from the cartridge tokenizer. Supply a text prefix with `--prompt`; the host encodes those IDs before assembly. Run `first-token --emu` for the isolated first greedy choice. For an agent proposal, `first-token --tools-only --emu` computes only the five legal action logits and checks their ranking against the full Rust classifier. With the tokenizer alone, `tokenize --text "Once upon a time" --emu` compares every cartridge token ID with Rust. The [math notes](docs/math.md#compact-projection-probe) record the inputs, bounds and ROM digests.
 
+### Play the keyboard prototype
+
+With the pinned model and tokenizer in `models/`, build a local SlowROM image:
+
+```sh
+cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- build --target terminal
+```
+
+Open `build/terminal.sfc` in a SNES emulator. Move with the D-pad, type with A, erase with B, and press Start to run. The keyboard accepts up to three letters and waits for the player. The default build computes six positions including the prompt. Use `--count 16` for a longer continuation or `--fastrom --out build/terminal-fast.sfc` for the other stock mapping. Existing files require `--force` to replace. Each turn currently ends at the result screen. Reset to enter another prompt.
+
 ## Core Constraints
 
 - **65816 assembly on cart:** All ROM code is hand-written ca65 65816 assembly plus converted data tables, enforced by a 65816 auditor.

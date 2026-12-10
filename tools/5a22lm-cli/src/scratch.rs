@@ -8,6 +8,10 @@ pub struct Scratch(PathBuf);
 
 impl Scratch {
     pub fn new(label: &str) -> Result<Self, String> {
+        Self::in_dir(&std::env::temp_dir(), label)
+    }
+
+    pub fn in_dir(parent: &Path, label: &str) -> Result<Self, String> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
@@ -18,7 +22,7 @@ impl Scratch {
         loop {
             let seq = NEXT.fetch_add(1, Ordering::Relaxed);
             let path =
-                std::env::temp_dir().join(format!("a22lm-{label}-{}-{seq}", std::process::id()));
+                parent.join(format!("a22lm-{label}-{}-{seq}", std::process::id()));
             match builder.create(&path) {
                 Ok(()) => return Ok(Self(path)),
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,

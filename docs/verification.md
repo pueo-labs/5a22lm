@@ -93,3 +93,7 @@ After the last greedy choice, the 65816 looks up each generated ID in a display 
 The AS replay displays `ARAH` and the QQ replay displays `UACK`. The decoded strings from the reference are `arah` and `uack`. Every active pixel matched the reference on Mesen-S and Snes9x in both mappings. The first six-position display experiment used `dc5c4926a048ad919ec1b3b369156f8c2d7b777fb031e3276b3682c1bff5f962` (SlowROM) and `6d1a0b662554e3130d230b829c8d076b7473106b8c04e562c7c641097a50de41` (FastROM). The short fragments test the data path. A useful writing experience needs longer, player-paced turns.
 
 CI also assembles a complete cartridge from deterministic synthetic matrices and a 512-piece test vocabulary. It enters AS in pinned Snes9x, checks all five layers, cache records, logits, generated CRCs and tool rankings against Rust, renders the generated pieces across a line break, and rejects a stale prompt. The synthetic check runs without either checkpoint file.
+
+### Player-paced editing
+
+The playable build waits indefinitely for Start, accepts up to three letters and acknowledges each edit with a VBlank tilemap transfer. The AS replay types A and S, erases S with B, retypes it and submits. QQ holds A twice with a release between presses. The two schedules submit at different frames. The synthetic terminal CI case uses ordinary emulator power-on WRAM. `build --target terminal` runs header preflight before publishing the finished file. The default, six-position output remains local in `build/terminal.sfc`.

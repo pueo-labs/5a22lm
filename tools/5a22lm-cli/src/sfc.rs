@@ -219,7 +219,7 @@ pub fn preflight(rom: &[u8]) -> Result<Vec<String>, String> {
     check_nmi_latch(rom)?;
     Ok(vec![
         "HDMA tables are not checked; a table is not separable from other bytes without a map or an execution trace".to_string(),
-        "weight columns crossing a bank are not checked; there are no packed weights".to_string(),
+        "weight column bank boundaries are not checked without the converter layout".to_string(),
         "save-layout size against the RAM byte is not checked; there is no packed save".to_string(),
     ])
 }

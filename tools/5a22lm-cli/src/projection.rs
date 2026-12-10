@@ -906,16 +906,52 @@ fn verify_tool_trace(wram: &[u8], choices: &[(usize, i32)]) -> Result<(), String
     Ok(())
 }
 
+pub(crate) fn build_terminal(repo: &Path, args: &[String]) -> Result<String, String> {
+    let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/terminal.sfc"));
+    if out.extension().and_then(|s| s.to_str()) != Some("sfc") { return Err("terminal output must end in .sfc".into()); }
+    let fast = args.iter().any(|s| s == "--fastrom");
+    let count = if args.iter().any(|s| s == "--count") {
+        crate::flag_value(args, "--count").and_then(|s| s.parse::<u8>().ok())
+            .filter(|n| (6..=16).contains(n)).ok_or("--count expects 6 through 16")?
+    } else { 6 };
+    let model = flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
+    let tok = flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
+    if args.iter().any(|s| s == "--dry-run") {
+        convert::convert_stock(&model, &tok, &out, false, true)?;
+        return Ok(format!("dry-run terminal, {count} positions -> {}", out.display()));
+    }
+    let temp = Scratch::new("terminal")?;
+    convert::convert_stock(&model, &tok, temp.path(), false, false)?;
+    let pack = layout::from_tables(temp.path())?;
+    let tokenizer = crate::ref_model::Tokenizer::load(&temp.path().join("tokenizer.bin"))?;
+    let rows = crate::tools::dispatch_rows(&tokenizer)?;
+    let rom = forward_image(repo, temp.path(), &pack, fast, &rows, ForwardMode::Keyboard { positions: count, tokenizer: &tokenizer })?;
+    sfc::preflight(&rom)?;
+    crate::rombuild::publish_rom(&out, &rom, args.iter().any(|s| s == "--force"))?;
+    Ok(format!("{}: {} bytes, {count} positions, SHA-256 {}", out.display(), rom.len(), sfc::sha256_hex(&rom)))
+}
+
 pub fn sequence(repo: &Path, args: &[String]) -> Result<String, String> {
     if args.iter().any(|s| s == "--live-pad") {
         // Only A is held across two frames in each cycle. Each new edge
         // commits Q at the initial cursor, exercising held-button debounce.
-        let only_a = |frame: u32| if frame % 8 < 2 { 1 << 8 } else { 0 };
-        let first = sequence_case(repo, args, Some(("AS", emu::pad_buttons)))?;
+        let only_a = |frame: u32| match frame { 15..=22 | 45..=53 => 1 << 8, 80..=83 => 1 << 3, _ => 0 };
+        let first = sequence_case(repo, args, Some(("AS", editor_buttons)))?;
         let second = sequence_case(repo, args, Some(("QQ", only_a)))?;
         return Ok(format!("{first}\n{second}"));
     }
     sequence_case(repo, args, None)
+}
+
+fn editor_buttons(frame: u32) -> u16 {
+    match frame {
+        15..=19 => 1 << 5,                   // Down to A.
+        30..=37 | 60..=65 | 90..=96 => 1 << 8, // Type A, S, then replace S.
+        45..=50 => 1 << 7,                   // Right to S.
+        75..=80 => 1,                        // B erases the last letter.
+        110..=114 => 1 << 3,                 // Start submits.
+        _ => 0,
+    }
 }
 
 type KeyboardReplay = (&'static str, fn(u32) -> u16);
@@ -1010,7 +1046,7 @@ fn sequence_case(repo: &Path, args: &[String], replay: Option<KeyboardReplay>) -
             let mut cores = 0;
             for &(name, path) in emu::CORES {
                 if !Path::new(path).is_file() || (live && name == "bsnes") { continue; }
-                let run = emu::drive(Path::new(path), &rom, Some((0x10, 1)), 1500 * u32::from(count), name == "snes9x", replay.map(|(_, buttons)| buttons))?;
+                let run = emu::drive(Path::new(path), &rom, Some((0x10, 1)), 1500 * u32::from(count), !live && name == "snes9x", replay.map(|(_, buttons)| buttons))?;
                 if run.wram.is_empty() {
                     continue;
                 }
@@ -1098,7 +1134,7 @@ pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, Str
         ids.push(next);
         choices.push(crate::tools::rank_dispatch(&logits, &dispatch)?);
     }
-    let run = emu::drive(core, &rom, Some((0x10, 1)), 9000, true, Some(emu::pad_buttons))?;
+    let run = emu::drive(core, &rom, Some((0x10, 1)), 9000, false, Some(editor_buttons))?;
     verify_sequence(&run.wram, &ids, &model.pack_prefix_kv(6)?, &logits)?;
     verify_tool_trace(&run.wram, &choices)?;
     let crc = verify_layer_trace(&run.wram, &residuals, &ids, prompt.len())?;

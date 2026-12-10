@@ -417,6 +417,16 @@ ROW_N    = 3
 @open:
     ldx a:EI
     lda EVENTS, x
+    jsr apply_event
+    inc a:EI
+    jmp @loop
+@done:
+    rts
+.endproc
+
+.proc apply_event
+    .a8
+    .i8
     cmp #0
     bne @not_right
     jmp @right
@@ -492,9 +502,6 @@ ROW_N    = 3
     sta PROMPT, x
     inc a:PLEN
 @step:
-    inc a:EI
-    jmp @loop
-@done:
     rts
 .endproc
 
@@ -965,18 +972,11 @@ bench_main:
     jsr load_keys
     jsr load_widths
     jsr load_events
-    jsr apply
-    jsr draw_fixed
-    jsr draw_prompt
-    jsr draw_keys
-    jsr program_ppu
-    jsr crc_prompt
-    jsr save_meta
-.ifdef LIVE_PAD
-    jsr sample_pads
-.ifdef LIVE_COMPOSE
-    jsr compose_samples
 .ifdef TERMINAL_INPUT
+    jsr edit_prompt
+    rep #$30
+    .a16
+    .i16
     ; Hand actual keyboard bytes to the tokenizer in the next cartridge bank.
     rep #$30
     .a16
@@ -998,6 +998,18 @@ bench_main:
     bra @ascii
 @encode:
     jml f:$0f8000
+.else
+    jsr apply
+    jsr draw_fixed
+    jsr draw_prompt
+    jsr draw_keys
+    jsr program_ppu
+    jsr crc_prompt
+    jsr save_meta
+.ifdef LIVE_PAD
+    jsr sample_pads
+.ifdef LIVE_COMPOSE
+    jsr compose_samples
 .endif
 .endif
 .endif
@@ -1160,6 +1172,7 @@ pad_fault:
 .endif
 
 .ifdef TERMINAL_INPUT
+.include "terminal_editor.inc"
 .include "terminal_output.inc"
 .endif
 
