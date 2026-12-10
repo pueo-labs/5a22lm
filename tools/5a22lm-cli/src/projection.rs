@@ -26,9 +26,31 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
     let tok = flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
     convert::convert_stock(&model, &tok, temp.path(), false, false)?;
     let mut reference = IntTransformer::load(temp.path())?;
-    let [xq, x2] = reference.projection_inputs(1);
+    let pos = if let Some(i) = args.iter().position(|a| a == "--position") {
+        args.get(i + 1)
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|&p| p < 256)
+            .ok_or("--position expects a lineage position from 0 through 255")?
+    } else {
+        0
+    };
+    let tokenizer = crate::ref_model::Tokenizer::load(&temp.path().join("tokenizer.bin"))?;
+    let prompt = tokenizer.encode("Once upon a time", true, false);
+    let mut token = prompt[0];
+    for i in 0..pos {
+        let logits = reference.forward(token, i);
+        token = if i + 1 < prompt.len() {
+            prompt[i + 1]
+        } else {
+            reference.sample_next(&logits, 1, 16, 0xACE1, &[], false).0
+        };
+    }
+    let [xq, x2] = reference.projection_inputs(token, pos);
     let layer = &reference.layers[0];
-    let matrices = [(&layer.wq.w[..], &xq[..]), (&layer.w2.w[..], &x2[..])];
+    let matrices = [
+        (&layer.wq.w[..], &xq.bytes[..]),
+        (&layer.w2.w[..], &x2.bytes[..]),
+    ];
     let mut lines = Vec::new();
     let timed = args.iter().any(|arg| arg == "--timing");
     let phase = if let Some(i) = args.iter().position(|a| a == "--phase") {
@@ -51,7 +73,8 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
         Some(Some("chain")) => Kernel::Chain,
         _ => return Err("--kernel requires textbook, word or chain".into()),
     };
-    let packed = if args.iter().any(|a| a == "--banked") {
+    let scaled = args.iter().any(|arg| arg == "--scaled");
+    let packed = if scaled || args.iter().any(|a| a == "--banked") {
         if kernel == Kernel::Word {
             return Err("word weights exceed the compact allocation".into());
         }
@@ -69,6 +92,7 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
                 phase,
                 kernel,
                 packed: packed.as_ref(),
+                scales: scaled.then_some([xq.scale, x2.scale]),
             },
             matrices,
         )?;
@@ -79,15 +103,22 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
         };
         let cpu = if let Some(pack) = &packed {
             let traced = Cpu::run_traced(&rom, &opts)?;
-            check_banks(&traced, pack, fast)?;
+            check_banks(&traced, pack, fast, scaled)?;
             traced
         } else {
             Cpu::run(&rom, &opts)?
         };
         compare(&cpu.wram, &sums)?;
+        let verify_scale = |wram: &[u8]| -> Result<(), String> {
+            if scaled {
+                compare_scaled(wram, &xq.output, &x2.output, xq.saturated + x2.saturated)?;
+            }
+            Ok(())
+        };
+        verify_scale(&cpu.wram)?;
         let mode = if fast { "FastROM" } else { "SlowROM" };
         lines.push(format!(
-            "{mode} {}: 128 raw projection sums match the Rust reference at BOS",
+            "{mode} {}: 128 raw projection sums match the Rust reference at position {pos}, token {token}",
             sfc::sha256_hex(&rom)
         ));
         if timed || args.iter().any(|arg| arg == "--emu") {
@@ -101,17 +132,24 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
                     continue;
                 }
                 compare(&run.wram, &sums).map_err(|e| format!("{name} {mode}: {e}"))?;
+                verify_scale(&run.wram)?;
+                if scaled {
+                    lines.push(format!("{name} {mode}: 128 rescaled outputs and saturation count match the full forward pass"));
+                }
                 if timed {
                     let marks = run.wram.get(0x30..0x45).ok_or("missing projection marks")?;
                     let first = Stamp::decode(&marks[..7])?;
                     let last = Stamp::decode(&marks[14..21])?;
-                    // The initial mark is in the reset frame and done is stored
-                    // immediately after the last mark. Cores return at a frame
-                    // boundary which can precede or follow our VBlank edge.
-                    if first.nmi != 0 || u32::from(last.nmi).abs_diff(run.frames) > 1 {
+                    // Scaling (when enabled) runs after the last matrix mark.
+                    // Keep the frame witness running until the done mailbox.
+                    let final_nmi = u16::from_le_bytes([run.wram[0x20], run.wram[0x21]]);
+                    if first.nmi != 0
+                        || last.nmi > final_nmi
+                        || u32::from(final_nmi).abs_diff(run.frames) > 1
+                    {
                         return Err(format!(
                             "projection NMI count {} disagrees with {} emulator frames",
-                            last.nmi, run.frames
+                            final_nmi, run.frames
                         ));
                     }
                     for (label, start, end) in [("Wq", 0, 7), ("W2", 7, 14)] {
@@ -134,7 +172,7 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
     Ok(lines.join("\n"))
 }
 
-fn check_banks(cpu: &Cpu, pack: &layout::Packed, fast: bool) -> Result<(), String> {
+fn check_banks(cpu: &Cpu, pack: &layout::Packed, fast: bool, scaled: bool) -> Result<(), String> {
     let mirror = if fast { 0x80 } else { 0 };
     let mut reads = cpu.rom_reads.iter().filter(|r| r.op == 0xbd);
     for (key, len) in [("l0_wq weights", 64 * 64), ("l0_w2 weights", 64 * 172)] {
@@ -147,6 +185,25 @@ fn check_banks(cpu: &Cpu, pack: &layout::Packed, fast: bool) -> Result<(), Strin
                 return Err(format!(
                     "{key}: expected data at ${bank:02X}:${addr:04X}, got {read:?}"
                 ));
+            }
+        }
+    }
+    if scaled {
+        for key in ["l0_wq scales", "l0_w2 scales"] {
+            let base = pack.offsets[key];
+            for i in 0..64 {
+                for offset in [base + i, base + 64 + i] {
+                    let r = reads.next().ok_or("missing scale read")?;
+                    if (r.op_bank, r.bank, r.addr)
+                        != (
+                            mirror,
+                            mirror + (offset / 32768) as u8,
+                            0x8000 + (offset % 32768) as u16,
+                        )
+                    {
+                        return Err(format!("wrong {key} read {r:?}"));
+                    }
+                }
             }
         }
     }
@@ -207,6 +264,7 @@ struct Build<'a> {
     phase: Option<u16>,
     kernel: Kernel,
     packed: Option<&'a layout::Packed>,
+    scales: Option<[(u8, u8); 2]>,
 }
 
 fn build(
@@ -221,6 +279,7 @@ fn build(
         phase,
         kernel,
         packed,
+        scales,
     } = *options;
     let ca = find_tool("ca65")?;
     let ld = find_tool("ld65")?;
@@ -260,6 +319,24 @@ fn build(
             ));
             bank_defs.push(format!("{name}_ADDR={}", 32768 + off % 32768));
         }
+    }
+    if let Some([q, f]) = scales {
+        let pack = packed.ok_or("rescale requires the scale bank")?;
+        bank_defs.push("SCALED".into());
+        for (key, tag) in [("l0_wq scales", "SQ"), ("l0_w2 scales", "S2")] {
+            let offset = pack.offsets[key];
+            bank_defs.push(format!(
+                "{tag}_BANK={}",
+                offset / 32768 + if fast { 128 } else { 0 }
+            ));
+            bank_defs.push(format!("{tag}_ADDR={}", 0x8000 + offset % 32768));
+        }
+        bank_defs.extend([
+            format!("Q_M={}", q.0),
+            format!("Q_E={}", q.1),
+            format!("F_M={}", f.0),
+            format!("F_E={}", f.1),
+        ]);
     }
     for def in &bank_defs {
         args.extend(["-D", def]);
@@ -313,6 +390,28 @@ fn build(
     Ok((rom, sums))
 }
 
+fn compare_scaled(wram: &[u8], q: &[i16], f: &[i16], sat: usize) -> Result<(), String> {
+    let bytes = wram
+        .get(0x900..0xa00)
+        .ok_or("scaled result window missing")?;
+    for (i, (raw, &want)) in bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .zip(q.iter().chain(f))
+        .enumerate()
+    {
+        let got = i16::from_le_bytes(*raw);
+        if got != want {
+            return Err(format!("scaled row {i}: got {got}, expected {want}"));
+        }
+    }
+    if usize::from(u16::from_le_bytes([wram[0x92], wram[0x93]])) != sat {
+        return Err(format!("scaled saturation count differs from {sat}"));
+    }
+    Ok(())
+}
+
 fn compare(wram: &[u8], sums: &[i32]) -> Result<(), String> {
     if wram.get(0x10) != Some(&1) {
         return Err("projection did not finish".into());
@@ -354,9 +453,18 @@ mod tests {
         let weights = (0..convert::WEIGHT_BYTES)
             .map(|n| (n ^ (n >> 8)) as u8)
             .collect::<Vec<_>>();
+        let mut scales = vec![0; convert::SCALE_BYTES];
+        let mut offset = 0;
+        for matrix in convert::matrix_shapes() {
+            for i in 0..matrix.n_out {
+                scales[offset + i] = [0, 127, 128, 255][i % 4];
+                scales[offset + matrix.n_out + i] = [0, 4, 10, 13, 15, 18, 24, 42][(i / 4) % 8];
+            }
+            offset += 2 * matrix.n_out;
+        }
         let pack = layout::plan(
             &weights,
-            &vec![1; convert::SCALE_BYTES],
+            &scales,
             &[2; convert::NORM_BYTES],
             &[3; convert::LUT_BYTES],
             &[4; 6227],
@@ -378,6 +486,7 @@ mod tests {
                 phase: None,
                 kernel: Kernel::Chain,
                 packed: Some(&pack),
+                scales: Some([(255, 8), (217, 13)]),
             };
             let (rom, sums) = build(
                 &repo,
@@ -395,9 +504,23 @@ mod tests {
                 },
             )
             .unwrap();
-            check_banks(&cpu, &pack, fast).unwrap();
-            assert!(check_banks(&cpu, &pack, !fast).is_err());
+            check_banks(&cpu, &pack, fast, true).unwrap();
+            assert!(check_banks(&cpu, &pack, !fast, true).is_err());
             compare(&cpu.wram, &sums).unwrap();
+            let mut sat = 0;
+            let want: Vec<i16> = sums
+                .iter()
+                .enumerate()
+                .map(|(row, &sum)| {
+                    let (mx, ex, q) = if row < 64 { (255, 8, 9) } else { (217, 13, 11) };
+                    let mw = [0, 127, 128, 255][row % 4];
+                    let ew = [0, 4, 10, 13, 15, 18, 24, 42][(row % 64 / 4) % 8];
+                    crate::ref_model::rescale_acc(i64::from(sum), mx, ex, mw, ew, q, &mut sat)
+                })
+                .collect();
+            assert!(sat > 0 && sat < 128);
+            compare_scaled(&cpu.wram, &want[..64], &want[64..], sat).unwrap();
+            assert!(compare_scaled(&cpu.wram, &want[..64], &want[64..], sat + 1).is_err());
         }
     }
 
@@ -420,6 +543,7 @@ mod tests {
                     phase: None,
                     kernel,
                     packed: None,
+                    scales: None,
                 },
                 [(&wq, &[127; 64]), (&w2, &[127; 172])],
             )

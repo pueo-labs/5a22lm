@@ -62,6 +62,10 @@ again:
 .endproc
 .endif
 
+.ifdef SCALED
+.include "projection_scale.inc"
+.endif
+
 .macro projection weights, vector, width, result, data_bank
 .local copy, row, term, positive, sign, keep, negative, correction
     .a8
@@ -280,6 +284,17 @@ phase:
 .ifdef TIMED
     ldx #14
     jsr mark
+.endif
+.ifdef SCALED
+    rep #$20
+    .a16
+    stz a:RS_SAT
+    sep #$20
+    .a8
+    scale_rows $0400, $0900, SQ_ADDR, SQ_BANK, Q_M, Q_E, 9
+    scale_rows $04c0, $0980, S2_ADDR, S2_BANK, F_M, F_E, 11
+.endif
+.ifdef TIMED
     stz NMITIMEN
 .endif
     lda #1

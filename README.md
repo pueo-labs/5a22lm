@@ -4,7 +4,7 @@
 
 The stock Ricoh 5A22 (a 65C816 core) is planned to run the unmodified TinyStories `stories260K` checkpoint in int8 on a plain LoROM cartridge (SlowROM or FastROM), with no cloud API, no MCU, and no FPGA coprocessor. Tokens4SNES (formerly `5a22lm`) is the SNES sibling of [`ricohlm`](https://github.com/pueo-labs/ricohlm), which runs the same checkpoint on a NES, and starts from it: same checkpoint, same quantization rule, same parity ladder, same structure. The SNES adds a signed hardware multiplier in the PPU, 128 KiB of work RAM, DMA and HDMA, and plain cartridge ROM mapping with no bank-switching hardware.
 
-> **Status: Wave 2 logical tables, Wave 3 kernels in progress.** A blank SlowROM LoROM, the Rust CLI, canonical int8 tables, and the first 65816 kernels are in the tree. The projection probe compares 128 raw sums with Rust in SlowROM and FastROM. Full-model cartridge inference and the games are still ahead. What is next is [the roadmap](ROADMAP.md). Every speed figure below is an estimate in [docs/math.md](docs/math.md). Nothing has run on a real console.
+> **Status: Wave 2 logical tables, Wave 3 kernels in progress.** A blank SlowROM LoROM, the Rust CLI, canonical int8 tables, and the first 65816 kernels are in the tree. The projection probe matches 128 raw sums and 128 scaled outputs against Rust in SlowROM and FastROM at positions 0, 50 and 255. Full-model cartridge inference and the games are still ahead. What is next is [the roadmap](ROADMAP.md). Every speed figure below is an estimate in [docs/math.md](docs/math.md). Nothing has run on a real console.
 
 > **Independent homebrew, made with love for the SNES.** Tokens4SNES is not affiliated with, sponsored by, endorsed by, or licensed by Nintendo. SNES and Super Famicom identify the compatibility targets only. Build locally from source and verified inputs; no commercial game ROMs, Nintendo firmware, logos, or assets are required.
 
@@ -34,7 +34,7 @@ cargo test --manifest-path tools/5a22lm-cli/Cargo.toml
 cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- all
 ```
 
-`all` audits the tree, builds the blank ROM, and runs the host checks that do not need the model. The verb list, what each check covers, and what is still open are in [docs/feature-parity.md](docs/feature-parity.md). `stories260K.bin` and `tok512.bin` (MIT, [karpathy/tinyllamas](https://huggingface.co/karpathy/tinyllamas/tree/main/stories260K)) are the inputs to `convert` and `t3`. With both files present, run `cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- projection --emu` for the checkpoint projection check on the installed libretro cores. The [math notes](docs/math.md#compact-projection-probe) record the inputs, bounds and ROM digests.
+`all` audits the tree, builds the blank ROM, and runs the host checks that do not need the model. The verb list, what each check covers, and what is still open are in [docs/feature-parity.md](docs/feature-parity.md). `stories260K.bin` and `tok512.bin` (MIT, [karpathy/tinyllamas](https://huggingface.co/karpathy/tinyllamas/tree/main/stories260K)) are the inputs to `convert` and `t3`. With both files present, run `cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- projection --scaled --kernel chain --emu` for the checkpoint projection check on the installed libretro cores. The [math notes](docs/math.md#compact-projection-probe) record the inputs, bounds and ROM digests.
 
 ## Core Constraints
 

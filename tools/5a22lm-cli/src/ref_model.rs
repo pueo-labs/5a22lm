@@ -729,6 +729,14 @@ fn copy_kv<T: Copy>(name: &str, dst: &mut [T], src: &[T]) -> Result<(), String> 
     Ok(())
 }
 
+#[derive(Default)]
+pub struct ProjectionInput {
+    pub bytes: Vec<i8>,
+    pub scale: (u8,u8),
+    pub output: Vec<i16>,
+    pub saturated: usize,
+}
+
 pub struct IntTransformer {
     pub sq256: Vec<u16>,
     pub rsqrt: Vec<u16>,
@@ -1227,14 +1235,14 @@ impl IntTransformer {
     }
 
     /// Capture the two layer-zero activation vectors for the projection ROM.
-    pub fn projection_inputs(&mut self, token: usize) -> [Vec<i8>; 2] {
-        let mut inputs = [Vec::new(), Vec::new()];
-        self.forward_inner(token, 0, true, Some(&mut inputs));
+    pub fn projection_inputs(&mut self, token: usize, pos:usize) -> [ProjectionInput; 2] {
+        let mut inputs = Default::default();
+        self.forward_inner(token, pos, true, Some(&mut inputs));
         inputs
     }
 
     fn forward_inner(&mut self, token: usize, pos: usize, skip_logits: bool,
-        mut inputs: Option<&mut [Vec<i8>; 2]>) -> Vec<i16> {
+        mut inputs: Option<&mut [ProjectionInput; 2]>) -> Vec<i16> {
         assert!(pos < MAX_POS, "position {pos} is past the 256 cap");
         let mw = self.emb.sm[token] as i64;
         let shift = (self.emb.se[token] as i32) - Q_RES;
@@ -1252,11 +1260,16 @@ impl IntTransformer {
             let (xb_q, mx, ex) = self.rmsnorm_quant(&x, &rms_att);
             let mut other_sat = self.other_sat;
             if l == 0 && let Some(pair) = inputs.as_deref_mut() {
-                pair[0].clone_from(&xb_q);
+                pair[0].bytes.clone_from(&xb_q);
+                pair[0].scale=(mx,ex);
             }
             self.set_fixup_kind(FIX_WQ);
             let mut q =
                 self.matvec_rescale(&self.layers[l].wq, &xb_q, mx, ex, Q_QK, &mut other_sat);
+            if l == 0 && let Some(pair) = inputs.as_deref_mut() {
+                pair[0].output.clone_from(&q);
+                pair[0].saturated = other_sat - self.other_sat;
+            }
             self.set_fixup_kind(FIX_WK);
             let mut k =
                 self.matvec_rescale(&self.layers[l].wk, &xb_q, mx, ex, Q_QK, &mut other_sat);
@@ -1371,11 +1384,16 @@ impl IntTransformer {
             let (g_q, mg, eg) = self.quantize_vec_i16(&gated_q11, Q_RES);
             let mut other_sat = self.other_sat;
             if l == 0 && let Some(pair) = inputs.as_deref_mut() {
-                pair[1].clone_from(&g_q);
+                pair[1].bytes.clone_from(&g_q);
+                pair[1].scale=(mg,eg);
             }
             self.set_fixup_kind(FIX_W2);
             let w2_out =
                 self.matvec_rescale(&self.layers[l].w2, &g_q, mg, eg, Q_RES, &mut other_sat);
+            if l == 0 && let Some(pair) = inputs.as_deref_mut() {
+                pair[1].output.clone_from(&w2_out);
+                pair[1].saturated = other_sat - self.other_sat;
+            }
             self.other_sat = other_sat;
             for i in 0..DIM {
                 x[i] = clamp_i16((x[i] as i64) + (w2_out[i] as i64), &mut self.residual_sat);

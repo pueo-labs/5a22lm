@@ -489,8 +489,8 @@ VERBS:
             or a ROM bank map.
   layout    [--model <path>] [--tokenizer <path>] [--json]
             Dry-run a compact bank map and compare every payload with canonical-v1.
-  projection [--model <path>] [--tokenizer <path>] [--emu] [--timing] [--banked] [--kernel textbook|word|chain] [--phase N] [--json]
-            Check layer-zero Wq and W2 raw sums at BOS in both LoROM builds.
+  projection [--model <path>] [--tokenizer <path>] [--emu] [--timing] [--banked] [--scaled] [--kernel textbook|word|chain] [--phase N] [--position P] [--json]
+            Check layer-zero Wq and W2 raw sums at the selected position in both LoROM builds.
   convert   [--model <path>] [--tokenizer <path>] [--out <dir>] [--dry-run]
             [--allow-custom-hashes] [--json]
             Write canonical-v1 signed int8 tables. This does not choose a ROM
