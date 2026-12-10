@@ -453,6 +453,10 @@ impl Tokenizer {
     }
 
     pub fn decode(&self, prev_token: usize, token: usize) -> String {
+        String::from_utf8_lossy(&self.decode_bytes(prev_token, token)).into_owned()
+    }
+
+    pub(crate) fn decode_bytes(&self, prev_token: usize, token: usize) -> std::borrow::Cow<'_, [u8]> {
         let mut piece: &[u8] = &self.vocab[token];
         if prev_token == 1 && piece.starts_with(b" ") {
             piece = &piece[1..];
@@ -463,9 +467,9 @@ impl Tokenizer {
             && let Ok(hex) = std::str::from_utf8(&piece[3..5])
             && let Ok(b) = u8::from_str_radix(hex, 16)
         {
-            return String::from_utf8_lossy(&[b]).into_owned();
+            return std::borrow::Cow::Owned(vec![b]);
         }
-        String::from_utf8_lossy(piece).into_owned()
+        std::borrow::Cow::Borrowed(piece)
     }
 
     pub fn decode_ids(&self, ids: &[usize]) -> String {
@@ -497,6 +501,7 @@ struct FloatShape {
     context: usize,
 }
 
+#[derive(Clone)]
 pub struct FloatTransformer {
     shape: FloatShape,
     classifier: Option<Vec<f32>>,
@@ -652,6 +657,38 @@ impl FloatTransformer {
             key_cache: vec![0.0; layers * context * kv],
             val_cache: vec![0.0; layers * context * kv],
         })
+    }
+
+    /// Symmetric int8 weights dequantized per row, retaining float activations.
+    pub(crate) fn weight_only_control(&self) -> Self {
+        let mut result = self.clone();
+        let dim = self.shape.dim;
+        fn round_rows(matrix: &mut [f32], width: usize) {
+            for row in matrix.chunks_exact_mut(width) {
+                let scale = row.iter().fold(0.0_f32, |m, x| m.max(x.abs())) / 127.0;
+                if scale > 0.0 {
+                    for x in row {
+                        *x = (*x / scale).round_ties_even().clamp(-127.0, 127.0) * scale;
+                    }
+                }
+            }
+        }
+        for matrix in [
+            &mut result.emb,
+            &mut result.wq,
+            &mut result.wk,
+            &mut result.wv,
+            &mut result.wo,
+            &mut result.w1,
+            &mut result.w3,
+        ] {
+            round_rows(matrix, dim);
+        }
+        round_rows(&mut result.w2, self.shape.hidden);
+        if let Some(classifier) = &mut result.classifier {
+            round_rows(classifier, dim);
+        }
+        result
     }
 
     pub fn reset_cache(&mut self) {
@@ -1992,6 +2029,31 @@ mod tests {
     use super::*;
     use crate::convert::convert_stock;
     use crate::rombuild::repo_root_from_manifest;
+
+    #[test]
+    fn untied_float_model_reads_its_classifier_after_the_rotary_tables() {
+        let header = [2_i32, 2, 1, 1, 1, -512, 2];
+        let mut raw: Vec<_> = header.into_iter().flat_map(i32::to_le_bytes).collect();
+        let mut values = vec![0.0_f32; 512 * 2];
+        values[2] = 1.0; // BOS embedding
+        values.extend([0.0; 2 + 4 * 4 + 2 + 3 * 4]); // both residual branches are zero
+        values.extend([1.0, 1.0]); // final RMSNorm
+        values.extend([42.0; 4]); // legacy RoPE data, skipped
+        let classifier = values.len();
+        values.resize(classifier + 512 * 2, 0.0);
+        values[classifier + 34] = 3.0;
+        raw.extend(values.into_iter().flat_map(f32::to_le_bytes));
+        let mut net = FloatTransformer::decode(&raw, header).unwrap();
+        let mut control = net.weight_only_control();
+        for pos in 0..2 {
+            let logits = net.forward(1, pos);
+            assert!(logits[17] > 4.24 && logits[17] < 4.25);
+            assert_eq!(logits[1], 0.0);
+            assert_eq!(control.forward(1,pos), logits);
+        }
+        raw.pop();
+        assert!(FloatTransformer::decode(&raw,header).is_err());
+    }
 
     #[test]
     fn lfsr_zero_state_matches_the_seed_and_decode_skips_bos() {

@@ -670,3 +670,16 @@ With one byte per K or V component the candidate needs at least `2 * 4 * 128 = 1
 A confirmed follow-up can start the next forward pass at the saved prefix length. All five layers still hold that prefix in WRAM. Each new observation overwrites any speculative phrase suffix before its position becomes visible to attention. Returning to the editor clears the saved length. The host compares the entire resulting cache against a cold forward pass, including after AQ took the full-phrase branch.
 
 In the Snes9x controller replay, X at frame 3060 asked for the AS follow-up. Replaying the prefix took 3591 more frames to reach the proposal. Reusing the cache took 1683. After AQ, X at frame 16560 took 4156 frames with replay and 2246 with reuse. Both paths agreed with the integer reference on every retained KV byte (2380 for AS and 2720 for AQ), the selected SEE row and its Q9 margin (616 and 343 respectively). These are emulator button-to-proposal measurements on the same two inputs. Cold ROM `4237750b3871df53fedc9950185f79f6cbe9f5d8a96b9b5787c337cef0d516e6`. Resident ROM `7ce84351061684349af8e00bac068a44afccd0287496c317710f3c16158b4e8d`.
+
+### Raw-story weight-only control
+
+Add `--raw-stories` to the tiny1m comparison and pass the complete pinned `TinyStories-valid.txt`. This uses the first 300 stories, BOS, up to 255 next-token predictions each, and the exact byte length of each scored target piece. It scored 75,056 positions and 160,113 decoded bytes. For the weight-only control Rust rounds each matrix row to signed int8 using its maximum absolute weight divided by 127 and round-to-nearest-even. It dequantizes these weights before the float forward pass. Embeddings and an untied classifier participate. Gains, activations and KV remain float.
+
+| Model and arithmetic | Nats per token | Perplexity | Bits per scored byte | Top-one agreement with own float |
+| --- | ---: | ---: | ---: | ---: |
+| Stock float | 1.223331 | 3.398490 | 0.827327 | |
+| Stock int8 weights | 1.224030 | 3.400865 | 0.827800 | 98.8609% |
+| tiny1m float | 1.089387 | 2.972450 | 0.736742 | |
+| tiny1m int8 weights | 1.089842 | 2.973805 | 0.737050 | 98.8982% |
+
+The float loss and position count reproduce issue #21 to its displayed precision. The ticket reports 0.8089 and 0.7204 float bits per byte. Holding these measured losses and token count fixed would require roughly 163,800 bytes for those values. The checked denominator is 160,113. The ticket's weight-only agreements also differ. The raw-story table therefore stays partially reproduced. Stock cartridge integer parity has its own T1/T2 and T3 receipts.

@@ -127,6 +127,78 @@ fn paired_float_study(
     ))
 }
 
+fn raw_weight_study(
+    text: &str,
+    tok: &Tokenizer,
+    stock: FloatTransformer,
+    candidate: FloatTransformer,
+) -> Result<String, String> {
+    let mut models = [
+        stock.weight_only_control(),
+        stock,
+        candidate.weight_only_control(),
+        candidate,
+    ];
+    let mut bits = [0.0_f64; 4];
+    let mut agreements = [0usize; 2];
+    let mut positions = 0;
+    let mut bytes = 0;
+    for record in text.split("<|endoftext|>").take(300) {
+        let ids = tok.encode(record.trim(), true, false);
+        for net in &mut models {
+            net.reset_cache();
+        }
+        for (pos, pair) in ids.windows(2).take(255).enumerate() {
+            positions += 1;
+            bytes += tok.decode_bytes(pair[0], pair[1]).len();
+            let mut best = [0; 4];
+            for (index, model) in models.iter_mut().enumerate() {
+                let scores = model.forward(pair[0], pos);
+                best[index] = scores
+                    .iter()
+                    .enumerate()
+                    .max_by(|(a, x), (b, y)| x.total_cmp(y).then(b.cmp(a)))
+                    .unwrap()
+                    .0;
+                let scores: Vec<_> = scores.into_iter().map(f64::from).collect();
+                bits[index] -= softmax_f64(&scores)[pair[1]].log2();
+            }
+            agreements[0] += usize::from(best[0] == best[1]);
+            agreements[1] += usize::from(best[2] == best[3]);
+        }
+    }
+    let mut report = format!(
+        "300 raw stories, at most 255 predictions each, {positions} positions, {bytes} decoded target bytes."
+    );
+    for (index, label) in [
+        "stock int8 weights",
+        "stock float",
+        "tiny1m int8 weights",
+        "tiny1m float",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let loss = bits[index] * std::f64::consts::LN_2 / positions as f64;
+        write!(
+            report,
+            "\n{label}: {loss:.6} nats, {:.6} PPL, {:.6} BPB",
+            loss.exp(),
+            bits[index] / bytes as f64
+        )
+        .unwrap();
+        if index % 2 == 0 {
+            write!(
+                report,
+                ", {:.4}% float top-one agreement",
+                agreements[index / 2] as f64 * 100.0 / positions as f64
+            )
+            .unwrap();
+        }
+    }
+    Ok(report)
+}
+
 pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     let corpus =
         crate::flag_path(args, "--corpus").ok_or("eval requires --corpus <validation file>")?;
@@ -165,7 +237,21 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
         let tokenizer = Tokenizer::load(&tok)?;
         let mut stock = FloatTransformer::load(&model)?;
         let mut candidate = FloatTransformer::load_tiny1m(&candidate)?;
+        if args.iter().any(|a| a == "--raw-stories") {
+            if crate::sfc::sha256_hex(&bytes) != SOURCE {
+                return Err("--raw-stories requires the full pinned validation source".into());
+            }
+            return raw_weight_study(
+                std::str::from_utf8(&bytes).map_err(|e| e.to_string())?,
+                &tokenizer,
+                stock,
+                candidate,
+            );
+        }
         return paired_float_study(&records, &tokenizer, &mut stock, &mut candidate);
+    }
+    if args.iter().any(|a| a == "--raw-stories") {
+        return Err("--raw-stories requires --tiny1m".into());
     }
     let tables = crate::scratch::Scratch::new("corpus")?;
     crate::convert::convert_stock(&model, &tok, tables.path(), false, false)?;

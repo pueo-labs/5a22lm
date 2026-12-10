@@ -563,7 +563,7 @@ VERBS:
             Check the village postings, evidence, ending and original room pixels.
   lifecycle [--core <libretro.so>] [--json]
             Run the shared ABI fixture at two WRAM direct pages.
-  eval --corpus <path> [--tiny1m <pinned-model.bin> | --samplers] [--window full|64|112|144|256] [--sinks 0|4] [--json]
+  eval --corpus <path> [--tiny1m <pinned-model.bin> [--raw-stories] | --samplers] [--window full|64|112|144|256] [--sinks 0|4] [--json]
             Score the 300 frozen validation excerpts with float and integer arithmetic.
   mass-study [--prompt <text>] [--model <path>] [--tokenizer <path>] [--json]
             Measure attention mass and compare two host arithmetic controls on pinned inputs.
