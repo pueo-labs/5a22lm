@@ -14,21 +14,22 @@ There is no mapper. The 65816 program bank and data bank are the bank switch. Th
 
 ## 2. ROM Allocation (512 KiB LoROM, 16 x 32 KiB Banks)
 
-Data is 273,987 bytes ([docs/math.md](math.md) section 2), so the allocation leaves room to spare:
+The former sketch placed a layer in a single 32 KiB bank. Each layer actually needs 45,312 weight bytes plus 1,200 scale bytes before norms. The tied embedding alone occupies one entire 32 KiB window. A stock layout must allocate matrices individually.
 
-| Banks | Contents | Approx. size |
-| --- | --- | --- |
-| `00..01` | Token embedding / tied classifier matrix (512 x 64 weights + row scales) and RMSNorm gains. The last 64 bytes of bank `00` are the header and vectors. | about 40 KiB |
-| `02..06` | Layer 0 to 4 matrices (`wq`, `wk`, `wv`, `wo`, `w1`, `w3`, `w2` + row scales) | about 46 KiB each |
-| `07` | Lookup tables (rsqrt, exp, SiLU, RoPE cos/sin), packed `tok512` vocabulary, BPE merges, receipt prompts, the font | about 20 KiB |
-| `08..0E` | Spare, reserved for Super games, kana font and SPC700 sample data | about 224 KiB free |
-| `0F` | Kernels, forward pass driver, UI, SPC700 driver upload. The header and vectors are in bank `00`. | 32 KiB |
+The Rust `layout` verb dry-runs one compact candidate using the pinned checkpoint and tokenizer. It reserves bank 00, places each complete matrix and each separate scale block by descending byte length with stable ties, and fills the first bank with enough room. It reads the placed ranges back and compares each to its canonical bytes. Run the verb for every tensor address in both mappings. The placement test rejects overlaps, a tensor crossing a bank edge, a classifier on the vector bank and a changed payload.
 
-Layout rules: no weight column crosses a 32 KiB bank boundary (D2). One matrix stays inside one 32 KiB window, and no weight row crosses that window (optimization rule 9). There is no quarter-square table and no MMC5 row-sum table, because the PPU multiplier is signed.
+| Bank | Candidate allocation | Remaining bytes |
+| --- | --- | ---: |
+| 00 | Reset, code, header and vectors reserved | 0 for payload |
+| 01 | 32,768 bytes of tied embedding and classifier weights | 0 |
+| 02 | 32,723 payload bytes | 45 |
+| 03 through 08 | 32,728 payload bytes in each bank | 40 each |
+| 09 | 26,208 payload bytes | 6,560 |
+| 0A through 0F | Six unassigned windows for code, graphics, font or audio | 196,608 |
 
-The table above is the file's 16 windows. It is not a packed image. Issue #28 still chooses this table or the 2 MiB bank-sliced map. The bank numbers and the sizes are unchanged. Two hardware facts bind either choice.
+Total payload is 288,067 bytes including the 14,080-byte LUT. The candidate keeps a whole matrix within one bank. The pack test establishes byte placement. Runtime linking, rescaling and cross-bank execution still need cartridge receipts before closing #28.
 
-The reset vectors and the header live at the top of bank `$00`. The CPU fetches them from `$00:FFE0-$00:FFFF`, and the header sits at `$00:FFC0-$00:FFDF`, which is file offset `$007FC0` in a LoROM image ([source] [SNESdev: Memory map](https://snes.nesdev.org/wiki/Memory_map), [SNESdev: ROM header](https://snes.nesdev.org/wiki/ROM_header)). Bank `$0F` is the last 32 KiB of a 512 KiB file. It is not the vector bank. LoROM has no fixed last bank the way SXROM does. The last 64 bytes of bank `$00` (`$FFC0-$FFFF`) are the only bytes the hardware demands. The FastROM trampoline is a handful of those bytes: set `MEMSEL`, then `JML` into the `$80` view. Every other bank is reached with `JML` or `JSL`. Embeddings assigned to `00..01` leave those 64 bytes alone.
+The reset vectors and the header live at the top of bank `$00`. The CPU fetches them from `$00:FFE0-$00:FFFF`, and the header sits at `$00:FFC0-$00:FFDF`, which is file offset `$007FC0` in a LoROM image ([source] [SNESdev: Memory map](https://snes.nesdev.org/wiki/Memory_map), [SNESdev: ROM header](https://snes.nesdev.org/wiki/ROM_header)). Bank `$0F` is the last 32 KiB of a 512 KiB file. It is not the vector bank. LoROM has no fixed last bank the way SXROM does. The last 64 bytes of bank `$00` (`$FFC0-$FFFF`) are the only bytes the hardware demands. The FastROM trampoline is a handful of those bytes: set `MEMSEL`, then `JML` into the `$80` view. Every other bank is reached with `JML` or `JSL`. The candidate assigns the embedding to bank 01 and leaves bank 00 available for the header, vectors and code.
 
 Banks `$80-$BF` also contain the low 8 KiB WRAM mirror and the I/O ports. Banks `$C0-$FF` do not. A matrix runs with the data bank in `$80-$BF` so one bank value sees the weights, the mirror, and the multiplier ([65816-optimization.md](65816-optimization.md) section 3.1). The same rule fits the 512 KiB file (fast view `$80-$8F`) and a 2 MiB file (fast view `$80-$BF`).
 

@@ -13,6 +13,13 @@ use std::{fs, path::Path};
 
 const MARKER: &[u8] = b"5A22LM-PROJECTIONS\0";
 
+#[derive(Clone, Copy, PartialEq)]
+enum Kernel {
+    Textbook,
+    Word,
+    Chain,
+}
+
 pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
     let temp = Scratch::new("projection")?;
     let model = flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
@@ -24,8 +31,28 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
     let matrices = [(&layer.wq.w[..], &xq[..]), (&layer.w2.w[..], &x2[..])];
     let mut lines = Vec::new();
     let timed = args.iter().any(|arg| arg == "--timing");
+    let phase = if let Some(i) = args.iter().position(|a| a == "--phase") {
+        if !timed {
+            return Err("--phase requires --timing".into());
+        }
+        Some(
+            args.get(i + 1)
+                .and_then(|s| s.parse::<u16>().ok())
+                .filter(|&n| n > 0 && n <= 4096)
+                .ok_or("--phase expects 1 through 4096 delay iterations")?,
+        )
+    } else {
+        None
+    };
+    let requested = args.iter().position(|a| a == "--kernel");
+    let kernel = match requested.map(|i| args.get(i + 1).map(String::as_str)) {
+        None | Some(Some("textbook")) => Kernel::Textbook,
+        Some(Some("word")) => Kernel::Word,
+        Some(Some("chain")) => Kernel::Chain,
+        _ => return Err("--kernel requires textbook, word or chain".into()),
+    };
     for fast in [false, true] {
-        let (rom, sums) = build(repo, temp.path(), fast, timed, matrices)?;
+        let (rom, sums) = build(repo, temp.path(), fast, timed, phase, kernel, matrices)?;
         let cpu = Cpu::run(
             &rom,
             &RunOptions {
@@ -134,6 +161,8 @@ fn build(
     scratch: &Path,
     fast: bool,
     timed: bool,
+    phase: Option<u16>,
+    kernel: Kernel,
     matrices: [(&[i8], &[i8]); 2],
 ) -> Result<(Vec<u8>, Vec<i32>), String> {
     let ca = find_tool("ca65")?;
@@ -154,6 +183,15 @@ fn build(
     if timed {
         args.extend(["-D", "TIMED"]);
     }
+    match kernel {
+        Kernel::Textbook => {}
+        Kernel::Word => args.extend(["-D", "WORDMAC"]),
+        Kernel::Chain => args.extend(["-D", "CHAIN"]),
+    }
+    let delay = phase.map(|n| format!("START_DELAY={n}"));
+    if let Some(ref def) = delay {
+        args.extend(["-D", def]);
+    }
     args.push(path(&src)?);
     run_tool(&ca, &args)?;
     run_tool(&ld, &["-C", path(&cfg)?, "-o", path(&out)?, path(&obj)?])?;
@@ -168,16 +206,20 @@ fn build(
         if weights.len() != 64 * width || input.len() != width {
             return Err("projection shape mismatch".into());
         }
-        for data in [weights, input] {
-            let end = cursor + data.len();
+        for (data, stride) in [
+            (weights, if kernel == Kernel::Word { 2 } else { 1 }),
+            (input, 1),
+        ] {
+            let end = cursor + stride * data.len();
             if end > 0x7fc0 {
                 return Err("projection payload crosses the header".into());
             }
             let dest = rom
                 .get_mut(cursor..end)
                 .ok_or("projection payload outside ROM")?;
-            for (byte, &value) in dest.iter_mut().zip(data) {
-                *byte = value as u8;
+            for (item, &value) in dest.chunks_exact_mut(stride).zip(data) {
+                item.fill(0);
+                item[stride - 1] = value as u8;
             }
             cursor = end;
         }
@@ -230,12 +272,17 @@ mod tests {
         let repo = crate::rombuild::repo_root_from_manifest();
         let wq = vec![127; 64 * 64];
         let w2 = vec![-127; 64 * 172];
-        for fast in [false, true] {
+        for (fast, kernel) in [false, true]
+            .into_iter()
+            .flat_map(|fast| [Kernel::Textbook, Kernel::Word, Kernel::Chain].map(|k| (fast, k)))
+        {
             let (rom, sums) = build(
                 &repo,
                 dir.path(),
                 fast,
                 false,
+                None,
+                kernel,
                 [(&wq, &[127; 64]), (&w2, &[127; 172])],
             )
             .unwrap();

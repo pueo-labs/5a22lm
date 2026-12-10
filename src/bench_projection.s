@@ -63,25 +63,96 @@ again:
 .endif
 
 .macro projection weights, vector, width, result
-.local copy, row, term, positive, sign, keep, negative
+.local copy, row, term, positive, sign, keep, negative, correction
     .a8
     .i16
     ldy #0
+.ifdef WORDMAC
+    ldx #0
+.endif
 copy:
     lda vector,y
+.ifdef WORDMAC
+    sta a:$0700,x
+    inx
+    lda #0
+    sta a:$0700,x
+    inx
+.else
     sta a:$0700,y
+.endif
     iny
     cpy #width
     bne copy
+.ifdef CHAIN
+    ; With the same cyclic seed, the zero-weight pass gives exactly E.
+    ; Accumulate -E once per input. Its magnitude is at most width*128.
+    lda a:$0700 + width - 1
+    sta z:$1c
+    ldy #0
+    stz a:$001a
+    stz a:$001b
+correction:
+    stz z:$1b
+    lda a:$0700,y
+    sta z:$1c
+    rep #$20
+    .a16
+    lda a:$001a
+    sec
+    sbc z:$35
+    sta a:$001a
+    sep #$20
+    .a8
+    iny
+    cpy #width
+    bne correction
+.endif
     ldx #0
     stz a:$0018
     stz a:$0019
 row:
+.ifdef CHAIN
+    lda a:$0700 + width - 1
+    sta z:$1c
+    rep #$20
+    .a16
+    lda a:$001a
+    sta a:$0012
+    sep #$20
+    .a8
+.else
     stz a:$0012
     stz a:$0013
+.endif
     stz a:$0014
     ldy #0
+.ifdef WORDMAC
+    ; Seed old=0. Each 16-bit activation store leaves it zero for the next MAC.
+    stz z:$1c
+.endif
 term:
+.ifdef WORDMAC
+    rep #$20
+    .a16
+    lda weights,x
+    sta z:$1a
+    lda a:$0700,y
+    sta z:$1c
+    lda a:$0012
+    clc
+    adc z:$35
+.elseif .defined(CHAIN)
+    lda weights,x
+    sta z:$1b
+    lda a:$0700,y
+    sta z:$1c
+    rep #$20
+    .a16
+    lda a:$0012
+    clc
+    adc z:$35
+.else
     lda a:$0700,y
     sta z:$1b
     bpl positive
@@ -98,6 +169,7 @@ sign:
     lda a:$0012
     clc
     adc z:$34
+.endif
     sta a:$0012
     sep #$20
     .a8
@@ -111,7 +183,13 @@ negative:
 keep:
     inx
     iny
+.ifdef WORDMAC
+    inx
+    iny
+    cpy #width*2
+.else
     cpy #width
+.endif
     bne term
     ldy a:$0018
     rep #$20
@@ -166,7 +244,10 @@ body:
     lda #$80
     sta NMITIMEN
     ; Start away from the reset scanline. This delay precedes every mark.
-    ldx #620
+.ifndef START_DELAY
+START_DELAY = 620
+.endif
+    ldx #START_DELAY
 phase:
     dex
     bne phase
@@ -192,8 +273,14 @@ done:
 
 .byte "5A22LM-PROJECTIONS", 0
 wq: .res 64*64, 0
+.ifdef WORDMAC
+    .res 64*64, 0
+.endif
 xq: .res 64, 0
 w2: .res 64*172, 0
+.ifdef WORDMAC
+    .res 64*172, 0
+.endif
 x2: .res 172, 0
 
 .segment "HEADER"

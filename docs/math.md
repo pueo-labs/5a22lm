@@ -218,3 +218,19 @@ Run `projection --emu` with the pinned inputs. The local core revisions were mes
 | FastROM | `6e7a9359c1a8f62f224338ffbbc792bc0814041db36fe80908b1e887fce2f4d2` | 1173 / 1173 | 3097 / 3098 |
 
 The command prints each core's raw coordinates. A reset-phase capture hit line 0, and a 400-count delay placed a capture on line 225. Both failed the boundary check. The table uses a 620-count delay before the first mark. These counts describe this compact textbook kernel at BOS under forced blank. Whole-token latency, display work and controller response require separate measurements.
+
+### Same projections with three multiply forms
+
+The compact chain computes a correction once for each WRAM input. Prime M7B with the last activation byte, write zero as each weight and accumulate the negative of the resulting middle products. Each true row begins with this correction and the same cyclic seed. The correction magnitude is at most 172 times 128 = 22,016, within signed 16 bits. The full row uses the existing signed high-byte overflow correction. The word form reads (zero, weight) words through $211A/$211B and (activation, zero) through $211C/$211D. It expands only the active input in WRAM. W2 uses 344 bytes of input scratch for this candidate and 172 for the other two.
+
+| T0 exact on both emulators, scanline boundaries | SlowROM Wq | SlowROM W2 | FastROM Wq | FastROM W2 |
+| --- | ---: | ---: | ---: | ---: |
+| Textbook | 1427 | 3765 | 1173 to 1174 | 3097 to 3098 |
+| Word with zero latch | 1392 to 1393 | 3698 to 3699 | 1163 to 1164 | 3089 to 3090 |
+| Compact chain with correction | 1235 | 3266 | 1022 | 2701 to 2702 |
+
+Run `projection --timing --kernel FORM --phase N` for each of `textbook`, `word`, `chain` and each reset delay 620, 1600, 3000. The ranges preserve both cores and all three starts. All 36 core runs returned all 128 BOS sums exactly. For a fixed delay and speed each kernel starts from the same H/V coordinates on a given core. W2 starts after Wq and consequently has different start coordinates across forms. The ROM digest and each individual H/V coordinate print with the run.
+
+At these inputs the compact chain crosses fewer scanlines and keeps one byte per weight. The word form would use 518,656 bytes for the entire checkpoint's weights before scales, tables, code or graphics. These results support testing compact rows for the first token. Direct-page placement, bank transitions, other inputs and timing while a player interacts still need separate evidence.
+
+For #28, `layout` packs and reads back 288,067 canonical bytes in memory. The 512 KiB candidate reserves all of bank 00 and uses nine data banks. Matrix and scale ranges, header reservation and space for the presentation are listed in [the architecture map](architecture.md#2-rom-allocation-512-kib-lorom-16-x-32-kib-banks).

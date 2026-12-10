@@ -1,5 +1,5 @@
 //! Offline host CLI for 5a22lm. Verbs: doctor, audit, hygiene, build,
-//! rom-check, mac-check, projection, convert, t3, t0, fixup, prefill, context, tools,
+//! rom-check, mac-check, layout, projection, convert, t3, t0, fixup, prefill, context, tools,
 //! prefix, stress, agent, emu, and all.
 
 mod agent;
@@ -15,6 +15,7 @@ mod fixup;
 mod hygiene;
 mod mac;
 mod macbench;
+mod layout;
 mod projection;
 mod scratch;
 mod mathbench;
@@ -60,6 +61,7 @@ fn dispatch() -> Result<(), String> {
         "build" => cmd_build(&repo, &args, json),
         "rom-check" => cmd_rom_check(&args, json),
         "mac-check" => finish("mac-check", json, macbench::check(&repo)),
+        "layout" => finish("layout", json, layout::check(&repo, &args)),
         "projection" => finish("projection", json, projection::check(&repo, &args)),
         "t0" => finish("t0", json, t0::check(&repo)),
         "convert" => cmd_convert(&repo, &args, json),
@@ -74,7 +76,7 @@ fn dispatch() -> Result<(), String> {
         "emu" => finish("emu", json, emu::check(&repo)),
         "all" => cmd_all(&repo, json),
         other => Err(format!(
-            "unknown verb '{other}'. Verbs: doctor, audit, hygiene, build, rom-check, mac-check, projection, convert, t3, t0, fixup, prefill, context, tools, prefix, stress, agent, emu, all"
+            "unknown verb '{other}'. Verbs: doctor, audit, hygiene, build, rom-check, mac-check, layout, projection, convert, t3, t0, fixup, prefill, context, tools, prefix, stress, agent, emu, all"
         )),
     }
 }
@@ -485,7 +487,9 @@ VERBS:
             Rows are at most 4. One attention head at positions 1, 50, and 255
             must match too. This does not choose the packed-ROM multiply form
             or a ROM bank map.
-  projection [--model <path>] [--tokenizer <path>] [--emu] [--timing] [--json]
+  layout    [--model <path>] [--tokenizer <path>] [--json]
+            Dry-run a compact bank map and compare every payload with canonical-v1.
+  projection [--model <path>] [--tokenizer <path>] [--emu] [--timing] [--kernel textbook|word|chain] [--phase N] [--json]
             Check layer-zero Wq and W2 raw sums at BOS in both LoROM builds.
   convert   [--model <path>] [--tokenizer <path>] [--out <dir>] [--dry-run]
             [--allow-custom-hashes] [--json]
