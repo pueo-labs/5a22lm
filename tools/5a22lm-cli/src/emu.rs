@@ -603,7 +603,7 @@ struct KernelJob {
     prove: fn(&[u8], &[u8]) -> Result<usize, String>,
 }
 
-fn kernel_jobs() -> [KernelJob; 6] {
+fn kernel_jobs() -> [KernelJob; 7] {
     [
         KernelJob {
             name: "t0",
@@ -652,6 +652,14 @@ fn kernel_jobs() -> [KernelJob; 6] {
             cursor: true,
             link: crate::attnbench::linked_rom,
             prove: crate::attnbench::prove,
+        },
+        KernelJob {
+            name: "av-mix",
+            base: 0x1200,
+            tail_zeros: 0,
+            cursor: true,
+            link: crate::attnbench::linked_mix,
+            prove: crate::attnbench::prove_mix,
         },
     ]
 }

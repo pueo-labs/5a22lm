@@ -268,3 +268,22 @@ On the pinned vocabulary, the Rust 65816 core, Mesen-S and Snes9x agreed
 on all 16 IDs for `Once upon a time, café ` followed by U+1F989 with BOS and EOS, and on
 255 IDs for 63 four-byte fallback scalars. CI uses a synthetic 512-piece
 fixture covering ties, duplicate IDs, UTF-8 fallback and BOS/EOS.
+
+### Rounded attention weights and accumulator width
+
+Issue #48 has two assembled regression rows in the attention diagnostic.
+With scores 0 and 768, probabilities are 0 and 255. Value mantissas 128 and
+130 with exponents 10 and 11 still select minimum exponent 10. A value of 1
+in the second position produces 130 in Q11. Removing the first position from
+exponent selection would produce 129.
+
+With score 0 followed by 255 copies of -354, the converter LUT returns
+weights 65,535 and 260. Rounded probabilities are 127 followed by 255 ones.
+At value mantissa 255, exponent 12 and signed value 127, a lane accumulates
+48,514 before shifting to 24,257. A signed 16-bit accumulator loses this
+legal result. The diagnostic checks the unshifted accumulator as well as all
+eight output lanes. A host regression checks all 2,097,152 combinations of
+byte probability, byte mantissa and alignment gap 0 through 31 against
+unsigned quotient and remainder rounding. Gaps of at least nine always yield
+zero. The runtime keeps its baseline arithmetic pending measurements on
+checkpoint data with ordinary display work.

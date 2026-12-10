@@ -5,9 +5,9 @@
 //! bytes come from the same LFSR on both sides. Clock totals are the host
 //! bus model, not a seconds-per-token figure.
 
+use crate::macbench::run_tool;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 use crate::convert;
 use crate::cpu::{Cpu, RunOptions};
@@ -44,6 +44,16 @@ pub fn check(repo: &Path) -> Result<String, String> {
     }
     let exp = exp_table(&luts);
     let n = check_results(&cpu.wram, &exp)?;
+    let controls = mix_image(rom)?;
+    let control_cpu = Cpu::run(
+        &controls,
+        &RunOptions {
+            fast: false,
+            nmi_at: None,
+            bad_nmi: false,
+        },
+    )?;
+    prove_mix(&controls, &control_cpu.wram)?;
     let packed_pos = WRAM_BUDGET / PACKED_BYTES;
     let word_pos = WRAM_BUDGET / WORD_BYTES;
     if packed_pos < 256 || word_pos >= 256 {
@@ -52,7 +62,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
         ));
     }
     Ok(format!(
-        "attn-check: {n} kernel results match the integer reference on the 65816 core (textbook qk, one head at positions 1, 50, and 255, SlowROM {} host clocks, bus model only). Packed int8 holds {packed_pos} positions in the 112 KiB budget. Word KV holds {word_pos} and is not chosen",
+        "attn-check: {n} kernel results match the integer reference on the 65816 core (textbook qk, one head at positions 1, 50, and 255, SlowROM {} host clocks, bus model only). Separate 256-key width and exponent controls match. Packed int8 holds {packed_pos} positions in the 112 KiB budget. Word KV holds {word_pos} and is not chosen",
         cpu.clocks
     ))
 }
@@ -62,13 +72,6 @@ fn exp_table(luts: &[u8]) -> Vec<u16> {
     (0..768)
         .map(|i| u16::from_le_bytes([luts[start + 2 * i], luts[start + 2 * i + 1]]))
         .collect()
-}
-
-fn scratch_dir() -> std::path::PathBuf {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!("a22lm-attn-{}-{n}", std::process::id()))
 }
 
 pub(crate) fn linked_rom(repo: &Path) -> Result<Vec<u8>, String> {
@@ -84,9 +87,8 @@ pub(crate) fn prove(_rom: &[u8], wram: &[u8]) -> Result<usize, String> {
 fn link_bench(repo: &Path, luts: &[u8]) -> Result<Vec<u8>, String> {
     let ca65 = crate::audit::find_tool("ca65")?;
     let ld65 = crate::audit::find_tool("ld65")?;
-    let scratch = scratch_dir();
-    let _ = fs::remove_dir_all(&scratch);
-    fs::create_dir_all(&scratch).map_err(|e| format!("scratch dir: {e}"))?;
+    let temp = crate::scratch::Scratch::new("attn")?;
+    let scratch = temp.path();
     fs::write(scratch.join("luts.bin"), luts).map_err(|e| format!("write luts: {e}"))?;
     fs::write(
         scratch.join("attn_luts.inc"),
@@ -115,25 +117,11 @@ fn link_bench(repo: &Path, luts: &[u8]) -> Result<Vec<u8>, String> {
     let link_s = linked.to_str().ok_or("link path is not UTF-8")?;
     run_tool(&ld65, &["-C", &cfg_s, "-o", link_s, obj_s])?;
     let mut rom = fs::read(&linked).map_err(|e| format!("read linked bench: {e}"))?;
-    let _ = fs::remove_dir_all(&scratch);
     if !rom.windows(MARKER.len()).any(|w| w == MARKER) {
         return Err("linked bench ROM is missing the 5A22LM-ATTN marker".to_string());
     }
     sfc::fix_lorom_checksum(&mut rom)?;
     Ok(rom)
-}
-
-fn run_tool(bin: &Path, args: &[&str]) -> Result<(), String> {
-    let out = Command::new(bin)
-        .args(args)
-        .output()
-        .map_err(|e| format!("spawn {}: {e}", bin.display()))?;
-    if out.status.success() {
-        return Ok(());
-    }
-    let err = String::from_utf8_lossy(&out.stderr);
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    Err(format!("{} failed:\n{stdout}{err}", bin.display()))
 }
 
 fn word(wram: &[u8], off: usize) -> Result<u16, String> {
@@ -184,6 +172,44 @@ fn check_results(wram: &[u8], exp: &[u16]) -> Result<usize, String> {
             "attn cursor {cursor} does not match {} result bytes",
             expect.len() * 2
         ));
+    }
+    Ok(expect.len())
+}
+
+fn mix_image(mut rom: Vec<u8>) -> Result<Vec<u8>, String> {
+    let at = rom
+        .windows(MARKER.len())
+        .position(|w| w == MARKER)
+        .ok_or("missing attention marker")?;
+    rom[at + MARKER.len()] = 1;
+    sfc::fix_lorom_checksum(&mut rom)?;
+    Ok(rom)
+}
+
+pub(crate) fn linked_mix(repo: &Path) -> Result<Vec<u8>, String> {
+    mix_image(linked_rom(repo)?)
+}
+
+pub(crate) fn prove_mix(_rom: &[u8], wram: &[u8]) -> Result<usize, String> {
+    if wram.get(0x10..0x12) != Some(&[1, 0]) || wram.get(0x18) != Some(&32) {
+        return Err("AV control failed to finish both rows".into());
+    }
+    let mut expect = Vec::new();
+    expect.extend([130; 8]);
+    expect.extend([24_257; 8]);
+    let acc = i32::from_le_bytes(
+        wram.get(0x1400..0x1404)
+            .ok_or("missing AV accumulator")?
+            .try_into()
+            .unwrap(),
+    );
+    if acc != 48_514 {
+        return Err(format!("AV width witness: accumulator {acc}"));
+    }
+    for (i, want) in expect.iter().enumerate() {
+        if word(wram, RESULT + 2 * i)? != *want {
+            return Err(format!("AV control word {i} disagrees with {want}"));
+        }
     }
     Ok(expect.len())
 }
@@ -293,5 +319,49 @@ mod tests {
         assert!(msg.contains("attn-check:"), "{msg}");
         assert!(msg.contains("positions 1, 50, and 255"), "{msg}");
         assert!(msg.contains("bus model only"), "{msg}");
+    }
+}
+
+#[cfg(test)]
+mod arithmetic_controls {
+    use super::*;
+    use crate::ref_model::{av_pw, softmax_u8_lut};
+
+    #[test]
+    fn exhaustive_byte_weights_keep_halfway_products() {
+        for gap in 0..32 {
+            let divisor = 256_u64 << gap;
+            for p in 0..=255 {
+                for m in 0..=255 {
+                    let product = p * m;
+                    let quotient = product / divisor;
+                    let round_up = 2 * (product % divisor) >= divisor;
+                    let want = quotient + u64::from(round_up);
+                    let got = av_pw(p as i64, m as u8, gap, 0);
+                    assert_eq!(got, want as i64);
+                    assert_eq!(got == 0, 2 * product < divisor);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn quantized_attention_controls_match_converter_lut() {
+        let exp = exp_table(&convert::build_luts());
+        assert_eq!((exp[0], exp[354]), (65_535, 260));
+        assert_eq!(softmax_u8_lut(&[0, 768], &exp), [0, 255]);
+        assert_eq!(av_pw(255, 130, 11, 10) * 2, 130);
+        assert_eq!(av_pw(255, 130, 11, 11), 129);
+        let mut scores = [-354; 256];
+        scores[0] = 0;
+        let p = softmax_u8_lut(&scores, &exp);
+        assert_eq!(p[0], 127);
+        assert!(p[1..].iter().all(|&v| v == 1));
+        let sum: i64 = p
+            .into_iter()
+            .map(|v| av_pw(i64::from(v), 255, 12, 12) * 127)
+            .sum();
+        assert_eq!(sum, 48_514);
+        assert_eq!(sum / 2, 24_257);
     }
 }

@@ -1471,6 +1471,74 @@ EXP_OFF = 2048
     rts
 .endproc
 
+; A position with probability zero still sets the alignment exponent.
+; Then exercise a legal 256-key row whose positive accumulator exceeds i16.
+.proc mix_controls
+    rep #$30
+    .a16
+    .i16
+    lda #2
+    sta a:$0056
+    stz a:$0200
+    lda #768
+    sta a:$0202
+    lda #$8280
+    sta a:$0f00
+    lda #$0b0a
+    sta a:$1000
+    ldx #0
+    sep #$20
+    .a8
+@small:
+    lda #0
+    sta a:$0700,x
+    lda #1
+    sta a:$0708,x
+    inx
+    cpx #8
+    bne @small
+    jsr softmax_buf
+    jsr av_mix
+    rep #$30
+    .a16
+    .i16
+    lda #256
+    sta a:$0056
+    ldx #0
+    lda #$fe9e
+@scores:
+    sta a:$0200,x
+    inx
+    inx
+    cpx #512
+    bne @scores
+    stz a:$0200
+    ldx #0
+    sep #$20
+    .a8
+@scales:
+    lda #255
+    sta a:$0f00,x
+    lda #12
+    sta a:$1000,x
+    inx
+    cpx #256
+    bne @scales
+    ldx #0
+    lda #127
+@values:
+    sta a:$0700,x
+    inx
+    cpx #2048
+    bne @values
+    jsr softmax_buf
+    jsr av_mix
+    sep #$30
+    .a8
+    .i8
+    rts
+.endproc
+
 .proc reset
     sei
     clc
@@ -1496,12 +1564,18 @@ EXP_OFF = 2048
     stz a:$003d
     lda #8
     sta a:$001c
+    lda mix_mode
+    beq @heads
+    jsr mix_controls
+    bra @finished
+@heads:
     jsr fixed_rows
     lda a:$0011
     bne @stop
     jsr run_heads
     lda a:$0011
     bne @stop
+@finished:
     lda #1
     sta a:$0010
 @stop:
@@ -1511,6 +1585,7 @@ EXP_OFF = 2048
 
 marker:
     .byte "5A22LM-ATTN", 0
+mix_mode: .byte 0
 
 dir:
     .byte 3
