@@ -239,8 +239,11 @@ valid throughout.
 
 The replay copies the cartridge battery bytes between fresh core instances,
 checks the actual logbook lettering, files five nights, and exercises
-generation wrap. It cold-boots every prefix of the occupied-slot write
-sequence and flips individual marker, payload and complement bytes.
+generation wrap. It cold-boots every byte prefix of the first filing, the
+first append to the other slot and the first overwrite of an occupied slot.
+Every read checks all four display rows and preserves the complete battery
+image. Changing any one of the 14 marker, payload or complement bytes in
+the newest slot restores the preceding filing.
 These are emulator power-loss simulations. No battery data is committed.
 
 ### Filing while the relay is receiving

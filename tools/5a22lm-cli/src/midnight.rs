@@ -411,31 +411,35 @@ pub(crate) fn verify(repo: &Path, core: &Path, capture: Option<&Path>) -> Result
 
 pub(crate) fn verify_battery(core: &Path, rom: &[u8]) -> Result<(), String> {
     let mut save = vec![0xff; 32768];
-    let read = |snapshot: &mut [u8], rows: &[&str]| -> Result<(), String> {
+    let read = |snapshot: &[u8], rows: &[&str]| -> Result<(), String> {
+        let mut battery = snapshot.to_vec();
         let run = crate::emu::drive_battery(
             core,
             rom,
             25,
             |f| if (10..15).contains(&f) { 1 << 2 } else { 0 },
-            snapshot,
+            &mut battery,
         )?;
+        if battery != snapshot {
+            return Err("opening the logbook changed the battery".into());
+        }
         let frame = crate::emu::crop_black(run.frame.as_ref().ok_or("missing logbook")?);
         verify_caption(&frame, 16, "PAST NIGHTS")?;
-        for (i, label) in rows.iter().enumerate() {
-            verify_caption(&frame, 18 + i * 2, label)?;
+        for i in 0..4 {
+            verify_caption(&frame, 18 + i * 2, rows.get(i).copied().unwrap_or(""))?;
         }
         Ok(())
     };
     let first = "THREE PULSES  CORRECTED";
     let second = "VOICE STAMP   KEPT RAW";
-    read(&mut save, &["NO NIGHTS FILED"])?;
+    read(&save, &["NO NIGHTS FILED"])?;
     let before = save.clone();
     crate::emu::drive_battery(core, rom, 65, replay, &mut save)?;
-    read(&mut save, &[first])?;
+    read(&save, &[first])?;
     let mut once = save.clone();
     save.copy_from_slice(&before);
     crate::emu::drive_battery(core, rom, 145, replay, &mut save)?;
-    read(&mut save, &[second, first])?;
+    read(&save, &[second, first])?;
     if save[32..] != before[32..] || save[..16] != once[..16] {
         return Err("filing touched bytes outside the destination slot".into());
     }
@@ -443,19 +447,26 @@ pub(crate) fn verify_battery(core: &Path, rom: &[u8]) -> Result<(), String> {
     // including each half of the final commit marker.
     let mut three = save.clone();
     crate::emu::drive_battery(core, rom, 65, replay, &mut three)?;
-    let mut torn = save.clone();
-    for (step, off) in [0, 1, 2, 3, 8, 9, 4, 5, 10, 11, 6, 7, 12, 13, 0, 1]
-        .into_iter()
-        .enumerate()
-    {
-        torn[off] = if step < 2 { 0 } else { three[off] };
-        if step < 15 {
-            read(&mut torn, &[second, first])?;
+    let check_cuts = |old: &[u8], new: &[u8], slot: usize, prior: &[&str], next: &[&str]| {
+        let mut torn = old.to_vec();
+        for (step, word_byte) in [0, 1, 2, 3, 8, 9, 4, 5, 10, 11, 6, 7, 12, 13, 0, 1]
+            .into_iter()
+            .enumerate()
+        {
+            let off = slot + word_byte;
+            torn[off] = if step < 2 { 0 } else { new[off] };
+            read(&torn, if step < 15 { prior } else { next })?;
         }
-    }
-    read(&mut torn, &[first, second, first])?;
+        if torn != new {
+            return Err("filing changed battery bytes outside the modeled stores".to_string());
+        }
+        Ok(())
+    };
+    check_cuts(&before, &once, 0, &["NO NIGHTS FILED"], &[first])?;
+    check_cuts(&once, &save, 16, &[first], &[second, first])?;
+    check_cuts(&save, &three, 0, &[second, first], &[first, second, first])?;
     crate::emu::drive_battery(core, rom, 145, replay, &mut three)?;
-    read(&mut three, &[second, first, first, second])?;
+    read(&three, &[second, first, first, second])?;
     // A valid generation immediately before wrap must still be the predecessor.
     once[2..4].copy_from_slice(&u16::MAX.to_le_bytes());
     once[8..10].copy_from_slice(&0u16.to_le_bytes());
@@ -463,11 +474,11 @@ pub(crate) fn verify_battery(core: &Path, rom: &[u8]) -> Result<(), String> {
     if once[18..20] != [0; 2] {
         return Err("log generation failed to wrap".into());
     }
-    read(&mut once, &[first, first])?;
-    for offset in [16, 18, 20, 22, 24, 26, 28] {
+    read(&once, &[first, first])?;
+    for offset in 16..30 {
         let mut damaged = save.clone();
         damaged[offset] ^= 1;
-        read(&mut damaged, &[first])?;
+        read(&damaged, &[first])?;
     }
     Ok(())
 }
