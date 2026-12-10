@@ -178,8 +178,13 @@ pub fn tool_version(name: &str) -> Result<String, String> {
     if !out.status.success() {
         return Err(format!("{name} --version failed"));
     }
-    let text = String::from_utf8_lossy(&out.stdout);
-    Ok(text.lines().next().unwrap_or("").trim().to_string())
+    for stream in [&out.stdout, &out.stderr] {
+        let text = String::from_utf8_lossy(stream);
+        if let Some(line) = text.lines().map(str::trim).find(|line| !line.is_empty()) {
+            return Ok(line.to_owned());
+        }
+    }
+    Err(format!("{} --version returned no version text", bin.display()))
 }
 
 fn run(bin: &Path, args: &[&str]) -> Result<(), String> {
