@@ -568,6 +568,32 @@ pub(crate) fn listen_buttons(frame: u32) -> u16 {
     }
 }
 
+pub(crate) fn file_while_tuning(frame: u32) -> u16 {
+    match frame {
+        80..=86 => 1 << 5,
+        105..=113 => 1 << 8,
+        _ => listen_buttons(frame),
+    }
+}
+
+pub(crate) fn verify_pending_choice(core: &Path, rom: &[u8]) -> Result<(), String> {
+    let mut battery = vec![0xff; 32768];
+    let selected = crate::emu::drive_battery(core, rom, 95, file_while_tuning, &mut battery)?;
+    let frame = crate::emu::crop_black(selected.frame.as_ref().ok_or("missing pending route")?);
+    verify_caption(&frame, 20, "RECEIVING  B SKIP")?;
+    for (row, visible) in [(22, false), (24, true)] {
+        let cursor = frame.rgb[(row * 8) * WIDTH + 16][0] > 160;
+        if cursor != visible { return Err(format!("wrong pending selection at row {row}")); }
+    }
+    let filed = crate::emu::drive_battery(core, rom, 118, file_while_tuning, &mut battery)?;
+    let frame = crate::emu::crop_black(filed.frame.as_ref().ok_or("missing filed entry")?);
+    verify_caption(&frame, 17, "RAW ENTRY KEPT")?;
+    if battery[..2] != [0x4e, 0x4c] || battery[6..8] != [2, 0] || filed.wram[0x3306] != 0 {
+        return Err("pending filing lost the chosen route or retained radio text".into());
+    }
+    Ok(())
+}
+
 pub(crate) fn cancelled_buttons(frame: u32) -> u16 {
     match frame {
         130..=136 => 1,

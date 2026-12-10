@@ -328,10 +328,62 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
 .ifdef NIGHT_ENTRY
     sweep_beam
 .endif
+    ; At the leading edge VBlank can precede the automatic joypad read.
+    ; Leave without sampling if a delayed NMI already missed this VBlank.
+@poll_start:
+    lda f:$004212
+    bmi :+
+    jmp @return
+:
+    and #1
+    beq @poll_start
 @auto_read:
     lda f:$004212
     and #1
     bne @auto_read
+.ifdef NIGHT_ENTRY
+    rep #$20
+    .a16
+    lda f:$004218
+    eor f:$7e3312
+    and f:$004218
+    sta f:$7e3314
+    lda f:$004218
+    sta f:$7e3312
+    lda f:$7e3314
+    bit #$0f00
+    beq @file
+    lda f:$7e3302
+    eor #1
+    sta f:$7e3302
+    ; Only the two cursor tiles change. Mode 1 BG3 is resident at word $0400.
+    lda #$06c2
+    sta f:$002116
+    lda f:$7e3302
+    beq @first
+    lda #0
+    bra @paint
+@first:
+    lda #$201b
+@paint:
+    sta f:$002118
+    eor #$201b
+    pha
+    lda #$0702
+    sta f:$002116
+    pla
+    sta f:$002118
+@file:
+    lda f:$7e3314
+    bit #$1080
+    sep #$20
+    .a8
+    beq @back
+    lda #2
+    sta f:$7e3205
+    bra @return
+@back:
+.endif
     lda f:$004219
     and #$80
     beq @released

@@ -6,6 +6,8 @@ VOICE_TEXT = $7e3340
 
 .proc request_voice
     .a16
+    lda a:PREV
+    sta f:$7e3312
     lda a:CLUE
     sta f:$7e3300
     lda a:PICK
@@ -110,6 +112,16 @@ restore_watch:
     sta a:CLUE
     lda f:$7e3302
     sta a:PICK
+    lda f:$7e3205
+    and #255
+    cmp #2
+    bne @pad
+    jsr file_night
+    lda a:PICK
+    clc
+    adc #3
+    sta a:PAGE
+@pad:
     lda a:$4218
     sta a:PREV
     jsr repaint

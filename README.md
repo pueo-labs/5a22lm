@@ -55,7 +55,8 @@ leave the tape unresolved. B goes back. This first English scene contains
 the authored route and both endings in a 32 KiB SlowROM. It runs without
 model files. Add `--model-on` to build `build/midnight-live.sfc` with the
 stock checkpoint. X on the watch log requests an eight-token live relay.
-B skips it and returns to the filing decision. Both editions keep the four
+While the relay is receiving, the D-pad still selects either filing and
+A files it immediately. B skips only the radio reply. Both editions keep the four
 most recent filings in battery SRAM. Press Select on the title screen to
 read the logbook, newest night first.
 

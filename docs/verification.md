@@ -218,7 +218,8 @@ to the game in bank 15. The text and the fixed clue occupy separate rows.
 
 For the scene prefix `Lily heard a`, both Mesen-S and Snes9x produced
 `278 277 418 297 414 293 411 426`, CRC F8AC, displaying ` loud noise.`
-on the LIVE row. The completed frame appeared at 6,021 from reset in
+on the LIVE row. Before enabling filing during inference, the completed
+frame appeared at 6,021 from reset in
 the T1/T2 replay, with X supplied at zero-based frame 55. This is a wait
 of about 99 seconds at NTSC pace. The radio is optional. B during the
 model run discarded the fragment and the same authored raw-entry ending
@@ -241,3 +242,20 @@ checks the actual logbook lettering, files five nights, and exercises
 generation wrap. It cold-boots every prefix of the occupied-slot write
 sequence and flips individual marker, payload and complement bytes.
 These are emulator power-loss simulations. No battery data is committed.
+
+### Filing while the relay is receiving
+
+A scripted press at frame 80 switches to the raw filing during compute. A
+framebuffer check at frame 95 requires the cursor on the new choice and
+the receiving label still visible. A at frame 105 files it. At frame 118
+the ending is on screen, SRAM contains the chosen clue and raw filing,
+and the pending text length is zero. The VBlank handler changes only the
+two BG3 cursor cells on a selection edge. It samples the joypad after
+observing auto-read start and finish. A confirmation or cancellation
+transfers control after the current compute boundary.
+
+With no intervention, the stock T1/T2 replay still produces CRC F8AC.
+Both Mesen-S and Snes9x completed at frame 6,030 from reset. The native NMI preflight
+follows direct branches across a 256-byte window and rejects a reachable
+instruction that would fall through or straddle its end. The reset
+trampoline keeps its separate 96-byte inspection bound.

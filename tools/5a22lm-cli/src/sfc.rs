@@ -14,7 +14,8 @@ pub const LOROM_HEADER: usize = 0x7FC0;
 pub const MIN_ROM: usize = 32 * 1024;
 pub const MAX_ROM: usize = 8 * 1024 * 1024;
 /// Bytes read from a reset or NMI vector. This is not a disassembler.
-const VECTOR_WINDOW: usize = 96;
+const RESET_WINDOW: usize = 96;
+const NMI_WINDOW: usize = 256;
 
 pub const EXPECTED_MODEL_SHA256: &str =
     "b0a507e7ad0f626624f17112325e66691f9076d622e1d3274d103d00299f2696";
@@ -242,7 +243,7 @@ fn check_fastrom_claim(rom: &[u8], fastrom: bool) -> Result<(), String> {
     }
     let reset = u16::from_le_bytes([rom[0x7FFC], rom[0x7FFD]]);
     let start = (reset - 0x8000) as usize;
-    let end = (start + VECTOR_WINDOW).min(rom.len());
+    let end = (start + RESET_WINDOW).min(rom.len());
     let (memsel, high) = fastrom_path(&rom[start..end]);
     if memsel && high {
         return Ok(());
@@ -377,7 +378,7 @@ fn check_nmi_latch(rom: &[u8]) -> Result<(), String> {
             "NMI vector ${vec:04X} at $00:FFEA points past the image"
         ));
     }
-    let end = (start + VECTOR_WINDOW).min(rom.len());
+    let end = (start + NMI_WINDOW).min(0x8000).min(rom.len());
     // File offset, M width, X width. The FastROM walk stops at a branch
     // because a proof past it may not run. This walk follows, because a
     // store past it may.
@@ -385,7 +386,7 @@ fn check_nmi_latch(rom: &[u8]) -> Result<(), String> {
     let mut seen = vec![0u8; end - start];
     while let Some((i, m16, x16)) = work.pop() {
         if i >= end {
-            continue;
+            return Err(format!("NMI ${vec:04X} falls through its scan window after {}", bus_of_file(i - 1)));
         }
         let bit = 1u8 << (u8::from(m16) + 2 * u8::from(x16));
         if seen[i - start] & bit != 0 {
@@ -399,7 +400,7 @@ fn check_nmi_latch(rom: &[u8]) -> Result<(), String> {
         }
         let len = op_len(op, m16, x16);
         if i + len > end {
-            continue;
+            return Err(format!("NMI ${vec:04X} has a truncated instruction at {}", bus_of_file(i)));
         }
         if let Some(err) = nmi_store(rom, i, vec) {
             return Err(err);
@@ -414,7 +415,7 @@ fn check_nmi_latch(rom: &[u8]) -> Result<(), String> {
             NmiXfer::Go { target, also_fall } => {
                 if target < start as isize || target >= end as isize {
                     return Err(format!(
-                        "NMI ${vec:04X} at $00:FFEA branches outside the 96-byte window at {}",
+                        "NMI ${vec:04X} at $00:FFEA branches outside the {NMI_WINDOW}-byte window at {}",
                         bus_of_file(i)
                     ));
                 }
@@ -964,11 +965,14 @@ mod tests {
     }
 
     #[test]
-    fn preflight_accepts_an_nmi_nop_at_the_last_byte() {
+    fn preflight_at_last_byte_requires_an_nmi_terminator() {
         let mut rom = base_rom();
         rom[0x7FFF] = 0xEA;
         rom[0x7FEA] = 0xFF;
         rom[0x7FEB] = 0xFF;
+        fix_lorom_checksum(&mut rom).unwrap();
+        assert!(preflight(&rom).unwrap_err().contains("falls through"));
+        rom[0x7FFF] = 0x40;
         fix_lorom_checksum(&mut rom).unwrap();
         let notes = preflight(&rom).unwrap();
         assert_eq!(notes.len(), 3);
@@ -1403,6 +1407,20 @@ mod tests {
         rom[0x7FEB] = 0x81;
         fix_lorom_checksum(&mut rom).unwrap();
         assert!(preflight(&rom).is_ok());
+    }
+
+    #[test]
+    fn long_nmi_scans_late_stores_and_rejects_linear_escape() {
+        let mut rom = base_rom();
+        rom[4..4 + NMI_WINDOW].fill(0xea);
+        fix_lorom_checksum(&mut rom).unwrap();
+        assert!(preflight(&rom).unwrap_err().contains("falls through"));
+        rom[150..154].copy_from_slice(&[0x8d, 0x1b, 0x21, 0x40]);
+        fix_lorom_checksum(&mut rom).unwrap();
+        assert!(preflight(&rom).unwrap_err().contains("211B"));
+        rom[151] = 0x18;
+        fix_lorom_checksum(&mut rom).unwrap();
+        preflight(&rom).unwrap();
     }
 
     #[test]
