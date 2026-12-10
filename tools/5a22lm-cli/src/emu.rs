@@ -11,6 +11,8 @@
 //! the first frame. That image is one start phase.
 //! A span that contains all of scanline 240 keeps its 1364-line number.
 //! The field is not in the latch, so the number is not corrected.
+//! Two further images count down before the first latch on the slow path.
+//! Each countdown is one start phase.
 //! Scalar kernel ROMs are compared on the host result window only.
 
 use std::ffi::{CStr, CString, c_char, c_void};
@@ -968,6 +970,36 @@ pub fn check(repo: &Path) -> Result<String, String> {
     if !fast_short_note.is_empty() {
         lines.push(fast_short_note);
     }
+    let default_rows = host.wram[0x0400..MAC_RESULTS_END].to_vec();
+    for &spin in &macbench::SPIN_COUNTS {
+        let rom = macbench::linked_spin_rom(repo, spin)?;
+        let spun = Cpu::run(
+            &rom,
+            &RunOptions {
+                fast: false,
+                nmi_at: None,
+                bad_nmi: false,
+            },
+        )?;
+        if spun.wram[0x0010] != 1 || spun.wram[0x0014] != 0 {
+            return Err(format!(
+                "spin {spin} bank {:02X} done {:02X}",
+                spun.wram[0x0014], spun.wram[0x0010]
+            ));
+        }
+        if spun.wram[0x0400..MAC_RESULTS_END] != default_rows {
+            return Err(format!(
+                "spin {spin} dot product differs from the default image"
+            ));
+        }
+        if spun.clocks <= host.clocks {
+            return Err(format!(
+                "spin {spin} host clocks {} are not above the default image {}",
+                spun.clocks, host.clocks
+            ));
+        }
+        record_spin(&mut lines, &present, &rom, &default_rows, spin)?;
+    }
     let blank = rombuild::build_blank(repo, &repo.join("build/blank.sfc"), true, false)?;
     let image = fs::read(repo.join("build/blank.sfc")).map_err(|e| format!("read blank rom: {e}"))?;
     let _ = blank;
@@ -1222,7 +1254,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
         shots = " Wrote four mesen-s frames. They are not a game and not a model run.".to_string();
     }
     Ok(format!(
-        "emu: {} cores, {matched} published the result table and matched the host integer rows. A core that returns no system RAM is not a result. The blank ROM shows cream ink and a shadow on a blue field. The pad screen shows that field and ink, and a gold cursor. That picture is an emulator framebuffer, not a console photo. H/V clocks are the latch, not a console time and not a seconds-per-token figure. {upload} It is not the matrix bench. {round} It is not the five-station model round. The scalar windows for t0, math, tok, scan, rescale, and attn matched the host integer reference on every core that published system RAM. Each matrix row has its own H/V latch. A span is one number only when the cores agree. A second image forces bank $80 at reset. That image is one start phase. A span that includes all of scanline 240 is named and not corrected. Issue #22 stays open.{shots}\n{}",
+        "emu: {} cores, {matched} published the result table and matched the host integer rows. A core that returns no system RAM is not a result. The blank ROM shows cream ink and a shadow on a blue field. The pad screen shows that field and ink, and a gold cursor. That picture is an emulator framebuffer, not a console photo. H/V clocks are the latch, not a console time and not a seconds-per-token figure. {upload} It is not the matrix bench. {round} It is not the five-station model round. The scalar windows for t0, math, tok, scan, rescale, and attn matched the host integer reference on every core that published system RAM. Each matrix row has its own H/V latch. A span is one number only when the cores agree. A second image forces bank $80 at reset. That image is one start phase. A span that includes all of scanline 240 is named and not corrected. Two counted spins delay the first latch on the slow path. Each spin is one start phase. Issue #22 stays open.{shots}\n{}",
         present.len(),
         lines.join("\n")
     ))
@@ -1298,6 +1330,102 @@ fn short_line_note(parts: &[(&str, &[u64], &[bool])]) -> String {
         out.push('.');
     }
     out
+}
+
+fn record_spin(
+    lines: &mut Vec<String>,
+    present: &[(&str, &str)],
+    rom: &[u8],
+    expect: &[u8],
+    spin: u16,
+) -> Result<(), String> {
+    let mut parts: Vec<Vec<u64>> = vec![Vec::new(); MAC_SPANS.len()];
+    let mut short: Vec<Vec<bool>> = vec![Vec::new(); MAC_SPANS.len()];
+    let mut matched = 0_usize;
+    for (name, path) in present {
+        let clear = *name == "snes9x";
+        let run = run_core(Path::new(path), rom, 0x0010, 1, 600, clear)?;
+        if run.wram.len() < MAC_RESULTS_END {
+            lines.push(format!(
+                "{name} spin image does not publish system RAM. The result table was not read."
+            ));
+            continue;
+        }
+        if run.wram[0x0014] != 0 {
+            return Err(format!(
+                "{name} spin image stored bank {:02X}",
+                run.wram[0x0014]
+            ));
+        }
+        let got = &run.wram[0x0400..MAC_RESULTS_END];
+        if !records_match(expect, got) {
+            return Err(format!(
+                "{name} spin-{spin} result differs from the host core after {} frames. {}",
+                run.frames,
+                mismatch(expect, got, &run.wram)
+            ));
+        }
+        let mut detail = Vec::new();
+        for (i, span) in MAC_SPANS.iter().enumerate() {
+            let start = &run.wram[span.from..span.from + 4];
+            let end = &run.wram[span.to..span.to + 4];
+            match hv_measure(start, end) {
+                Some(n) => {
+                    parts[i].push(n);
+                    if let Some(flag) = hv_counts_short_scanline(start, end) {
+                        short[i].push(flag);
+                    }
+                    detail.push(format!(
+                        "{}={n} ({} to {})",
+                        span.name,
+                        hex_bytes(start),
+                        hex_bytes(end)
+                    ));
+                }
+                None => detail.push(format!(
+                    "{} unread {} to {}",
+                    span.name,
+                    hex_bytes(start),
+                    hex_bytes(end)
+                )),
+            }
+        }
+        let whole = &MAC_SPANS[MAC_SPANS.len() - 1];
+        let clocks = match hv_measure(
+            &run.wram[whole.from..whole.from + 4],
+            &run.wram[whole.to..whole.to + 4],
+        ) {
+            Some(n) => format!("{n} master clocks for the whole bench"),
+            None => "whole-bench H/V latch was not a counter".to_string(),
+        };
+        matched += 1;
+        lines.push(format!(
+            "{name} matched the spin-{spin} image in {} frames (bank 00, {clocks}). {}",
+            run.frames,
+            detail.join("; ")
+        ));
+    }
+    if matched < 2 {
+        return Err(format!(
+            "need two cores that publish the spin-{spin} image\n{}",
+            lines.join("\n")
+        ));
+    }
+    let pairs: Vec<(&str, &[u64])> = MAC_SPANS
+        .iter()
+        .zip(parts.iter())
+        .map(|(span, part)| (span.name, part.as_slice()))
+        .collect();
+    lines.push(format!(
+        "Spin image, {spin} counts before the first latch, slow path, one start phase. {}",
+        mac_sentence(&pairs)
+    ));
+    let marks = span_marks(MAC_SPANS, &parts, &short);
+    let note = short_line_note(&marks);
+    if !note.is_empty() {
+        lines.push(note);
+    }
+    Ok(())
 }
 
 fn mac_sentence(parts: &[(&str, &[u64])]) -> String {

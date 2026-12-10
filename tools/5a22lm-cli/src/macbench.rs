@@ -10,6 +10,8 @@
 //! that row unrolled. Its result is still the integer dot product.
 //! `FASTPATH` builds a second image that always jumps to bank $80 and stores
 //! that bank at `$0014`. The default image does not write `$0014`.
+//! `SPIN` builds an image that counts down from that value before the first
+//! latch. The default image has no countdown. Each count is one start phase.
 
 use std::fs;
 use std::path::Path;
@@ -23,6 +25,9 @@ use crate::sfc;
 
 const MARKER: &[u8] = b"5A22LM-MACBENCH\0";
 static LINK_SEQ: AtomicU64 = AtomicU64::new(0);
+/// Counted delays before the first latch. Each value is one slow-path start
+/// phase. The reset image has no delay.
+pub(crate) const SPIN_COUNTS: [u16; 2] = [2_000, 7_000];
 
 #[derive(Clone, Copy)]
 struct Case {
@@ -37,7 +42,7 @@ struct Pass {
 }
 
 pub fn check(repo: &Path) -> Result<String, String> {
-    let rom = link_bench(repo, false)?;
+    let rom = link_bench(repo, false, None)?;
     sfc::inspect(&rom)?;
     let nmi = sfc::preflight(&rom).err().unwrap_or_default();
     if !nmi.contains("$211B") {
@@ -65,14 +70,21 @@ pub fn check(repo: &Path) -> Result<String, String> {
 }
 
 pub(crate) fn linked_rom(repo: &Path) -> Result<Vec<u8>, String> {
-    link_bench(repo, false)
+    link_bench(repo, false, None)
 }
 
 pub(crate) fn linked_fast_rom(repo: &Path) -> Result<Vec<u8>, String> {
-    link_bench(repo, true)
+    link_bench(repo, true, None)
 }
 
-fn link_bench(repo: &Path, fast_path: bool) -> Result<Vec<u8>, String> {
+pub(crate) fn linked_spin_rom(repo: &Path, spin: u16) -> Result<Vec<u8>, String> {
+    link_bench(repo, false, Some(spin))
+}
+
+fn link_bench(repo: &Path, fast_path: bool, spin: Option<u16>) -> Result<Vec<u8>, String> {
+    if fast_path && spin.is_some() {
+        return Err("FASTPATH and SPIN are separate images".to_string());
+    }
     let ca65 = find_tool("ca65")?;
     let ld65 = find_tool("ld65")?;
     let seq = LINK_SEQ.fetch_add(1, Ordering::Relaxed);
@@ -91,12 +103,18 @@ fn link_bench(repo: &Path, fast_path: bool) -> Result<Vec<u8>, String> {
         .to_string();
     let inc = repo.join("src");
     let inc_s = inc.to_str().ok_or("src path is not UTF-8")?;
+    let spin_def = spin.map(|count| format!("SPIN={count}"));
     if fast_path {
         run_tool(
             &ca65,
             &[
                 "--cpu", "65816", "-D", "FASTPATH", "-I", inc_s, "-o", obj_s, src_s,
             ],
+        )?;
+    } else if let Some(def) = spin_def.as_deref() {
+        run_tool(
+            &ca65,
+            &["--cpu", "65816", "-D", def, "-I", inc_s, "-o", obj_s, src_s],
         )?;
     } else {
         run_tool(&ca65, &["--cpu", "65816", "-I", inc_s, "-o", obj_s, src_s])?;
@@ -282,8 +300,8 @@ mod tests {
     #[test]
     fn fast_path_image_stores_bank_80_and_matches_the_dot_product() {
         let repo = repo_root_from_manifest();
-        let slow = link_bench(&repo, false).unwrap();
-        let fast = link_bench(&repo, true).unwrap();
+        let slow = link_bench(&repo, false, None).unwrap();
+        let fast = link_bench(&repo, true, None).unwrap();
         let slow_run = run(&slow, false).unwrap();
         let fast_run = run(&fast, false).unwrap();
         assert_eq!(slow_run.wram[0x0014], 0);
@@ -295,5 +313,28 @@ mod tests {
         let cases = directory(&fast).unwrap();
         check_rows(&cases, &fast_run.wram).unwrap();
         assert_eq!(cases.len(), 10);
+    }
+
+    #[test]
+    fn spin_images_match_the_dot_product_and_take_longer() {
+        let repo = repo_root_from_manifest();
+        let slow = link_bench(&repo, false, None).unwrap();
+        let slow_run = run(&slow, false).unwrap();
+        assert_eq!(slow_run.wram[0x0014], 0);
+        assert_eq!(slow_run.wram[0x0010], 1);
+        let mut previous = slow_run.clocks;
+        for &spin in &SPIN_COUNTS {
+            let rom = link_bench(&repo, false, Some(spin)).unwrap();
+            let spun = run(&rom, false).unwrap();
+            assert_eq!(spun.wram[0x0014], 0);
+            assert_eq!(spun.wram[0x000E], 0);
+            assert_eq!(spun.wram[0x0010], 1);
+            assert!(spun.clocks > previous);
+            previous = spun.clocks;
+            let cases = directory(&rom).unwrap();
+            check_rows(&cases, &spun.wram).unwrap();
+            assert_eq!(cases.len(), 10);
+        }
+        assert!(link_bench(&repo, true, Some(SPIN_COUNTS[0])).is_err());
     }
 }

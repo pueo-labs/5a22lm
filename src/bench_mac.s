@@ -8,6 +8,10 @@
 ; FASTPATH builds a second image that always takes that path and does not
 ; read $000E. It stores the program bank at $0014 before the latches. The
 ; default image does not write $0014. That image is one reset phase.
+; SPIN builds an image that counts down from that value in 16-bit X before
+; the first latch, then returns X to 8 bits. The countdown is outside every
+; measured span. The default image has no countdown. Each count is one
+; start phase. It is not a refresh sweep.
 ; $0020 is the opening H/V latch. $0024 is the next latch, with no row between
 ; them. $0028 through $0048 close the first nine rows, in directory order,
 ; every four bytes. $004C closes the width-172 zero-latch row. $0050 closes
@@ -315,6 +319,17 @@ fast_body:
     sta a:$0014
     rep #$20
     .a16
+.endif
+.ifdef SPIN
+    ; The first latch is the start phase. X is 8-bit on entry.
+    rep #$10
+    .i16
+    ldx #SPIN
+@spin:
+    dex
+    bne @spin
+    sep #$10
+    .i8
 .endif
     cli
 
