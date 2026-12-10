@@ -1,0 +1,23 @@
+# Make a Notice Board cartridge
+
+Stage the release build of `5a22lm-cli`, ca65 and ld65 on PATH, and a locally installed SNES libretro core. A shell variable named CLI below points to the executable. The starter includes all assembly, the linker map and five independently editable screen expectations. The CLI supplies the dusk room artwork. The cartridge fits one 32 KiB LoROM bank. The shared controller occupies 28 bytes at direct page $1200. The room uses 4bpp tiles, one tilemap and 16 colors. This scene uses the authored archive and needs no model files, credentials or connection.
+
+```sh
+CLI="$PWD/tools/5a22lm-cli/target/release/5a22lm-cli"
+CORE=/usr/lib/libretro/snes9x_libretro.so
+"$CLI" game-maker scaffold --project my-village
+"$CLI" game-maker verify --project my-village --core "$CORE" --out first-replay
+```
+
+Change the line labeled `lamp` in `my-village/examples/notice_board/notice.s` to `THE HANDLE IS UNDER THE LAMP`, retaining its assembly directive and quotes. Change the third line of `my-village/test/notice/captions.txt` to that same text. Use up to 28 uppercase letters, spaces or periods per line.
+
+```sh
+"$CLI" game-maker verify --project my-village --core "$CORE" --out edited-replay
+"$CLI" game-maker verify --project my-village --core "$CORE" --out repeat-replay
+cmp edited-replay/notice.sfc repeat-replay/notice.sfc
+cmp edited-replay/receipt.txt repeat-replay/receipt.txt
+```
+
+Each run rebuilds from the named assembly, plays the route with a controller and checks the rendered captions, room pixels and clue state. A deliberately invalid posting must leave the ending locked. The receipt identifies the ROM, emulator core, buttons, frame numbers and capture. Open `notice.ppm` to see the edited line at frame 48. The frame numbers describe this replay on an emulator. A player can read at their own pace.
+
+A caption mismatch after a source edit gives the first differing pixel. Check the expected caption against the intended story beat. If assembly fails, check that both ca65 and ld65 are installed; a linker segment overflow means code and assets exceeded the bank map. Each receipt directory must be fresh so earlier captures remain available. For a second emulator, repeat the command with its core and a new receipt directory.

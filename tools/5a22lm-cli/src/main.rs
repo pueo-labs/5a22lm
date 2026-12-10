@@ -20,6 +20,7 @@ mod mac;
 mod macbench;
 mod midnight;
 mod notice;
+mod maker;
 mod layout;
 mod lifecycle;
 mod projection;
@@ -61,6 +62,9 @@ fn dispatch() -> Result<(), String> {
         return Ok(());
     }
     let json = args.iter().any(|a| a == "--json");
+    if args[0] == "game-maker" {
+        return finish("game-maker", json, maker::run(&args));
+    }
     let repo = repo_flag(&args)?;
     match args[0].as_str() {
         "doctor" => cmd_doctor(&repo, &args, json),
@@ -532,6 +536,8 @@ VERBS:
   snes9x-check --core <libretro.so> [--json]
             Cold boot the title, reject a swapped title and verify scalar kernel outputs.
   midnight-check [--model-on] [--core <libretro.so>] [--capture <file.ppm>] [--json]
+  game-maker scaffold --project <new-directory>
+  game-maker verify --project <directory> --core <libretro.so> --out <new-directory>
   notice-check --core <libretro.so> [--capture <file.ppm>] [--json]
             Check the village postings, evidence, ending and original room pixels.
   lifecycle [--core <libretro.so>] [--json]

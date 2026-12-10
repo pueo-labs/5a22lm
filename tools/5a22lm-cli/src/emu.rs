@@ -951,6 +951,7 @@ pub fn snes9x_check(repo: &Path, core: &Path) -> Result<String, String> {
     lines.push(crate::projection::synthetic_terminal(repo, core)?);
     lines.push(crate::projection::synthetic_prefix(repo, core)?);
     lines.push(crate::notice::verify(repo, core, None)?);
+    lines.push(crate::maker::check(repo, core)?);
     lines.push(crate::lifecycle::check(repo, Some(core))?);
     lines.push(crate::midnight::verify(repo, core, None)?);
     Ok(lines.join("\n"))

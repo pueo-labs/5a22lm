@@ -166,6 +166,7 @@ Starts from: [`ricohlm` Wave 10](https://github.com/pueo-labs/ricohlm/blob/main/
 
 Versioned 65816 transformer runtime and ABI, an unrelated starter ROM (Village Notice Board), kit guide with memory, frame and cancel contracts, and the Rust host CLI verbs `doctor`, `inspect`, `pack`, `convert`, `build`.
 The relocatable 65816 lifecycle controller now passes all eight shared ABI cases at two WRAM direct pages on the Rust CPU, Mesen-S and Snes9x. Super Village Notice Board uses the same controller at D=$1200 in an independent cartridge. Its authored archive and invalid-source replay pass. DMA handoff during a genuine model rumor remains open. [Calling convention](docs/feature-parity.md#using-the-stock-lifecycle-controller).
+The offline maker scaffolds this scene and replays a changed authored fact twice. The editable project, expected captions and build receipts are described in the [quickstart](docs/game-maker.md).
 
 **Exit:** Super Village Notice Board uses the kit with no Midnight Signal code copied; the converter output is byte-for-byte reproducible.
 

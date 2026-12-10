@@ -114,7 +114,7 @@ impl Room {
     }
 }
 
-fn image(repo: &Path, bad: bool) -> Result<Vec<u8>, String> {
+pub(crate) fn image(repo: &Path, bad: bool) -> Result<Vec<u8>, String> {
     let defs = if bad { &["BAD_POST"][..] } else { &[] };
     let mut rom = rombuild::diagnostic(repo, "examples/notice_board/notice.s", defs, MARKER)?;
     let at = rom
@@ -122,6 +122,9 @@ fn image(repo: &Path, bad: bool) -> Result<Vec<u8>, String> {
         .position(|b| b == MARKER)
         .ok_or("missing notice board assets")?
         + MARKER.len();
+    if at + 32 + 1024 + 8192 > 0x7fc0 || rom.len() != 0x8000 {
+        return Err("notice assets must fit below the 32 KiB LoROM header".into());
+    }
     let mut bytes = Vec::new();
     let mut ids = BTreeMap::new();
     for (id, glyph) in scene_tiles::lettering().iter().enumerate() {
@@ -180,16 +183,44 @@ fn buttons(f: u32) -> u16 {
     }
 }
 pub(crate) fn verify(repo: &Path, core: &Path, capture: Option<&Path>) -> Result<String, String> {
-    let room = Room::paint();
     let rom = image(repo, false)?;
-    for (f, seen, filed, text, row) in [
-        (7, 0, 0, "VILLAGE NOTICE BOARD", 16),
-        (20, 1, 0, "MIRA LOST A COPPER KETTLE", 21),
-        (48, 3, 0, "A COPPER HANDLE BY THE LAMP", 21),
-        (80, 3, 1, "THE KETTLE IS HOME", 23),
-        (100, 3, 1, "A  READ THE POSTING", 21),
-    ] {
-        let run = emu::drive(core, &rom, None, f, false, Some(buttons))?;
+    verify_image(repo, core, capture, &rom)
+}
+
+pub(crate) fn verify_image(
+    repo: &Path,
+    core: &Path,
+    capture: Option<&Path>,
+    rom: &[u8],
+) -> Result<String, String> {
+    let bytes = sfc::read_capped(&repo.join("test/notice/captions.txt"), 256)?;
+    let captions = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
+    let captions: Vec<_> = captions.lines().collect();
+    if captions.len() != 5
+        || captions.iter().any(|s| {
+            s.is_empty()
+                || s.len() > 28
+                || !s
+                    .bytes()
+                    .all(|c| c.is_ascii_uppercase() || c == b' ' || c == b'.')
+        })
+    {
+        return Err(
+            "expected five captions of 1 to 28 uppercase letters, spaces or periods".into(),
+        );
+    }
+    let room = Room::paint();
+    for ((f, seen, filed, row), text) in [
+        (7, 0, 0, 16),
+        (20, 1, 0, 21),
+        (48, 3, 0, 21),
+        (80, 3, 1, 23),
+        (100, 3, 1, 21),
+    ]
+    .into_iter()
+    .zip(captions)
+    {
+        let run = emu::drive(core, rom, None, f, false, Some(buttons))?;
         if run.wram.get(0x1242) != Some(&seen) || run.wram.get(0x1248) != Some(&filed) {
             return Err(format!("notice route mismatch at frame {f}"));
         }
@@ -225,6 +256,6 @@ pub(crate) fn verify(repo: &Path, core: &Path, capture: Option<&Path>) -> Result
     }
     Ok(format!(
         "Notice Board {}: three postings, two evidence IDs, returned kettle, closed fragment and bogus source checked",
-        sfc::sha256_hex(&rom)
+        sfc::sha256_hex(rom)
     ))
 }

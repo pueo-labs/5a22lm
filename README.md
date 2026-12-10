@@ -75,6 +75,7 @@ folds it away. Read the missing-kettle and evening-lamp clues, then return
 the kettle to Mira. This 32 KiB cartridge is an independent consumer of
 the story kit with an authored archive backend. Its controller route and a
 planted bogus posting run in two emulators. [Consumer source](examples/notice_board/notice.s).
+Follow the [offline maker quickstart](docs/game-maker.md) to edit a posting and replay your own cartridge.
 
 ## Core Constraints
 
