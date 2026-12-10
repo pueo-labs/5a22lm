@@ -3,6 +3,7 @@
 AIR_BASE = LOG_BASE+$20
 AIR_MAGIC = $5242
 AIR_FORMAT = 1              ; stories260K, tok512, greedy relay, seed field zero
+AIR_PULSE_FORMAT = 2        ; same tokenizer, top two, nonzero initial seed
 AIR_BUF = $1570             ; 32-byte scene scratch, also used for bounded reads
 AIR_INDEX = $1590
 AIR_BYTE = $1592
@@ -54,7 +55,15 @@ cut_air_tokens: .res 18
 @capture:
     sta a:AIR_BUF+10
     stx a:AIR_INDEX
+.ifdef LIVE_NIGHT
+    lda f:PULSE_SEED
+    beq @greedy_record
+    lda #AIR_PULSE_FORMAT
+    bra @format
+@greedy_record:
+.endif
     lda #AIR_FORMAT
+@format:
     sta a:AIR_BUF+2
     lda a:LOG_SEQ
     inc a
@@ -63,7 +72,12 @@ cut_air_tokens: .res 18
     asl a
     ora a:CLUE
     sta a:AIR_BUF+6
+.ifdef LIVE_NIGHT
+    lda f:PULSE_SEED
+    sta a:AIR_BUF+8
+.else
     stz a:AIR_BUF+8
+.endif
     ldx #0
 @ids:
     txa
@@ -156,15 +170,22 @@ cut_air_tokens: .res 18
     bne @load
     lda a:AIR_BUF+2
     cmp #AIR_FORMAT
+    beq @greedy
+    cmp #AIR_PULSE_FORMAT
     bne @done
+    lda a:AIR_BUF+8
+    beq @done
+    bra @identity
+@greedy:
+    lda a:AIR_BUF+8
+    bne @done
+@identity:
     lda a:AIR_BUF+4
     cmp a:LOG_SEQ
     bne @done
     lda a:LOG_ENTRIES
     and #3
     cmp a:AIR_BUF+6
-    bne @done
-    lda a:AIR_BUF+8
     bne @done
     lda a:AIR_BUF+10
     beq @done

@@ -175,6 +175,9 @@
     cpx #1024
     bne @argmax
 .endif
+.ifdef NIGHT_OUTPUT
+    jsr radio_sample
+.endif
     ; Compare only the five legal first-token rows. A tie keeps the first
     ; tool and records a zero gap so the caller can request phrase scoring.
     stz a:$1c04

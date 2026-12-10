@@ -316,6 +316,9 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
 .include "sequence_attention.inc"
 .endif
 
+.ifdef NIGHT_OUTPUT
+.include "radio_sampler.inc"
+.endif
 .ifdef DRY_OUTPUT
 .include "dry_sampler.inc"
 .endif

@@ -783,6 +783,7 @@ fn forward_image(
             }
             bank.get_mut(..blob.len()).ok_or("prefix exceeds bank 14")?.copy_from_slice(blob);
             if let Some(script) = night {
+                crate::radio::install_thresholds(bank, blob.len(), pack)?;
                 let game = crate::midnight::scene_bank(repo, Some(script.tokenizer), script.language)?;
                 let slot = &mut rom[15*32768..16*32768];
                 if slot.iter().any(|&b| b != 0xff) || pack.offsets.values().any(|&off| off / 32768 == 15) {
@@ -1171,8 +1172,8 @@ fn verify_action_round(tables: &Path, prompt: &[usize], actions: &[Vec<usize>;5]
     ))
 }
 
-const NIGHT_PROMPT: &str = "Lily heard a";
-const NIGHT_TOKENS: usize = 8;
+pub(crate) const NIGHT_PROMPT: &str = "Lily heard a";
+pub(crate) const NIGHT_TOKENS: usize = 8;
 
 pub(crate) fn night_image(repo: &Path, args: &[String]) -> Result<Vec<u8>, String> {
     let model = flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
@@ -1222,7 +1223,7 @@ pub(crate) fn night_check(repo: &Path, args: &[String], core: &Path) -> Result<S
     let prompt = tok.encode(NIGHT_PROMPT, true, false);
     let script = RadioScript { repo, tokenizer: &tok, language: Language::parse(args)? };
     crate::midnight::verify_filing_routes(repo, core, &rom, script.language)?;
-    verify_night(
+    let greedy = verify_night(
         core,
         &rom,
         IntTransformer::load(scratch.path())?,
@@ -1230,7 +1231,78 @@ pub(crate) fn night_check(repo: &Path, args: &[String], core: &Path) -> Result<S
         &prompt,
         NIGHT_TOKENS,
         flag_path(args, "--capture").as_deref(),
-    )
+    )?;
+    let mut lines = vec![greedy];
+    let mut distinct = std::collections::BTreeSet::new();
+    for tune in [55, 78, 107, 114] {
+        let (receipt, text) = verify_radio_draw(core, &rom, IntTransformer::load(scratch.path())?, script, &prompt, NIGHT_TOKENS, tune)?;
+        distinct.insert(text);
+        lines.push(receipt);
+    }
+    if distinct.len() < 2 {
+        return Err("pulse tunings produced fewer than two different visible lines".into());
+    }
+    Ok(lines.join("\n"))
+}
+
+fn verify_radio_draw(core: &Path, rom: &[u8], mut reference: IntTransformer, script: RadioScript<'_>,
+                     prompt: &[usize], count: usize, tune: u32) -> Result<(String, String), String> {
+    let buttons = |f| match f {
+        10..=14 | 30..=34 => 1 << 8,
+        20..=24 => 1 << 5,
+        _ if (tune..tune + 4).contains(&f) => 1 << 9,
+        _ => 0,
+    };
+    let idle = emu::drive_pad(core, rom, None, 48, buttons)?;
+    let idle = emu::crop_black(idle.frame.as_ref().ok_or("missing pulse tuning hint")?);
+    script.language.check(&idle, 20, "X  TUNE TO THE BEAM")?;
+    let run = emu::drive_pad(core, rom, Some((0x10, 1)), 12000, buttons)?;
+    let seed = u16::from_le_bytes([run.wram[0x33e4], run.wram[0x33e5]]);
+    let phase = seed ^ 0xace1;
+    if phase & 255 >= 128 || phase >> 8 != phase & 255 || run.wram[0x3300] != 1 {
+        return Err("pulse clue did not seed the sampler from its tuning phase".into());
+    }
+    let mut state = seed;
+    let mut ids = Vec::new();
+    let mut layers = Vec::new();
+    let mut logits = Vec::new();
+    let mut next = 1;
+    let mut text = String::new();
+    for pos in 0..prompt.len() + count - 1 {
+        let input = prompt.get(pos).copied().unwrap_or(next);
+        logits = reference.forward_layers(input, pos, &mut layers);
+        if pos + 1 >= prompt.len() {
+            (next, state) = reference.sample_next(&logits, 2, 16, state, &[], false);
+            if next != 1 && next != 2 { text.push_str(&script.tokenizer.decode(input, next)); }
+        }
+        ids.push(next);
+    }
+    let restored = prompt.len() - 1;
+    verify_sequence(&run.wram, &ids, &reference.pack_prefix_kv(ids.len())?, &logits, restored, restored)?;
+    let crc = verify_layer_trace(&run.wram, &layers, &ids, prompt.len(), restored)?;
+    if run.wram[0x33e6..0x33e8] != state.to_le_bytes() {
+        return Err("cartridge did not advance the radio sampler once per token".into());
+    }
+    let shown: String = text.chars().take(24).collect();
+    let frame = emu::crop_black(run.frame.as_ref().ok_or("missing sampled radio frame")?);
+    let caption = if shown.trim().is_empty() { "NO LINE RECEIVED".into() } else { format!("LIVE {shown}") };
+    script.language.check(&frame, 20, &caption)?;
+    if !shown.trim().is_empty() {
+        let mut save = vec![0xff; 32768];
+        emu::drive_battery(core, rom, run.frames + 40, |f| {
+            if (run.frames + 10..run.frames + 20).contains(&f) { 1 << 8 } else { buttons(f) }
+        }, &mut save)?;
+        let record = &save[64..96];
+        if record[..4] != [0x42, 0x52, 2, 0] || record[8..10] != seed.to_le_bytes()
+            || usize::from(record[10]) != count || record[12..12 + 2 * count] != run.wram[0x33d0..0x33d0 + 2 * count] {
+            return Err("filed pulse record lost its format, seed or token IDs".into());
+        }
+        let before = save.clone();
+        let log = emu::drive_battery(core, rom, 25, |f| if (10..15).contains(&f) { 1 << 2 } else { 0 }, &mut save)?;
+        if before != save { return Err("reading a sampled night modified SRAM".into()); }
+        script.language.check(&emu::crop_black(log.frame.as_ref().ok_or("missing sampled log")?), 19, &caption)?;
+    }
+    Ok((format!("Pulse tuning at frame {tune}: seed {seed:04X}, T1/T2 CRC {crc:04X}, IDs {:?}, screen {shown:?}", &ids[restored..]), shown))
 }
 
 fn verify_night(
@@ -2042,6 +2114,9 @@ pub(crate) fn synthetic_prefix(repo: &Path, core: &Path) -> Result<String, Strin
         sfc::preflight(&night)?;
         crate::midnight::verify_filing_routes(repo, core, &night, language)?;
         receipts.push(verify_night(core, &night, IntTransformer::load(scratch.path())?, script, &prompt, 4, None)?);
+        if fast && matches!(language, Language::English) {
+            receipts.push(verify_radio_draw(core, &night, IntTransformer::load(scratch.path())?, script, &prompt, 4, 55)?.0);
+        }
     }
     let night_proof = receipts.join("\n");
     Ok(format!(

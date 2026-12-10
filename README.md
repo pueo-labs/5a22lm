@@ -38,6 +38,8 @@ The default live build is SlowROM. For a FastROM-capable board, add `--fastrom` 
 
 **Y** at the title switches between live reception and tape. **X** on the watch log requests the model. **B** skips reception, and **A** files the selected ending while the model works. The measured FastROM T1/T2 replay shows the first letters within 9.9 seconds of X, the first complete word within 40.1 seconds and the full eight-token line at 82.6 seconds of emulated NTSC time. [Streaming measurements](docs/verification.md#streaming-the-radio-line-during-play) · [Battery recovery tests](docs/verification.md#interrupting-the-logbook-writer)
 
+For a different transmission, choose **Count the service pulses**, then press **X** at a different point in the sweep. The model samples each next token from its two highest scores. The voice-stamp route uses its highest score every time. The pulse route produced 11 different lines in a survey of all 128 tuning phases. [Outputs and replay](docs/verification.md#how-much-the-pulse-receiver-varies)
+
 ## Other playable builds
 
 | Build command after setting `cli` above | What to try |

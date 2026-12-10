@@ -31,6 +31,7 @@ mod mathbench;
 mod prefill;
 mod prefix;
 mod phrase;
+mod radio;
 mod ref_model;
 mod rescalebench;
 mod rombuild;
@@ -87,6 +88,7 @@ fn dispatch() -> Result<(), String> {
             let core = flag_path(&args, "--core").ok_or("notice-check needs --core")?;
             finish("notice-check",json,notice::verify(&repo,&core,flag_path(&args,"--capture").as_deref()))
         }
+        "radio-study" => finish("radio-study", json, radio::study(&repo, &args)),
         "midnight-check" => {
             let core = flag_path(&args, "--core").unwrap_or_else(|| PathBuf::from("/usr/lib/libretro/snes9x_libretro.so"));
             if args.iter().any(|s| s == "--model-on") { return finish("midnight-check", json, projection::night_check(&repo, &args, &core)); }
@@ -582,6 +584,7 @@ VERBS:
             real controller sequences with the on-cartridge tokenizer (6 to 256 positions).
   snes9x-check --core <libretro.so> [--json]
             Cold boot the title, reject a swapped title and verify scalar kernel outputs.
+  radio-study [--model <path>] [--tokenizer <path>] [--json]
   midnight-check [--language en|ja] [--model-on [--fastrom]] [--core <libretro.so>] [--capture <file.png|file.ppm>] [--json]
   sound-check --core <libretro.so> [--capture <file.wav>]
   action-desk-check --core <libretro.so> [--capture <file.png|file.ppm>]

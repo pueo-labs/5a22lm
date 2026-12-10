@@ -6,6 +6,7 @@ CUE_EPOCH = $7e33c0
 ARCHIVE_MODE = $7e33c2
 ; 29 BG3 words: LIVE, one space and 24 generated tiles.
 VOICE_ROW = VOICE_TEXT-10
+.include "radio_sampler.inc"
 RADIO_DP = $0300
 RT_FRAGMENT_CAP = 2
 .include "story_runtime.inc"
@@ -56,6 +57,17 @@ RADIO_EPOCH = $7e33e2
     sta f:$7e3312
     lda a:CLUE
     sta f:$7e3300
+    beq @seed
+    ; Tune the service pulses at a different beam phase for another model draw.
+    lda f:$7e3310
+    and #127
+    sta f:PULSE_SEED
+    xba
+    ora f:PULSE_SEED
+    eor #$ace1
+@seed:
+    sta f:PULSE_SEED
+    sta f:PULSE_STATE
     lda a:PICK
     sta f:$7e3302
     lda #1
@@ -399,6 +411,12 @@ restore_watch:
     asl a
     tax
     ldy voice_labels,x
+    cpx #0
+    bne :+
+    lda a:CLUE
+    beq :+
+    ldy #tune_pulses
+:
     cpx #4
     bne :+
     lda f:VISIBLE_PIECE
@@ -444,6 +462,7 @@ restore_watch:
 voice_labels: .word quiet, pending, live, skipped
 flash_hint: caption "Y  LOW HIGH LOW HIGH"
 quiet: caption "X  HEAR THE RELAY"
+tune_pulses: caption "X  TUNE TO THE BEAM"
 pending: caption "RECEIVING  B SKIP"
 live: caption "LIVE"
 no_line: caption "NO LINE RECEIVED"

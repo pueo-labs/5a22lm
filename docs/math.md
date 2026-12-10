@@ -687,3 +687,11 @@ Add `--raw-stories` to the tiny1m comparison and pass the complete pinned `TinyS
 | tiny1m int8 weights | 1.089842 | 2.973805 | 0.737050 | 98.8982% |
 
 The float loss and position count reproduce issue #21 to its displayed precision. The ticket reports 0.8089 and 0.7204 float bits per byte. Holding these measured losses and token count fixed would require roughly 163,800 bytes for those values. The checked denominator is 160,113. The ticket's weight-only agreements also differ. The raw-story table therefore stays partially reproduced. Stock cartridge integer parity has its own T1/T2 and T3 receipts.
+
+### Two-token sampling on the live receiver
+
+The service-pulse route uses the two highest signed Q9 logits at temperature 1. The existing greedy scan identifies the first. A second ascending scan excludes that ID and retains the first ID at the next maximum, preserving the reference tie order. Both candidates can have the same score. The voice-stamp route uses the greedy scan alone.
+
+For logit gap `g` in 0 through 65535, the canonical Q6 table index is `(g + 4) >> 3`. Gaps of 6140 or greater give the second token zero weight. Testing this bound before addition keeps cartridge arithmetic within 16 bits. For smaller gaps the converter takes the weights `a = exp[0]`, `b = exp[index]` from the existing integer table. When b is positive, the second ID wins exactly when the updated 16-bit LFSR draw is at least `ceil(65536 * a / (a + b))`. This is equivalent to the full cumulative-weight draw. Zero in the threshold table represents a cutoff of 65536. At equal scores the boundary is 32768. Gate the transfer against the prefix length before placing 768 little-endian thresholds in the last 1536 bytes of ROM bank 14. The 5A22 samples with one table read and an unsigned compare.
+
+The beam has 128 timing phases. The initial seed repeats that phase in both bytes and XORs the word with $ACE1. It is always nonzero. The cartridge advances the Galois LFSR with feedback $B400 once per generated ID, including a token with only one nonzero candidate. The seed and the advancing state take four WRAM bytes. The game saves the initial seed and the actual IDs, so revisiting the log never requires another inference.

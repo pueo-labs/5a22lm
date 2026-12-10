@@ -62,6 +62,7 @@ const SCRIPT: &[(&str, &str)] = &[
     ("VOICE STAMP   KEPT RAW", "コエノ ニチジ  ソノママ"),
     ("THREE PULSES  KEPT RAW", "ミッツノ パルス  ソノママ"),
     ("NO NIGHTS FILED", "キロクハ マダ ナイ"),
+    ("X  TUNE TO THE BEAM", "X  ヒカリニ アワセテ キク"),
     ("X  HEAR THE RELAY", "X  エイゴAIヲ キク"),
     ("Y  LOW HIGH LOW HIGH", "Y  シタ ウエ シタ ウエ"),
     ("RECEIVING  B SKIP", "ジュシンチュウ  B  トバス"),

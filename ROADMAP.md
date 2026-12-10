@@ -10,7 +10,7 @@ Order of the waves follows `ricohlm`: the platform first, then one good scene, t
 
 ## Playable checkpoint and upcoming waves
 
-Cape Orion has English and Japanese authored routes, an optional live English receiver and a four-entry battery journal that can redisplay filed broadcasts from their saved token IDs. The terminal, Action Desk and Village Notice Board also build today. [Build and play](README.md) · [Reproduce the emulator checks](docs/verification.md)
+Cape Orion has English and Japanese authored routes, an optional live English receiver with greedy and pulse-timed sampling, and a four-entry battery journal that can redisplay filed broadcasts from their saved token IDs. The terminal, Action Desk and Village Notice Board also build today. [Build and play](README.md) · [Reproduce the emulator checks](docs/verification.md)
 
 | Work wave | Issues and exit evidence |
 | --- | --- |
