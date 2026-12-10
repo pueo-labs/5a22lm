@@ -85,7 +85,8 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
     if display && !timed {
         return Err("--display requires --timing".into());
     }
-    let scaled = args.iter().any(|arg| arg == "--scaled");
+    let from_token = args.iter().any(|arg| arg == "--from-token");
+    let scaled = from_token || args.iter().any(|arg| arg == "--scaled");
     let packed = if scaled || args.iter().any(|a| a == "--banked") {
         if kernel == Kernel::Word {
             return Err("word weights exceed the compact allocation".into());
@@ -101,6 +102,7 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
             &Build {
                 fast,
                 wram_dp,
+                from_token,
                 display,
                 timed,
                 phase,
@@ -128,6 +130,9 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
         };
         compare(&cpu.wram, &sums)?;
         let verify_scale = |wram: &[u8]| -> Result<(), String> {
+            if from_token {
+                compare_norm(wram, &xq.bytes, xq.scale)?;
+            }
             if scaled {
                 compare_embedding(wram, &embedding, embedding_sat)?;
                 compare_scaled(wram, &xq.output, &x2.output, xq.saturated + x2.saturated)?;
@@ -140,6 +145,9 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
             "{mode} {}: 128 raw projection sums match the Rust reference at position {pos}, token {token}",
             sfc::sha256_hex(&rom)
         ));
+        if from_token {
+            lines.push(format!("{mode}: all 64 RMSNorm bytes and both scale bytes match; Wq consumes the cartridge result"));
+        }
         if timed || args.iter().any(|arg| arg == "--emu") {
             let mut matches = 0;
             for &(name, path) in emu::CORES {
@@ -176,7 +184,18 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
                             final_nmi, run.frames
                         ));
                     }
-                    for (label, start, end) in [("Wq", 0, 7), ("W2", 7, 14)] {
+                    for (label, start, end) in [
+                        (
+                            if from_token {
+                                "embedding+RMSNorm+Wq"
+                            } else {
+                                "Wq"
+                            },
+                            0,
+                            7,
+                        ),
+                        ("W2", 7, 14),
+                    ] {
                         let a = Stamp::decode(&marks[start..start + 7])?;
                         let b = Stamp::decode(&marks[end..end + 7])?;
                         let span = a.span(&b, run.frames)?;
@@ -260,6 +279,15 @@ fn check_embedding_reads(
         .rom_reads
         .iter()
         .filter(|r| r.op == 0xb9 && r.bank != mirror)
+        .filter(|r| {
+            let offset = usize::from(r.bank & 0x7f) * 32768 + usize::from(r.addr & 0x7fff);
+            ![
+                ("norms", convert::NORM_BYTES),
+                ("lookup tables", convert::LUT_BYTES),
+            ]
+            .iter()
+            .any(|&(key, len)| (pack.offsets[key]..pack.offsets[key] + len).contains(&offset))
+        })
         .map(|r| (r.op_bank, r.bank, r.addr));
     if !reads.eq(expected) {
         return Err(format!("wrong indexed embedding reads for token {token}"));
@@ -313,6 +341,7 @@ impl Stamp {
 }
 
 struct Build<'a> {
+    from_token: bool,
     display: bool,
     wram_dp: bool,
     fast: bool,
@@ -331,6 +360,7 @@ fn build(
     matrices: [(&[i8], &[i8]); 2],
 ) -> Result<(Vec<u8>, Vec<i32>), String> {
     let Build {
+        from_token,
         display,
         wram_dp,
         fast,
@@ -355,6 +385,9 @@ fn build(
     let mut args = vec!["--cpu", "65816", "-I", path(&inc)?, "-o", path(&obj)?];
     if fast {
         args.extend(["-D", "FASTPATH"]);
+    }
+    if from_token {
+        args.extend(["-D", "FROM_TOKEN"]);
     }
     if display {
         args.extend(["-D", "DISPLAY"]);
@@ -398,6 +431,8 @@ fn build(
             ("l0_w2 scales", "S2"),
             ("emb weights", "EW"),
             ("emb scales", "ES"),
+            ("norms", "NG"),
+            ("lookup tables", "NL"),
         ] {
             let offset = pack.offsets[key];
             bank_defs.push(format!(
@@ -437,7 +472,7 @@ fn build(
         .into_iter()
         .enumerate()
         {
-            if packed.is_some() && index == 0 {
+            if (packed.is_some() && index == 0) || (from_token && width == 64 && index == 1) {
                 continue;
             }
             let end = cursor + stride * data.len();
@@ -463,6 +498,20 @@ fn build(
         return Err("projection speed header mismatch".into());
     }
     Ok((rom, sums))
+}
+
+fn compare_norm(wram: &[u8], expected: &[i8], scale: (u8, u8)) -> Result<(), String> {
+    let got = wram.get(0x0b80..0x0bc0).ok_or("missing RMSNorm output")?;
+    if !got.iter().copied().eq(expected.iter().map(|&v| v as u8))
+        || wram.get(0xa2..0xa6) != Some(&[scale.0, 0, scale.1, 0])
+    {
+        return Err(format!(
+            "RMSNorm mismatch: cartridge scale {:?}, host {scale:?}, first differing lane {:?}",
+            wram.get(0xa2..0xa6),
+            got.iter().zip(expected).position(|(&a, &b)| a != b as u8)
+        ));
+    }
+    Ok(())
 }
 
 fn compare_embedding(wram: &[u8], expected: &[i16], saturation: usize) -> Result<(), String> {
@@ -579,6 +628,7 @@ mod tests {
             let opts = Build {
                 fast,
                 wram_dp,
+                from_token: false,
                 display: wram_dp,
                 timed: true,
                 phase: None,
@@ -629,6 +679,96 @@ mod tests {
     }
 
     #[test]
+    fn token_drives_the_full_normalized_query() {
+        let dir = Scratch::new("token-query").unwrap();
+        let repo = crate::rombuild::repo_root_from_manifest();
+        let luts = convert::build_luts();
+        let mut reference = IntTransformer::from_luts(&luts).unwrap();
+        let gains: Vec<i16> = (0..64)
+            .map(|i| [i16::MIN, 2048, -8192, 32767][i % 4])
+            .collect();
+        let mut norms = vec![0; convert::NORM_BYTES];
+        for (out, &v) in norms.as_chunks_mut::<2>().0.iter_mut().zip(&gains) {
+            out.copy_from_slice(&v.to_le_bytes());
+        }
+        let mut weights = vec![0; convert::WEIGHT_BYTES];
+        let mut scales = vec![0; convert::SCALE_BYTES];
+        let wq: Vec<_> = (0..4096).map(|i| (i * 17 + i / 64) as i8).collect();
+        for (a, &b) in weights[32768..].iter_mut().zip(&wq) {
+            *a = b as u8;
+        }
+        scales[1024..1088].fill(201);
+        scales[1088..1152].fill(13);
+        let w2 = vec![0; 64 * 172];
+        for (token, exponent) in [(0, 11), (1, 11), (511, 7)] {
+            let mut embedding = Vec::new();
+            let mut esat = 0;
+            for i in 0..64 {
+                let byte = match token {
+                    0 => 0,
+                    1 => {
+                        if i == 3 {
+                            1
+                        } else {
+                            0
+                        }
+                    }
+                    _ => [127, -128, 1, -1][i % 4],
+                };
+                weights[64 * token + i] = byte as u8;
+                let val =
+                    crate::ref_model::rshift_round_signed(i64::from(byte) * 255, exponent - 11);
+                embedding.push(crate::ref_model::clamp_i16(val, &mut esat));
+            }
+            scales[token] = 255;
+            scales[512 + token] = exponent as u8;
+            let pack = layout::plan(&weights, &scales, &norms, &luts, &[1]).unwrap();
+            reference.other_sat = 0;
+            let (bytes, m, e) = reference.rmsnorm_quant(&embedding, &gains);
+            let opts = Build {
+                from_token: true,
+                display: false,
+                wram_dp: false,
+                fast: false,
+                timed: false,
+                phase: None,
+                kernel: Kernel::Chain,
+                packed: Some(&pack),
+                token,
+                scales: Some([(0, 0), (0, 0)]),
+            };
+            let (rom, sums) =
+                build(&repo, dir.path(), &opts, [(&wq, &bytes), (&w2, &[0; 172])]).unwrap();
+            let cpu = Cpu::run_traced(
+                &rom,
+                &RunOptions {
+                    fast: false,
+                    nmi_at: None,
+                    bad_nmi: false,
+                },
+            )
+            .unwrap();
+            compare_norm(&cpu.wram, &bytes, (m, e)).unwrap();
+            assert!(compare_norm(&cpu.wram, &bytes, (m.wrapping_add(1), e)).is_err());
+            assert_eq!(
+                u16::from_le_bytes([cpu.wram[0xbc0], cpu.wram[0xbc1]]) as usize,
+                reference.other_sat
+            );
+            let mut sat = 0;
+            let query: Vec<_> = sums[..64]
+                .iter()
+                .map(|&sum| {
+                    crate::ref_model::rescale_acc(i64::from(sum), m, e, 201, 13, 9, &mut sat)
+                })
+                .collect();
+            compare_scaled(&cpu.wram, &query, &[0; 64], sat).unwrap();
+            compare(&cpu.wram, &sums).unwrap();
+            compare_embedding(&cpu.wram, &embedding, esat).unwrap();
+            check_embedding_reads(&cpu, &pack, false, token).unwrap();
+        }
+    }
+
+    #[test]
     fn both_mappings_match_positive_and_negative_overflows() {
         let dir = Scratch::new("projection-test").unwrap();
         let repo = crate::rombuild::repo_root_from_manifest();
@@ -644,6 +784,7 @@ mod tests {
                 &Build {
                     fast,
                     wram_dp: false,
+                    from_token: false,
                     display: false,
                     timed: false,
                     phase: None,

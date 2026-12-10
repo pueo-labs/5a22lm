@@ -333,3 +333,22 @@ all 64 words and the counter in each stock mapping. A synthetic ID 511
 ends at the last byte in the embedding bank, produces both clamp signs and
 checks all 66 ROM read addresses. This stage runs separately from the two
 timed projections. The host still supplies their normalized inputs.
+
+### Token-driven layer-zero query
+
+The `--from-token` projection starts with the token ID, reads its embedding,
+and applies the 64 layer-zero attention gains. Its ROM omits the host's
+normalized query input. It reads the square, reciprocal-square-root and
+requantization tables from the packed data bank. The maximum sum of squares
+is 64 times 127 squared, or 1,032,256. A 32-bit pair holds the unsigned sum
+and signed products are rounded on their magnitude. Gains and intermediate
+Q11 words are signed. A zero input or zero-gain row produces 64 zero bytes
+and a zero scale pair. Scratch includes 128 bytes of intermediate words,
+64 bytes of normalized input and a separate saturation counter.
+
+At positions 0, 50 and 255, both stock mappings on Mesen-S and Snes9x
+matched Rust on the embedding, every normalized activation, its mantissa and
+exponent, and the raw and rescaled query. CI also exercises zero, sparse
+and saturating inputs with signed gains. The W2 comparison still uses a
+host-supplied intermediate. In this mode the first timing span includes
+embedding and normalization before Wq.

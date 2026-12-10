@@ -127,7 +127,11 @@ row:
     sep #$20
     .a8
     ; M7B is signed. For m_w >= 128 add m_x * 256 to its product.
+.if .defined(FROM_TOKEN) && (out_q = 9)
+    lda a:N_M
+.else
     lda #xm
+.endif
     sta MAC_A
     stz MAC_A
     lda scales,x
@@ -137,7 +141,14 @@ row:
     lda PRODUCT_LOW
     bpl unsigned
     clc
+.if .defined(FROM_TOKEN) && (out_q = 9)
+    sta a:RS_LOW
+    lda a:N_M
+    xba
+    adc a:RS_LOW
+.else
     adc #(xm*256)
+.endif
 unsigned:
     clc
     adc #128
@@ -151,7 +162,11 @@ unsigned:
     .a16
     and #255
     clc
+.if .defined(FROM_TOKEN) && (out_q = 9)
+    adc a:N_E
+.else
     adc #xe
+.endif
     sec
     sbc #(8+out_q)
     sta a:RS_SHIFT

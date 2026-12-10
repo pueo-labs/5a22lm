@@ -101,6 +101,9 @@ again:
 .ifdef SCALED
 .include "projection_scale.inc"
 .include "embedding.inc"
+.ifdef FROM_TOKEN
+.include "rms64.inc"
+.endif
 .endif
 
 .macro projection weights, vector, width, result, data_bank
@@ -324,7 +327,17 @@ phase:
     ldx #0
     jsr mark
 .endif
-.ifdef BANKED
+.ifdef FROM_TOKEN
+    rep #$20
+    .a16
+    stz a:RS_SAT
+    sep #$20
+    .a8
+    ldy #INPUT_TOKEN
+    jsr load_embedding
+    jsr rms64
+    projection WQ_ADDR, N_INPUT, 64, $0400, WQ_BANK
+.elseif .defined(BANKED)
     projection WQ_ADDR, xq, 64, $0400, WQ_BANK
 .else
     projection wq, xq, 64, $0400, 0
@@ -350,8 +363,10 @@ phase:
     .a8
     scale_rows $0400, $0900, SQ_ADDR, SQ_BANK, Q_M, Q_E, 9
     scale_rows $04c0, $0980, S2_ADDR, S2_BANK, F_M, F_E, 11
+    .ifndef FROM_TOKEN
     ldy #INPUT_TOKEN
     jsr load_embedding
+    .endif
 .endif
 .ifdef TIMED
     stz NMITIMEN
@@ -372,7 +387,9 @@ wq: .res 64*64, 0
     .res 64*64, 0
 .endif
 .endif
+.ifndef FROM_TOKEN
 xq: .res 64, 0
+.endif
 .ifndef BANKED
 w2: .res 64*172, 0
 .ifdef WORDMAC

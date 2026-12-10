@@ -494,7 +494,7 @@ VERBS:
             Dry-run a compact bank map and compare every payload with canonical-v1.
   pad-live  Verify auto-joypad transitions on the rendered screen with local emulators.
   tokenize --text <prompt> [--tokenizer <path>] [--no-bos] [--eos] [--emu] [--json]
-  projection [--model <path>] [--tokenizer <path>] [--emu] [--timing] [--display] [--banked] [--scaled] [--direct-page ppu|wram] [--kernel textbook|word|chain] [--phase N] [--position P] [--json]
+  projection [--model <path>] [--tokenizer <path>] [--emu] [--timing] [--display] [--banked] [--scaled] [--from-token] [--direct-page ppu|wram] [--kernel textbook|word|chain] [--phase N] [--position P] [--json]
             Check layer-zero Wq and W2 raw sums at the selected position in both LoROM builds.
   convert   [--model <path>] [--tokenizer <path>] [--out <dir>] [--dry-run]
             [--allow-custom-hashes] [--json]
