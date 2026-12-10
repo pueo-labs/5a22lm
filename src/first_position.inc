@@ -169,6 +169,16 @@
     sta f:$7e2080,x
     inc a:SEQ_POS
     inc a:$0004
+.ifdef TERMINAL_OUTPUT
+    lda a:SEQ_POS
+    cmp a:SEQ_PREFIX_LEN
+    bcc @next_position
+    jsl f:$0e8003
+    rep #$30
+    .a16
+    .i16
+@next_position:
+.endif
     lda a:SEQ_POS
     cmp #SEQ_COUNT
     sep #$20
@@ -180,8 +190,5 @@
         jml f:$008000
     .endif
 @seq_done:
-.ifdef TERMINAL_OUTPUT
-    jsl f:$0e8003
-.endif
 .endif
 .endif

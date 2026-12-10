@@ -329,7 +329,11 @@ pub fn picture_title(frame: &EmuFrame) -> Result<(), String> {
 }
 
 /// Independently compose the prompt and decoded result in the period font.
-pub(crate) fn terminal_picture(frame: &EmuFrame, prompt: &str, continuation: &str) -> Result<(), String> {
+pub(crate) fn terminal_picture(
+    frame: &EmuFrame,
+    prompt: &str,
+    continuation: &str,
+) -> Result<(), String> {
     let active = crop_black(frame);
     if (active.width, active.height) != (256, 224) {
         return Err("missing terminal framebuffer".into());
@@ -354,8 +358,16 @@ pub(crate) fn terminal_picture(frame: &EmuFrame, prompt: &str, continuation: &st
         }
     }
     for (i, (&pixel, expected)) in active.rgb.iter().zip(ink).enumerate() {
-        if !(if expected { is_cream(pixel) } else { is_field(pixel) }) {
-            return Err(format!("terminal pixel differs at ({}, {})", i % 256, i / 256));
+        if !(if expected {
+            is_cream(pixel)
+        } else {
+            is_field(pixel)
+        }) {
+            return Err(format!(
+                "terminal pixel differs at ({}, {})",
+                i % 256,
+                i / 256
+            ));
         }
     }
     Ok(())
@@ -766,7 +778,11 @@ fn window_diff(host: &[u8], core: &[u8], base: usize) -> String {
     format!("{n} bytes differ ({})", shown.join(", "))
 }
 
-fn cross_kernels(repo: &Path, present: &[(&str, &str)], required: usize) -> Result<Vec<String>, String> {
+fn cross_kernels(
+    repo: &Path,
+    present: &[(&str, &str)],
+    required: usize,
+) -> Result<Vec<String>, String> {
     let mut lines = Vec::new();
     for job in kernel_jobs() {
         let rom = (job.link)(repo)?;
@@ -790,10 +806,7 @@ fn cross_kernels(repo: &Path, present: &[(&str, &str)], required: usize) -> Resu
             let clear = *name == "snes9x";
             let run = run_core(Path::new(path), &rom, 0x0010, 1, 600, clear)?;
             if run.wram.len() < 0x0444 {
-                lines.push(format!(
-                    "{name} {} does not publish system RAM.",
-                    job.name
-                ));
+                lines.push(format!("{name} {} does not publish system RAM.", job.name));
                 continue;
             }
             window_agrees(&host.wram, &run.wram, &job, words).map_err(|err| {
@@ -825,13 +838,16 @@ fn exact_title(frame: &EmuFrame) -> Result<(), String> {
     picture_title(frame)?;
     let active = crop_black(frame);
     if (active.width, active.height) != (256, 224) {
-        return Err(format!("unexpected title dimensions {}x{}", active.width, active.height));
+        return Err(format!(
+            "unexpected title dimensions {}x{}",
+            active.width, active.height
+        ));
     }
-    const FIVE: [u8; 8] = [0x7e,0x40,0x40,0x7c,0x02,0x02,0x7c,0];
-    const A: [u8; 8] = [0x38,0x44,0x44,0x7c,0x44,0x44,0x44,0];
-    const TWO: [u8; 8] = [0x7c,0x04,0x04,0x7c,0x40,0x40,0x7c,0];
-    const L: [u8; 8] = [0x40,0x40,0x40,0x40,0x40,0x40,0x7c,0];
-    const M: [u8; 8] = [0x42,0x66,0x5a,0x42,0x42,0x42,0x42,0];
+    const FIVE: [u8; 8] = [0x7e, 0x40, 0x40, 0x7c, 0x02, 0x02, 0x7c, 0];
+    const A: [u8; 8] = [0x38, 0x44, 0x44, 0x7c, 0x44, 0x44, 0x44, 0];
+    const TWO: [u8; 8] = [0x7c, 0x04, 0x04, 0x7c, 0x40, 0x40, 0x7c, 0];
+    const L: [u8; 8] = [0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x7c, 0];
+    const M: [u8; 8] = [0x42, 0x66, 0x5a, 0x42, 0x42, 0x42, 0x42, 0];
     let title = [FIVE, A, TWO, TWO, L, M];
     for (i, &px) in active.rgb.iter().enumerate() {
         let (x, y) = (i % 256, i / 256);
@@ -839,10 +855,16 @@ fn exact_title(frame: &EmuFrame) -> Result<(), String> {
             let glyph = title[(x - 104) / 8];
             let mask = 0x80 >> (x % 8);
             let row = y - 104;
-            if glyph[row] & mask != 0 { is_cream(px) }
-            else if row > 0 && glyph[row - 1] & mask != 0 { is_shadow(px) }
-            else { is_field(px) }
-        } else { is_field(px) };
+            if glyph[row] & mask != 0 {
+                is_cream(px)
+            } else if row > 0 && glyph[row - 1] & mask != 0 {
+                is_shadow(px)
+            } else {
+                is_field(px)
+            }
+        } else {
+            is_field(px)
+        };
         if !matches {
             return Err(format!("title pixel differs at ({x},{y}): {px:?}"));
         }
@@ -865,10 +887,15 @@ pub fn snes9x_check(repo: &Path, core: &Path) -> Result<String, String> {
     cold(&rom)?;
     // Swap two title glyphs without changing the histogram or the reset path.
     let marker = b"5A22LM-BLANK";
-    let at = rom.windows(marker.len()).position(|w| w == marker).ok_or("missing title marker")?;
+    let at = rom
+        .windows(marker.len())
+        .position(|w| w == marker)
+        .ok_or("missing title marker")?;
     let mut wrong = rom.clone();
     let start = at.checked_sub(6).ok_or("missing title directory")?;
-    if wrong[start..at] != [1, 2, 3, 3, 4, 5] { return Err("unexpected title directory".into()); }
+    if wrong[start..at] != [1, 2, 3, 3, 4, 5] {
+        return Err("unexpected title directory".into());
+    }
     wrong.swap(start, start + 1);
     crate::sfc::fix_lorom_checksum(&mut wrong)?;
     crate::sfc::inspect(&wrong)?;
@@ -878,9 +905,15 @@ pub fn snes9x_check(repo: &Path, core: &Path) -> Result<String, String> {
     }
     let mut lines = vec![format!(
         "Snes9x core {}, default options, cold boot, ordinary WRAM, frame 8, title 5A22LM matched. ROM {}, swapped title {} rejected. Kernel cases use cleared WRAM.",
-        crate::sfc::sha256_hex(&core_bytes), crate::sfc::sha256_hex(&rom), crate::sfc::sha256_hex(&wrong)
+        crate::sfc::sha256_hex(&core_bytes),
+        crate::sfc::sha256_hex(&rom),
+        crate::sfc::sha256_hex(&wrong)
     )];
-    lines.extend(cross_kernels(repo, &[("snes9x", core.to_str().ok_or("invalid core path")?)], 1)?);
+    lines.extend(cross_kernels(
+        repo,
+        &[("snes9x", core.to_str().ok_or("invalid core path")?)],
+        1,
+    )?);
     lines.push(controller_check(repo, core, true)?);
     lines.push(crate::projection::synthetic_terminal(repo, core)?);
     Ok(lines.join("\n"))
@@ -2040,12 +2073,11 @@ fn run_loaded(
         unsafe { (loaded.fns.run)() };
         frames += 1;
         if let Some((addr, value)) = done {
-            match copy_wram(loaded) {
-                Ok(wram) => {
-                    if wram.get(addr).copied() == Some(value) {
-                        return Ok(finish(frames, wram));
-                    }
-                }
+            match with_wram(loaded, |bytes| {
+                (bytes.get(addr).copied() == Some(value)).then(|| bytes.to_vec())
+            }) {
+                Ok(Some(wram)) => return Ok(finish(frames, wram)),
+                Ok(None) => {}
                 Err(_) if frames == 1 => return Ok(finish(frames, Vec::new())),
                 Err(err) => return Err(err),
             }
@@ -2057,7 +2089,7 @@ fn run_loaded(
             tail_log()
         ));
     }
-    let wram = copy_wram(loaded).unwrap_or_default();
+    let wram = with_wram(loaded, |bytes| bytes.to_vec()).unwrap_or_default();
     Ok(finish(frames, wram))
 }
 
@@ -2105,21 +2137,21 @@ fn wipe_wram(loaded: &Loaded) {
     if data.is_null() || size < 128 * 1024 {
         return;
     }
-    unsafe { ptr::write_bytes(data.cast::<u8>(), 0, size) };
+    unsafe { ptr::write_bytes(data.cast::<u8>(), 0, 128 * 1024) };
 }
 
 fn hex_bytes(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02X}")).collect()
 }
 
-fn copy_wram(loaded: &Loaded) -> Result<Vec<u8>, String> {
+fn with_wram<T>(loaded: &Loaded, read: impl FnOnce(&[u8]) -> T) -> Result<T, String> {
     let data = unsafe { (loaded.fns.memory_data)(SYSTEM_RAM) };
     let size = unsafe { (loaded.fns.memory_size)(SYSTEM_RAM) };
     if data.is_null() || size < 0x0444 {
         return Err(format!("system RAM is unavailable ({size} bytes)"));
     }
-    let bytes = unsafe { std::slice::from_raw_parts(data as *const u8, size) };
-    Ok(bytes.to_vec())
+    let bytes = unsafe { std::slice::from_raw_parts(data as *const u8, size.min(128 * 1024)) };
+    Ok(read(bytes))
 }
 
 fn decode_pixels(format: u32, width: u32, height: u32, pixels: &[u8]) -> Vec<[u8; 3]> {
@@ -2385,7 +2417,9 @@ pub fn pad_live(repo: &Path) -> Result<String, String> {
             receipts.push(controller_check(repo, Path::new(path), name == "snes9x")?);
         }
     }
-    if receipts.len() < 2 { return Err("live pad verification requires two independent WRAM results".into()); }
+    if receipts.len() < 2 {
+        return Err("live pad verification requires two independent WRAM results".into());
+    }
     Ok(receipts.join("\n"))
 }
 
@@ -2404,28 +2438,46 @@ fn controller_check(repo: &Path, core: &Path, clear: bool) -> Result<String, Str
     }
     let rendered = drive(core, &composer, None, 64, clear, Some(pad_buttons))?;
     verify_pad_samples(&rendered.wram, run.frames)?;
-    if rendered.wram.get(0x10) != Some(&1) { return Err("composer did not finish".into()); }
+    if rendered.wram.get(0x10) != Some(&1) {
+        return Err("composer did not finish".into());
+    }
     let mut previous = 0;
     let mut events = Vec::new();
     for frame in run.frames - 16..run.frames {
         let buttons = pad_buttons(frame);
         let edge = buttons & !previous;
         previous = buttons;
-        if let Some(event) = [(8, 4), (7, 0), (6, 1), (5, 2), (4, 3)].iter()
-            .find_map(|&(bit, event)| (edge & (1 << bit) != 0).then_some(event)) {
+        if let Some(event) = [(8, 4), (7, 0), (6, 1), (5, 2), (4, 3)]
+            .iter()
+            .find_map(|&(bit, event)| (edge & (1 << bit) != 0).then_some(event))
+        {
             events.push(event);
         }
     }
     let (text, pixels) = crate::padbench::composed_picture(&composer, &rendered.wram, events)?;
     let frame = crop_black(rendered.frame.as_ref().ok_or("missing composer frame")?);
-    if (frame.width, frame.height) != (256, 224) { return Err("unexpected composer geometry".into()); }
+    if (frame.width, frame.height) != (256, 224) {
+        return Err("unexpected composer geometry".into());
+    }
     for (i, (&px, want)) in frame.rgb.iter().zip(pixels).enumerate() {
-        if !match want { 0 => is_field(px), 1 => is_cream(px), _ => is_gold(px) } {
-            return Err(format!("composer pixel differs at ({}, {})", i % 256, i / 256));
+        if !match want {
+            0 => is_field(px),
+            1 => is_cream(px),
+            _ => is_gold(px),
+        } {
+            return Err(format!(
+                "composer pixel differs at ({}, {})",
+                i % 256,
+                i / 256
+            ));
         }
     }
-    Ok(format!("{}: 16 consecutive JOY1 samples at frame {}, early read rejected, live prompt {text}, full framebuffer matched at frame 64, ROM {}",
-        core.display(), run.frames, crate::sfc::sha256_hex(&composer)))
+    Ok(format!(
+        "{}: 16 consecutive JOY1 samples at frame {}, early read rejected, live prompt {text}, full framebuffer matched at frame 64, ROM {}",
+        core.display(),
+        run.frames,
+        crate::sfc::sha256_hex(&composer)
+    ))
 }
 
 /// Compare the same 1024 absolute indexed loads at one code address in four

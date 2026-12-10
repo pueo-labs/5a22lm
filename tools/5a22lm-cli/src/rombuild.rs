@@ -101,13 +101,20 @@ pub fn build_blank(
 
 /// Publish only a complete file. Concurrent no-clobber builds cannot both win.
 pub(crate) fn publish_rom(out: &Path, rom: &[u8], force: bool) -> Result<(), String> {
-    let parent = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let parent = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     fs::create_dir_all(parent).map_err(|e| format!("create {}: {e}", parent.display()))?;
     let staging = crate::scratch::Scratch::in_dir(parent, "publish")?;
     let staged = staging.path().join("cart.sfc");
     fs::write(&staged, rom).map_err(|e| format!("stage ROM: {e}"))?;
-    if force { fs::rename(&staged, out) } else { fs::hard_link(&staged, out) }
-        .map_err(|e| format!("publish {}: {e}", out.display()))
+    if force {
+        fs::rename(&staged, out)
+    } else {
+        fs::hard_link(&staged, out)
+    }
+    .map_err(|e| format!("publish {}: {e}", out.display()))
 }
 
 pub(crate) fn diagnostic(

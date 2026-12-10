@@ -97,3 +97,14 @@ CI also assembles a complete cartridge from deterministic synthetic matrices and
 ### Player-paced editing
 
 The playable build waits indefinitely for Start, accepts up to three letters and acknowledges each edit with a VBlank tilemap transfer. The AS replay types A and S, erases S with B, retypes it and submits. QQ holds A twice with a release between presses. The two schedules submit at different frames. The synthetic terminal CI case uses ordinary emulator power-on WRAM. `build --target terminal` runs header preflight before publishing the finished file. The default, six-position output remains local in `build/terminal.sfc`.
+
+### Streaming receipts
+
+The first generated piece now publishes the complete result map. Subsequent pieces update the shadow at its saved cursor and DMA only the newly occupied words, including row-wrap padding when needed. The transfers start at VBlank, with HDMA disabled. A separate replay stops at the first visible piece and checks the whole framebuffer before the terminal can signal completion. The full run checks the final framebuffer, all layers, cache records, token CRCs and tool decisions. The Rust frontend borrows emulator WRAM to poll a completion byte and copies the snapshot only when the byte matches.
+
+| Input | Start supplied before frame (zero based) | First visible piece | SlowROM frames from supplied Start | FastROM frames from supplied Start |
+| --- | ---: | --- | ---: | ---: |
+| AS | 110 | AR | 2514 | 2097 |
+| QQ | 80 | U | 2519 | 2102 |
+
+T1/T2 matched on the six-position runs. Both Mesen-S and Snes9x returned the same frame counts per mapping. Counts end at the first checked framebuffer, including polling, prefill, inference and display. SlowROM SHA-256 is `94cdbb762fd5065aa44df9f347da07849bba266047147f7d294ca3d540c5351e`. FastROM is `a2df33bf21de6f3275e5e48cc580c21fa4075ef5ad28f92d2d39098e2c302f63`. These emulator frame counts leave a substantial wait after Start. Avoiding prompt-only classifier work and improving the measured matrix kernel are relevant next experiments.

@@ -298,6 +298,7 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
     ldx #$01ff
     txs
 .ifdef TERMINAL_INPUT
+    stz a:$1f42
     lda #0
     tcd
     jsl f:$0e8000

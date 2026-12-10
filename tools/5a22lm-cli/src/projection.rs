@@ -462,8 +462,12 @@ fn assemble(
             .ok_or_else(|| "projection path is not UTF-8".to_string())
     }
     let mut args = vec!["--cpu", "65816", "-I", path(&inc)?, "-o", path(&obj)?];
-    if live && layer == Some(0) { args.extend(["-D", "TERMINAL_INPUT"]); }
-    if live && layer == Some(4) { args.extend(["-D", "TERMINAL_OUTPUT"]); }
+    if live && layer == Some(0) {
+        args.extend(["-D", "TERMINAL_INPUT"]);
+    }
+    if live && layer == Some(4) {
+        args.extend(["-D", "TERMINAL_OUTPUT"]);
+    }
     if tools_only {
         args.extend(["-D", "TOOL_ONLY"]);
     }
@@ -699,13 +703,20 @@ fn forward_image(
     };
     let mut rom = pack.image.clone();
     if let Some(tok) = keyboard {
-        if !(6..=16).contains(&positions) { return Err("live keyboard needs 6 to 16 positions".into()); }
-        let mut pad = crate::padbench::link_screen(repo, &["LIVE_PAD", "LIVE_COMPOSE", "TERMINAL_INPUT"])?;
+        if !(6..=16).contains(&positions) {
+            return Err("live keyboard needs 6 to 16 positions".into());
+        }
+        let mut pad =
+            crate::padbench::link_screen(repo, &["LIVE_PAD", "LIVE_COMPOSE", "TERMINAL_INPUT"])?;
         crate::padbench::install_display_pieces(&mut pad, tok)?;
         let encoder = crate::tokenizer_cart::live_image(repo, tok)?;
         for (bank, code) in [(14, pad), (15, encoder)] {
             let block = &mut rom[bank * 32768..(bank + 1) * 32768];
-            if pack.offsets.values().any(|&offset| offset / 32768 == bank) || block.iter().any(|&b| b != 0xff) { return Err(format!("keyboard code overlaps data bank {bank}")); }
+            if pack.offsets.values().any(|&offset| offset / 32768 == bank)
+                || block.iter().any(|&b| b != 0xff)
+            {
+                return Err(format!("keyboard code overlaps data bank {bank}"));
+            }
             block.copy_from_slice(&code);
         }
     }
@@ -908,34 +919,62 @@ fn verify_tool_trace(wram: &[u8], choices: &[(usize, i32)]) -> Result<(), String
 
 pub(crate) fn build_terminal(repo: &Path, args: &[String]) -> Result<String, String> {
     let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/terminal.sfc"));
-    if out.extension().and_then(|s| s.to_str()) != Some("sfc") { return Err("terminal output must end in .sfc".into()); }
+    if out.extension().and_then(|s| s.to_str()) != Some("sfc") {
+        return Err("terminal output must end in .sfc".into());
+    }
     let fast = args.iter().any(|s| s == "--fastrom");
     let count = if args.iter().any(|s| s == "--count") {
-        crate::flag_value(args, "--count").and_then(|s| s.parse::<u8>().ok())
-            .filter(|n| (6..=16).contains(n)).ok_or("--count expects 6 through 16")?
-    } else { 6 };
+        crate::flag_value(args, "--count")
+            .and_then(|s| s.parse::<u8>().ok())
+            .filter(|n| (6..=16).contains(n))
+            .ok_or("--count expects 6 through 16")?
+    } else {
+        6
+    };
     let model = flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
     let tok = flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
     if args.iter().any(|s| s == "--dry-run") {
         convert::convert_stock(&model, &tok, &out, false, true)?;
-        return Ok(format!("dry-run terminal, {count} positions -> {}", out.display()));
+        return Ok(format!(
+            "dry-run terminal, {count} positions -> {}",
+            out.display()
+        ));
     }
     let temp = Scratch::new("terminal")?;
     convert::convert_stock(&model, &tok, temp.path(), false, false)?;
     let pack = layout::from_tables(temp.path())?;
     let tokenizer = crate::ref_model::Tokenizer::load(&temp.path().join("tokenizer.bin"))?;
     let rows = crate::tools::dispatch_rows(&tokenizer)?;
-    let rom = forward_image(repo, temp.path(), &pack, fast, &rows, ForwardMode::Keyboard { positions: count, tokenizer: &tokenizer })?;
+    let rom = forward_image(
+        repo,
+        temp.path(),
+        &pack,
+        fast,
+        &rows,
+        ForwardMode::Keyboard {
+            positions: count,
+            tokenizer: &tokenizer,
+        },
+    )?;
     sfc::preflight(&rom)?;
     crate::rombuild::publish_rom(&out, &rom, args.iter().any(|s| s == "--force"))?;
-    Ok(format!("{}: {} bytes, {count} positions, SHA-256 {}", out.display(), rom.len(), sfc::sha256_hex(&rom)))
+    Ok(format!(
+        "{}: {} bytes, {count} positions, SHA-256 {}",
+        out.display(),
+        rom.len(),
+        sfc::sha256_hex(&rom)
+    ))
 }
 
 pub fn sequence(repo: &Path, args: &[String]) -> Result<String, String> {
     if args.iter().any(|s| s == "--live-pad") {
         // Only A is held across two frames in each cycle. Each new edge
         // commits Q at the initial cursor, exercising held-button debounce.
-        let only_a = |frame: u32| match frame { 15..=22 | 45..=53 => 1 << 8, 80..=83 => 1 << 3, _ => 0 };
+        let only_a = |frame: u32| match frame {
+            15..=22 | 45..=53 => 1 << 8,
+            80..=83 => 1 << 3,
+            _ => 0,
+        };
         let first = sequence_case(repo, args, Some(("AS", editor_buttons)))?;
         let second = sequence_case(repo, args, Some(("QQ", only_a)))?;
         return Ok(format!("{first}\n{second}"));
@@ -945,20 +984,26 @@ pub fn sequence(repo: &Path, args: &[String]) -> Result<String, String> {
 
 fn editor_buttons(frame: u32) -> u16 {
     match frame {
-        15..=19 => 1 << 5,                   // Down to A.
+        15..=19 => 1 << 5,                     // Down to A.
         30..=37 | 60..=65 | 90..=96 => 1 << 8, // Type A, S, then replace S.
-        45..=50 => 1 << 7,                   // Right to S.
-        75..=80 => 1,                        // B erases the last letter.
-        110..=114 => 1 << 3,                 // Start submits.
+        45..=50 => 1 << 7,                     // Right to S.
+        75..=80 => 1,                          // B erases the last letter.
+        110..=114 => 1 << 3,                   // Start submits.
         _ => 0,
     }
 }
 
 type KeyboardReplay = (&'static str, fn(u32) -> u16);
 
-fn sequence_case(repo: &Path, args: &[String], replay: Option<KeyboardReplay>) -> Result<String, String> {
+fn sequence_case(
+    repo: &Path,
+    args: &[String],
+    replay: Option<KeyboardReplay>,
+) -> Result<String, String> {
     let live = replay.is_some();
-    if live && args.iter().any(|s| s == "--prompt") { return Err("--live-pad takes controller input, omit --prompt".into()); }
+    if live && args.iter().any(|s| s == "--prompt") {
+        return Err("--live-pad takes controller input, omit --prompt".into());
+    }
     let count = match args.iter().position(|a| a == "--count") {
         Some(i) => args
             .get(i + 1)
@@ -976,7 +1021,9 @@ fn sequence_case(repo: &Path, args: &[String], replay: Option<KeyboardReplay>) -
     convert::convert_stock(&model, &tok, dir.path(), false, false)?;
     let pack = layout::from_tables(dir.path())?;
     let tokenizer = crate::ref_model::Tokenizer::load(&dir.path().join("tokenizer.bin"))?;
-    let prompt = if let Some((text, _)) = replay { tokenizer.encode(text, true, false) } else if let Some(i) = args.iter().position(|a| a == "--prompt") {
+    let prompt = if let Some((text, _)) = replay {
+        tokenizer.encode(text, true, false)
+    } else if let Some(i) = args.iter().position(|a| a == "--prompt") {
         tokenizer.encode(args.get(i + 1).ok_or("--prompt needs text")?, true, false)
     } else {
         vec![1]
@@ -1008,8 +1055,17 @@ fn sequence_case(repo: &Path, args: &[String], replay: Option<KeyboardReplay>) -
             &pack,
             fast,
             &dispatch,
-            if live { ForwardMode::Keyboard { positions: count, tokenizer: &tokenizer } }
-            else { ForwardMode::Sequence { positions: count, prompt: &prompt } },
+            if live {
+                ForwardMode::Keyboard {
+                    positions: count,
+                    tokenizer: &tokenizer,
+                }
+            } else {
+                ForwardMode::Sequence {
+                    positions: count,
+                    prompt: &prompt,
+                }
+            },
         )?;
         let mode = if fast { "FastROM" } else { "SlowROM" };
         if !live {
@@ -1045,8 +1101,17 @@ fn sequence_case(repo: &Path, args: &[String], replay: Option<KeyboardReplay>) -
         if live || args.iter().any(|a| a == "--emu") {
             let mut cores = 0;
             for &(name, path) in emu::CORES {
-                if !Path::new(path).is_file() || (live && name == "bsnes") { continue; }
-                let run = emu::drive(Path::new(path), &rom, Some((0x10, 1)), 1500 * u32::from(count), !live && name == "snes9x", replay.map(|(_, buttons)| buttons))?;
+                if !Path::new(path).is_file() || (live && name == "bsnes") {
+                    continue;
+                }
+                let run = emu::drive(
+                    Path::new(path),
+                    &rom,
+                    Some((0x10, 1)),
+                    1500 * u32::from(count),
+                    !live && name == "snes9x",
+                    replay.map(|(_, buttons)| buttons),
+                )?;
                 if run.wram.is_empty() {
                     continue;
                 }
@@ -1055,23 +1120,54 @@ fn sequence_case(repo: &Path, args: &[String], replay: Option<KeyboardReplay>) -
                 verify_layer_trace(&run.wram, &residuals, &ids, prompt.len())?;
                 if let Some((text, _)) = replay {
                     if run.wram.get(0x1f70..0x1f72) != Some(&(text.len() as u16).to_le_bytes())
-                        || run.wram.get(0x1f72..0x1f72+text.len()) != Some(text.as_bytes()) {
+                        || run.wram.get(0x1f72..0x1f72 + text.len()) != Some(text.as_bytes())
+                    {
                         return Err(format!("{name} keyboard text differs"));
                     }
                     for (i, &id) in prompt.iter().enumerate() {
-                        if run.wram.get(0x1f76+2*i..0x1f78+2*i) != Some(&(id as u16).to_le_bytes()) {
+                        if run.wram.get(0x1f76 + 2 * i..0x1f78 + 2 * i)
+                            != Some(&(id as u16).to_le_bytes())
+                        {
                             return Err(format!("{name} keyboard tokenizer ID {i} differs"));
                         }
                     }
+                    let first_index = prompt.len() - 1;
+                    let first_text = tokenizer.decode(prompt[first_index], ids[first_index]);
+                    let partial = emu::drive(
+                        Path::new(path),
+                        &rom,
+                        Some((0x1f42, 1)),
+                        1500 * u32::from(count),
+                        false,
+                        replay.map(|(_, buttons)| buttons),
+                    )?;
+                    if partial.wram.get(0x10) == Some(&1) || partial.frames >= run.frames {
+                        return Err(format!("{name} first fragment did not precede completion"));
+                    }
+                    emu::terminal_picture(
+                        partial.frame.as_ref().ok_or("missing first fragment")?,
+                        text,
+                        &first_text,
+                    )?;
+                    let submit_frame = if text == "AS" { 110 } else { 80 };
+                    lines.push(format!("{mode} {name}: T1/T2 matched, first decoded piece {first_text:?} visible by emulator frame {}, Start supplied at zero-based frame {submit_frame}", partial.frames));
                     let mut decoded = String::new();
                     let mut previous = *prompt.last().ok_or("missing prompt")?;
-                    for &id in &ids[prompt.len()-1..] {
-                        if id != 1 && id != 2 { decoded.push_str(&tokenizer.decode(previous, id)); }
+                    for &id in &ids[prompt.len() - 1..] {
+                        if id != 1 && id != 2 {
+                            decoded.push_str(&tokenizer.decode(previous, id));
+                        }
                         previous = id;
                     }
-                    emu::terminal_picture(run.frame.as_ref().ok_or("missing terminal frame")?, text, &decoded)?;
+                    emu::terminal_picture(
+                        run.frame.as_ref().ok_or("missing terminal frame")?,
+                        text,
+                        &decoded,
+                    )?;
                     lines.push(format!("{mode} {name}: keyboard {text}, decoded {decoded:?} framebuffer matched, cartridge prefix {prompt:?}, continuation {:?}, ROM {}", &ids[prompt.len()-1..], sfc::sha256_hex(&rom)));
-                } else { lines.push(format!("{mode} {name}: matched")); }
+                } else {
+                    lines.push(format!("{mode} {name}: matched"));
+                }
                 cores += 1;
             }
             if cores < 2 {
@@ -1112,14 +1208,28 @@ pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, Str
     let pack = synthetic_pack(scratch.path())?;
     // Long pieces exercise wrapping, spaces and the fallback glyph even
     // with only three generated IDs. Reserve single-letter keyboard inputs.
-    let mut vocab: Vec<_> = (0..512).map(|i| format!("ring {i} bell ").into_bytes()).collect();
+    let mut vocab: Vec<_> = (0..512)
+        .map(|i| format!("ring {i} bell ").into_bytes())
+        .collect();
     for (id, text) in [(400, " "), (401, "A"), (402, "S")] {
         vocab[id] = text.as_bytes().to_vec();
     }
-    let tok = crate::ref_model::Tokenizer { vocab, scores: vec![1.0; 512] };
+    let tok = crate::ref_model::Tokenizer {
+        vocab,
+        scores: vec![1.0; 512],
+    };
     let dispatch = [0, 7, 511, 200, 4];
-    let rom = forward_image(repo, scratch.path(), &pack, false, &dispatch,
-        ForwardMode::Keyboard { positions: 6, tokenizer: &tok })?;
+    let rom = forward_image(
+        repo,
+        scratch.path(),
+        &pack,
+        false,
+        &dispatch,
+        ForwardMode::Keyboard {
+            positions: 6,
+            tokenizer: &tok,
+        },
+    )?;
     let prompt = tok.encode("AS", true, false);
     let mut model = IntTransformer::load(scratch.path())?;
     let mut ids = Vec::new();
@@ -1134,18 +1244,48 @@ pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, Str
         ids.push(next);
         choices.push(crate::tools::rank_dispatch(&logits, &dispatch)?);
     }
-    let run = emu::drive(core, &rom, Some((0x10, 1)), 9000, false, Some(editor_buttons))?;
+    let run = emu::drive(
+        core,
+        &rom,
+        Some((0x10, 1)),
+        9000,
+        false,
+        Some(editor_buttons),
+    )?;
     verify_sequence(&run.wram, &ids, &model.pack_prefix_kv(6)?, &logits)?;
     verify_tool_trace(&run.wram, &choices)?;
     let crc = verify_layer_trace(&run.wram, &residuals, &ids, prompt.len())?;
-    let output = &ids[prompt.len()-1..];
-    let text: String = output.iter().map(|&id| tok.decode(0,id)).collect();
-    let frame = run.frame.as_ref().ok_or("missing synthetic terminal framebuffer")?;
+    let output = &ids[prompt.len() - 1..];
+    let text: String = output.iter().map(|&id| tok.decode(0, id)).collect();
+    let partial = emu::drive(
+        core,
+        &rom,
+        Some((0x1f42, 1)),
+        9000,
+        false,
+        Some(editor_buttons),
+    )?;
+    if partial.wram.get(0x10) == Some(&1) || partial.frames >= run.frames {
+        return Err("synthetic terminal did not stream an intermediate frame".into());
+    }
+    emu::terminal_picture(
+        partial.frame.as_ref().ok_or("missing intermediate frame")?,
+        "AS",
+        &tok.decode(0, output[0]),
+    )?;
+    let frame = run
+        .frame
+        .as_ref()
+        .ok_or("missing synthetic terminal framebuffer")?;
     emu::terminal_picture(frame, "AS", &text)?;
     if emu::terminal_picture(frame, "QQ", &text).is_ok() {
         return Err("synthetic terminal accepted a stale prompt".into());
     }
-    Ok(format!("Synthetic terminal ROM {} frame {}: AS, prefix {prompt:?}, generated {output:?}, CRC {crc:04X}, decoded {text:?}; five layers, cache, logits and framebuffer matched", sfc::sha256_hex(&rom), run.frames))
+    Ok(format!(
+        "Synthetic terminal ROM {} frame {}: AS, prefix {prompt:?}, generated {output:?}, CRC {crc:04X}, decoded {text:?}; five layers, cache, logits and framebuffer matched",
+        sfc::sha256_hex(&rom),
+        run.frames
+    ))
 }
 
 pub fn first_token(repo: &Path, args: &[String]) -> Result<String, String> {

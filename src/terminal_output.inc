@@ -11,6 +11,23 @@
     .i16
     lda #0
     tcd
+    lda a:$1f42
+    beq @first
+    lda f:$7e27f0
+    tax
+    sta a:$6c
+    lda f:$7e27f2
+    sta a:$64
+    lda a:$1f46
+    dec a
+    dec a
+    asl a
+    tay
+    lda a:$1f50,y
+    sta a:$68
+    bra @token
+@first:
+    lda #0
     ldx #0
 @clear:
     sta f:$7e2800,x
@@ -34,15 +51,7 @@
     inx
     bra @prompt
 @answer:
-    lda a:$1f4e
-    dec a
-    asl a
-    sta a:$60
-    lda a:$1f46
-    asl a
-    sta a:$62
     stz a:$64
-    ; Save the previous input ID for BOS space handling.
     lda a:$1f4e
     dec a
     asl a
@@ -51,11 +60,13 @@
     sta a:$68
     ldx #386
 @token:
-    ldy a:$60
-    cpy a:$62
-    beq @upload
+    cpx #1410
+    bcs @upload
+    lda a:$1f46
+    dec a
+    asl a
+    tay
     lda a:$1f50,y
-    sta a:$6a
     asl a
     tay
     lda display_offsets,y
@@ -63,7 +74,7 @@
     lda display_pieces,y
     and #255
     sta a:$66
-    beq @next
+    beq @upload
     lda a:$68
     cmp #1
     bne @letter
@@ -74,7 +85,7 @@
     dec a:$66
 @letter:
     lda a:$66
-    beq @next
+    beq @upload
     iny
     lda display_pieces,y
     and #255
@@ -94,13 +105,24 @@
 @more:
     dec a:$66
     bra @letter
-@next:
-    lda a:$6a
-    sta a:$68
-    inc a:$60
-    inc a:$60
-    bra @token
 @upload:
+    txa
+    sta f:$7e27f0
+    lda a:$64
+    sta f:$7e27f2
+    lda a:$1f42
+    bne @delta
+    stz a:$6c
+    lda #2048
+    bra @size
+@delta:
+    txa
+    sec
+    sbc a:$6c
+    bne @size
+    jmp @presented
+@size:
+    sta a:$6e
     sep #$20
     .a8
 @wait_visible:
@@ -110,8 +132,9 @@
     lda a:$4212
     bpl @wait_blank
     lda #$80
-    sta INIDISP
     sta VMAIN
+    lda a:$1f42
+    bne @map
     ; Tile 27 is a question mark for pieces outside the compact alphabet.
     lda #$d8
     sta VMADD
@@ -125,17 +148,25 @@
     iny
     cpy #8
     bne @glyph
-    stz VMADD
-    stz VMADD+1
+@map:
+    rep #$20
+    .a16
+    lda a:$6c
+    lsr a
+    sta VMADD
+    sep #$20
+    .a8
     lda #1
     sta a:$4300
     lda #$18
     sta a:$4301
     rep #$20
     .a16
-    lda #$2800
+    lda a:$6c
+    clc
+    adc #$2800
     sta a:$4302
-    lda #2048
+    lda a:$6e
     sta a:$4305
     sep #$20
     .a8
@@ -143,10 +174,8 @@
     sta a:$4304
     lda #1
     sta a:$420b
-    lda #$0f
-    sta INIDISP
     ; Let a full visible field present the result before publishing done.
-    ldy #2
+    ldy #1
 @visible:
     lda a:$4212
     bmi @visible
@@ -155,6 +184,10 @@
     bpl @vblank
     dey
     bne @visible
+@presented:
+    rep #$20
+    .a16
+    inc a:$1f42
     pld
     plb
     rtl
