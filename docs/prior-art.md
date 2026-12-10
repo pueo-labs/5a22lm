@@ -28,3 +28,9 @@ We found no SNES handwritten-digit or other image-classification network on a 65
 - **Measuring time on the console** by latching the PPU H/V counters (`$2137`, then `$213C/$213D`) and measuring the frame length instead of assuming it (D7).
 - **Narrow index registers and a wide accumulator** on the 65816 (8-bit index, 16-bit accumulate) because a 16-bit index costs an extra cycle on `abs,Y` ([reported]; consistent with the datasheet's addressing-mode note "add 1 cycle for indexing across page boundaries, or write, or X=0").
 - **The Mode 7 multiplier works with the screen on**, reported as costing nothing against forced blank. SNESdev only says it cannot be used while Mode 7 is rendering; D3 keeps the stricter latch rules.
+
+## Experiments for the first packed token
+
+The NES sibling compares layer activations as well as token IDs. For the SNES port, retain the first differing layer, position and element in the receipt. A matching greedy token alone can hide a changed logit. Use the published checkpoint and the local Rust reference for that comparison. [ricohlm verification](https://github.com/pueo-labs/ricohlm)
+
+The elya-snes authors identify operand traffic as a significant cost on their ternary model. Test that hypothesis on our int8 rows by holding the operands, row results and interrupt policy fixed while moving code and data between the slow and fast mappings. Record fetch addresses, useful bytes and complete row time. Our different checkpoint, precision and vocabulary require a separate throughput measurement. [elya-snes experiments](https://github.com/Scottcjn/elya-snes)

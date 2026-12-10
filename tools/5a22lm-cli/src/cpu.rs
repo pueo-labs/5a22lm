@@ -34,6 +34,34 @@ pub struct Cpu {
     pub clocks: u64,
     memsel: bool,
     pub steps: u32,
+    trace: bool,
+    trace_op: u8,
+    trace_op_bank: u8,
+    trace_op_pc: u16,
+    /// ROM data reads. Instruction fetches are not included. Empty unless
+    /// `run_traced` was used. Recording does not change `clocks`.
+    pub(crate) rom_reads: Vec<RomDataRead>,
+    /// Writes of `$420D`. Empty unless `run_traced` was used.
+    pub(crate) memsel_writes: Vec<MemselWrite>,
+}
+
+/// One data read from ROM, with the opcode that issued it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RomDataRead {
+    pub op: u8,
+    pub op_bank: u8,
+    pub op_addr: u16,
+    pub bank: u8,
+    pub addr: u16,
+}
+
+/// One write of `MEMSEL` at `$420D`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MemselWrite {
+    pub op: u8,
+    pub op_bank: u8,
+    pub op_addr: u16,
+    pub value: u8,
 }
 
 fn system_bank(bank: u8) -> bool {
@@ -58,6 +86,16 @@ pub struct RunOptions {
 
 impl Cpu {
     pub fn run(rom: &[u8], opts: &RunOptions) -> Result<Cpu, String> {
+        Self::run_inner(rom, opts, false)
+    }
+
+    /// Same run as `run`, and it also records ROM data reads and `$420D` writes.
+    /// Instruction fetches are not recorded. `clocks` matches `run`.
+    pub(crate) fn run_traced(rom: &[u8], opts: &RunOptions) -> Result<Cpu, String> {
+        Self::run_inner(rom, opts, true)
+    }
+
+    fn run_inner(rom: &[u8], opts: &RunOptions, trace: bool) -> Result<Cpu, String> {
         if rom.len() != 32 * 1024 {
             return Err(format!("bench ROM is {} bytes, expected 32768", rom.len()));
         }
@@ -78,6 +116,12 @@ impl Cpu {
             clocks: 0,
             memsel: false,
             steps: 0,
+            trace,
+            trace_op: 0,
+            trace_op_bank: 0,
+            trace_op_pc: 0,
+            rom_reads: Vec::new(),
+            memsel_writes: Vec::new(),
         };
         if opts.fast {
             cpu.wram[0x000E] = 1;
@@ -180,10 +224,25 @@ impl Cpu {
     }
 
     fn read(&mut self, bank: u8, addr: u16) -> Result<u8, String> {
+        self.read_bus(bank, addr, true)
+    }
+
+    fn read_bus(&mut self, bank: u8, addr: u16, data: bool) -> Result<u8, String> {
         self.charge(bank, addr);
         match self.region(bank, addr)? {
             Region::Wram(i) => Ok(self.wram[i]),
-            Region::Rom(i) => Ok(self.rom[i]),
+            Region::Rom(i) => {
+                if self.trace && data {
+                    self.rom_reads.push(RomDataRead {
+                        op: self.trace_op,
+                        op_bank: self.trace_op_bank,
+                        op_addr: self.trace_op_pc,
+                        bank,
+                        addr,
+                    });
+                }
+                Ok(self.rom[i])
+            }
             Region::Ppu(a) => Ok(self.latch.read_product_byte(a).unwrap_or(0)),
             Region::CpuReg(_) => Ok(0),
         }
@@ -197,7 +256,17 @@ impl Cpu {
                 return Err(format!("write to ROM ${bank:02X}:{addr:04X}"));
             }
             Region::Ppu(a) => self.latch.write(a, value),
-            Region::CpuReg(0x420D) => self.memsel = value & 1 != 0,
+            Region::CpuReg(0x420D) => {
+                if self.trace {
+                    self.memsel_writes.push(MemselWrite {
+                        op: self.trace_op,
+                        op_bank: self.trace_op_bank,
+                        op_addr: self.trace_op_pc,
+                        value,
+                    });
+                }
+                self.memsel = value & 1 != 0;
+            }
             Region::CpuReg(_) => {}
         }
         Ok(())
@@ -206,7 +275,7 @@ impl Cpu {
     fn fetch(&mut self) -> Result<u8, String> {
         let bank = self.pbr;
         let addr = self.pc;
-        let byte = self.read(bank, addr)?;
+        let byte = self.read_bus(bank, addr, false)?;
         self.pc = self.pc.wrapping_add(1);
         Ok(byte)
     }
@@ -241,19 +310,21 @@ impl Cpu {
     }
 
     fn nmi(&mut self) -> Result<(), String> {
-        if self.flag(FLAG_I) {
-            return Ok(());
-        }
-        let pbr = self.pbr;
-        let pc = self.pc;
-        let p = self.p;
-        self.push8(pbr)?;
-        self.push16(pc)?;
-        self.push8(p)?;
+        // The injected edge represents an already asserted NMI. I masks IRQ only.
+        let vector = if self.e {
+            0xFFFA
+        } else {
+            self.push8(self.pbr)?;
+            0xFFEA
+        };
+        self.push16(self.pc)?;
+        let saved_p = if self.e { self.p & !0x10 } else { self.p };
+        self.push8(saved_p)?;
         self.set_flag(FLAG_I, true);
+        self.set_flag(FLAG_D, false);
         self.pbr = 0;
-        let lo = self.read(0, 0xFFEA)?;
-        let hi = self.read(0, 0xFFEB)?;
+        let lo = self.read(0, vector)?;
+        let hi = self.read(0, vector + 1)?;
         self.pc = u16::from_le_bytes([lo, hi]);
         Ok(())
     }
@@ -552,6 +623,11 @@ impl Cpu {
         let op_pc = self.pc;
         let op_bank = self.pbr;
         let op = self.fetch()?;
+        if self.trace {
+            self.trace_op = op;
+            self.trace_op_bank = op_bank;
+            self.trace_op_pc = op_pc;
+        }
         let fail = |this: &Self, detail: &str| {
             let at = if op_pc >= 0x8000 {
                 usize::from(op_pc - 0x8000)
@@ -968,6 +1044,30 @@ mod tests {
         assert_eq!(cpu.wram[0x01AA], 0x00);
         assert_eq!(word(0x0406), 0x0034);
         assert_eq!(word(0x0408), 0x0034);
+    }
+
+    #[test]
+    fn nmi_with_irq_mask_set_returns_to_interrupted_program() {
+        for (step, vector) in [(1, 0x7FFA), (3, 0x7FEA)] {
+            let mut rom = vec![0u8; 32 * 1024];
+            // SEI, CLC, XCE, LDA #1, STA $0010 (done).
+            rom[..8].copy_from_slice(&[0x78, 0x18, 0xFB, 0xA9, 1, 0x8D, 0x10, 0]);
+            // Preserve A, store a handler marker, restore A, RTI.
+            rom[0x100..0x108].copy_from_slice(&[0x48, 0xA9, 7, 0x8D, 0x11, 0, 0x68, 0x40]);
+            rom[0x7FFC..0x7FFE].copy_from_slice(&0x8000u16.to_le_bytes());
+            rom[vector..vector + 2].copy_from_slice(&0x8100u16.to_le_bytes());
+            let cpu = Cpu::run(
+                &rom,
+                &RunOptions {
+                    fast: false,
+                    nmi_at: Some(step),
+                    bad_nmi: false,
+                },
+            )
+            .unwrap();
+            assert_eq!(&cpu.wram[0x10..0x12], &[1, 7]);
+            assert_eq!(cpu.sp, 0x01FF);
+        }
     }
 
     fn run_dbr_store(bank: u8) -> Cpu {

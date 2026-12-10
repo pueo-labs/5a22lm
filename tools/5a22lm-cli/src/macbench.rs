@@ -15,6 +15,8 @@
 //! `FIELD` builds an image that reads `$213F` after each latch's four counter
 //! bytes and stores that byte beside the latch. The default image does not
 //! read `$213F`. The host core returns 0 for that register.
+//! A traced run records each ROM data read and each `$420D` write. The record
+//! does not change the host bus clocks.
 
 use std::fs;
 use std::path::Path;
@@ -65,8 +67,8 @@ pub fn check(repo: &Path) -> Result<String, String> {
         ));
     }
     let cases = directory(&rom)?;
-    let slow = run(&rom, false)?;
-    let fast = run(&rom, true)?;
+    let slow = traced_matrix(&rom, false)?;
+    let fast = traced_matrix(&rom, true)?;
     if fast.clocks >= slow.clocks {
         return Err(format!(
             "FastROM host clocks {} are not below SlowROM {}",
@@ -74,7 +76,9 @@ pub fn check(repo: &Path) -> Result<String, String> {
         ));
     }
     check_rows(&cases, &slow.wram)?;
-    check_nmi(&rom)?;
+    check_rows(&cases, &fast.wram)?;
+    check_nmi(&rom, false, slow.steps)?;
+    check_nmi(&rom, true, fast.steps)?;
     Ok(format!(
         "mac-check: {} rows match the integer dot product on the 65816 core (SlowROM {} host clocks, FastROM {} host clocks, bus model only); a flag-only NMI preserved them and a latch write in NMI changed a row",
         cases.len(),
@@ -198,6 +202,7 @@ fn directory(rom: &[u8]) -> Result<Vec<Case>, String> {
     Ok(cases)
 }
 
+#[cfg(test)]
 fn run(rom: &[u8], fast: bool) -> Result<Cpu, String> {
     Cpu::run(
         rom,
@@ -207,6 +212,45 @@ fn run(rom: &[u8], fast: bool) -> Result<Cpu, String> {
             bad_nmi: false,
         },
     )
+}
+
+// Verify the bus addresses of the instructions that load the synthetic rows.
+fn traced_matrix(rom: &[u8], fast: bool) -> Result<Cpu, String> {
+    let cpu = Cpu::run_traced(
+        rom,
+        &RunOptions {
+            fast,
+            nmi_at: None,
+            bad_nmi: false,
+        },
+    )?;
+    let bank = if fast { 0x80 } else { 0 };
+    if cpu.rom_reads.is_empty() {
+        return Err("matrix trace has no ROM data reads".into());
+    }
+    for read in &cpu.rom_reads {
+        if read.op_bank != bank
+            || read.bank != bank
+            || read.addr < 0x8000
+            || !matches!(read.op, 0xAE | 0xAC | 0xB9)
+            || read
+                .op_addr
+                .checked_sub(0x8000)
+                .and_then(|pc| rom.get(usize::from(pc)))
+                != Some(&read.op)
+        {
+            return Err(format!("unexpected matrix read {read:?}"));
+        }
+    }
+    if cpu.memsel_writes.len() != usize::from(fast) {
+        return Err(format!("unexpected MEMSEL writes {:?}", cpu.memsel_writes));
+    }
+    for write in &cpu.memsel_writes {
+        if write.op != 0x8D || write.op_bank != 0 || write.op_addr < 0x8000 || write.value != 1 {
+            return Err(format!("unexpected MEMSEL setup {write:?}"));
+        }
+    }
+    Ok(cpu)
 }
 
 fn check_rows(cases: &[Case], wram: &[u8]) -> Result<(), String> {
@@ -277,23 +321,26 @@ fn expect_unused(index: usize, got: &Pass) -> Result<(), String> {
     Ok(())
 }
 
-fn check_nmi(rom: &[u8]) -> Result<(), String> {
+fn check_nmi(rom: &[u8], fast: bool, steps: u32) -> Result<(), String> {
     let cases = directory(rom)?;
     let mut diverged = false;
-    for step in [400u32, 2_000, 8_000, 20_000] {
+    for step in [400u32, 2_000, 8_000, steps - 1] {
         let good = Cpu::run(
             rom,
             &RunOptions {
-                fast: false,
+                fast,
                 nmi_at: Some(step),
                 bad_nmi: false,
             },
         )?;
+        if good.wram[0x0011] != 1 {
+            return Err(format!("injected NMI did not run at step {step}"));
+        }
         check_rows(&cases, &good.wram)?;
         let bad = Cpu::run(
             rom,
             &RunOptions {
-                fast: false,
+                fast,
                 nmi_at: Some(step),
                 bad_nmi: true,
             },
@@ -393,5 +440,224 @@ mod tests {
         assert_eq!(cases.len(), 10);
         assert!(link_bench(&repo, true, None, true).is_err());
         assert!(link_bench(&repo, false, Some(SPIN_COUNTS[0]), true).is_err());
+    }
+
+    #[test]
+    fn weight_reads_use_the_table_addresses_and_memsel_follows_the_bank() {
+        let repo = repo_root_from_manifest();
+        let rom = link_bench(&repo, false, None, false).unwrap();
+        let fast_rom = link_bench(&repo, true, None, false).unwrap();
+        let slow = trace_image(&rom, false, 0x00, 0);
+        let mail = trace_image(&rom, true, 0x80, 1);
+        let forced = trace_image(&fast_rom, false, 0x80, 1);
+        assert_eq!(mail.rom_reads.len(), slow.rom_reads.len());
+        for (left, right) in slow.rom_reads.iter().zip(&mail.rom_reads) {
+            assert_eq!(left.op, right.op);
+            assert_eq!(left.addr, right.addr);
+            assert_eq!(right.bank, 0x80);
+        }
+        assert_eq!(forced.rom_reads.len(), slow.rom_reads.len());
+        let moved = i32::from(forced.rom_reads[0].addr) - i32::from(slow.rom_reads[0].addr);
+        // The forced image may relocate the same contiguous fixture.
+        for (left, right) in slow.rom_reads.iter().zip(&forced.rom_reads) {
+            assert_eq!(left.op, right.op);
+            assert_eq!(i32::from(right.addr) - i32::from(left.addr), moved);
+        }
+        assert_eq!(forced.wram[0x0014], 0x80);
+        assert_eq!(slow.wram[0x0014], 0);
+    }
+
+    #[test]
+    fn fast_only_bad_row_is_rejected() {
+        let repo = repo_root_from_manifest();
+        let rom = linked_rom(&repo).unwrap();
+        let cases = directory(&rom).unwrap();
+        let mut fast = traced_matrix(&rom, true).unwrap();
+        fast.wram[0x0400] ^= 1;
+        assert!(check_rows(&cases, &fast.wram)
+            .unwrap_err()
+            .contains("row 0"));
+    }
+
+    fn trace_image(rom: &[u8], fast: bool, bank: u8, memsel_writes: usize) -> crate::cpu::Cpu {
+        let opts = RunOptions {
+            fast,
+            nmi_at: None,
+            bad_nmi: false,
+        };
+        let plain = run(rom, fast).unwrap();
+        let traced = crate::cpu::Cpu::run_traced(rom, &opts).unwrap();
+        assert!(plain.rom_reads.is_empty());
+        assert!(plain.memsel_writes.is_empty());
+        assert_eq!(traced.clocks, plain.clocks);
+        assert_eq!(traced.steps, plain.steps);
+        assert_eq!(traced.wram, plain.wram);
+        assert_eq!(traced.wram[0x0010], 1);
+        let cases = directory(rom).unwrap();
+        check_rows(&cases, &traced.wram).unwrap();
+        let tables = locate_tables(rom);
+        assert_reads(&traced.rom_reads, rom, bank, &tables);
+        assert_eq!(traced.memsel_writes.len(), memsel_writes);
+        for write in &traced.memsel_writes {
+            assert_eq!(write.value, 1);
+            assert_eq!(write.op, 0x8D);
+            assert_eq!(write.op_bank, 0);
+            let at = usize::from(write.op_addr - 0x8000);
+            assert_eq!(&rom[at..at + 3], &[0x8D, 0x0D, 0x42]);
+        }
+        traced
+    }
+
+    struct Tables {
+        zpad: usize,
+        w64f: usize,
+        x64f: usize,
+        w172f: usize,
+        x172f: usize,
+        w64a: usize,
+        x64a: usize,
+        w64n: usize,
+        x64n: usize,
+        w64z: usize,
+        w172s: usize,
+        x172s: usize,
+        ww64: usize,
+        xw64: usize,
+    }
+
+    fn pat_w(i: usize) -> u8 {
+        ((i * 17 + 3) & 0xFF) as u8
+    }
+
+    fn pat_x(i: usize) -> u8 {
+        (i as i32 * 29 - 11).rem_euclid(256) as u8
+    }
+
+    fn locate_tables(rom: &[u8]) -> Tables {
+        let w64: Vec<u8> = (0..64).map(pat_w).collect();
+        let mut hits = Vec::new();
+        for i in 0..=rom.len() - 236 {
+            if rom[i..i + 172].iter().all(|byte| *byte == 0) && rom[i + 172..i + 236] == w64[..] {
+                hits.push(i);
+            }
+        }
+        assert_eq!(hits.len(), 1);
+        let zpad = hits[0];
+        let w64f = zpad + 172;
+        let x64f = w64f + 64;
+        let w172f = x64f + 64;
+        let x172f = w172f + 172;
+        let w64a = x172f + 172;
+        let x64a = w64a + 64;
+        let w64n = x64a + 64;
+        let x64n = w64n + 64;
+        let w64z = x64n + 64;
+        let w172s = w64z + 64;
+        let x172s = w172s + 172;
+        let ww64 = x172s + 172;
+        let xw64 = ww64 + 128;
+        assert!(rom[x64f..x64f + 64]
+            .iter()
+            .enumerate()
+            .all(|(i, byte)| *byte == pat_x(i)));
+        assert!(rom[w172f..w172f + 172]
+            .iter()
+            .enumerate()
+            .all(|(i, byte)| *byte == pat_w(i)));
+        assert!(rom[x172f..x172f + 172]
+            .iter()
+            .enumerate()
+            .all(|(i, byte)| *byte == pat_x(i)));
+        assert!(rom[w64a..w64a + 128].iter().all(|byte| *byte == 127));
+        assert!(rom[w64n..w64n + 64].iter().all(|byte| *byte == 0x81));
+        assert!(rom[x64n..x64n + 64].iter().all(|byte| *byte == 127));
+        assert!(rom[w64z..w64z + 64].iter().all(|byte| *byte == 0));
+        assert_eq!(rom[w172s + 100], 1);
+        assert!(rom[w172s..w172s + 172]
+            .iter()
+            .enumerate()
+            .all(|(i, byte)| *byte == u8::from(i == 100)));
+        assert_eq!(rom[x172s + 100], 0xFB);
+        assert!(rom[x172s..x172s + 172]
+            .iter()
+            .enumerate()
+            .all(|(i, byte)| *byte == if i == 100 { 0xFB } else { 0 }));
+        for i in 0..64 {
+            assert_eq!(rom[ww64 + i * 2], 0);
+            assert_eq!(rom[ww64 + i * 2 + 1], pat_w(i));
+            assert_eq!(rom[xw64 + i * 2], pat_x(i));
+            assert_eq!(rom[xw64 + i * 2 + 1], 0);
+        }
+        Tables {
+            zpad,
+            w64f,
+            x64f,
+            w172f,
+            x172f,
+            w64a,
+            x64a,
+            w64n,
+            x64n,
+            w64z,
+            w172s,
+            x172s,
+            ww64,
+            xw64,
+        }
+    }
+
+    fn cpu_addr(file_off: usize) -> u16 {
+        u16::try_from(0x8000 + file_off).unwrap()
+    }
+
+    fn assert_reads(reads: &[crate::cpu::RomDataRead], rom: &[u8], bank: u8, tables: &Tables) {
+        let mut expect = 0_usize;
+        // `body` is every byte except the last. `last` is that byte.
+        // `run_latch` reads `xlab + (n - 1)` once before each of its two passes.
+        let mut one = |off: usize, len: usize, op: u8, body: usize, last: usize| {
+            for i in 0..len {
+                let addr = cpu_addr(off + i);
+                let hits: Vec<u16> = reads
+                    .iter()
+                    .filter(|read| read.bank == bank && read.addr == addr && read.op == op)
+                    .map(|read| read.op_addr)
+                    .collect();
+                let n = if i + 1 == len { last } else { body };
+                assert_eq!(hits.len(), n, "op {op:02X} ${addr:04X} from {hits:04X?}");
+                expect += n;
+            }
+        };
+        one(tables.zpad, 64, 0xAE, 6, 6);
+        one(tables.zpad + 64, 108, 0xAE, 2, 2);
+        one(tables.w64f, 64, 0xAE, 2, 2);
+        // Two latch-chain rows and one textbook row. Each latch-chain row adds two seeds.
+        one(tables.x64f, 64, 0xAC, 5, 9);
+        one(tables.w172f, 172, 0xAE, 2, 2);
+        one(tables.w172f, 172, 0xB9, 1, 1);
+        one(tables.x172f, 172, 0xAC, 3, 5);
+        one(tables.x172f, 172, 0xB9, 1, 1);
+        one(tables.w64a, 64, 0xAE, 1, 1);
+        one(tables.x64a, 64, 0xAC, 2, 4);
+        one(tables.w64n, 64, 0xAE, 1, 1);
+        one(tables.x64n, 64, 0xAC, 2, 4);
+        one(tables.w64z, 64, 0xAE, 1, 1);
+        one(tables.w172s, 172, 0xAE, 1, 1);
+        one(tables.x172s, 172, 0xAC, 2, 4);
+        one(tables.ww64, 128, 0xAE, 1, 1);
+        one(tables.xw64, 128, 0xAC, 1, 1);
+        assert_eq!(reads.len(), expect);
+        for read in reads {
+            assert_eq!(read.bank, bank);
+            assert_eq!(read.op_bank, bank);
+            assert!(matches!(read.op, 0xAE | 0xAC | 0xB9));
+            let at = usize::from(read.op_addr - 0x8000);
+            assert_eq!(rom[at], read.op);
+            let operand = u16::from_le_bytes([rom[at + 1], rom[at + 2]]);
+            if read.op == 0xB9 {
+                assert!(read.addr.wrapping_sub(operand) < 172);
+            } else {
+                assert!(operand == read.addr || operand.wrapping_add(1) == read.addr);
+            }
+        }
     }
 }
