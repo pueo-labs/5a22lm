@@ -100,6 +100,7 @@ again:
 
 .ifdef SCALED
 .include "projection_scale.inc"
+.include "embedding.inc"
 .endif
 
 .macro projection weights, vector, width, result, data_bank
@@ -349,6 +350,8 @@ phase:
     .a8
     scale_rows $0400, $0900, SQ_ADDR, SQ_BANK, Q_M, Q_E, 9
     scale_rows $04c0, $0980, S2_ADDR, S2_BANK, F_M, F_E, 11
+    ldy #INPUT_TOKEN
+    jsr load_embedding
 .endif
 .ifdef TIMED
     stz NMITIMEN

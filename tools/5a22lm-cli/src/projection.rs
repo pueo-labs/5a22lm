@@ -46,6 +46,8 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
         };
     }
     let [xq, x2] = reference.projection_inputs(token, pos);
+    let mut embedding_sat = 0;
+    let embedding = reference.emb.embedding_q11(token, &mut embedding_sat);
     let layer = &reference.layers[0];
     let matrices = [
         (&layer.wq.w[..], &xq.bytes[..]),
@@ -104,6 +106,7 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
                 phase,
                 kernel,
                 packed: packed.as_ref(),
+                token,
                 scales: scaled.then_some([xq.scale, x2.scale]),
             },
             matrices,
@@ -116,6 +119,9 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
         let cpu = if let Some(pack) = &packed {
             let traced = Cpu::run_traced(&rom, &opts)?;
             check_banks(&traced, pack, fast, scaled)?;
+            if scaled {
+                check_embedding_reads(&traced, pack, fast, token)?;
+            }
             traced
         } else {
             Cpu::run(&rom, &opts)?
@@ -123,6 +129,7 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
         compare(&cpu.wram, &sums)?;
         let verify_scale = |wram: &[u8]| -> Result<(), String> {
             if scaled {
+                compare_embedding(wram, &embedding, embedding_sat)?;
                 compare_scaled(wram, &xq.output, &x2.output, xq.saturated + x2.saturated)?;
             }
             Ok(())
@@ -144,12 +151,14 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
                     continue;
                 }
                 if display {
-                    emu::projection_backdrop(run.frame.as_ref().ok_or("missing projection framebuffer")?)?;
+                    emu::projection_backdrop(
+                        run.frame.as_ref().ok_or("missing projection framebuffer")?,
+                    )?;
                 }
                 compare(&run.wram, &sums).map_err(|e| format!("{name} {mode}: {e}"))?;
                 verify_scale(&run.wram)?;
                 if scaled {
-                    lines.push(format!("{name} {mode}: 128 rescaled outputs and saturation count match the full forward pass"));
+                    lines.push(format!("{name} {mode}: 64 embedding words, 128 rescaled outputs and saturation counts match the full forward pass"));
                 }
                 if timed {
                     let marks = run.wram.get(0x30..0x45).ok_or("missing projection marks")?;
@@ -228,6 +237,36 @@ fn check_banks(cpu: &Cpu, pack: &layout::Packed, fast: bool, scaled: bool) -> Re
     Ok(())
 }
 
+fn check_embedding_reads(
+    cpu: &Cpu,
+    pack: &layout::Packed,
+    fast: bool,
+    token: usize,
+) -> Result<(), String> {
+    let mirror = if fast { 128 } else { 0 };
+    let base = pack.offsets["emb weights"] + 64 * token;
+    let scale = pack.offsets["emb scales"] + token;
+    let expected = [scale, scale + 512]
+        .into_iter()
+        .chain(base..base + 64)
+        .map(|offset| {
+            (
+                mirror,
+                mirror + (offset / 32768) as u8,
+                0x8000 + (offset % 32768) as u16,
+            )
+        });
+    let reads = cpu
+        .rom_reads
+        .iter()
+        .filter(|r| r.op == 0xb9 && r.bank != mirror)
+        .map(|r| (r.op_bank, r.bank, r.addr));
+    if !reads.eq(expected) {
+        return Err(format!("wrong indexed embedding reads for token {token}"));
+    }
+    Ok(())
+}
+
 // A frame serial referenced to line zero, derived from the VBlank NMI.
 #[derive(Debug)]
 struct Stamp {
@@ -281,6 +320,7 @@ struct Build<'a> {
     phase: Option<u16>,
     kernel: Kernel,
     packed: Option<&'a layout::Packed>,
+    token: usize,
     scales: Option<[(u8, u8); 2]>,
 }
 
@@ -299,6 +339,7 @@ fn build(
         kernel,
         packed,
         scales,
+        token,
     } = *options;
     let ca = find_tool("ca65")?;
     let ld = find_tool("ld65")?;
@@ -347,8 +388,17 @@ fn build(
     }
     if let Some([q, f]) = scales {
         let pack = packed.ok_or("rescale requires the scale bank")?;
+        if token >= 512 {
+            return Err("embedding token outside vocabulary".into());
+        }
+        bank_defs.push(format!("INPUT_TOKEN={token}"));
         bank_defs.push("SCALED".into());
-        for (key, tag) in [("l0_wq scales", "SQ"), ("l0_w2 scales", "S2")] {
+        for (key, tag) in [
+            ("l0_wq scales", "SQ"),
+            ("l0_w2 scales", "S2"),
+            ("emb weights", "EW"),
+            ("emb scales", "ES"),
+        ] {
             let offset = pack.offsets[key];
             bank_defs.push(format!(
                 "{tag}_BANK={}",
@@ -415,6 +465,24 @@ fn build(
     Ok((rom, sums))
 }
 
+fn compare_embedding(wram: &[u8], expected: &[i16], saturation: usize) -> Result<(), String> {
+    let words = wram
+        .get(0x0a00..0x0a82)
+        .ok_or("missing embedding output")?
+        .as_chunks::<2>()
+        .0;
+    if expected.len() != 64
+        || !words[..64]
+            .iter()
+            .zip(expected)
+            .all(|(&word, &v)| i16::from_le_bytes(word) == v)
+        || usize::from(u16::from_le_bytes(words[64])) != saturation
+    {
+        return Err("embedding Q11 row or saturation count differs from the reference".into());
+    }
+    Ok(())
+}
+
 fn compare_scaled(wram: &[u8], q: &[i16], f: &[i16], sat: usize) -> Result<(), String> {
     let bytes = wram
         .get(0x900..0xa00)
@@ -475,7 +543,7 @@ mod tests {
     fn both_mirrors_read_the_complete_packed_weight_ranges() {
         let dir = Scratch::new("projection-banks").unwrap();
         let repo = crate::rombuild::repo_root_from_manifest();
-        let weights = (0..convert::WEIGHT_BYTES)
+        let mut weights = (0..convert::WEIGHT_BYTES)
             .map(|n| (n ^ (n >> 8)) as u8)
             .collect::<Vec<_>>();
         let mut scales = vec![0; convert::SCALE_BYTES];
@@ -487,6 +555,9 @@ mod tests {
             }
             offset += 2 * matrix.n_out;
         }
+        weights[511 * 64..512 * 64].copy_from_slice(&[-128_i8 as u8, 127, 1, 0].repeat(16));
+        scales[511] = 255;
+        scales[512 + 511] = 7;
         let pack = layout::plan(
             &weights,
             &scales,
@@ -513,6 +584,7 @@ mod tests {
                 phase: None,
                 kernel: Kernel::Chain,
                 packed: Some(&pack),
+                token: 511,
                 scales: Some([(255, 8), (217, 13)]),
             };
             let (rom, sums) = build(
@@ -532,6 +604,11 @@ mod tests {
             )
             .unwrap();
             check_banks(&cpu, &pack, fast, true).unwrap();
+            check_embedding_reads(&cpu, &pack, fast, 511).unwrap();
+            assert!(check_embedding_reads(&cpu, &pack, fast, 510).is_err());
+            let want_embedding = [i16::MIN, i16::MAX, 4080, 0].repeat(16);
+            compare_embedding(&cpu.wram, &want_embedding, 32).unwrap();
+            assert!(compare_embedding(&cpu.wram, &want_embedding, 31).is_err());
             assert!(check_banks(&cpu, &pack, !fast, true).is_err());
             compare(&cpu.wram, &sums).unwrap();
             let mut sat = 0;
@@ -572,6 +649,7 @@ mod tests {
                     phase: None,
                     kernel,
                     packed: None,
+                    token: 0,
                     scales: None,
                 },
                 [(&wq, &[127; 64]), (&w2, &[127; 172])],

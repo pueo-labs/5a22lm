@@ -1,4 +1,4 @@
-; Banked projection rescale. D=$2100, X and Y are 16-bit, DBR is the
+; Banked projection rescale. D selects WRAM or PPU, X and Y are 16-bit, DBR is the
 ; active scale bank. Absolute scratch is in the low WRAM mirror.
 RS_LOW   = $0080
 RS_HIGH  = $0082

@@ -671,6 +671,20 @@ pub struct QMatrix {
     pub se: Vec<u8>,
 }
 
+impl QMatrix {
+    pub(crate) fn embedding_q11(&self, token: usize, sat: &mut usize) -> Vec<i16> {
+        let mw = self.sm[token] as i64;
+        let shift = (self.se[token] as i32) - Q_RES;
+        let mut x = Vec::with_capacity(DIM);
+        let row = &self.w[token * DIM..(token + 1) * DIM];
+        for &qij in row {
+            let val = rshift_round_signed((qij as i64) * mw, shift);
+            x.push(clamp_i16(val, sat));
+        }
+        x
+    }
+}
+
 pub struct IntLayer {
     pub wq: QMatrix,
     pub wk: QMatrix,
@@ -1248,14 +1262,7 @@ impl IntTransformer {
     fn forward_inner(&mut self, token: usize, pos: usize, skip_logits: bool,
         mut inputs: Option<&mut [ProjectionInput; 2]>) -> Vec<i16> {
         assert!(pos < MAX_POS, "position {pos} is past the 256 cap");
-        let mw = self.emb.sm[token] as i64;
-        let shift = (self.emb.se[token] as i32) - Q_RES;
-        let mut x = Vec::with_capacity(DIM);
-        let row = &self.emb.w[token * DIM..(token + 1) * DIM];
-        for &qij in row {
-            let val = rshift_round_signed((qij as i64) * mw, shift);
-            x.push(clamp_i16(val, &mut self.residual_sat));
-        }
+        let mut x = self.emb.embedding_q11(token, &mut self.residual_sat);
         for &v in &x {
             self.max_abs_res_q11 = self.max_abs_res_q11.max((v as i32).abs());
         }

@@ -317,3 +317,19 @@ verified separately after the second closing latch.
 The PPU direct page leads in every paired case here. The visible screen is
 static. Controller service, queued uploads, call-site D restoration, full
 runtime memory pressure and a physical cartridge remain open in #22 and #29.
+
+### Loading a token embedding
+
+The banked projection diagnostic also takes a 16-bit token ID and loads
+its 64 signed embedding bytes and its mantissa/exponent pair directly from
+the compact image. The PPU multiplies a signed weight by an unsigned row
+mantissa. Its product fits signed 16 bits (minimum -32,640, maximum 32,385).
+The existing magnitude-rounding routine shifts by the row exponent minus 11
+and clamps to a signed Q11 word. Embedding clamps have a separate counter.
+
+On the pinned checkpoint at positions 0, 50 and 255 (IDs 1, 282 and 338),
+Mesen-S, Snes9x and the Rust core agreed with the integer forward pass on
+all 64 words and the counter in each stock mapping. A synthetic ID 511
+ends at the last byte in the embedding bank, produces both clamp signs and
+checks all 66 ROM read addresses. This stage runs separately from the two
+timed projections. The host still supplies their normalized inputs.
