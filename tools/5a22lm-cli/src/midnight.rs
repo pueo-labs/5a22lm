@@ -509,30 +509,126 @@ pub(crate) fn listen_buttons(frame: u32) -> u16 {
     }
 }
 
-pub(crate) fn file_while_tuning(frame: u32) -> u16 {
+// Replay the same edges on both cartridges. A simultaneous direction and
+// confirm selects the row. Only the later, separate A edge may file it.
+fn filing_buttons<const PULSES: bool, const RAW: bool, const TAPE: bool>(frame: u32) -> u16 {
     match frame {
-        80..=86 => 1 << 5,
+        3..=7 if TAPE => 1 << 1,
+        20..=24 if PULSES => 1 << 5,
+        80..=86 if RAW => (1 << 5) | (1 << 8),
         105..=113 => 1 << 8,
         _ => listen_buttons(frame),
     }
 }
 
-pub(crate) fn verify_pending_choice(core: &Path, rom: &[u8]) -> Result<(), String> {
-    let mut battery = vec![0xff; 32768];
-    let selected = crate::emu::drive_battery(core, rom, 95, file_while_tuning, &mut battery)?;
-    let frame = crate::emu::crop_black(selected.frame.as_ref().ok_or("missing pending route")?);
-    verify_caption(&frame, 20, "RECEIVING  B SKIP")?;
-    for (row, visible) in [(22, false), (24, true)] {
-        let cursor = frame.rgb[(row * 8) * WIDTH + 16][0] > 160;
-        if cursor != visible {
-            return Err(format!("wrong pending selection at row {row}"));
-        }
+pub(crate) fn verify_filing_routes(repo: &Path, core: &Path, live: &[u8]) -> Result<(), String> {
+    let archive = scene_bank(repo, None)?;
+    type Buttons = fn(u32) -> u16;
+    let routes: [(Buttons, Buttons, u8, u8); 4] = [
+        (
+            filing_buttons::<false, false, false>,
+            filing_buttons::<false, false, true>,
+            0,
+            0,
+        ),
+        (
+            filing_buttons::<false, true, false>,
+            filing_buttons::<false, true, true>,
+            0,
+            1,
+        ),
+        (
+            filing_buttons::<true, false, false>,
+            filing_buttons::<true, false, true>,
+            1,
+            0,
+        ),
+        (
+            filing_buttons::<true, true, false>,
+            filing_buttons::<true, true, true>,
+            1,
+            1,
+        ),
+    ];
+    for (frames, label) in [
+        (3, "MODEL ON   Y  SWITCH TO TAPE"),
+        (12, "MODEL OFF  Y  SWITCH TO LIVE"),
+        (24, "MODEL ON   Y  SWITCH TO TAPE"),
+    ] {
+        let title = crate::emu::drive(
+            core,
+            live,
+            None,
+            frames,
+            false,
+            Some(|f| {
+                if (4..=12).contains(&f) || (18..=24).contains(&f) {
+                    1 << 1
+                } else {
+                    0
+                }
+            }),
+        )?;
+        let frame = crate::emu::crop_black(title.frame.as_ref().ok_or("missing receiver mode")?);
+        verify_caption(&frame, 22, label)?;
     }
-    let filed = crate::emu::drive_battery(core, rom, 118, file_while_tuning, &mut battery)?;
-    let frame = crate::emu::crop_black(filed.frame.as_ref().ok_or("missing filed entry")?);
-    verify_caption(&frame, 17, "RAW ENTRY KEPT")?;
-    if battery[..2] != [0x4e, 0x4c] || battery[6..8] != [2, 0] || filed.wram[0x3306] != 0 {
-        return Err("pending filing lost the chosen route or retained radio text".into());
+    for (buttons, tape_buttons, clue, pick) in routes {
+        let mut saved = None;
+        for (rom, live_mode, replay) in [
+            (archive.as_slice(), false, buttons),
+            (live, false, tape_buttons),
+            (live, true, buttons),
+        ] {
+            let mut battery = vec![0xff; 32768];
+            let selected = crate::emu::drive_battery(core, rom, 95, replay, &mut battery)?;
+            let frame =
+                crate::emu::crop_black(selected.frame.as_ref().ok_or("missing filing choice")?);
+            let label = match (live_mode, clue) {
+                (true, _) => "RECEIVING  B SKIP",
+                (false, 0) => "TAPE  I KEPT THE LAMP LIT",
+                _ => "TAPE  THREE BELLS THEN HOME",
+            };
+            verify_caption(&frame, 20, label)?;
+            for (row, visible) in [(22, pick == 0), (24, pick == 1)] {
+                if (frame.rgb[(row * 8) * WIDTH + 16][0] > 160) != visible {
+                    return Err(format!(
+                        "wrong filing cursor, clue {clue}, row {row}, live {live_mode}"
+                    ));
+                }
+            }
+            if battery.iter().any(|&b| b != 0xff) {
+                return Err("selection alone filed a night".into());
+            }
+            let filed = crate::emu::drive_battery(core, rom, 125, replay, &mut battery)?;
+            let frame = crate::emu::crop_black(filed.frame.as_ref().ok_or("missing filed entry")?);
+            verify_caption(
+                &frame,
+                17,
+                if pick == 0 {
+                    "CORRECTION FILED"
+                } else {
+                    "RAW ENTRY KEPT"
+                },
+            )?;
+            if filed.wram[0x1540..0x1546] != [3 + pick, 0, 0, 0, clue, 0]
+                || battery[..8] != [0x4e, 0x4c, 1, 0, 1, 0, clue | pick << 1, 0]
+                || (live_mode && filed.wram[0x3306] != 0)
+            {
+                return Err(format!(
+                    "wrong filing state, clue {clue}, pick {pick}, live {live_mode}"
+                ));
+            }
+            if !live_mode && std::ptr::eq(rom, live) && filed.wram[0x33c0] != 0 {
+                return Err("archive mode started the live receiver".into());
+            }
+            if let Some(expected) = &saved {
+                if expected != &battery {
+                    return Err("model changed the filed battery image".into());
+                }
+            } else {
+                saved = Some(battery);
+            }
+        }
     }
     Ok(())
 }

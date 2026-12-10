@@ -335,3 +335,9 @@ On the first X press the live radio uploads the resident sound bank. Its timer r
 On live ROM `58ab8d5c6811a4c472da1c059be7d6b461edd33bdb31360bc13bd6fa9b065679`, Mesen-S and Snes9x each measured 250 positive crossings per channel in the 30-frame listening window. Both channels were silent before X, after B, and in the uninterrupted replay after the cue expired. Both cores returned the eight reference IDs `278 277 418 297 414 293 411 426`, T1/T2 CRC `F8AC`, at frame 6030. Run `midnight-check --model-on --core <libretro.so>` to repeat the battery, beam, clue, cancel, PCM and integer replay checks.
 
 With the three-product rotary kernel, the live radio ROM digest is `6dc905b44ed21832d938b0674514708ceb6e198fd73d09c7405fe26430bb8a1f`. The eight IDs and F8AC CRC are unchanged. [Kernel arithmetic and before/after frames](math.md#three-product-rotary-study-and-the-bos-identity).
+
+### Midnight Signal filing with the receiver on or off
+
+Title-screen Y switches between live reception and the authored tape on the same 512 KiB cartridge. A held Y changes the mode once. On ROM `d8049b4a20097c96ef7a6f40c571f2f9fee509c4fa00f98c934ac1ce504703c1`, Mesen-S and Snes9x returned the eight reference IDs above at frame 6003 (T1/T2, CRC `F8AC`).
+
+The filing replay crosses each clue (operator stamp or pulse cadence) with each ending (correction or raw entry). It runs each route on the standalone tape cartridge and in both modes of the live cartridge. A direction pressed with A moves the cursor and leaves the log blank. A fresh A press files the selected ending. The replay checks the displayed choice and ending, the game state in WRAM, and equality of all 32,768 battery bytes across the three configurations for each route. Run `midnight-check --model-on --core <libretro.so>` for the full checkpoint replay.

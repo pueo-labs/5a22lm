@@ -1206,6 +1206,7 @@ pub(crate) fn night_check(repo: &Path, args: &[String], core: &Path) -> Result<S
     convert::convert_stock(&model, &vocab, scratch.path(), false, false)?;
     let tok = crate::ref_model::Tokenizer::load(&vocab)?;
     let prompt = tok.encode(NIGHT_PROMPT, true, false);
+    crate::midnight::verify_filing_routes(repo, core, &rom)?;
     verify_night(
         core,
         &rom,
@@ -1227,7 +1228,6 @@ fn verify_night(
     capture: Option<&Path>,
 ) -> Result<String, String> {
     crate::midnight::verify_battery(core, rom)?;
-    crate::midnight::verify_pending_choice(core, rom)?;
     let mut ids = Vec::new();
     let mut residuals = Vec::new();
     let mut logits = Vec::new();
@@ -1916,6 +1916,7 @@ pub(crate) fn synthetic_prefix(repo: &Path, core: &Path) -> Result<String, Strin
     let night = forward_image(repo, scratch.path(), &pack, false, &dispatch,
         ForwardMode::Resident { positions: 7, prompt: &prompt, blob: &blob, model_sha: &model_sha, night: Some(&tokenizer) })?;
     sfc::preflight(&night)?;
+    crate::midnight::verify_filing_routes(repo, core, &night)?;
     let night_proof = verify_night(core, &night, IntTransformer::load(scratch.path())?, &tokenizer, &prompt, 4, None)?;
     Ok(format!(
         "Synthetic resident prefix {digest}: {} DMA bytes, {} KV bytes at completion, token CRC {crc:04X}; changed exponent rejected. {night_proof}",

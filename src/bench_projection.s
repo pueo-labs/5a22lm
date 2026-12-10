@@ -380,6 +380,8 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
     sta f:$002116
     pla
     sta f:$002118
+    ; A direction consumes this edge, just as it does in the watch input loop.
+    bra @return
 @file:
     lda f:$7e3314
     bit #$1080

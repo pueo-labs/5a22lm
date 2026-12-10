@@ -60,7 +60,7 @@ leave the tape unresolved. B goes back. This first English scene contains
 the authored route and both endings in a 32 KiB SlowROM. It runs without
 model files. X on the watch log plays an immediate written archive line
 for the clue you inspected. Add `--model-on` to build `build/midnight-live.sfc` with the
-stock checkpoint. X on the watch log requests an eight-token live relay.
+stock checkpoint. This is a single 512 KiB LoROM with 32 KiB of battery SRAM. On the title screen, Y switches between the live receiver and the archive tape. In live mode, X on the watch log requests an eight-token relay generated on the console.
 While the relay is receiving, the D-pad still selects either filing and
 A files it immediately. B skips only the radio reply. Both editions keep the four
 most recent filings in battery SRAM. Press Select on the title screen to

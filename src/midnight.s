@@ -54,6 +54,7 @@ SHADOW = $0800
     lda #0
     sta f:VOICE
     sta f:VOICE_LEN
+    sta f:ARCHIVE_MODE
     sta f:CUE_EPOCH
 .endif
     stz a:PICK
@@ -162,18 +163,31 @@ input_loop:
     and a:$4218
     ldx a:$4218
     stx a:PREV
+.ifdef LIVE_NIGHT
+    bit #$4000
+    beq @receiver
+    ldx a:PAGE
+    bne @receiver
+    lda f:ARCHIVE_MODE
+    eor #1
+    sta f:ARCHIVE_MODE
+    jmp @paint
+@receiver:
+.endif
     bit #$0040
     beq @ordinary
     ldx a:PAGE
     cpx #2
     bne @ordinary
 .ifdef LIVE_NIGHT
+    lda f:ARCHIVE_MODE
+    bne :+
     jmp request_voice
-.else
+:
+.endif
     lda #1
     sta a:ARCHIVE
     jmp @paint
-.endif
 @ordinary:
     bit #$2000
     beq :+
@@ -317,7 +331,19 @@ poll_watch = reset::input_loop
     ldy #pulse
     bra @line
 @upload:
-.ifndef LIVE_NIGHT
+.ifdef LIVE_NIGHT
+    lda a:PAGE
+    bne @entry_audio
+    ldy #receiver_live
+    lda f:ARCHIVE_MODE
+    beq @receiver_label
+    ldy #receiver_archive
+@receiver_label:
+    jmp @line
+@entry_audio:
+    lda f:ARCHIVE_MODE
+    beq @transfer_page
+.endif
     lda a:PAGE
     cmp #2
     bne @other
@@ -336,7 +362,6 @@ poll_watch = reset::input_loop
     ; These final lines terminate at the common transfer path.
     jmp @line
 @other:
-.endif
 @transfer_page:
     lda a:PAGE
     cmp #5
@@ -344,7 +369,10 @@ poll_watch = reset::input_loop
     jsr draw_log
 :
 .ifdef LIVE_NIGHT
+    lda f:ARCHIVE_MODE
+    bne :+
     jsr draw_voice
+:
 .endif
     sep #$20
     .a8
@@ -379,9 +407,7 @@ pages: .word title, watch, entry, corrected, original, logbook
 title:
     line 17,2,"MIDNIGHT SIGNAL"
     line 20,2,"CAPE ORION IS CALLING"
-.ifdef LIVE_NIGHT
-    line 22,2,"LIVE RELAY AVAILABLE"
-.else
+.ifndef LIVE_NIGHT
     line 22,2,"MODEL OFF   ARCHIVE REEL"
 .endif
     line 24,2,"A  TAKE THE NIGHT WATCH"
@@ -406,7 +432,14 @@ stamp:
 pulse:
     line 18,2,"THREE PULSES FROM AN OLD TAPE"
     .word $ffff
-.ifndef LIVE_NIGHT
+.ifdef LIVE_NIGHT
+receiver_live:
+    line 22,2,"MODEL ON   Y  SWITCH TO TAPE"
+    .word $fffe
+receiver_archive:
+    line 22,2,"MODEL OFF  Y  SWITCH TO LIVE"
+    .word $fffe
+.endif
 archive_hint:
     line 20,2,"X  HEAR THE ARCHIVE"
     .word $fffe
@@ -416,7 +449,6 @@ old_voice:
 old_bells:
     line 20,2,"TAPE  THREE BELLS THEN HOME"
     .word $fffe
-.endif
 corrected:
     line 17,2,"CORRECTION FILED"
     line 20,2,"DAY WATCH CHANGES THE CHART"

@@ -4,6 +4,7 @@ VOICE = $7e3304
 VOICE_LEN = $7e3306
 VOICE_TEXT = $7e3340
 CUE_EPOCH = $7e33c0
+ARCHIVE_MODE = $7e33c2
 
 ; X tunes the receiver. Install the resident bank only on the first listen.
 ; After boot both commands are single mailbox writes. The SPC owns the voice.
@@ -164,6 +165,10 @@ restore_watch:
     clc
     adc #3
     sta a:PAGE
+    stz a:PICK
+    stz a:ARCHIVE
+    lda #0
+    sta f:VOICE
 @pad:
     lda a:$4218
     sta a:PREV
