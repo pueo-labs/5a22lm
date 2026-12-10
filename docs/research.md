@@ -32,6 +32,8 @@ Region is NTSC throughout. Nothing here is extrapolated to PAL.
 | Fraction of wall time the CPU can use | 346,888 / 357,368 = 97.07% | [derived] |
 | Vertical blank | 37 lines (224-line mode), 48,988 clocks | [source] same |
 
+`$213F` is STAT78. SNESdev PPU registers calls bit 7 the interlace field, bit 6 the counter latch value, bit 5 PPU2 open bus, bit 4 the 50 Hz flag, and bits 0-3 the PPU2 version. That read clears the counter latch and the counter byte selectors ([source] [SNESdev: PPU registers](https://snes.nesdev.org/wiki/PPU_registers), oldid 1507).
+
 The 65816 has no multiply instruction ([SNESdev: Multiplication](https://snes.nesdev.org/wiki/Multiplication)).
 
 Instruction cycle counts used in this repo come from the [W65C816S datasheet, Table 5-4](https://www.westerndesigncenter.com/wdc/documentation/w65c816s.pdf) (cycle counts assume M and X are 8-bit; add a cycle for 16-bit M or X, and one for direct-page low byte not zero). Examples we rely on: `LDA al,x` 5 cycles, `STA abs` 4, `LDA abs` 4, `ADC dp` 3, `MVN` 7 per byte moved. Each cycle costs 6, 8 or 12 master clocks as above, so one instruction's wall time depends on where its opcode, operand and data live.

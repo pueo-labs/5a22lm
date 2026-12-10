@@ -12,6 +12,11 @@
 ; the first latch, then returns X to 8 bits. The countdown is outside every
 ; measured span. The default image has no countdown. Each count is one
 ; start phase. It is not a refresh sweep.
+; FIELD builds an image that reads $213F after each latch's four counter
+; bytes and stores that byte at $0040 plus the latch address. $0020 lands
+; at $0060. $0050 lands at $0090. The default image does not read $213F.
+; SNESdev says that read clears the counter latch and the byte selectors,
+; so this image's spans are a different harness. It does not correct them.
 ; $0020 is the opening H/V latch. $0024 is the next latch, with no row between
 ; them. $0028 through $0048 close the first nine rows, in directory order,
 ; every four bytes. $004C closes the width-172 zero-latch row. $0050 closes
@@ -187,6 +192,12 @@ skip:
     sta a:$0002, y
     lda z:$3D
     sta a:$0003, y
+.ifdef FIELD
+    ; $213F is STAT78. The four counter bytes are already stored.
+    ; The byte beside the latch is not a counter byte. The host reads it as 0.
+    lda z:$3F
+    sta a:$0040, y
+.endif
     rep #$20
     .a16
     rts

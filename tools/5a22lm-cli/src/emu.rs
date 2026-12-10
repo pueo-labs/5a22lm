@@ -13,6 +13,9 @@
 //! The field is not in the latch, so the number is not corrected.
 //! Two further images count down before the first latch on the slow path.
 //! Each countdown is one start phase.
+//! One more image reads `$213F` after the four counter bytes and stores that
+//! byte beside the latch. That read clears the counter latch, so its spans
+//! are a different harness and are not corrected.
 //! Scalar kernel ROMs are compared on the host result window only.
 
 use std::ffi::{CStr, CString, c_char, c_void};
@@ -1000,6 +1003,41 @@ pub fn check(repo: &Path) -> Result<String, String> {
         }
         record_spin(&mut lines, &present, &rom, &default_rows, spin)?;
     }
+    let field_rom = macbench::linked_field_rom(repo)?;
+    let field_host = Cpu::run(
+        &field_rom,
+        &RunOptions {
+            fast: false,
+            nmi_at: None,
+            bad_nmi: false,
+        },
+    )?;
+    if field_host.wram[0x0010] != 1 || field_host.wram[0x0014] != 0 || field_host.wram[0x000E] != 0
+    {
+        return Err(format!(
+            "field image bank {:02X} flag {:02X} done {:02X}",
+            field_host.wram[0x0014], field_host.wram[0x000E], field_host.wram[0x0010]
+        ));
+    }
+    if field_host.wram[0x0400..MAC_RESULTS_END] != default_rows {
+        return Err("field image dot product differs from the default image".to_string());
+    }
+    if field_host.clocks <= host.clocks {
+        return Err(format!(
+            "field image host clocks {} are not above the default image {}",
+            field_host.clocks, host.clocks
+        ));
+    }
+    for latch in macbench::FIELD_LATCHES {
+        let at = macbench::field_addr(latch);
+        if field_host.wram[at] != 0 {
+            return Err(format!(
+                "host field byte at {at:04X} is {:02X}, expected 0",
+                field_host.wram[at]
+            ));
+        }
+    }
+    record_field(&mut lines, &present, &field_rom, &default_rows)?;
     let blank = rombuild::build_blank(repo, &repo.join("build/blank.sfc"), true, false)?;
     let image = fs::read(repo.join("build/blank.sfc")).map_err(|e| format!("read blank rom: {e}"))?;
     let _ = blank;
@@ -1254,7 +1292,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
         shots = " Wrote four mesen-s frames. They are not a game and not a model run.".to_string();
     }
     Ok(format!(
-        "emu: {} cores, {matched} published the result table and matched the host integer rows. A core that returns no system RAM is not a result. The blank ROM shows cream ink and a shadow on a blue field. The pad screen shows that field and ink, and a gold cursor. That picture is an emulator framebuffer, not a console photo. H/V clocks are the latch, not a console time and not a seconds-per-token figure. {upload} It is not the matrix bench. {round} It is not the five-station model round. The scalar windows for t0, math, tok, scan, rescale, and attn matched the host integer reference on every core that published system RAM. Each matrix row has its own H/V latch. A span is one number only when the cores agree. A second image forces bank $80 at reset. That image is one start phase. A span that includes all of scanline 240 is named and not corrected. Two counted spins delay the first latch on the slow path. Each spin is one start phase. Issue #22 stays open.{shots}\n{}",
+        "emu: {} cores, {matched} published the result table and matched the host integer rows. A core that returns no system RAM is not a result. The blank ROM shows cream ink and a shadow on a blue field. The pad screen shows that field and ink, and a gold cursor. That picture is an emulator framebuffer, not a console photo. H/V clocks are the latch, not a console time and not a seconds-per-token figure. {upload} It is not the matrix bench. {round} It is not the five-station model round. The scalar windows for t0, math, tok, scan, rescale, and attn matched the host integer reference on every core that published system RAM. Each matrix row has its own H/V latch. A span is one number only when the cores agree. A second image forces bank $80 at reset. That image is one start phase. A span that includes all of scanline 240 is named and not corrected. Two counted spins delay the first latch on the slow path. Each spin is one start phase. A separate image stores the field byte beside each latch. Those spans are a different harness and are not corrected. Issue #22 stays open.{shots}\n{}",
         present.len(),
         lines.join("\n")
     ))
@@ -1296,6 +1334,10 @@ fn span_marks<'a>(
 /// Names agreed spans that contain all of scanline 240. The clock number stays.
 /// A span whose cores disagree about that line is named and not corrected.
 fn short_line_note(parts: &[(&str, &[u64], &[bool])]) -> String {
+    short_line_text(parts, false)
+}
+
+fn short_line_text(parts: &[(&str, &[u64], &[bool])], field_stored: bool) -> String {
     let mut crossed = Vec::new();
     let mut split = Vec::new();
     for (name, clocks, flags) in parts {
@@ -1313,9 +1355,15 @@ fn short_line_note(parts: &[(&str, &[u64], &[bool])]) -> String {
     }
     let mut out = String::new();
     if !crossed.is_empty() {
-        out.push_str(
-            "These agreed spans include all of scanline 240. SNESdev Timing says that line is 1360 master clocks on an odd NTSC field with interlace off. This latch does not store the field, so the number is not corrected: ",
-        );
+        if field_stored {
+            out.push_str(
+                "These agreed spans include all of scanline 240. The field byte is stored beside the latch. SNESdev Timing says that line is 1360 master clocks on an odd NTSC field with interlace off. This run does not correct the number: ",
+            );
+        } else {
+            out.push_str(
+                "These agreed spans include all of scanline 240. SNESdev Timing says that line is 1360 master clocks on an odd NTSC field with interlace off. This latch does not store the field, so the number is not corrected: ",
+            );
+        }
         out.push_str(&crossed.join(", "));
         out.push('.');
     }
@@ -1426,6 +1474,191 @@ fn record_spin(
         lines.push(note);
     }
     Ok(())
+}
+
+fn record_field(
+    lines: &mut Vec<String>,
+    present: &[(&str, &str)],
+    rom: &[u8],
+    expect: &[u8],
+) -> Result<(), String> {
+    let mut parts: Vec<Vec<u64>> = vec![Vec::new(); MAC_SPANS.len()];
+    let mut short: Vec<Vec<bool>> = vec![Vec::new(); MAC_SPANS.len()];
+    let mut field_rows: Vec<Vec<u8>> = Vec::new();
+    let mut matched = 0_usize;
+    for (name, path) in present {
+        let clear = *name == "snes9x";
+        let run = run_core(Path::new(path), rom, 0x0010, 1, 600, clear)?;
+        if run.wram.len() < MAC_RESULTS_END {
+            lines.push(format!(
+                "{name} field image does not publish system RAM. The result table was not read."
+            ));
+            continue;
+        }
+        if run.wram[0x0014] != 0 || run.wram[0x000E] != 0 {
+            return Err(format!(
+                "{name} field image stored bank {:02X} flag {:02X}",
+                run.wram[0x0014], run.wram[0x000E]
+            ));
+        }
+        let got = &run.wram[0x0400..MAC_RESULTS_END];
+        if !records_match(expect, got) {
+            return Err(format!(
+                "{name} field result differs from the host core after {} frames. {}",
+                run.frames,
+                mismatch(expect, got, &run.wram)
+            ));
+        }
+        let mut detail = Vec::new();
+        for (i, span) in MAC_SPANS.iter().enumerate() {
+            let start = &run.wram[span.from..span.from + 4];
+            let end = &run.wram[span.to..span.to + 4];
+            match hv_measure(start, end) {
+                Some(n) => {
+                    parts[i].push(n);
+                    if let Some(flag) = hv_counts_short_scanline(start, end) {
+                        short[i].push(flag);
+                    }
+                    let place = match (hv_counters(start), hv_counters(end)) {
+                        (Some((hs, vs)), Some((he, ve))) => {
+                            format!(", H {hs} V {vs} to H {he} V {ve}")
+                        }
+                        _ => String::new(),
+                    };
+                    detail.push(format!(
+                        "{}={n} ({} to {}{place})",
+                        span.name,
+                        hex_bytes(start),
+                        hex_bytes(end)
+                    ));
+                }
+                None => detail.push(format!(
+                    "{} unread {} to {}",
+                    span.name,
+                    hex_bytes(start),
+                    hex_bytes(end)
+                )),
+            }
+        }
+        let mut stored = Vec::with_capacity(macbench::FIELD_LATCHES.len());
+        let mut field_text = Vec::new();
+        for latch in macbench::FIELD_LATCHES {
+            let at = macbench::field_addr(latch);
+            let byte = run.wram[at];
+            stored.push(byte);
+            field_text.push(format!("${at:04X}={byte:02X}"));
+        }
+        field_rows.push(stored);
+        let whole = &MAC_SPANS[MAC_SPANS.len() - 1];
+        let clocks = match hv_measure(
+            &run.wram[whole.from..whole.from + 4],
+            &run.wram[whole.to..whole.to + 4],
+        ) {
+            Some(n) => format!("{n} master clocks for the whole bench"),
+            None => "whole-bench H/V latch was not a counter".to_string(),
+        };
+        matched += 1;
+        lines.push(format!(
+            "{name} matched the field image in {} frames (bank 00, {clocks}). {} Field bytes {}.",
+            run.frames,
+            detail.join("; "),
+            field_text.join(" ")
+        ));
+    }
+    if matched < 2 {
+        return Err(format!(
+            "need two cores that publish the field image\n{}",
+            lines.join("\n")
+        ));
+    }
+    let pairs: Vec<(&str, &[u64])> = MAC_SPANS
+        .iter()
+        .zip(parts.iter())
+        .map(|(span, part)| (span.name, part.as_slice()))
+        .collect();
+    lines.push(format!(
+        "Field image, slow path, one reset phase. {}",
+        mac_sentence(&pairs)
+    ));
+    let marks = span_marks(MAC_SPANS, &parts, &short);
+    let note = short_line_text(&marks, true);
+    if !note.is_empty() {
+        lines.push(note);
+    }
+    lines.push(field_report(&field_rows));
+    Ok(())
+}
+
+fn field_report(rows: &[Vec<u8>]) -> String {
+    if rows.len() < 2 || rows.iter().any(|row| row.len() != macbench::FIELD_LATCHES.len()) {
+        return "The field bytes were not read on two cores.".to_string();
+    }
+    let mut agreed = Vec::new();
+    let mut split = Vec::new();
+    let mut outside = false;
+    for (i, latch) in macbench::FIELD_LATCHES.iter().enumerate() {
+        let bit = rows[0][i] >> 7;
+        if rows[1..].iter().any(|row| row[i] != rows[0][i]) {
+            outside = true;
+        }
+        if rows[1..].iter().all(|row| row[i] >> 7 == bit) {
+            agreed.push(format!("${latch:04X}={bit}"));
+        } else {
+            split.push(format!("${latch:04X}"));
+        }
+    }
+    let mut changed = Vec::new();
+    for span in MAC_SPANS {
+        let Some(from) = macbench::FIELD_LATCHES.iter().position(|latch| *latch == span.from) else {
+            continue;
+        };
+        let Some(to) = macbench::FIELD_LATCHES.iter().position(|latch| *latch == span.to) else {
+            continue;
+        };
+        let start = rows[0][from] >> 7;
+        let end = rows[0][to] >> 7;
+        let ends_agree = rows[1..]
+            .iter()
+            .all(|row| row[from] >> 7 == start && row[to] >> 7 == end);
+        if ends_agree && start != end {
+            changed.push(format!(
+                "{} (${:04X}={start} to ${:04X}={end})",
+                span.name, span.from, span.to
+            ));
+        }
+    }
+    let mut out = String::from(
+        "Field bytes are $213F beside each latch, at $0040 plus the latch address. SNESdev PPU registers calls bit 7 the interlace field and says the read clears the counter latch and the counter byte selectors. These spans are a different harness. ",
+    );
+    if !agreed.is_empty() {
+        out.push_str("Bit 7 agrees beside these latches: ");
+        out.push_str(&agreed.join(", "));
+        out.push('.');
+    }
+    if !split.is_empty() {
+        if !agreed.is_empty() {
+            out.push(' ');
+        }
+        out.push_str("The cores do not agree on bit 7 beside these latches: ");
+        out.push_str(&split.join(", "));
+        out.push('.');
+    }
+    if changed.is_empty() && split.is_empty() {
+        out.push_str(" Bit 7 does not change between those latches.");
+    } else if !changed.is_empty() {
+        out.push_str(" Bit 7 changes across: ");
+        out.push_str(&changed.join(", "));
+        out.push('.');
+    }
+    if outside {
+        out.push_str(" The stored bytes differ outside bit 7. This run uses only bit 7.");
+    } else {
+        out.push_str(" The stored bytes match on both cores.");
+    }
+    out.push_str(
+        " This run does not treat bit 7 as the short-scanline field, and it does not correct a span.",
+    );
+    out
 }
 
 fn mac_sentence(parts: &[(&str, &[u64])]) -> String {
@@ -2081,6 +2314,16 @@ mod tests {
         assert!(split.contains("whole bench"));
         let open = short_line_note(&[("whole bench", &[10, 11], &[true, true])]);
         assert!(open.is_empty());
+        assert!(crossed.contains("does not store the field"));
+        let stored = short_line_text(&[(
+            "zero-latch width 172 pattern 0",
+            &[149308, 149308],
+            &[true, true],
+        )], true);
+        assert!(stored.contains("beside the latch"));
+        assert!(stored.contains("does not correct"));
+        assert!(!stored.contains("does not store the field"));
+        assert!(!stored.contains("149308"));
     }
 
     #[test]
