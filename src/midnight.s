@@ -24,6 +24,12 @@ SHADOW = $0800
     sta a:$420b
 .endmacro
 
+.ifdef LIVE_NIGHT
+    jmp reset
+    jmp return_voice
+    jmp cancel_voice
+.include "midnight_live.inc"
+.endif
 .proc reset
     sei
     clc
@@ -39,6 +45,12 @@ SHADOW = $0800
     phk
     plb
     stz a:PAGE
+.ifdef LIVE_NIGHT
+    stz a:$0010
+    lda #0
+    sta f:VOICE
+    sta f:VOICE_LEN
+.endif
     stz a:PICK
     stz a:CLUE
     stz a:PREV
@@ -86,10 +98,15 @@ SHADOW = $0800
     sta a:$4300
     lda #$18
     sta a:$4301
+.ifdef LIVE_NIGHT
+    lda #$0f
+    sta a:$4304
+.else
     stz a:$4304
+.endif
     upload scene_map, 0, 2048
     upload scene_tiles, $1000, 8192
-    upload font, $4000, 464
+    upload font, $4000, 480
     jsr repaint
     lda #5
     sta TM
@@ -97,6 +114,7 @@ SHADOW = $0800
     sta INIDISP
     lda #1
     sta NMITIMEN
+input_loop:
 @visible:
     lda a:$4212
     bmi @visible
@@ -119,6 +137,15 @@ SHADOW = $0800
     and a:$4218
     ldx a:$4218
     stx a:PREV
+.ifdef LIVE_NIGHT
+    bit #$0040
+    beq @ordinary
+    ldx a:PAGE
+    cpx #2
+    bne @ordinary
+    jmp request_voice
+@ordinary:
+.endif
     bit #$8000
     bne @back
     bit #$0f00
@@ -163,6 +190,11 @@ SHADOW = $0800
     stz a:PAGE
     stz a:CLUE
 @default_pick:
+.ifdef LIVE_NIGHT
+    lda #0
+    sta f:VOICE
+    sta f:VOICE_LEN
+.endif
     stz a:PICK
 @paint:
     jsr repaint
@@ -171,6 +203,8 @@ SHADOW = $0800
     .a8
     jmp @visible
 .endproc
+
+poll_watch = reset::input_loop
 
 ; Compose in the mirror, then wait for the next VBlank if the screen is on.
 .proc repaint
@@ -239,11 +273,11 @@ SHADOW = $0800
     ldy #pulse
     bra @line
 @upload:
+.ifdef LIVE_NIGHT
+    jsr draw_voice
+.endif
     sep #$20
     .a8
-    lda a:PREV
-    ora a:PREV+1
-    beq @transfer
 @out:
     lda a:$4212
     bmi @out
@@ -251,6 +285,16 @@ SHADOW = $0800
     lda a:$4212
     bpl @in
 @transfer:
+    ; Prefix restore used channel zero for $2180. Re-establish the complete
+    ; tilemap transfer contract on every handoff from inference.
+    lda #$80
+    sta VMAIN
+    lda #1
+    sta a:$4300
+    lda #$18
+    sta a:$4301
+    lda #$7e
+    sta a:$4304
     upload SHADOW, $0400, 2048
     rts
 .endproc
@@ -303,7 +347,12 @@ rti_stub: rti
 colors: .res 64
 scene_map: .res 2048
 scene_tiles: .res 8192
-font: .res 464
+font: .res 480
+.ifdef LIVE_NIGHT
+.byte "5A22LM-DISPLAY",0
+display_offsets: .res 1024
+display_pieces: .res 8192
+.endif
 .segment "HEADER"
 .byte "SUPER MIDNIGHT SIGNAL"
 .byte $20,$00,$05,$00,$01,$00,$00

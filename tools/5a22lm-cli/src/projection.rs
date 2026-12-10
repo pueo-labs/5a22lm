@@ -462,8 +462,12 @@ fn assemble(
             .ok_or_else(|| "projection path is not UTF-8".to_string())
     }
     let mut args = vec!["--cpu", "65816", "-I", path(&inc)?, "-o", path(&obj)?];
-    if matches!(startup, Startup::Keyboard) {
+    if matches!(startup, Startup::Keyboard | Startup::Night(_)) {
         args.extend(["-D", "KEYBOARD_MODEL"]);
+    }
+    if matches!(startup, Startup::Night(_)) {
+        if layer == Some(0) { args.extend(["-D", "NIGHT_ENTRY"]); }
+        if layer == Some(4) { args.extend(["-D", "NIGHT_OUTPUT"]); }
     }
     if matches!(startup, Startup::Keyboard) && layer == Some(0) {
         args.extend(["-D", "TERMINAL_INPUT"]);
@@ -502,7 +506,7 @@ fn assemble(
         args.extend(["-D", def]);
     }
     let mut bank_defs = Vec::new();
-    if let Startup::Resident(len) = startup && layer == Some(0) {
+    if let Startup::Resident(len) | Startup::Night(len) = startup && layer == Some(0) {
         bank_defs.push(format!("PREFIX_LENGTH={len}"));
     }
     let layer_key = |key: &str| key.replacen("l0_", &format!("l{}_", layer.unwrap_or(0)), 1);
@@ -667,6 +671,7 @@ enum Startup {
     Cold,
     Keyboard,
     Resident(usize),
+    Night(usize),
     SceneCold,
 }
 
@@ -675,7 +680,7 @@ enum ForwardMode<'a> {
     Keyboard { positions: u16, tokenizer: &'a crate::ref_model::Tokenizer },
     Sequence { positions: u16, prompt: &'a [usize] },
     SceneCold { positions: u16, prompt: &'a [usize] },
-    Resident { positions: u16, prompt: &'a [usize], blob: &'a [u8], model_sha: &'a str },
+    Resident { positions: u16, prompt: &'a [usize], blob: &'a [u8], model_sha: &'a str, night: Option<&'a crate::ref_model::Tokenizer> },
 }
 
 fn forward_image(
@@ -723,7 +728,7 @@ fn forward_image(
     };
     let mut rom = pack.image.clone();
     let startup = match mode {
-        ForwardMode::Resident { blob, prompt, model_sha, .. } => {
+        ForwardMode::Resident { blob, prompt, model_sha, night, .. } => {
             let decoded = crate::prefix::decode_blob(blob)?;
             if crate::prefix::scene_blob(prompt, decoded.packed, model_sha)? != blob {
                 return Err("resident prefix differs from the pinned model or prompt".into());
@@ -733,7 +738,17 @@ fn forward_image(
                 return Err("resident prefix would overlap bank 14".into());
             }
             bank.get_mut(..blob.len()).ok_or("prefix exceeds bank 14")?.copy_from_slice(blob);
-            Startup::Resident(prompt.len())
+            if let Some(tok) = night {
+                let game = crate::midnight::scene_bank(repo, Some(tok))?;
+                let slot = &mut rom[15*32768..16*32768];
+                if slot.iter().any(|&b| b != 0xff) || pack.offsets.values().any(|&off| off / 32768 == 15) {
+                    return Err("night watch overlaps bank 15".into());
+                }
+                slot.copy_from_slice(&game);
+                Startup::Night(prompt.len())
+            } else {
+                Startup::Resident(prompt.len())
+            }
         }
         ForwardMode::SceneCold { .. } => Startup::SceneCold,
         ForwardMode::Keyboard { .. } => Startup::Keyboard,
@@ -977,6 +992,155 @@ fn verify_tool_trace(wram: &[u8], choices: &[(usize, i32)], skipped: usize, rest
     Ok(())
 }
 
+const NIGHT_PROMPT: &str = "Lily heard a";
+const NIGHT_TOKENS: usize = 8;
+
+pub(crate) fn night_image(repo: &Path, args: &[String]) -> Result<Vec<u8>, String> {
+    let model = flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
+    let vocab = flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
+    let scratch = Scratch::new("night-model")?;
+    convert::convert_stock(&model, &vocab, scratch.path(), false, false)?;
+    let pack = layout::from_tables(scratch.path())?;
+    let tok = crate::ref_model::Tokenizer::load(&vocab)?;
+    let prompt = tok.encode(NIGHT_PROMPT, true, false);
+    let mut reference = IntTransformer::load(scratch.path())?;
+    for (pos, &id) in prompt.iter().enumerate() {
+        reference.forward(id, pos);
+    }
+    let blob = crate::prefix::scene_blob(
+        &prompt,
+        reference.pack_prefix_kv(prompt.len())?,
+        sfc::EXPECTED_MODEL_SHA256,
+    )?;
+    let rom = forward_image(
+        repo,
+        scratch.path(),
+        &pack,
+        false,
+        &crate::tools::dispatch_rows(&tok)?,
+        ForwardMode::Resident {
+            positions: (prompt.len() + NIGHT_TOKENS - 1) as u16,
+            prompt: &prompt,
+            blob: &blob,
+            model_sha: sfc::EXPECTED_MODEL_SHA256,
+            night: Some(&tok),
+        },
+    )?;
+    sfc::preflight(&rom)?;
+    Ok(rom)
+}
+
+pub(crate) fn night_check(repo: &Path, args: &[String], core: &Path) -> Result<String, String> {
+    let rom = night_image(repo, args)?;
+    let model = flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
+    let vocab = flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
+    let scratch = Scratch::new("night-oracle")?;
+    convert::convert_stock(&model, &vocab, scratch.path(), false, false)?;
+    let tok = crate::ref_model::Tokenizer::load(&vocab)?;
+    let prompt = tok.encode(NIGHT_PROMPT, true, false);
+    verify_night(
+        core,
+        &rom,
+        IntTransformer::load(scratch.path())?,
+        &tok,
+        &prompt,
+        NIGHT_TOKENS,
+        flag_path(args, "--capture").as_deref(),
+    )
+}
+
+fn verify_night(
+    core: &Path,
+    rom: &[u8],
+    mut reference: IntTransformer,
+    tok: &crate::ref_model::Tokenizer,
+    prompt: &[usize],
+    generated: usize,
+    capture: Option<&Path>,
+) -> Result<String, String> {
+    let mut ids = Vec::new();
+    let mut residuals = Vec::new();
+    let mut logits = Vec::new();
+    let mut next = 1;
+    for pos in 0..prompt.len() + generated - 1 {
+        logits = reference.forward_layers(
+            prompt.get(pos).copied().unwrap_or(next),
+            pos,
+            &mut residuals,
+        );
+        next = reference.sample_next(&logits, 1, 16, 0, &[], false).0;
+        ids.push(next);
+    }
+    for (frames, caption) in [(48, "X  HEAR THE RELAY"), (95, "RECEIVING  B SKIP")] {
+        let state = emu::drive(
+            core,
+            rom,
+            None,
+            frames,
+            false,
+            Some(crate::midnight::listen_buttons),
+        )?;
+        let frame = emu::crop_black(state.frame.as_ref().ok_or("missing station state")?);
+        crate::midnight::verify_caption(&frame, 20, caption)?;
+    }
+    let run = emu::drive(
+        core,
+        rom,
+        Some((0x10, 1)),
+        12000,
+        false,
+        Some(crate::midnight::listen_buttons),
+    )?;
+    let restored = prompt.len() - 1;
+    verify_sequence(
+        &run.wram,
+        &ids,
+        &reference.pack_prefix_kv(ids.len())?,
+        &logits,
+        restored,
+        restored,
+    )?;
+    let crc = verify_layer_trace(&run.wram, &residuals, &ids, prompt.len(), restored)?;
+    let mut previous = *prompt.last().ok_or("empty scene")?;
+    let mut text = String::new();
+    for &id in &ids[restored..] {
+        if id != 1 && id != 2 {
+            text.push_str(&tok.decode(previous, id));
+        }
+        previous = id;
+    }
+    let frame = emu::crop_black(run.frame.as_ref().ok_or("missing live radio frame")?);
+    let shown: String = text
+        .chars()
+        .take(24)
+        .map(|c| if c.is_ascii() { c } else { '?' })
+        .collect();
+    crate::midnight::verify_caption(&frame, 20, &format!("LIVE {shown}"))?;
+    crate::midnight::verify_caption(&frame, 18, "THE VOICE STAMP PREDATES YOU")?;
+    if let Some(path) = capture {
+        crate::midnight::publish_capture(&frame, path)?;
+    }
+    let cancel = emu::drive(
+        core,
+        rom,
+        None,
+        210,
+        false,
+        Some(crate::midnight::cancelled_buttons),
+    )?;
+    let frame = emu::crop_black(cancel.frame.as_ref().ok_or("missing cancelled watch")?);
+    crate::midnight::verify_caption(&frame, 17, "RAW ENTRY KEPT")?;
+    if cancel.wram.get(0x1544) != Some(&0) || cancel.wram.get(0x3306) != Some(&0) {
+        return Err("cancelled radio changed the clue or retained generated text".into());
+    }
+    Ok(format!(
+        "Live radio {}: T1/T2 matched, IDs {:?}, CRC {crc:04X}, frame {}, decoded {text:?}; authored clue and cancelled raw ending matched",
+        sfc::sha256_hex(rom),
+        &ids[restored..],
+        run.frames
+    ))
+}
+
 pub(crate) fn build_terminal(repo: &Path, args: &[String]) -> Result<String, String> {
     let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/terminal.sfc"));
     if out.extension().and_then(|s| s.to_str()) != Some("sfc") {
@@ -1159,7 +1323,7 @@ fn sequence_case(
                     tokenizer: &tokenizer,
                 }
             } else if resident {
-                ForwardMode::Resident { positions: count, prompt: &prompt, blob: &blob, model_sha: sfc::EXPECTED_MODEL_SHA256 }
+                ForwardMode::Resident { positions: count, prompt: &prompt, blob: &blob, model_sha: sfc::EXPECTED_MODEL_SHA256, night: None }
             } else if scene.is_some() {
                 ForwardMode::SceneCold { positions: count, prompt: &prompt }
             } else {
@@ -1346,6 +1510,7 @@ pub(crate) fn synthetic_prefix(repo: &Path, core: &Path) -> Result<String, Strin
             prompt: &prompt,
             blob: &blob,
             model_sha: &model_sha,
+            night: None,
         },
     )?;
     let restored = prompt.len() - 1;
@@ -1367,8 +1532,13 @@ pub(crate) fn synthetic_prefix(repo: &Path, core: &Path) -> Result<String, Strin
         Err(message) if message == "KV differs at position 3, layer 4" => {}
         other => return Err(format!("unexpected corrupted prefix result: {other:?}")),
     }
+    let tokenizer = crate::ref_model::Tokenizer { vocab: vec![b"sea.".to_vec();512], scores: vec![1.0;512] };
+    let night = forward_image(repo, scratch.path(), &pack, false, &dispatch,
+        ForwardMode::Resident { positions: 7, prompt: &prompt, blob: &blob, model_sha: &model_sha, night: Some(&tokenizer) })?;
+    sfc::preflight(&night)?;
+    let night_proof = verify_night(core, &night, IntTransformer::load(scratch.path())?, &tokenizer, &prompt, 4, None)?;
     Ok(format!(
-        "Synthetic resident prefix {digest}: {} DMA bytes, {} KV bytes at completion, token CRC {crc:04X}; changed exponent rejected",
+        "Synthetic resident prefix {digest}: {} DMA bytes, {} KV bytes at completion, token CRC {crc:04X}; changed exponent rejected. {night_proof}",
         prefix_cache.len(),
         cache.len()
     ))

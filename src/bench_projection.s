@@ -10,6 +10,9 @@
 .ifdef TERMINAL_INPUT
     ; All layer banks reach the editor through this fixed bank-zero entry.
     jmp edit_again
+.elseif .defined(NIGHT_ENTRY)
+    jmp abort_night
+    jmp start_night
 .endif
 .endif
 
@@ -309,7 +312,7 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
 .include "rom_prefix.inc"
 .endif
 
-.ifdef TERMINAL_INPUT
+.if .defined(TERMINAL_INPUT) .or .defined(NIGHT_ENTRY)
 ; Native VBlank may interrupt a matrix with any accumulator width, direct
 ; page or weight bank. Only read system I/O and the saved input bit here.
 .proc terminal_nmi
@@ -350,6 +353,26 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
     rep #$30
     .a16
     .i16
+.ifdef NIGHT_ENTRY
+    jml f:$0f8000
+night_entry:
+    rep #$30
+    .a16
+    .i16
+    phk
+    plb
+    lda #0
+    tcd
+    stz a:$0010
+    lda #$0080
+    sta f:$7e3204
+    sep #$20
+    .a8
+    lda #$81
+    sta NMITIMEN
+    rep #$20
+    .a16
+.endif
 .ifdef TERMINAL_INPUT
     stz a:$1f70
 edit_entry:
@@ -632,6 +655,11 @@ done:
 .ifdef TERMINAL_INPUT
 edit_again = reset::edit_entry
 .endif
+.ifdef NIGHT_ENTRY
+start_night = reset::night_entry
+abort_night:
+    jml f:$0f8006
+.endif
 layer_body = reset::body
 .ifdef FIRST_LAYER
     .if FIRST_LAYER = 4
@@ -673,7 +701,9 @@ x2: .res 172, 0
 .endif
 
 .segment "HEADER"
-.ifdef TERMINAL_INPUT
+.ifdef NIGHT_ENTRY
+.byte "SUPER MIDNIGHT SIGNAL"
+.elseif .defined(TERMINAL_INPUT)
 .byte "TOKENS4SNES TERMINAL "
 .else
 .byte "PROJECTION BENCH     "
@@ -695,7 +725,7 @@ x2: .res 172, 0
 .word 0,0,rti_stub,rti_stub,rti_stub
 .ifdef TIMED
 .word count_nmi
-.elseif .defined(TERMINAL_INPUT)
+.elseif .defined(TERMINAL_INPUT) .or .defined(NIGHT_ENTRY)
 .word terminal_nmi
 .else
 .word rti_stub

@@ -246,15 +246,26 @@ fn lettering() -> [[u8; 16]; 27] {
     font
 }
 
-pub(crate) fn image(repo: &Path) -> Result<Vec<u8>, String> {
-    let mut rom = rombuild::diagnostic(repo, "midnight.s", &[], MARKER)?;
+pub(crate) fn scene_bank(
+    repo: &Path,
+    tokenizer: Option<&crate::ref_model::Tokenizer>,
+) -> Result<Vec<u8>, String> {
+    let defines: &[&str] = if tokenizer.is_some() {
+        &["LIVE_NIGHT"]
+    } else {
+        &[]
+    };
+    let mut rom = rombuild::diagnostic(repo, "midnight.s", defines, MARKER)?;
+    if let Some(tok) = tokenizer {
+        crate::padbench::install_piece_tiles(&mut rom, tok, |ch| if ch == '.' { 29 } else { 28 })?;
+    }
     let at = rom
         .windows(MARKER.len())
         .position(|s| s == MARKER)
         .ok_or("missing night assets")?
         + MARKER.len();
     let dst = rom
-        .get_mut(at..at + 64 + 2048 + 8192 + 464)
+        .get_mut(at..at + 64 + 2048 + 8192 + 480)
         .ok_or("night assets exceed bank")?;
     let (colors, rest) = dst.split_at_mut(64);
     let rgb = |[r, g, b]: [u16; 3]| r | g << 5 | b << 10;
@@ -274,26 +285,48 @@ pub(crate) fn image(repo: &Path) -> Result<Vec<u8>, String> {
     for (y, bits) in [0x80, 0xc0, 0xe0, 0xc0, 0x80].into_iter().enumerate() {
         font[27 * 16 + y * 2] = bits;
     }
+    for (y, bits) in [0x70, 0x88, 0x08, 0x10, 0x20, 0, 0x20]
+        .into_iter()
+        .enumerate()
+    {
+        font[28 * 16 + y * 2] = bits;
+    }
+    font[29 * 16 + 10] = 0x60;
+    font[29 * 16 + 12] = 0x60;
     sfc::fix_lorom_checksum(&mut rom)?;
-    sfc::preflight(&rom)?;
+    if tokenizer.is_none() {
+        sfc::preflight(&rom)?;
+    }
     Ok(rom)
 }
 
 pub(crate) fn build(repo: &Path, args: &[String]) -> Result<String, String> {
-    let path = crate::flag_path(args, "--out").unwrap_or_else(|| repo.join("build/midnight.sfc"));
+    let live = args.iter().any(|s| s == "--model-on");
+    let name = if live {
+        "bounded live radio"
+    } else {
+        "authored night watch"
+    };
+    let default = if live {
+        "build/midnight-live.sfc"
+    } else {
+        "build/midnight.sfc"
+    };
+    let path = crate::flag_path(args, "--out").unwrap_or_else(|| repo.join(default));
     if path.extension().and_then(|s| s.to_str()) != Some("sfc") {
         return Err("expected .sfc output".into());
     }
     if args.iter().any(|s| s == "--dry-run") {
-        return Ok(format!(
-            "dry-run authored night watch -> {}",
-            path.display()
-        ));
+        return Ok(format!("dry-run {name} -> {}", path.display()));
     }
-    let rom = image(repo)?;
+    let rom = if live {
+        crate::projection::night_image(repo, args)?
+    } else {
+        scene_bank(repo, None)?
+    };
     rombuild::publish_rom(&path, &rom, args.iter().any(|a| a == "--force"))?;
     Ok(format!(
-        "{}: authored night watch, {} bytes, SHA-256 {}",
+        "{}: {name}, {} bytes, SHA-256 {}",
         path.display(),
         rom.len(),
         sfc::sha256_hex(&rom)
@@ -312,9 +345,8 @@ fn replay(frame: u32) -> u16 {
 }
 
 pub(crate) fn verify(repo: &Path, core: &Path, capture: Option<&Path>) -> Result<String, String> {
-    let rom = image(repo)?;
+    let rom = scene_bank(repo, None)?;
     let shore = Shore::paint();
-    let glyphs = lettering();
     for (frames, page, clue, row, title) in [
         (7, 0, 0, 17, "MIDNIGHT SIGNAL"),
         (20, 1, 0, 16, "CAPE ORION"),
@@ -353,33 +385,70 @@ pub(crate) fn verify(repo: &Path, core: &Path, capture: Option<&Path>) -> Result
                 ));
             }
         }
-        for y in 0..8 {
-            for x in 0_usize..256 {
-                let c = (x / 8).checked_sub(2).and_then(|i| title.as_bytes().get(i));
-                let ink = c.filter(|c| c.is_ascii_uppercase()).is_some_and(|c| {
-                    glyphs[usize::from(c - b'A' + 1)][y * 2] & (0x80 >> (x % 8)) != 0
-                });
-                let pixel = frame.rgb[(row * 8 + y) * 256 + x];
-                if (pixel[0] > 160) != ink {
-                    return Err(format!("night watch text {title:?} differs at {x},{y}"));
-                }
-            }
-        }
+        verify_caption(&frame, row, title)?;
         if frames == 48
             && let Some(path) = capture
         {
-            if path.extension().and_then(|s| s.to_str()) != Some("ppm") {
-                return Err("capture must end in .ppm".into());
-            }
-            let mut data = b"P6\n256 224\n255\n".to_vec();
-            for pixel in frame.rgb {
-                data.extend_from_slice(&pixel);
-            }
-            rombuild::publish_rom(path, &data, false)?;
+            publish_capture(&frame, path)?;
         }
     }
     Ok(format!(
         "Midnight Signal {}: both authored clues and endings, Back, replay, rendered text and all 32768 shore pixels matched",
         sfc::sha256_hex(&rom)
     ))
+}
+
+pub(crate) fn verify_caption(
+    frame: &crate::emu::RgbImage,
+    row: usize,
+    text: &str,
+) -> Result<(), String> {
+    if (frame.width, frame.height) != (256, 224) {
+        return Err("missing full radio frame".into());
+    }
+    let glyphs = lettering();
+    for y in 0..8 {
+        for x in 0_usize..256 {
+            let ch = (x / 8).checked_sub(2).and_then(|i| text.as_bytes().get(i));
+            let bits = match ch.copied().map(|c| c.to_ascii_uppercase()) {
+                Some(c @ b'A'..=b'Z') => glyphs[usize::from(c - b'A' + 1)][2 * y],
+                None | Some(b' ') => 0,
+                Some(b'.') => [0, 0, 0, 0, 0, 0x60, 0x60, 0][y],
+                _ => [0x70, 0x88, 0x08, 0x10, 0x20, 0, 0x20, 0][y],
+            };
+            let ink = bits & (0x80 >> (x % 8)) != 0;
+            if (frame.rgb[(row * 8 + y) * 256 + x][0] > 160) != ink {
+                return Err(format!("night watch text {text:?} differs at {x},{y}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn listen_buttons(frame: u32) -> u16 {
+    match frame {
+        10..=14 | 30..=34 => 1 << 8,
+        55..=59 => 1 << 9,
+        _ => 0,
+    }
+}
+
+pub(crate) fn cancelled_buttons(frame: u32) -> u16 {
+    match frame {
+        130..=136 => 1,
+        170..=174 => 1 << 5,
+        190..=194 => 1 << 8,
+        _ => listen_buttons(frame),
+    }
+}
+
+pub(crate) fn publish_capture(frame: &crate::emu::RgbImage, path: &Path) -> Result<(), String> {
+    if path.extension().and_then(|s| s.to_str()) != Some("ppm") {
+        return Err("capture must end in .ppm".into());
+    }
+    let mut data = b"P6\n256 224\n255\n".to_vec();
+    for pixel in &frame.rgb {
+        data.extend_from_slice(pixel);
+    }
+    rombuild::publish_rom(path, &data, false)
 }

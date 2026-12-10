@@ -70,6 +70,7 @@ fn dispatch() -> Result<(), String> {
         "snes9x-check" => finish("snes9x-check", json, emu::snes9x_check(&repo, &flag_path(&args, "--core").ok_or("missing --core path")?)),
         "midnight-check" => {
             let core = flag_path(&args, "--core").unwrap_or_else(|| PathBuf::from("/usr/lib/libretro/snes9x_libretro.so"));
+            if args.iter().any(|s| s == "--model-on") { return finish("midnight-check", json, projection::night_check(&repo, &args, &core)); }
             finish("midnight-check", json, midnight::verify(&repo, &core, flag_path(&args, "--capture").as_deref()))
         }
         "mass-study" => finish("mass-study", json, attention_mass::run(&repo, &args)),
@@ -466,7 +467,7 @@ VERBS:
             past 2 MiB is rejected. A text symlink is rejected and not followed.
             A text fifo is rejected and not opened.
   build     --target terminal [--count 6..256] [--fastrom] [--out <file.sfc>] [--force] [--dry-run]
-  build     --target midnight [--out <file.sfc>] [--force] [--dry-run]
+  build     --target midnight [--model-on] [--out <file.sfc>] [--force] [--dry-run]
   build     --target blank [--out <file.sfc>] [--force] [--dry-run] [--json]
             Assemble the blank SlowROM LoROM and patch its checksum.
   rom-check <file.sfc> [--json]
@@ -517,7 +518,7 @@ VERBS:
             real controller sequences with the on-cartridge tokenizer (6 to 256 positions).
   snes9x-check --core <libretro.so> [--json]
             Cold boot the title, reject a swapped title and verify scalar kernel outputs.
-  midnight-check [--core <libretro.so>] [--capture <file.ppm>] [--json]
+  midnight-check [--model-on] [--core <libretro.so>] [--capture <file.ppm>] [--json]
   mass-study [--prompt <text>] [--model <path>] [--tokenizer <path>] [--json]
             Measure attention mass and compare two host arithmetic controls on pinned inputs.
   rope-study [--json]

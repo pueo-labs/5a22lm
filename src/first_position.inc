@@ -270,5 +270,8 @@ terminal_record_decision:
         jml f:$008000
     .endif
 @seq_done:
+.ifdef NIGHT_OUTPUT
+    jml f:$0f8003
+.endif
 .endif
 .endif

@@ -192,3 +192,31 @@ through position 255. Both cores retained the same 256 greedy decisions,
 of the 1,280 layer results has a CRC, with full raw residual comparisons
 at positions 0 through 15, 84 and 255. This receipt predates the exact
 softmax division cutoff. Its frame count covers reset through completion.
+
+The SlowROM counterpart completed at frame 553,524 on both independent
+cores, ROM `3dd35bdb2ec90b50bdc0f78c1a2ab6463887bd9893abcf3ec73f24e29a06188e`.
+Both mappings yielded CRC 74F4. After the exact attention cutoff, all
+the same T1/T2 checks passed, with the following reset-to-final-decision
+emulator counts. Each row matched independently in Mesen-S and Snes9x.
+
+| Stock mapping | Frames for 256 BOS decisions | ROM SHA-256 |
+| --- | ---: | --- |
+| SlowROM | 418,472 | `fb9e9b06652e63ee395e894af74c7951cc4f433bcc5149ed807cadd9509cf823` |
+| FastROM | 345,951 | `6c3899a48ef50b6c16e07b9297d3d200664e7248dddebd2bc12fe37211e5ac48` |
+
+### Live Cape Orion relay
+
+The optional 512 KiB SlowROM shares the authored night watch. At the
+entry screen X tunes in, B skips the reply and the two filing choices
+always belong to the player. A fixed RKV1 scene prefix loads from bank
+14. The five stock layers then generate eight IDs before control returns
+to the game in bank 15. The text and the fixed clue occupy separate rows.
+
+For the scene prefix `Lily heard a`, both Mesen-S and Snes9x produced
+`278 277 418 297 414 293 411 426`, CRC F8AC, displaying ` loud noise.`
+on the LIVE row. The completed frame appeared at 6,021 from reset in
+the T1/T2 replay, with X supplied at zero-based frame 55. This is a wait
+of about 99 seconds at NTSC pace. The radio is optional. B during the
+model run discarded the fragment and the same authored raw-entry ending
+remained available. The four-token, model-free CI fixture tests the
+same bank transition and silent fallback with a synthetic checkpoint.

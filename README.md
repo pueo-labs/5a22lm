@@ -53,7 +53,9 @@ and open `build/midnight.sfc`. Press A to take the watch. Choose whether to
 check the operator stamp or count the service pulses. File a correction or
 leave the tape unresolved. B goes back. This first English scene contains
 the authored route and both endings in a 32 KiB SlowROM. It runs without
-model files. The terminal above runs the actual checkpoint.
+model files. Add `--model-on` to build `build/midnight-live.sfc` with the
+stock checkpoint. X on the watch log requests an eight-token live relay.
+B skips it and returns to the filing decision.
 
 ## Core Constraints
 

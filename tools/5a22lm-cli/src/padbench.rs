@@ -401,6 +401,10 @@ pub(crate) fn install_display_pieces(
     rom: &mut [u8],
     tok: &crate::ref_model::Tokenizer,
 ) -> Result<(), String> {
+    install_piece_tiles(rom, tok, |_| 27)
+}
+
+pub(crate) fn install_piece_tiles(rom: &mut [u8], tok: &crate::ref_model::Tokenizer, punctuation: fn(char) -> u8) -> Result<(), String> {
     let marker = b"5A22LM-DISPLAY\0";
     let start = rom
         .windows(marker.len())
@@ -430,7 +434,7 @@ pub(crate) fn install_display_pieces(
             *slot = match c.to_ascii_uppercase() {
                 ' ' => 0,
                 letter @ 'A'..='Z' => letter as u8 - b'A' + 1,
-                _ => 27,
+                other => punctuation(other),
             };
         }
         used = end;
