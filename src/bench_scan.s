@@ -397,6 +397,11 @@ EXP_OFF = 2048
     rep #$30
     .a16
     .i16
+    ; A negative repetition penalty may exceed the signed magnitude range.
+    cmp #$8000
+    bcc :+
+    lda #$8000
+:
     eor #$ffff
     inc a
     sta a:$0020
@@ -1233,10 +1238,11 @@ dir:
     .word 16
     .word $ace1
     .byte 1
-    .byte 1
-    .word 511
-    .word $ff38
     .byte 2
+    .word 511, 37
+    .word $ff38
+    .byte 3
+    .word 37, $8000
     .word 400, $ffa6
     .word 511, $ff9c
     .word 512

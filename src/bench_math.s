@@ -2130,6 +2130,11 @@ RECIP_OFF = 13824
     asl a
     tax
     lda a:$0020
+    ; A negative repetition penalty may exceed the signed magnitude range.
+    cmp #$8000
+    bcc :+
+    lda #$8000
+:
     eor #$ffff
     inc a
     sta a:$0080, x

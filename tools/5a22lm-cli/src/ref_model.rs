@@ -1551,7 +1551,7 @@ impl IntTransformer {
                     if v > 0 {
                         work[tid] = ((v * 213) >> 8) as i16;
                     } else if v < 0 {
-                        work[tid] = -(((-v * 307) >> 8) as i16);
+                        work[tid] = (-((-v * 307) >> 8)).max(i32::from(i16::MIN)) as i16;
                     }
                 }
             }
@@ -1934,6 +1934,14 @@ mod tests {
         assert_eq!(lfsr16_next(1), 0xB400);
         assert_eq!(state, 0xB400);
         assert_eq!(picked, 2);
+    }
+
+    #[test]
+    fn repetition_penalty_cannot_promote_a_negative_logit() {
+        let model = empty_for_argmax();
+        for logit in [i16::MIN, -27326, -27325, -27324] {
+            assert_eq!(model.sample_next(&[logit, -100], 1, 16, 1, &[0], true).0, 1);
+        }
     }
 
     #[test]

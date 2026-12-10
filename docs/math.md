@@ -569,3 +569,13 @@ regression measured 1.218/1.216 float/integer BPB over 814 bytes.
 The command also prints loss in 64-position buckets. These are host
 teacher-forcing receipts, separate from cartridge parity and player-rated
 writing quality. [Lineage comparison](https://github.com/pueo-labs/Tokens4NES/blob/main/docs/harness-and-evals.md).
+
+### Signed repetition penalty
+
+For a repeated negative Q9 logit, the score is
+`max(-32768, -floor(abs(logit) * 307 / 256))`. The unsigned intermediate
+can reach 39,296. Saturate its magnitude at 32,768 before taking the
+two's complement. Otherwise a strongly disfavored token can wrap to a
+positive score. Both assembled sampler kernels use this bound. The
+512-row greedy test includes a repeated -32,768 next to ordinary
+negative alternatives.
