@@ -31,3 +31,5 @@ Point the CLI at one of the twelve named game directories in a staged Tokens4NES
 ```
 
 The [game design field guide](model-game-design.md) covers grounded lines, bounded creative suggestions and intermissions. The same workflow is available as an optional [repository-local maker skill](../skills/5a22lm-game-maker/SKILL.md).
+
+For another backend, follow the [65816 kit guide](kit-guide.md) for prompt-bank addressing, fragment ownership and cancellation during a step.

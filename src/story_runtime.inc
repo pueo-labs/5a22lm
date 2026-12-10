@@ -158,6 +158,15 @@ RT_ERROR = 7
     cmp #RT_BUSY
     bne @state
     jsr rt_advance
+    ; A cancellation raised during the backend invalidates the entire step,
+    ; including its byte count and final flag. LDA/PLA preserve carry.
+    pha
+    lda z:RT_CANCEL_REQ
+    beq :+
+    pla
+    jmp rt_cancel
+:
+    pla
     bcs @last
     cmp #(RT_FRAGMENT_CAP+1)
     bcs @error

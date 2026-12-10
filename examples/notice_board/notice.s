@@ -29,7 +29,7 @@ QUEUE = $1360
     .a16
     .i16
     ldy #0
-    lda (RT_ACTIVE_ADDR),y
+    lda [RT_ACTIVE_ADDR],y
     and #255
     cmp #3
     bcs @unknown
@@ -189,11 +189,11 @@ unknown: .asciiz "NO SUCH POSTING"
     bne @select
     bit #$1080
     bne @read
-    bra @idle
+    jmp @idle
 @back:
     jsr rt_cancel
     stz z:CHOICE
-    bra @paint
+    jmp @paint
 @select:
     bit #$0100
     beq @left
@@ -217,10 +217,23 @@ unknown: .asciiz "NO SUCH POSTING"
 @read:
     lda z:BOARD
     tax
+.ifdef BANKED_POST
+    ; Use distinct bytes at the same 16-bit address in each WRAM bank.
+    lda sources,x
+    and #255
+    sta f:$7f1780
+    lda #255
+    sta a:$1780
+    lda #$1780
+    sta z:RT_PROMPT_ADDR
+    lda #$7f
+    sta z:RT_PROMPT_BANK
+.else
     clc
     adc #sources
     sta z:RT_PROMPT_ADDR
     stz z:RT_PROMPT_BANK
+.endif
     lda #1
     sta z:RT_PROMPT_LEN
     sta z:RT_OUTPUT_LIMIT

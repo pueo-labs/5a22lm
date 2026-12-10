@@ -8,7 +8,12 @@ RT_FRAGMENT_CAP = 8
     lda a:$0020
     beq @normal
     cmp #1
+    beq @cancel
+    cmp #3
     bne @oversize
+    sta z:RT_CANCEL_REQ
+    bra @oversize
+@cancel:
     sta z:RT_CANCEL_REQ
     bra @normal
 @oversize:
@@ -145,6 +150,20 @@ RT_FRAGMENT_CAP = 8
     sta a:$0020
     jsr rt_step
     cmp #RT_CANCELLED
+    bne @fail
+    lda z:RT_FRAGMENT_LEN
+    bne @fail
+    lda z:RT_GENERATED
+    bne @fail
+    ; Cancellation also wins if the abandoned result reports a bad length.
+    jsr rt_begin_job
+    bcs @fail
+    lda #3
+    sta a:$0020
+    jsr rt_step
+    cmp #RT_CANCELLED
+    bne @fail
+    lda z:RT_GENERATED
     bne @fail
     lda z:RT_FRAGMENT_LEN
     bne @fail

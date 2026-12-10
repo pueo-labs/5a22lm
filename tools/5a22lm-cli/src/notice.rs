@@ -116,6 +116,10 @@ impl Room {
 
 pub(crate) fn image(repo: &Path, bad: bool) -> Result<Vec<u8>, String> {
     let defs = if bad { &["BAD_POST"][..] } else { &[] };
+    board_image(repo, defs)
+}
+
+fn board_image(repo: &Path, defs: &[&str]) -> Result<Vec<u8>, String> {
     let mut rom = rombuild::diagnostic(repo, "examples/notice_board/notice.s", defs, MARKER)?;
     let at = rom
         .windows(MARKER.len())
@@ -189,7 +193,19 @@ fn buttons(f: u32) -> u16 {
 }
 pub(crate) fn verify(repo: &Path, core: &Path, capture: Option<&Path>) -> Result<String, String> {
     let rom = image(repo, false)?;
-    verify_image(repo, core, capture, &rom)
+    let receipt = verify_image(repo, core, capture, &rom)?;
+    let banked = board_image(repo, &["BANKED_POST"])?;
+    let moved = emu::drive(core, &banked, None, 48, false, Some(buttons))?;
+    if moved.wram[0x1780] != 255 || moved.wram[0x11780] != 1 || moved.wram[0x1214] != 0x7f {
+        return Err("banked notice source was not relocated".into());
+    }
+    let picture = emu::crop_black(moved.frame.as_ref().ok_or("missing banked posting")?);
+    let original = emu::drive(core, &rom, None, 48, false, Some(buttons))?;
+    let expected = emu::crop_black(original.frame.as_ref().ok_or("missing reference posting")?);
+    if picture.rgb != expected.rgb {
+        return Err("banked prompt did not reproduce the verified posting".into());
+    }
+    Ok(receipt)
 }
 
 pub(crate) fn verify_image(

@@ -426,3 +426,9 @@ Run `sequence --live-pad --count 6 --mapping fast` with the pinned model and bot
 ![Terminal cache inspector showing six positions in each of five layers](screens/terminal-inspector.png)
 
 This Mesen-S capture follows cancellation, replacement of AS with AQ, a completed six-position FastROM turn and one Y press. Both Mesen-S and Snes9x matched the integer reference and the returned draft for ROM `c8b018075f1a087087ee66abce30cd8bb6003fcacbb7f054cc3fb5e7b382001b`. To reproduce the image, set `A22LM_SHOT_DIR` to a fresh directory and run `sequence --cancel-pad --count 6 --mapping fast`. The replay saves the native 256 by 224 frame after checking the navigation.
+
+### Kit cancellation and prompt banks
+
+Run `lifecycle` on the Rust CPU, then with `--core` for Mesen-S and Snes9x. Each runs the shared cases and the same two cancellation races at D=$0600 and D=$1200. A backend requests cancellation before returning either a valid final fragment or an oversized count. Both leave the controller cancelled with zero generated positions and zero pending bytes. Diagnostic ROM hashes are `6a748c11ced602df62a4611bbe446ece3bc3ec1ff1e4b748e2264819836bbf22` at $0600 and `ee0b6af11d30e818d8aac05d9aaac4c5f07d89d9ddbcc015c1fa0b626cfdee04` at $1200.
+
+On both cores, `notice-check` verified the ordinary cartridge `cecbaa730f00da08d15baeab0be9e085ff4c6c743ec0a40ab81a5d5f49a0fe50` through filing and folding the last posting, with a peak HUD transfer of 80 bytes. A diagnostic build placed a valid source byte at $7F1780 and an invalid byte at $001780. The frame 48 posting had to match the ordinary cartridge pixel for pixel. The standalone maker verifier also replayed the scaffold from revision `8741e99`. [Integration guide](kit-guide.md)

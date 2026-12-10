@@ -1,0 +1,39 @@
+# Add a bounded story job to a SNES game
+
+The stock kit separates a game's decisions from the work that produces text. A game supplies a prompt descriptor and a backend. The 65816 controller admits one job, limits its output and makes each fragment available once. The Village Notice Board is a complete example with an authored backend. Cape Orion separately demonstrates a live transformer and a DMA text row. Connecting that live backend through the public kit interface is still part of issue #15. [Runtime include](../src/story_runtime.inc) · [Notice Board source](../examples/notice_board/notice.s) · [Live radio replay](verification.md#streaming-the-radio-line-during-play)
+
+## Place the controller
+
+Define `RT_FRAGMENT_CAP` in bytes before including `story_runtime.inc` in your code bank. Supply a same-bank routine named `rt_advance`. Call the public routines with JSR in native mode with 16-bit A, X and Y. Select an aligned direct page in low WRAM and reserve its first 28 bytes. The Notice Board sets D to $1200, reserves 28 bytes at $1100 for the fragment and places its game variables at D+$40 and above. Use absolute addressing for hardware registers when D is relocated.
+
+| Call | Game action | Result |
+| --- | --- | --- |
+| `rt_init` | Pass 1 in A after the backend is ready. | State becomes READY. Another value puts it in ERROR. |
+| `rt_begin_job` | Set the word fields `RT_PROMPT_ADDR`, `RT_PROMPT_BANK`, `RT_PROMPT_LEN` and `RT_OUTPUT_LIMIT`. | Carry clear admits the job and snapshots the descriptor. Save `RT_EPOCH`. Carry set returns the refusal code in A and `RT_LAST_ERROR`. |
+| `rt_step` | Call from the main loop when the backend may advance. | Returns the state. An unread fragment prevents further work. |
+| `rt_get_fragment` | Pass the epoch of the job you want to read. | Returns its byte count once. A stale epoch, cancellation or already-consumed fragment returns zero. |
+| `rt_cancel` | Call when the player leaves a job or the scene changes. | A busy, fragment-ready or completed job becomes CANCELLED and releases its queued fragment. |
+
+Prompt length and output limit must both be positive and their sum must fit 256 positions. A bank must fit eight bits. Refusals are 1 for unavailable, 2 for busy or unread output, 3 for an invalid descriptor and 4 for a full context. The epoch runs from 1 through 255 and wraps to 1. Discard saved request handles when leaving a scene or reinitializing the kit. The runtime copies the descriptor. Keep the referenced prompt bytes stable for the life of the job.
+
+## Supply one step
+
+`rt_advance` can read the admitted 24-bit pointer using `[RT_ACTIVE_ADDR],Y`. Write at most `RT_FRAGMENT_CAP` bytes to a buffer owned by the consumer. Return the byte count in A and set carry on the final step. An accepted step counts toward the output limit even if it produces zero display bytes. The controller rejects a reported oversize result. The writer itself must bound stores before they reach the buffer.
+
+For a multi-layer backend, let NMI request cancellation through `RT_CANCEL_REQ` and poll it between bounded computation steps. Keep the regular controller calls in the main loop. When the backend returns, the controller checks cancellation before accepting its byte count or final flag. Consume or copy a fragment before issuing the next step. A deferred DMA needs a stable source until its VBlank transfer completes.
+
+In the Notice Board, reading a posting returns a bounded caption. The game checks an authored evidence ID before setting a clue bit. Returning the kettle requires both clues. To change a fact and replay both the ordinary route and an unknown posting, follow the [editable cartridge recipe](game-maker.md).
+
+## Verify your integration
+
+Run these from the repository root after building the Rust CLI. Substitute an installed core path if needed.
+
+```sh
+cli=tools/5a22lm-cli/target/release/5a22lm-cli
+core=/usr/lib/libretro/snes9x_libretro.so
+"$cli" lifecycle
+"$cli" lifecycle --core "$core"
+"$cli" notice-check --core "$core"
+```
+
+The first two commands read the same eight ABI cases at D=$0600 and D=$1200. Additional native assertions check cancellation inside the backend, an oversize return, arithmetic overflow and the word immediately beyond the state block. The Notice Board replay also places two different evidence bytes at the same 16-bit address in different WRAM banks. Reading the requested bank must reproduce the ordinary verified screen. [Shared cases](../test/abi/lifecycle-v1.txt) · [65816 diagnostic](../src/bench_lifecycle.s)
