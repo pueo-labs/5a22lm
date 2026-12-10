@@ -182,7 +182,7 @@ Formula, as in section 4: `seconds per token = MACs(t) x clocks per MAC x (1 + o
 
 Worked example, `stories15M`, SlowROM, 5%: 15,364,224 x 220.5 x 1.05 / 21,477,273 = 165.6 s. The same inputs at 15%: 15,364,224 x 220.5 x 1.15 / 21,477,273 = 181.4 s. SA-1 at 12 cycles per MAC, with neither overhead: 15,364,224 x 12 / 10,740,000 = 17.2 s.
 
-S-CPU work beside an SA-1 (NMI, DMA, the terminal) is priced as SlowROM until it is measured. fullsnes says the SNES CPU's FastROM mode "may not be used in combination with the SA-1" ([source] fullsnes, one document). [SnesLab's SA-1 Hardware Behavior page](https://sneslab.net/wiki/SA-1_Hardware_Behavior) (Vitor Vilela, retrieved Dec 2026) says FastROM can be enabled and that the SA-1 pauses during an actual FastROM read rather than crashing ([source]). The two disagree. [decisions.md](decisions.md) D5 records that, and issue #36 stays open. The FastROM columns above are stock-cartridge estimates. They are not an SA-1 build.
+The SA-1 columns charge matrix arithmetic to the coprocessor. On the S-CPU, price ROM fetches for NMI, display code and DMA setup as SlowROM. The DMA transfer itself uses DMA timing. Nintendo specifies the S-CPU game-pak ROM rate as 2.68 MHz on this board, including when the S-CPU is the only ROM reader. SnesLab reports additional behavior with high-speed reads enabled. The estimates use the documented board profile. [SNES Development Manual, Book II, SA-1 section 2.2.1, printed page 1-2-3](https://www.backoldgaming.com/data/medias/files/documents/book2.pdf#page=15), [SnesLab hardware notes](https://sneslab.net/wiki/SA-1_Hardware_Behavior).
 
 ### 5.5 Quality cost of lower-bit quantization
 

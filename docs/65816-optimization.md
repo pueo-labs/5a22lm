@@ -271,7 +271,7 @@ The bench prints all four ROM hashes. Core SHA-256 values were
 From fullsnes "SNES Cart SA-1" ([source]):
 
 - A 65C816 at 10.74 MHz (half the master clock) that reaches memory at that rate "or less, if the SNES does simultaneously access cartridge memory".
-- fullsnes says the SNES CPU's 3.58 MHz FastROM mode "may not be used in combination with the SA-1" ([source] fullsnes, one document). [SnesLab's SA-1 Hardware Behavior page](https://sneslab.net/wiki/SA-1_Hardware_Behavior) (Vitor Vilela, retrieved Dec 2026) says FastROM can be enabled and that the SA-1 pauses during an actual FastROM read rather than crashing ([source]). The two disagree. [decisions.md](decisions.md) D5 records that. S-CPU work on an SA-1 board is priced as SlowROM until it is measured. Issue #36 stays open.
+- Nintendo specifies SlowROM for S-CPU game-pak ROM accesses on SA-1. fullsnes agrees. SnesLab reports stalls if high-speed reads are enabled. D5 uses the documented profile. [SNES Development Manual, Book II, SA-1 section 2.2.1, printed page 1-2-3](https://www.backoldgaming.com/data/medias/files/documents/book2.pdf#page=15), [SnesLab hardware notes](https://sneslab.net/wiki/SA-1_Hardware_Behavior).
 - 2 KiB I-RAM at 10.74 MHz. SA-1 DMA rates are 10.74 MHz ROM to I-RAM and 5.37 MHz for anything involving BW-RAM, which suggests BW-RAM is half speed **[unverified]** for CPU access.
 - Arithmetic unit: `$2250` mode (0 multiply, 1 divide, 2 multiply-sum, and writing mode 2 clears the sum). MA (`$2251-$2252`) is signed 16-bit and kept after a multiply. MB (`$2253-$2254`) is signed 16-bit, destroyed after use, and the write to `$2254` starts the operation. Multiply-sum takes 6 SA-1 cycles. The 40-bit sum is at `$2306-$230A`. The overflow flag only trips on 40-bit overflow.
 
@@ -293,6 +293,6 @@ A row-major multiply-sum loop: x as sign-extended words in I-RAM and W as sign-e
 4. Rule 8 keeps the hot vectors on the direct page. Design B wants D at `$2100` and the vectors at absolute low-WRAM addresses. That is issue #29, not a fix. The bench ROM sets D to `$2100` only because it has no hot vectors (D18).
 5. [math.md](math.md) section 4 and section 5 now show the 5% assumption and ricohlm's 15%. Both are still unmeasured. 15% is the safer planning figure.
 6. [architecture.md](architecture.md) section 2 plans a 512 KiB, 16-bank LoROM. The bank-sliced layout wants 64 banks (2 MiB). That is issue #28, not an error. The converter waits on it (D18).
-7. D5 now records the FastROM disagreement. fullsnes says FastROM may not be used with an SA-1. SnesLab says it can, and the SA-1 pauses on the FastROM read. Unresolved. Issue #36 stays open. S-CPU work on an SA-1 board is priced as SlowROM until measured.
+7. D5 uses the official SlowROM budget for S-CPU ROM fetches on the optional board and keeps the SA-1 arithmetic estimate separate. Issue #36 documents the source comparison.
 
 The ten-row bench's outer H/V pair has no frame count. One or more complete frames can give the same pair, even when independent cores agree byte for byte. The CLI now prints the raw outer pair only. Compare each adjacent row interval separately under the stated decoder assumptions. Historical whole-bench clock values above belong to their specific ROM and decoder. The projection probe reports raw sums only. [SNES timing](https://snes.nesdev.org/wiki/Timing)

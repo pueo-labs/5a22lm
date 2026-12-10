@@ -167,14 +167,14 @@ Primary or reference sources first. "Used for" says which claims in this repo re
 
 ### Not reachable this session
 
-The NESdev Wiki returned an access error to automated fetches, so no NES-side clock fact is taken from it. The SNES Development Manual (Nintendo's official book) was not consulted; every SA-1 figure that depends on it is marked unverified in section 7 below.
+The NESdev Wiki returned an access error to automated fetches, so no NES-side clock fact is taken from it. The SA-1 game-pak access rule was subsequently checked against Book II, section 2.2.1. The throughput estimates still require measurements.
 
 ## 7. Unverified list
 
 1. Real-hardware behavior of every number on this page.
 2. The reported per-MAC costs on our own matrix shapes.
 3. Both non-MAC overheads in [math.md](math.md), the 5% assumption and ricohlm's 15%, and the 16 KiB WRAM reserve. The two overheads are shown until a measurement replaces them.
-4. SA-1 ROM, BW-RAM and I-RAM access timing, any SA-1 throughput, whether SA-1 BW-RAM can exceed 256 KiB, and whether the S-CPU can use FastROM beside an SA-1. fullsnes and SnesLab disagree on that last point (D5, issue #36).
+4. SA-1 throughput, board-specific contention and larger BW-RAM configurations remain unmeasured here. For S-CPU ROM fetches D5 follows the Nintendo board specification. [SNES Development Manual, Book II, SA-1 section 2.2.1, printed page 1-2-3](https://www.backoldgaming.com/data/medias/files/documents/book2.pdf#page=15).
 5. Whether MesenCE's test runner, or `ares`, can drive headless SNES parity runs. A local libretro harness has run mesen-s, bsnes, and snes9x. That is not MesenCE and not ares.
 6. Quality cost of int4 and post-training ternary quantization for these particular small checkpoints (see [math.md](math.md) section 5.5).
 7. Whether any open llama2.c-format checkpoint exists between 260K and 15M parameters. The llama2.c and tinyllamas listings checked here show none.
