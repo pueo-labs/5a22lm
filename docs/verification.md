@@ -125,3 +125,29 @@ independent ink rows per pixel column. The Snes9x fixture compares every
 pixel at four and seventeen used positions. The first draw uploads the
 whole tilemap. See [VRAM access](https://snes.nesdev.org/wiki/Reading_and_writing_PPU_memory)
 and [tilemap entry size](https://wiki.superfamicom.org/backgrounds).
+
+### Fixed scene prefix replay
+
+`sequence --scene-prefix cold --prompt "Lily had a" --count 35 --mapping fast`
+and the same command with `--scene-prefix dma` use the same integer weights
+and greedy rule. Both skip prompt-only classifiers. The cold cartridge
+computes all four prefix positions. The DMA cartridge reads a canonical
+RKV1 blob from LoROM bank 14, transfers each 68-byte layer record through
+the WRAM data port, and recomputes the last token before generating.
+The build checks blob version, length, checksum, model identity and prompt
+CRC. The on-cart reader takes its bounds from the assembled scene.
+
+| Fixed prompt | Prefix positions | ROM bytes | Cold first decision | DMA first decision | Token CRC after 32 decisions |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Once upon a time | 5 | 1,746 | 2,471 frames | 578 frames | CB67 |
+| One day, a little | 6 | 2,086 | 3,023 frames | 598 frames | FC67 |
+| Lily had a | 4 | 1,406 | 1,937 frames | 557 frames | 2162 |
+
+Frame counts cover reset through the first classifier decision on the
+FastROM diagnostic. Mesen-S and Snes9x agree. T1/T2 compare the computed
+layers, every generated ID, the entire active KV and all final logits
+against Rust. Interactive scene changes and physical setup have separate
+receipts. Each image above includes one blob. CI also checks 1,360
+synthetic bytes immediately after DMA and before layer zero can rewrite the
+last slot. Changing its final V exponent and recomputing the ROM checksum
+must fail at the fourth position, fifth layer.

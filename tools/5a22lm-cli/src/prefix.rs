@@ -5,8 +5,8 @@
 //! length, and the CRC of the prefix token ids. Resume copies the blob into
 //! a cleared cache and runs the last prefix token once to recover the logits.
 //! That token rewrites its own slot with the same bytes. The next 32 greedy
-//! tokens match a cold prefill. This blob is not placed in a ROM bank. It is
-//! not a DMA time, not a console measurement, and not the flagship size.
+//! tokens match a cold prefill. The fixed-scene diagnostic reads
+//! this format from a ROM bank. The host receipt here times only Rust.
 
 use std::path::Path;
 use std::time::Instant;
@@ -262,6 +262,15 @@ fn greedy(model: &mut IntTransformer, mut logits: Vec<i16>, start: usize) -> Vec
         logits = model.forward(next, pos);
     }
     out
+}
+
+pub(crate) fn scene_blob(ids: &[usize], packed: Vec<u8>, model_sha: &str) -> Result<Vec<u8>, String> {
+    encode_blob(&PrefixBlob {
+        prefix_len: ids.len(),
+        token_crc: token_crc(ids)?,
+        model_sha256: hash_bytes(model_sha)?,
+        packed,
+    })
 }
 
 pub fn encode_blob(blob: &PrefixBlob) -> Result<Vec<u8>, String> {

@@ -927,6 +927,7 @@ pub fn snes9x_check(repo: &Path, core: &Path) -> Result<String, String> {
     )?);
     lines.push(controller_check(repo, core, true)?);
     lines.push(crate::projection::synthetic_terminal(repo, core)?);
+    lines.push(crate::projection::synthetic_prefix(repo, core)?);
     Ok(lines.join("\n"))
 }
 

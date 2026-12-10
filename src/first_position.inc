@@ -107,7 +107,7 @@
 .else
     rep #$20
     .a16
-.ifdef TERMINAL_OUTPUT
+.ifdef SKIP_PROMPT_LOGITS
     ; A teacher-forced prefix already supplies the next ID. Future layers
     ; read only its KV, so omit final normalization and the classifier.
     lda a:SEQ_POS

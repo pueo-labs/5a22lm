@@ -435,7 +435,7 @@ fn assemble(
     layer: Option<usize>,
     tools_only: bool,
     positions: u16,
-    live: bool,
+    startup: Startup,
 ) -> Result<Vec<u8>, String> {
     let Build {
         from_token,
@@ -462,10 +462,13 @@ fn assemble(
             .ok_or_else(|| "projection path is not UTF-8".to_string())
     }
     let mut args = vec!["--cpu", "65816", "-I", path(&inc)?, "-o", path(&obj)?];
-    if live && layer == Some(0) {
+    if matches!(startup, Startup::Keyboard) && layer == Some(0) {
         args.extend(["-D", "TERMINAL_INPUT"]);
     }
-    if live && layer == Some(4) {
+    if !matches!(startup, Startup::Cold) && layer == Some(4) {
+        args.extend(["-D", "SKIP_PROMPT_LOGITS"]);
+    }
+    if matches!(startup, Startup::Keyboard) && layer == Some(4) {
         args.extend(["-D", "TERMINAL_OUTPUT"]);
     }
     if tools_only {
@@ -496,6 +499,9 @@ fn assemble(
         args.extend(["-D", def]);
     }
     let mut bank_defs = Vec::new();
+    if let Startup::Resident(len) = startup && layer == Some(0) {
+        bank_defs.push(format!("PREFIX_LENGTH={len}"));
+    }
     let layer_key = |key: &str| key.replacen("l0_", &format!("l{}_", layer.unwrap_or(0)), 1);
     if positions > 1 {
         bank_defs.extend([
@@ -603,7 +609,7 @@ fn build(
         position,
         ..
     } = *options;
-    let mut rom = assemble(repo, scratch, options, None, false, 1, false)?;
+    let mut rom = assemble(repo, scratch, options, None, false, 1, Startup::Cold)?;
     let at = rom
         .windows(MARKER.len())
         .position(|w| w == MARKER)
@@ -653,10 +659,20 @@ fn build(
 
 const FIRST_CODE_BANKS: [usize; 5] = [0, 10, 11, 12, 13];
 
+#[derive(Clone, Copy)]
+enum Startup {
+    Cold,
+    Keyboard,
+    Resident(usize),
+    SceneCold,
+}
+
 enum ForwardMode<'a> {
     First { tools_only: bool },
     Keyboard { positions: u16, tokenizer: &'a crate::ref_model::Tokenizer },
     Sequence { positions: u16, prompt: &'a [usize] },
+    SceneCold { positions: u16, prompt: &'a [usize] },
+    Resident { positions: u16, prompt: &'a [usize], blob: &'a [u8], model_sha: &'a str },
 }
 
 fn forward_image(
@@ -674,7 +690,7 @@ fn forward_image(
     let (tools_only, positions, prompt) = match mode {
         ForwardMode::Keyboard { positions, .. } => (false, positions, &[][..]),
         ForwardMode::First { tools_only } => (tools_only, 1, &[][..]),
-        ForwardMode::Sequence { positions, prompt } => {
+        ForwardMode::Sequence { positions, prompt } | ForwardMode::SceneCold { positions, prompt } | ForwardMode::Resident { positions, prompt, .. } => {
             if !(2..=256).contains(&positions)
                 || prompt.len() > 16
                 || prompt.len() > usize::from(positions)
@@ -703,6 +719,23 @@ fn forward_image(
         phase: None,
     };
     let mut rom = pack.image.clone();
+    let startup = match mode {
+        ForwardMode::Resident { blob, prompt, model_sha, .. } => {
+            let decoded = crate::prefix::decode_blob(blob)?;
+            if crate::prefix::scene_blob(prompt, decoded.packed, model_sha)? != blob {
+                return Err("resident prefix differs from the pinned model or prompt".into());
+            }
+            let bank = &mut rom[14 * 32768..15 * 32768];
+            if bank.iter().any(|&b| b != 0xff) || pack.offsets.values().any(|&off| off / 32768 == 14) {
+                return Err("resident prefix would overlap bank 14".into());
+            }
+            bank.get_mut(..blob.len()).ok_or("prefix exceeds bank 14")?.copy_from_slice(blob);
+            Startup::Resident(prompt.len())
+        }
+        ForwardMode::SceneCold { .. } => Startup::SceneCold,
+        ForwardMode::Keyboard { .. } => Startup::Keyboard,
+        _ => Startup::Cold,
+    };
     if let Some(tok) = keyboard {
         if !(6..=256).contains(&positions) {
             return Err("live keyboard needs 6 to 256 positions".into());
@@ -735,7 +768,7 @@ fn forward_image(
             Some(layer),
             tools_only && layer == 4,
             positions,
-            keyboard.is_some(),
+            startup,
         )?;
         let len = if layer == 0 {
             32768
@@ -839,31 +872,37 @@ fn verify_first(
     Ok(())
 }
 
-fn verify_sequence(wram: &[u8], ids: &[usize], cache: &[u8], logits: &[i16], skipped: usize) -> Result<(), String> {
-    if wram.get(4..6) != Some(&((ids.len() * 6) as u16).to_le_bytes()) || wram.get(0x10) != Some(&1) {
+fn verify_sequence(wram: &[u8], ids: &[usize], cache: &[u8], logits: &[i16], skipped: usize, restored: usize) -> Result<(), String> {
+    if wram.get(4..6) != Some(&(((ids.len() - restored) * 6) as u16).to_le_bytes()) || wram.get(0x10) != Some(&1) {
         return Err("incomplete cartridge sequence".into());
     }
     for (pos, &id) in ids.iter().enumerate() {
         let dst = (if ids.len() > 16 { 0x3000 } else { 0x1f50 }) + 2 * pos;
         let expected = if pos < skipped { u16::MAX } else { id as u16 };
-        if wram.get(dst..dst + 2) != Some(&expected.to_le_bytes()) {
+        if pos >= restored && wram.get(dst..dst + 2) != Some(&expected.to_le_bytes()) {
             return Err(format!("greedy sequence differs at position {pos}"));
         }
-        for (l, base) in [0x4000, 0x8400, 0x10000, 0x14400, 0x18800]
-            .into_iter()
-            .enumerate()
-        {
-            let off = base + 68 * pos;
-            let src = 340 * pos + 68 * l;
-            if wram.get(off..off + 68) != cache.get(src..src + 68) {
-                return Err(format!("KV differs at position {pos}, layer {l}"));
-            }
-        }
     }
+    verify_cached_positions(wram, cache, ids.len())?;
     for (i, &v) in logits.iter().enumerate() {
         let off = 0x1800 + 2 * i;
         if wram.get(off..off + 2) != Some(&v.to_le_bytes()) {
             return Err(format!("final logit {i} differs"));
+        }
+    }
+    Ok(())
+}
+
+fn verify_cached_positions(wram: &[u8], cache: &[u8], count: usize) -> Result<(), String> {
+    if cache.len() != count * 340 {
+        return Err("incomplete reference cache".into());
+    }
+    for (pos, record) in cache.as_chunks::<340>().0.iter().enumerate() {
+        for (layer, base) in [0x4000, 0x8400, 0x10000, 0x14400, 0x18800].into_iter().enumerate() {
+            let off = base + 68 * pos;
+            if wram.get(off..off + 68) != Some(&record[68 * layer..68 * (layer + 1)]) {
+                return Err(format!("KV differs at position {pos}, layer {layer}"));
+            }
         }
     }
     Ok(())
@@ -874,11 +913,12 @@ fn verify_layer_trace(
     residuals: &[i16],
     ids: &[usize],
     prompt_len: usize,
+    restored: usize,
 ) -> Result<u16, String> {
     if residuals.len() != ids.len() * 5 * 64 {
         return Err("incomplete reference layer trace".into());
     }
-    for (index, layer) in residuals.as_chunks::<64>().0.iter().enumerate() {
+    for (index, layer) in residuals.as_chunks::<64>().0.iter().enumerate().skip(restored * 5) {
         let pos = index / 5;
         let layer_id = index % 5;
         let slot = if ids.len() > 16 {
@@ -909,15 +949,15 @@ fn verify_layer_trace(
             crc = crate::ref_model::crc16_update_token(crc, id as u16);
         }
         let start = (if ids.len() > 16 { 0x2600 } else { 0x2080 }) + pos * 2;
-        if wram.get(start..start + 2) != Some(&crc.to_le_bytes()) {
+        if pos >= restored && wram.get(start..start + 2) != Some(&crc.to_le_bytes()) {
             return Err(format!("generated token CRC mismatch at position {pos}"));
         }
     }
     Ok(crc)
 }
 
-fn verify_tool_trace(wram: &[u8], choices: &[(usize, i32)], skipped: usize) -> Result<(), String> {
-    for (pos, &(best, gap)) in choices.iter().enumerate() {
+fn verify_tool_trace(wram: &[u8], choices: &[(usize, i32)], skipped: usize, restored: usize) -> Result<(), String> {
+    for (pos, &(best, gap)) in choices.iter().enumerate().skip(restored) {
         let offset = 0x2000 + pos * 6;
         let expected = if pos < skipped { [u16::MAX; 3] } else { [
             best as u16, gap as u16, u16::from(gap >= crate::tools::HALF_NAT_Q9),
@@ -1059,6 +1099,19 @@ fn sequence_case(
             prompt.len()
         ));
     }
+    let scene = match args.iter().position(|a| a == "--scene-prefix") {
+        None => None,
+        Some(i) => match args.get(i + 1).map(String::as_str) {
+            Some(mode @ ("cold" | "dma")) => Some(mode),
+            _ => return Err("--scene-prefix expects cold or dma".into()),
+        },
+    };
+    if scene.is_some() && (live || !(2..=16).contains(&prompt.len())) {
+        return Err("--scene-prefix requires a fixed prompt of 2 through 16 IDs".into());
+    }
+    let resident = scene == Some("dma");
+    let restored = if resident { prompt.len() - 1 } else { 0 };
+    let skipped = if live || scene.is_some() { prompt.len() - 1 } else { 0 };
     let dispatch = crate::tools::dispatch_rows(&tokenizer)?;
     let mut reference = IntTransformer::load(dir.path())?;
     let mut choices = Vec::new();
@@ -1072,6 +1125,11 @@ fn sequence_case(
         choices.push(crate::tools::rank_dispatch(&logits, &dispatch)?);
     }
     let cache = reference.pack_prefix_kv(usize::from(count))?;
+    let blob = if resident {
+        crate::prefix::scene_blob(&prompt, reference.pack_prefix_kv(prompt.len())?, sfc::EXPECTED_MODEL_SHA256)?
+    } else {
+        Vec::new()
+    };
     let mut lines = Vec::new();
     for &fast in mappings {
         let rom = forward_image(
@@ -1085,6 +1143,10 @@ fn sequence_case(
                     positions: count,
                     tokenizer: &tokenizer,
                 }
+            } else if resident {
+                ForwardMode::Resident { positions: count, prompt: &prompt, blob: &blob, model_sha: sfc::EXPECTED_MODEL_SHA256 }
+            } else if scene.is_some() {
+                ForwardMode::SceneCold { positions: count, prompt: &prompt }
             } else {
                 ForwardMode::Sequence {
                     positions: count,
@@ -1093,7 +1155,10 @@ fn sequence_case(
             },
         )?;
         let mode = if fast { "FastROM" } else { "SlowROM" };
-        if !live {
+        if resident {
+            lines.push(format!("{mode}: RKV1 {} bytes in bank 14, {restored} prefill positions bypassed", blob.len()));
+        }
+        if !live && !resident {
             let cpu = Cpu::sequence(
                 &rom,
                 &RunOptions {
@@ -1103,9 +1168,9 @@ fn sequence_case(
                 },
                 count,
             )?;
-            verify_sequence(&cpu.wram, &ids, &cache, &logits, 0)?;
-            verify_tool_trace(&cpu.wram, &choices, 0)?;
-            let crc = verify_layer_trace(&cpu.wram, &residuals, &ids, prompt.len())?;
+            verify_sequence(&cpu.wram, &ids, &cache, &logits, skipped, 0)?;
+            verify_tool_trace(&cpu.wram, &choices, skipped, 0)?;
+            let crc = verify_layer_trace(&cpu.wram, &residuals, &ids, prompt.len(), 0)?;
 
             lines.push(format!(
                 "{mode} {}: input {prompt:?}, continuation {:?}, {} cache bytes and final 512 logits match. Layer receipts and running CRC {crc:04X} match",
@@ -1123,7 +1188,7 @@ fn sequence_case(
             "{mode}: prompt proposes {}, margin {gap} Q9, {route}",
             crate::tools::tool_name(best)
         ));
-        if live || args.iter().any(|a| a == "--emu") {
+        if live || scene.is_some() || args.iter().any(|a| a == "--emu") {
             let mut cores = 0;
             for &(name, path) in emu::CORES {
                 if !Path::new(path).is_file() || (live && name == "bsnes") {
@@ -1139,10 +1204,9 @@ fn sequence_case(
                 if run.wram.is_empty() {
                     continue;
                 }
-                let skipped = if live { prompt.len() - 1 } else { 0 };
-                verify_sequence(&run.wram, &ids, &cache, &logits, skipped)?;
-                verify_tool_trace(&run.wram, &choices, skipped)?;
-                verify_layer_trace(&run.wram, &residuals, &ids, prompt.len())?;
+                verify_sequence(&run.wram, &ids, &cache, &logits, skipped, restored)?;
+                verify_tool_trace(&run.wram, &choices, skipped, restored)?;
+                let crc = verify_layer_trace(&run.wram, &residuals, &ids, prompt.len(), restored)?;
                 if let Some((text, _)) = replay {
                     if run.wram.get(0x1f70..0x1f72) != Some(&(text.len() as u16).to_le_bytes())
                         || run.wram.get(0x1f72..0x1f72 + text.len()) != Some(text.as_bytes())
@@ -1193,7 +1257,7 @@ fn sequence_case(
                     )?;
                     lines.push(format!("{mode} {name}: keyboard {text}, decoded {decoded:?} framebuffer matched, cartridge prefix {prompt:?}, continuation {:?}, ROM {}", &ids[prompt.len()-1..], sfc::sha256_hex(&rom)));
                 } else {
-                    lines.push(format!("{mode} {name}: matched after {} frames", run.frames));
+                    lines.push(format!("{mode} {name}: T1/T2 matched after {} frames, {} generated IDs, CRC {crc:04X}, {} KV bytes, ROM {}", run.frames, count as usize + 1 - prompt.len(), cache.len(), sfc::sha256_hex(&rom)));
                 }
                 cores += 1;
             }
@@ -1228,6 +1292,72 @@ pub(crate) fn synthetic_pack(dir: &Path) -> Result<layout::Packed, String> {
         fs::write(dir.join(file), data).map_err(|e| e.to_string())?;
     }
     layout::plan(&weights, &scales, &norms, &luts, &[1])
+}
+
+/// Cross-check the complete ROM-to-WRAM transfer on a core with normal power-on RAM.
+pub(crate) fn synthetic_prefix(repo: &Path, core: &Path) -> Result<String, String> {
+    let scratch = Scratch::new("synthetic-prefix")?;
+    let pack = synthetic_pack(scratch.path())?;
+    let model_sha = sfc::sha256_hex(&pack.image);
+    let prompt = [1, 31, 257, 400];
+    let count = 6;
+    let dispatch = [0, 7, 511, 200, 4];
+    let mut model = IntTransformer::load(scratch.path())?;
+    let mut residuals = Vec::new();
+    let mut ids = Vec::new();
+    let mut choices = Vec::new();
+    let mut logits = Vec::new();
+    let mut next = 1;
+    for pos in 0..count {
+        logits = model.forward_layers(
+            prompt.get(pos).copied().unwrap_or(next),
+            pos,
+            &mut residuals,
+        );
+        next = model.sample_next(&logits, 1, 16, 0, &[], false).0;
+        ids.push(next);
+        choices.push(crate::tools::rank_dispatch(&logits, &dispatch)?);
+    }
+    let cache = model.pack_prefix_kv(count)?;
+    let prefix_cache = model.pack_prefix_kv(prompt.len())?;
+    let blob = crate::prefix::scene_blob(&prompt, prefix_cache.clone(), &model_sha)?;
+    let mut rom = forward_image(
+        repo,
+        scratch.path(),
+        &pack,
+        false,
+        &dispatch,
+        ForwardMode::Resident {
+            positions: count as u16,
+            prompt: &prompt,
+            blob: &blob,
+            model_sha: &model_sha,
+        },
+    )?;
+    let restored = prompt.len() - 1;
+    let check_load = |image: &[u8]| -> Result<(), String> {
+        let boot = emu::drive(core, image, Some((0x1f46, restored as u8)), 16, false, None)?;
+        verify_cached_positions(&boot.wram, &prefix_cache, prompt.len())
+    };
+    check_load(&rom)?;
+    let run = emu::drive_sequence(core, &rom, count as u16, false, None)?;
+    verify_sequence(&run.wram, &ids, &cache, &logits, restored, restored)?;
+    verify_tool_trace(&run.wram, &choices, restored, restored)?;
+    let crc = verify_layer_trace(&run.wram, &residuals, &ids, prompt.len(), restored)?;
+    let digest = sfc::sha256_hex(&rom);
+    // A changed byte in the final saved slot would be overwritten by replaying
+    // the last token. Check it before inference as well as the finished cache.
+    rom[14 * 32768 + blob.len() - 3] ^= 1;
+    sfc::fix_lorom_checksum(&mut rom)?;
+    match check_load(&rom) {
+        Err(message) if message == "KV differs at position 3, layer 4" => {}
+        other => return Err(format!("unexpected corrupted prefix result: {other:?}")),
+    }
+    Ok(format!(
+        "Synthetic resident prefix {digest}: {} DMA bytes, {} KV bytes at completion, token CRC {crc:04X}; changed exponent rejected",
+        prefix_cache.len(),
+        cache.len()
+    ))
 }
 
 pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, String> {
@@ -1281,9 +1411,9 @@ pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, Str
         false,
         Some(editor_buttons),
     )?;
-    verify_sequence(&run.wram, &ids, &model.pack_prefix_kv(POSITIONS)?, &logits, prompt.len()-1)?;
-    verify_tool_trace(&run.wram, &choices, prompt.len()-1)?;
-    let crc = verify_layer_trace(&run.wram, &residuals, &ids, prompt.len())?;
+    verify_sequence(&run.wram, &ids, &model.pack_prefix_kv(POSITIONS)?, &logits, prompt.len()-1, 0)?;
+    verify_tool_trace(&run.wram, &choices, prompt.len()-1, 0)?;
+    let crc = verify_layer_trace(&run.wram, &residuals, &ids, prompt.len(), 0)?;
     let output = &ids[prompt.len() - 1..];
     let text: String = output.iter().map(|&id| tok.decode(0, id)).collect();
     if text.chars().count() <= 480 {
@@ -1806,23 +1936,23 @@ mod tests {
             2,
         )
         .unwrap();
-        verify_sequence(&cpu.wram, &[token, next], &cache, &next_logits, 0).unwrap();
+        verify_sequence(&cpu.wram, &[token, next], &cache, &next_logits, 0, 0).unwrap();
         let choices = [&logits, &next_logits]
             .map(|scores| crate::tools::rank_dispatch(scores, &dispatch).unwrap());
-        verify_tool_trace(&cpu.wram, &choices, 0).unwrap();
-        verify_layer_trace(&cpu.wram, &residuals, &[token, next], 2).unwrap();
+        verify_tool_trace(&cpu.wram, &choices, 0, 0).unwrap();
+        verify_layer_trace(&cpu.wram, &residuals, &[token, next], 2, 0).unwrap();
         for address in [0xc800 + 2 * 5 * 64 * 2 - 1, 0x2082] {
             let mut damaged = cpu.wram.clone();
             damaged[address] ^= 1;
-            assert!(verify_layer_trace(&damaged, &residuals, &[token, next], 2).is_err());
+            assert!(verify_layer_trace(&damaged, &residuals, &[token, next], 2, 0).is_err());
         }
         let mut wrong_route = cpu.wram.clone();
         wrong_route[0x2000 + 6 + 4] ^= 1;
-        assert!(verify_tool_trace(&wrong_route, &choices, 0).is_err());
+        assert!(verify_tool_trace(&wrong_route, &choices, 0, 0).is_err());
         for offset in [0x4000, 0x18800 + 135, 0x1f52, 0x1800 + 1023] {
             let mut corrupted = cpu.wram.clone();
             corrupted[offset] ^= 1;
-            assert!(verify_sequence(&corrupted, &[token, next], &cache, &next_logits, 0).is_err());
+            assert!(verify_sequence(&corrupted, &[token, next], &cache, &next_logits, 0, 0).is_err());
         }
     }
 
@@ -1848,10 +1978,10 @@ mod tests {
                 residuals.extend(words);
             }
         }
-        assert_eq!(verify_layer_trace(&ram, &residuals, &ids, 1).unwrap(), token_crc);
+        assert_eq!(verify_layer_trace(&ram, &residuals, &ids, 1, 0).unwrap(), token_crc);
         for at in [0x1cc00+(123*5+3)*2, 0xc800+(16*5+4)*128+127, 0xc800+17*640, 0x27ff] {
             ram[at] ^= 1;
-            assert!(verify_layer_trace(&ram, &residuals, &ids, 1).is_err());
+            assert!(verify_layer_trace(&ram, &residuals, &ids, 1, 0).is_err());
             ram[at] ^= 1;
         }
     }

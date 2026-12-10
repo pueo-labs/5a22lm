@@ -287,6 +287,10 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
 .include "sequence_attention.inc"
 .endif
 
+.ifdef PREFIX_LENGTH
+.include "rom_prefix.inc"
+.endif
+
 .proc reset
     sei
     clc
@@ -329,6 +333,9 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
     stz a:$0004
     lda #INPUT_TOKEN
     sta a:SEQ_TOKEN
+.ifdef PREFIX_LENGTH
+    jsr restore_scene_prefix
+.endif
 .endif
     sep #$20
     .a8
