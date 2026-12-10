@@ -912,6 +912,11 @@ impl Cpu {
                 let value = self.read_m(self.dbr, addr)?;
                 self.logic(value, 0);
             }
+            0x5D => {
+                let base = self.fetch16()?;
+                let value = self.read_m(self.dbr, self.indexed(base, self.x))?;
+                self.logic(value, 2);
+            }
             0x4D => {
                 let addr = self.fetch16()?;
                 let value = self.read_m(self.dbr, addr)?;
@@ -932,9 +937,9 @@ impl Cpu {
                 let value = self.read_m(0, addr)?;
                 self.sbc(value)?;
             }
-            0xFD => {
+            0xFD | 0xF9 => {
                 let base = self.fetch16()?;
-                let addr = self.indexed(base, self.x);
+                let addr = self.indexed(base, if op == 0xFD { self.x } else { self.y });
                 let value = self.read_m(self.dbr, addr)?;
                 self.sbc(value)?;
             }
@@ -1014,9 +1019,9 @@ impl Cpu {
                 let value = self.fetch_m()?;
                 self.adc(value)?;
             }
-            0x7D => {
+            0x7D | 0x79 => {
                 let base = self.fetch16()?;
-                let addr = self.indexed(base, self.x);
+                let addr = self.indexed(base, if op == 0x7D { self.x } else { self.y });
                 let value = self.read_m(self.dbr, addr)?;
                 self.adc(value)?;
             }
