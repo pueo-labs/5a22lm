@@ -1045,7 +1045,7 @@ pub(crate) fn phrase_replay(repo: &Path, args: &[String]) -> Result<String, Stri
     let vocab = flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
     let tmp = Scratch::new("phrase-replay")?;
     convert::convert_stock(&model, &vocab, tmp.path(), false, false)?;
-    let tok = crate::ref_model::Tokenizer::load(&vocab)?;
+    let tok = crate::ref_model::Tokenizer::load(&tmp.path().join("tokenizer.bin"))?;
     let text = crate::flag_value(args, "--prompt").unwrap_or_else(|| "AQ".into());
     let prompt = tok.encode(&text, true, false);
     if prompt.len() > 16 {
@@ -1169,7 +1169,7 @@ pub(crate) fn night_image(repo: &Path, args: &[String]) -> Result<Vec<u8>, Strin
     let scratch = Scratch::new("night-model")?;
     convert::convert_stock(&model, &vocab, scratch.path(), false, false)?;
     let pack = layout::from_tables(scratch.path())?;
-    let tok = crate::ref_model::Tokenizer::load(&vocab)?;
+    let tok = crate::ref_model::Tokenizer::load(&scratch.path().join("tokenizer.bin"))?;
     let prompt = tok.encode(NIGHT_PROMPT, true, false);
     let mut reference = IntTransformer::load(scratch.path())?;
     for (pos, &id) in prompt.iter().enumerate() {
@@ -1207,7 +1207,7 @@ pub(crate) fn night_check(repo: &Path, args: &[String], core: &Path) -> Result<S
     let vocab = flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
     let scratch = Scratch::new("night-oracle")?;
     convert::convert_stock(&model, &vocab, scratch.path(), false, false)?;
-    let tok = crate::ref_model::Tokenizer::load(&vocab)?;
+    let tok = crate::ref_model::Tokenizer::load(&scratch.path().join("tokenizer.bin"))?;
     let prompt = tok.encode(NIGHT_PROMPT, true, false);
     crate::midnight::verify_filing_routes(repo, core, &rom)?;
     verify_night(
@@ -1390,7 +1390,7 @@ pub(crate) fn action_desk(repo: &Path, args: &[String], check: bool) -> Result<S
     let temp = Scratch::new("action-desk")?;
     convert::convert_stock(&model, &vocab, temp.path(), false, false)?;
     let pack = layout::from_tables(temp.path())?;
-    let tok = crate::ref_model::Tokenizer::load(&vocab)?;
+    let tok = crate::ref_model::Tokenizer::load(&temp.path().join("tokenizer.bin"))?;
     let rom = forward_image(
         repo,
         temp.path(),
