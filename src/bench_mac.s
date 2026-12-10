@@ -5,8 +5,10 @@
 ; Textbook and zero-latch store one sum. A good NMI only sets a flag.
 ; A nonzero byte at $000F makes NMI write $211B, which must change a sum.
 ; A nonzero byte at $000E takes the FastROM path (bank $80, MEMSEL set).
-; $0020 holds the starting H/V latch and $0024 the ending latch.
-; Each is H low, H high, V low, V high. The host core reads the counters as 0.
+; $0020 is the opening H/V latch. $0024 is the next latch, with no row between
+; them. $0028 through $0048 close the nine rows, in directory order, every
+; four bytes. $004C closes the bench. Each latch is H low, H high, V low, V
+; high. The host core reads the counters as 0. A zero read is not a duration.
 
 .p816
 .smart
@@ -159,6 +161,27 @@ skip:
     jsr store_pass
 .endmacro
 
+; Call with A=16 and the index flag set. Y is the low byte of a WRAM address.
+; The counter read is the timestamp. The host core returns zeros.
+.proc latch_at
+    .a16
+    .i8
+    sep #$20
+    .a8
+    lda z:$37
+    lda z:$3C
+    sta a:$0000, y
+    lda z:$3C
+    sta a:$0001, y
+    lda z:$3D
+    sta a:$0002, y
+    lda z:$3D
+    sta a:$0003, y
+    rep #$20
+    .a16
+    rts
+.endproc
+
 ; Design A. Words are (junk, W) and (x, 0). X is 16-bit for this row only.
 .macro mac_a waddr, xaddr
 .local skip
@@ -207,30 +230,38 @@ fast_body:
     plb
     cli
 
-    ; Bookend the PPU counters. Direct page is $2100, so z:$37 is $2137.
-    ; The stores are absolute: a direct-page store would hit the latch.
-    sep #$20
-    .a8
-    lda z:$37
-    lda z:$3C
-    sta a:$0020
-    lda z:$3C
-    sta a:$0021
-    lda z:$3D
-    sta a:$0022
-    lda z:$3D
-    sta a:$0023
-    rep #$20
-    .a16
+    ; Direct page is $2100, so z:$37 is $2137. The stores are absolute.
+    ; A direct-page store would hit the latch. The first pair has no row
+    ; between the two counter reads.
+    ldy #$20
+    jsr latch_at
+    ldy #$24
+    jsr latch_at
 
     run_latch w64f, x64f, 64, 0
+    ldy #$28
+    jsr latch_at
     run_latch w172f, x172f, 172, 8
+    ldy #$2c
+    jsr latch_at
     run_latch w64a, x64a, 64, 16
+    ldy #$30
+    jsr latch_at
     run_latch w64n, x64n, 64, 24
+    ldy #$34
+    jsr latch_at
     run_latch w64z, x64f, 64, 32
+    ldy #$38
+    jsr latch_at
     run_latch w172s, x172s, 172, 40
+    ldy #$3c
+    jsr latch_at
     run_text w64f, x64f, 64, 48
+    ldy #$40
+    jsr latch_at
     run_text w172f, x172f, 172, 56
+    ldy #$44
+    jsr latch_at
 
     jsr clear_acc
     sep #$20
@@ -247,18 +278,12 @@ fast_body:
     .i8
     ldy #64
     jsr store_pass
-
+    ldy #$48
+    jsr latch_at
+    ldy #$4c
+    jsr latch_at
     sep #$20
     .a8
-    lda z:$37
-    lda z:$3C
-    sta a:$0024
-    lda z:$3C
-    sta a:$0025
-    lda z:$3D
-    sta a:$0026
-    lda z:$3D
-    sta a:$0027
     lda #$01
     sta a:$0010
 forever:

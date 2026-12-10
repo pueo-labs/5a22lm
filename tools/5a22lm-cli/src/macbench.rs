@@ -3,7 +3,9 @@
 //! The pass condition is the integer dot product, including the overflow
 //! fix-up count. Clock totals are the host bus model (each access charged at
 //! 6 or 8 master clocks). They are not an emulator measurement and they are
-//! not a seconds-per-token figure.
+//! not a seconds-per-token figure. The ROM stores an H/V latch with no row
+//! between the first pair, after each of the nine rows, and at the end.
+//! The host core reads those counter bytes as zero. That zero is not a duration.
 
 use std::fs;
 use std::path::Path;

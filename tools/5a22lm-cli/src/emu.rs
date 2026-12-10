@@ -5,6 +5,8 @@
 //! GitHub runner does not have the cores. A missing core is an error only
 //! when this verb is the one being run. Clock bytes are the PPU H/V latch.
 //! They are not a console measurement and not a seconds-per-token figure.
+//! The matrix ROM stores a latch after each row. A span is one number only
+//! when the cores agree, and none of those numbers is a per-MAC figure.
 //! Scalar kernel ROMs are compared on the host result window only.
 
 use std::ffi::{CStr, CString, c_char, c_void};
@@ -184,6 +186,78 @@ pub fn hv_measure(start: &[u8], end: &[u8]) -> Option<u64> {
     let span = hv_span(start, end)?;
     (span != 0).then_some(span)
 }
+
+struct MacSpan {
+    name: &'static str,
+    from: usize,
+    to: usize,
+}
+
+/// Row latches in `src/bench_mac.s`, in the order the bench writes them.
+/// The opening pair has no row between the two reads. The closing latch has
+/// no row after the last result. The whole bench is those two ends.
+const MAC_SPANS: &[MacSpan] = &[
+    MacSpan {
+        name: "opening latch pair",
+        from: 0x0020,
+        to: 0x0024,
+    },
+    MacSpan {
+        name: "latch-chain width 64 pattern 0",
+        from: 0x0024,
+        to: 0x0028,
+    },
+    MacSpan {
+        name: "latch-chain width 172 pattern 0",
+        from: 0x0028,
+        to: 0x002C,
+    },
+    MacSpan {
+        name: "latch-chain width 64 pattern 1",
+        from: 0x002C,
+        to: 0x0030,
+    },
+    MacSpan {
+        name: "latch-chain width 64 pattern 2",
+        from: 0x0030,
+        to: 0x0034,
+    },
+    MacSpan {
+        name: "latch-chain width 64 pattern 3",
+        from: 0x0034,
+        to: 0x0038,
+    },
+    MacSpan {
+        name: "latch-chain width 172 pattern 4",
+        from: 0x0038,
+        to: 0x003C,
+    },
+    MacSpan {
+        name: "textbook width 64 pattern 0",
+        from: 0x003C,
+        to: 0x0040,
+    },
+    MacSpan {
+        name: "textbook width 172 pattern 0",
+        from: 0x0040,
+        to: 0x0044,
+    },
+    MacSpan {
+        name: "zero-latch width 64 pattern 0",
+        from: 0x0044,
+        to: 0x0048,
+    },
+    MacSpan {
+        name: "closing latch",
+        from: 0x0048,
+        to: 0x004C,
+    },
+    MacSpan {
+        name: "whole bench",
+        from: 0x0020,
+        to: 0x004C,
+    },
+];
 
 /// Cream ink and a gold cursor on the blue field. The cursor glyph is the gold.
 pub fn picture_pad(frame: &EmuFrame) -> Result<(), String> {
@@ -674,6 +748,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
     let expect = host.wram[0x0400..0x0444].to_vec();
     let mut lines = Vec::new();
     let mut matched = 0_usize;
+    let mut mac_parts: Vec<Vec<u64>> = vec![Vec::new(); MAC_SPANS.len()];
     for (name, path) in &present {
         // Snes9x fills work RAM with $55 unless the harness clears it. Mesen-S
         // loses the system-RAM pointer if it is touched before the first frame,
@@ -694,11 +769,35 @@ pub fn check(repo: &Path) -> Result<String, String> {
                 mismatch(&expect, got, &run.wram)
             ));
         }
-        let start = &run.wram[0x0020..0x0024];
-        let end = &run.wram[0x0024..0x0028];
-        let clocks = match hv_span(start, end) {
-            Some(n) => format!("{n} master clocks from the H/V latch"),
-            None => "H/V latch was not a counter".to_string(),
+        let mut detail = Vec::new();
+        for (i, span) in MAC_SPANS.iter().enumerate() {
+            let start = &run.wram[span.from..span.from + 4];
+            let end = &run.wram[span.to..span.to + 4];
+            match hv_measure(start, end) {
+                Some(n) => {
+                    mac_parts[i].push(n);
+                    detail.push(format!(
+                        "{}={n} ({} to {})",
+                        span.name,
+                        hex_bytes(start),
+                        hex_bytes(end)
+                    ));
+                }
+                None => detail.push(format!(
+                    "{} unread {} to {}",
+                    span.name,
+                    hex_bytes(start),
+                    hex_bytes(end)
+                )),
+            }
+        }
+        let whole = &MAC_SPANS[MAC_SPANS.len() - 1];
+        let clocks = match hv_measure(
+            &run.wram[whole.from..whole.from + 4],
+            &run.wram[whole.to..whole.to + 4],
+        ) {
+            Some(n) => format!("{n} master clocks for the whole bench"),
+            None => "whole-bench H/V latch was not a counter".to_string(),
         };
         let bank = if run.wram[0x000E] == 0 {
             "slow path"
@@ -707,10 +806,9 @@ pub fn check(repo: &Path) -> Result<String, String> {
         };
         matched += 1;
         lines.push(format!(
-            "{name} matched the host result records in {} frames on the {bank} ({clocks}; start {} end {})",
+            "{name} matched the host result records in {} frames on the {bank} ({clocks}). {}",
             run.frames,
-            hex_bytes(start),
-            hex_bytes(end)
+            detail.join("; ")
         ));
     }
     if matched < 2 {
@@ -719,6 +817,12 @@ pub fn check(repo: &Path) -> Result<String, String> {
             lines.join("\n")
         ));
     }
+    let mac_pairs: Vec<(&str, &[u64])> = MAC_SPANS
+        .iter()
+        .zip(mac_parts.iter())
+        .map(|(span, part)| (span.name, part.as_slice()))
+        .collect();
+    lines.push(mac_sentence(&mac_pairs));
     let blank = rombuild::build_blank(repo, &repo.join("build/blank.sfc"), true, false)?;
     let image = fs::read(repo.join("build/blank.sfc")).map_err(|e| format!("read blank rom: {e}"))?;
     let _ = blank;
@@ -959,7 +1063,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
         shots = " Wrote four mesen-s frames. They are not a game and not a model run.".to_string();
     }
     Ok(format!(
-        "emu: {} cores, {matched} published the result table and matched the host integer rows. A core that returns no system RAM is not a result. The blank ROM shows cream ink and a shadow on a blue field. The pad screen shows that field and ink, and a gold cursor. That picture is an emulator framebuffer, not a console photo. H/V clocks are the latch, not a console time and not a seconds-per-token figure. {upload} It is not the matrix bench. {round} It is not the five-station model round. The scalar windows for t0, math, tok, scan, rescale, and attn matched the host integer reference on every core that published system RAM. Issue #22 stays open.{shots}\n{}",
+        "emu: {} cores, {matched} published the result table and matched the host integer rows. A core that returns no system RAM is not a result. The blank ROM shows cream ink and a shadow on a blue field. The pad screen shows that field and ink, and a gold cursor. That picture is an emulator framebuffer, not a console photo. H/V clocks are the latch, not a console time and not a seconds-per-token figure. {upload} It is not the matrix bench. {round} It is not the five-station model round. The scalar windows for t0, math, tok, scan, rescale, and attn matched the host integer reference on every core that published system RAM. Each matrix row has its own H/V latch. A span is one number only when the cores agree. Issue #22 stays open.{shots}\n{}",
         present.len(),
         lines.join("\n")
     ))
@@ -983,6 +1087,40 @@ fn require_span(name: &str, which: &str, start: &[u8], end: &[u8]) -> Result<u64
             hex_bytes(end)
         )
     })
+}
+
+fn mac_sentence(parts: &[(&str, &[u64])]) -> String {
+    let mut published = Vec::new();
+    let mut open = Vec::new();
+    for (name, spans) in parts {
+        if spans.len() >= 2 && spans[1..].iter().all(|span| *span == spans[0]) {
+            published.push(format!("{name} is {} master clocks", spans[0]));
+        } else {
+            open.push(*name);
+        }
+    }
+    let mut out = String::new();
+    if published.is_empty() {
+        out.push_str(
+            "No H/V span of the matrix bench agrees across cores, so this run does not publish one number.",
+        );
+    } else {
+        out.push_str("Agreed H/V spans of the matrix bench: ");
+        out.push_str(&published.join(", "));
+        out.push('.');
+    }
+    if !open.is_empty() {
+        if !published.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(
+            "These matrix spans differ by core, so this run does not publish one number for them: ",
+        );
+        out.push_str(&open.join(", "));
+        out.push('.');
+    }
+    out.push_str(" A published span is not a per-MAC figure and not a console time.");
+    out
 }
 
 fn round_sentence(parts: &[(&str, &[u64])]) -> String {
@@ -1499,6 +1637,31 @@ unsafe extern "C" fn input_state(_port: u32, _device: u32, _index: u32, _id: u32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn matrix_spans_agree_only_when_every_core_matches() {
+        let agreed = mac_sentence(&[("opening latch pair", &[40, 40])]);
+        assert!(agreed.contains("opening latch pair is 40 master clocks"));
+        assert!(agreed.contains("not a per-MAC figure"));
+        let differ = mac_sentence(&[("whole bench", &[10, 11])]);
+        assert!(differ.contains("does not publish one number"));
+        assert!(!differ.contains("whole bench is"));
+        let missing = mac_sentence(&[("closing latch", &[8])]);
+        assert!(missing.contains("does not publish one number"));
+        assert_eq!(MAC_SPANS.len(), 12);
+        assert_eq!(MAC_SPANS[0].from, 0x0020);
+        assert_eq!(MAC_SPANS[MAC_SPANS.len() - 1].name, "whole bench");
+        let mut prev_to = 0x0020_usize;
+        for span in &MAC_SPANS[..MAC_SPANS.len() - 1] {
+            assert_eq!(span.from, prev_to);
+            assert_eq!(span.to, span.from + 4);
+            assert!(span.to < 0x0400);
+            prev_to = span.to;
+        }
+        let whole = &MAC_SPANS[MAC_SPANS.len() - 1];
+        assert_eq!(whole.from, 0x0020);
+        assert_eq!(whole.to, prev_to);
+    }
 
     #[test]
     fn hv_span_counts_one_scanline_and_a_wrap() {

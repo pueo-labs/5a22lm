@@ -148,7 +148,7 @@ The pad screen is a separate ROM in `all`. It is 27 glyphs, 26 keys, and 38 scri
 
 | Open issue | What it may change | What it has to keep |
 | --- | --- | --- |
-| #22, the clock half | Which multiply form the forward pass builds, once a per-MAC console figure exists. | The three forms stay exact. The bench span is the whole bench. A kernel change still needs the acceptance list in optimization.md section 7. |
+| #22, the clock half | Which multiply form the forward pass builds, once a per-MAC console figure exists. | The three forms stay exact. The current ROM latches each row, and the spans that agree do not choose a form. A kernel change still needs the acceptance list in optimization.md section 7. |
 | #28, the layout | 512 KiB as in section 2, or the 2 MiB bank-sliced map. | Section 6. One matrix in one `$8000-$FFFF` window. Data bank in `$80-$BF`. The packer returns bank plus address. |
 | #29, the direct page | Direct page in the mirror (rule 8), or direct page at `$2100` for the ports. | Hot vectors stay in the mirror. A borrowed `$2100` is restored. The bench's permanent `$2100` stays a bench choice. |
 
