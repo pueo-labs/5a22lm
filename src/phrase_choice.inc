@@ -38,6 +38,15 @@ P_SUMS = $7e3880
     sta f:P_OFFSET
     sta f:P_SUM
     sta f:P_SUM+2
+    bra @score
+@complete_fast:
+    jmp @complete
+@score:
+    ; All legal station phrases start with the same tokenizer space piece.
+    ; Retain its classifier row once, after that shared forward completes.
+    lda f:P_COUNT
+    cmp #1
+    bne @term
     ldx #0
 @save:
     lda a:PHRASE_LOGITS,x
@@ -46,10 +55,7 @@ P_SUMS = $7e3880
     inx
     cpx #1024
     bne @save
-    bra @score
-@complete_fast:
-    jmp @complete
-@score:
+@term:
     lda f:P_COUNT
     asl a
     tax
@@ -117,10 +123,23 @@ P_SUMS = $7e3880
     sta f:P_INDEX
     cmp #5
     beq @complete
-    lda #0
-    sta f:P_OFFSET
+    ; Reuse the first term and the position immediately after that piece.
+    ; No other candidate may overwrite its KV slot.
+    lda f:P_COUNT
+    asl a
+    tax
+    lda f:P_TERMS
+    sta f:P_TERMS,x
+    eor #$ffff
+    inc a
     sta f:P_SUM
+    lda #0
     sta f:P_SUM+2
+    lda #1
+    sta f:P_OFFSET
+    lda f:P_COUNT
+    inc a
+    sta f:P_COUNT
     ldx #0
 @load:
     lda f:PHRASE_BASE,x
@@ -130,7 +149,6 @@ P_SUMS = $7e3880
     cpx #1024
     bne @load
     lda a:SEQ_PREFIX_LEN
-    dec a
     sta a:SEQ_POS
     jmp @score
 @complete:

@@ -823,7 +823,7 @@ fn forward_image(
             }
         }
         if layer == 4 && let ForwardMode::Phrases { actions, .. } = mode {
-            if !fast || actions.iter().any(|a| a.len()!=6 || a.iter().any(|&id|id>=512)) { return Err("phrase bench requires FastROM and five six-piece legal candidates".into()); }
+            if !fast || actions.iter().any(|a| a.len()!=6 || a.first()!=actions[0].first() || a.iter().any(|&id|id>=512)) { return Err("phrase bench requires FastROM and five six-piece legal candidates sharing the first piece".into()); }
             let marker=b"TOKENS4SNES-ACTION-SCORES\0";
             let at=code.windows(marker.len()).position(|w|w==marker).ok_or("missing phrase table")?+marker.len();
             let words=actions.iter().flatten().map(|&v|v as i16).chain(crate::phrase::table());

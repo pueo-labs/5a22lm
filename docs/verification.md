@@ -311,3 +311,5 @@ cmp docs/screens/notices.png build/notice-frame.png
 ```
 
 For Cape Orion the ROM SHA256 is `76797f9a94b4efcac647e60e7a2fa484a2c47c760d9e5b190586c28690a63f34`. The notice cartridge digest and transfer measurements are above. The capture destination must be new. Use the same core for byte-identical RGB; replay logic tolerates native five-bit color expansion differences between cores.
+
+The full FastROM two-prompt controller replay (`sequence --live-pad --count 256 --mapping fast`) completed on both cores with one ROM, SHA256 `dca4fecc994dc1743694ade73979437804b1da78069874720e40ca5cf79a364d`. AS encoded as 1,410,447,437 and first displayed “ar” by frame 2075 after Start at 110. QQ encoded as 1,410,473,473 and first displayed “u” by frame 2049 after Start at 80. Both cores matched the full scrolled framebuffer, 253 generated IDs and all 87040 final KV bytes for each prompt. The cancel-and-replace AQ route above has its own cartridge digest.
