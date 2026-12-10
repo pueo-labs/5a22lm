@@ -227,6 +227,22 @@ Combined estimate for Design B, position 50: **2.10 s per token FastROM, 2.60 s 
 | `$4203` starts an unsigned 8x8 multiply that is ready 8 CPU cycles later at either ROM speed. High zero bits in `$4202` finish earlier. A second `$4203` write before it finishes corrupts the result. | SNESdev Multiplication | Anomie `$4202/$4203`; SNESdev MMIO says "up to 8 cycles" | Agree on 8 CPU cycles. Anomie's parenthetical 48 master clocks assumes every CPU cycle is 6 master clocks, so it is not the rule for a SlowROM cycle. The early-out and the corrupt rewrite are not in Anomie. |
 | A 16-bit store writes the low byte first, at the lower address. | WDC table entry 1a | WDC datasheet 13 Mar 2024, absolute entry 1a, and section 2.16 | Agree for that entry. Cycle 4 is Data Low at `DBR,AA`. Cycle 4a is Data High at `DBR,AA+1`. A 16-bit value takes two memory cycles. This is the bus sequence. The PPU write-twice rows above are a separate protocol. The manual was not available. |
 
+### Programming manual cross-check
+
+The [Eyes and Lichty programming manual](https://wiki.superfamicom.org/uploads/assembly-programming-manual-for-w65c816.pdf)
+is available in the WDC-published 2007 edition. The rows above record
+the earlier source passes. The following entries complete the manual review.
+
+| Fact | WDC datasheet | Programming manual | Result |
+| --- | --- | --- | --- |
+| Operand width, direct-page misalignment and implied transfers | Table 5-7 notes 1 and 2, entry 19a | Opcode tables for LDA, LDX and TAX, cycle notes 1, 2 and 10 | Agree for these opcodes. TAX stays two cycles. |
+| REP, SEP, XBA and conditional branch costs | Table 5-7 entries 19b and 20 and notes 5, 6 and 8 | Corresponding opcode entries and cycle notes 7 and 8 | Agree. A taken conditional branch costs one extra cycle. Only emulation mode charges another for crossing a page. |
+| Same-page absolute indexed load with a 16-bit index | Table 5-7 note 4 includes X=0 | LDA $BD in the opcode table cites page-cross note 3 and accumulator-width note 1 | The manual omits the same-page X=0 condition. Keep the datasheet model and compare the two widths in [#54](https://github.com/pueo-labs/tokens4snes/issues/54). |
+| Ordinary 16-bit absolute store | Table 5-7 entry 1a shows the low byte then the high byte | Page 39 describes little-endian memory representation | Agree on placement. The temporal order of the two bus writes remains sourced to entry 1a. |
+
+The programming manual covers the CPU. SNES refresh, MEMSEL and PPU
+multiply behavior use the platform references in the preceding table.
+
 ## 10. SA-1 track (optional, mostly unverified)
 
 From fullsnes "SNES Cart SA-1" ([source]):
