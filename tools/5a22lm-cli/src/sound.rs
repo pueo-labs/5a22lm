@@ -32,6 +32,8 @@ pub(crate) fn assemble(text: &str) -> Result<Vec<u8>, String> {
         let operands = operands.trim();
         match (op, operands.split_once(',')) {
             ("clrp", None) if operands.is_empty() => code.push(0x20),
+            ("setc", None) if operands.is_empty() => code.push(0x80),
+            ("sbc", Some(("a", dp))) => code.extend([0xa4, byte(dp)?]),
             ("mov", Some(("a", dp))) => code.extend([0xe4, byte(dp)?]),
             ("mov", Some((dp, "a"))) => code.extend([0xc4, byte(dp)?]),
             ("mov", Some((dp, imm))) if imm.starts_with('#') => {
@@ -41,8 +43,12 @@ pub(crate) fn assemble(text: &str) -> Result<Vec<u8>, String> {
                 code.extend([0x68, byte(&imm[1..])?])
             }
             ("cmp", Some(("a", dp))) => code.extend([0x64, byte(dp)?]),
-            ("beq" | "bra", None) => {
-                code.push(if op == "beq" { 0xf0 } else { 0x2f });
+            ("beq" | "bcc" | "bra", None) => {
+                code.push(match op {
+                    "beq" => 0xf0,
+                    "bcc" => 0x90,
+                    _ => 0x2f,
+                });
                 branches.push((code.len(), operands));
                 code.push(0);
             }
@@ -72,20 +78,25 @@ pub(crate) fn assemble(text: &str) -> Result<Vec<u8>, String> {
 }
 
 const MARKER: &[u8] = b"TOKENS4SNES-AUDIO\0";
-pub(crate) fn image(repo: &Path) -> Result<Vec<u8>, String> {
+pub(crate) fn install(repo: &Path, rom: &mut [u8]) -> Result<(), String> {
     let raw = crate::sfc::read_capped(&repo.join("src/audio/station.spcasm"), 16384)?;
     let driver = assemble(std::str::from_utf8(&raw).map_err(|e| e.to_string())?)?;
-    let mut rom = crate::rombuild::diagnostic(repo, "bench_sound.s", &[], MARKER)?;
     let at = rom
         .windows(MARKER.len())
         .position(|w| w == MARKER)
         .ok_or("missing sound image")?
         + MARKER.len();
-    let apu = &mut rom[at..at + 281];
+    let apu = rom.get_mut(at..at + 281).ok_or("truncated sound image")?;
     apu[..driver.len()].copy_from_slice(&driver);
     apu[256..260].copy_from_slice(&[0x10, 0x03, 0x10, 0x03]);
     // Sixteen signed four-bit amplitudes, one original looping waveform.
     apu[272..281].copy_from_slice(&[0xb3, 0x03, 0x56, 0x76, 0x53, 0x0d, 0xba, 0x9a, 0xbd]);
+    Ok(())
+}
+
+pub(crate) fn image(repo: &Path) -> Result<Vec<u8>, String> {
+    let mut rom = crate::rombuild::diagnostic(repo, "bench_sound.s", &[], MARKER)?;
+    install(repo, &mut rom)?;
     crate::sfc::fix_lorom_checksum(&mut rom)?;
     crate::sfc::preflight(&rom)?;
     Ok(rom)
@@ -100,6 +111,14 @@ fn cue_buttons(frame: u32) -> u16 {
     }
 }
 pub(crate) fn check(repo: &Path, core: &Path) -> Result<String, String> {
+    check_capture(repo, core, None)
+}
+
+pub(crate) fn check_capture(
+    repo: &Path,
+    core: &Path,
+    capture: Option<&Path>,
+) -> Result<String, String> {
     let rom = image(repo)?;
     let (run, audio) = crate::emu::drive_audio(core, &rom, 180, cue_buttons)?;
     if run.wram.get(0x14..0x18) != Some(&[0xa5, 29, 29, 0]) {
@@ -108,8 +127,50 @@ pub(crate) fn check(repo: &Path, core: &Path) -> Result<String, String> {
             run.wram.get(0x14..0x18)
         ));
     }
+    let stats = verify_windows(
+        &audio,
+        &[(10, 25, 0), (45, 75, 500), (95, 125, 750), (150, 175, 0)],
+    )?;
+    if let Some(path) = capture {
+        if path.extension().and_then(|s| s.to_str()) != Some("wav") {
+            return Err("sound capture requires a .wav destination".into());
+        }
+        let data_len =
+            u32::try_from(audio.samples.len() * 4).map_err(|_| "PCM exceeds WAV size")?;
+        let rate = audio.sample_rate.round() as u32;
+        let mut wav = Vec::with_capacity(44 + data_len as usize);
+        wav.extend(b"RIFF");
+        wav.extend((36 + data_len).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(2u16.to_le_bytes());
+        wav.extend(rate.to_le_bytes());
+        wav.extend((rate * 4).to_le_bytes());
+        wav.extend(4u16.to_le_bytes());
+        wav.extend(16u16.to_le_bytes());
+        wav.extend(b"data");
+        wav.extend(data_len.to_le_bytes());
+        for pair in &audio.samples {
+            for sample in pair {
+                wav.extend(sample.to_le_bytes());
+            }
+        }
+        crate::rombuild::publish_file(path, &wav, false)?;
+    }
+    Ok(format!(
+        "Station cue {}: 281 ARAM bytes, three acknowledged pad events, stereo peak/positive crossings by frame interval: {}",
+        crate::sfc::sha256_hex(&rom),
+        stats
+    ))
+}
+
+pub(crate) fn verify_windows(
+    audio: &crate::emu::AudioTrace,
+    windows: &[(usize, usize, i32)],
+) -> Result<String, String> {
     let mut stats = Vec::new();
-    for (from, to, frequency) in [(10, 25, 0), (45, 75, 500), (95, 125, 750), (150, 175, 0)] {
+    for (from, to, frequency) in windows.iter().copied() {
         let pcm = audio
             .samples
             .get(audio.ends[from - 1]..audio.ends[to - 1])
@@ -122,7 +183,7 @@ pub(crate) fn check(repo: &Path, core: &Path) -> Result<String, String> {
                 .windows(2)
                 .filter(|p| p[0][channel] <= 0 && p[1][channel] > 0)
                 .count();
-            let hz = crosses as f64 * 60.0 / (to - from) as f64;
+            let hz = crosses as f64 * audio.sample_rate / pcm.len() as f64;
             if (frequency == 0 && peak > 32)
                 || (frequency > 0 && (peak < 512 || (hz - f64::from(frequency)).abs() > 30.0))
             {
@@ -134,11 +195,7 @@ pub(crate) fn check(repo: &Path, core: &Path) -> Result<String, String> {
         }
         stats.push(format!("{from}..{to} {}", channel_stats.join(",")));
     }
-    Ok(format!(
-        "Station cue {}: 281 ARAM bytes, three acknowledged pad events, stereo peak/positive crossings by frame interval: {}",
-        crate::sfc::sha256_hex(&rom),
-        stats.join(" / ")
-    ))
+    Ok(stats.join(" / "))
 }
 
 pub(crate) fn build(repo: &Path, args: &[String]) -> Result<String, String> {

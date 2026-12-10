@@ -25,52 +25,14 @@
     stz a:$13
     stz a:$14
     stz a:$15
-    ; The console's resident IPL accepts a destination, byte sequence
-    ; and entry point. Only this project's audio program is uploaded.
-@boot:
-    lda a:$2140
-    cmp #$aa
-    bne @boot
-    lda a:$2141
-    cmp #$bb
-    bne @boot
-    stz a:$2142
-    lda #2
-    sta a:$2143
-    lda #1
-    sta a:$2141
-    lda #$cc
-    sta a:$2140
-@start:
-    cmp a:$2140
-    bne @start
-    ldx #0
-@send:
-    lda a:apu_image,x
-    sta a:$2141
-    txa
-    sta a:$2140
-@echo:
-    cmp a:$2140
-    bne @echo
-    inx
-    cpx #281
-    bne @send
-    stz a:$2142
-    lda #2
-    sta a:$2143
-    stz a:$2141
-    txa
-    inc a
+    jsr install_station_audio
+    beq @silent
     sta a:$16
-    sta a:$2140
-@driver:
-    lda a:$2143
-    cmp #$a5
-    bne @driver
+    lda #$a5
     sta a:$14
     lda #1
     sta NMITIMEN
+@silent:
 @active:
     lda a:$4212
     bmi @active
@@ -127,8 +89,7 @@
     bra @active
 .endproc
 rti_stub: rti
-.byte "TOKENS4SNES-AUDIO",0
-apu_image: .res 281
+.include "station_audio.inc"
 .segment "HEADER"
 .byte "STATION SOUND CHECK  "
 .byte $20,0,5,0,1,0,0

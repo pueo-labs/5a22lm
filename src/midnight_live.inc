@@ -3,6 +3,45 @@
 VOICE = $7e3304
 VOICE_LEN = $7e3306
 VOICE_TEXT = $7e3340
+CUE_EPOCH = $7e33c0
+
+; X tunes the receiver. Install the resident bank only on the first listen.
+; After boot both commands are single mailbox writes. The SPC owns the voice.
+.proc tune_receiver
+    .a8
+    .i16
+    lda f:CUE_EPOCH
+    bne @send
+    jsr install_station_audio
+    beq @done
+@send:
+    inc a
+    bne :+
+    inc a
+:
+    sta f:CUE_EPOCH
+    lda #3
+    sta a:$2141
+    lda f:CUE_EPOCH
+    sta a:$2140
+@done:
+    rts
+.endproc
+
+.proc mute_receiver
+    .a8
+    lda f:CUE_EPOCH
+    beq @done
+    inc a
+    bne :+
+    inc a
+:
+    sta f:CUE_EPOCH
+    stz a:$2141
+    sta a:$2140
+@done:
+    rts
+.endproc
 
 .proc request_voice
     .a16
@@ -17,6 +56,9 @@ VOICE_TEXT = $7e3340
     lda #0
     sta f:VOICE_LEN
     jsr repaint
+    sep #$20
+    .a8
+    jsr tune_receiver
     jml f:$008006
 .endproc
 
@@ -101,6 +143,7 @@ VOICE_TEXT = $7e3340
 restore_watch:
     sep #$20
     .a8
+    jsr mute_receiver
     lda #1
     sta NMITIMEN
     rep #$30

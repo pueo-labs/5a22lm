@@ -90,6 +90,19 @@ struct RetroSystemInfo {
     block_extract: bool,
 }
 
+// libretro.h retro_system_av_info embeds geometry, followed by timing.
+#[repr(C)]
+#[derive(Default)]
+struct RetroAvInfo {
+    base_width: u32,
+    base_height: u32,
+    max_width: u32,
+    max_height: u32,
+    aspect_ratio: f32,
+    fps: f64,
+    sample_rate: f64,
+}
+
 #[repr(C)]
 struct RetroGameInfo {
     path: *const c_char,
@@ -138,6 +151,7 @@ struct CoreFns {
     init: RetroInit,
     deinit: RetroDeinit,
     get_system_info: RetroGetSystemInfo,
+    get_av_info: unsafe extern "C" fn(*mut RetroAvInfo),
     set_environment: RetroSetEnvironment,
     set_video: RetroSetVideo,
     set_audio: RetroSetAudio,
@@ -1972,6 +1986,7 @@ pub(crate) fn drive_battery(core: &Path, rom: &[u8], frames: u32, buttons: fn(u3
 
 #[derive(Default)]
 pub(crate) struct AudioTrace {
+    pub sample_rate: f64,
     pub samples: Vec<[i16; 2]>,
     pub ends: Vec<usize>,
 }
@@ -2071,6 +2086,7 @@ fn load_core(path: &Path) -> Result<Loaded, String> {
             init: sym(handle, "retro_init")?,
             deinit: sym(handle, "retro_deinit")?,
             get_system_info: sym(handle, "retro_get_system_info")?,
+            get_av_info: sym(handle, "retro_get_system_av_info")?,
             set_environment: sym(handle, "retro_set_environment")?,
             set_video: sym(handle, "retro_set_video_refresh")?,
             set_audio: sym(handle, "retro_set_audio_sample")?,
@@ -2237,6 +2253,12 @@ fn run_loaded(
         ));
     }
     if let Budget::Audio(_, trace) = &mut budget {
+        let mut info = RetroAvInfo::default();
+        unsafe { (loaded.fns.get_av_info)(&mut info) };
+        if !(8000.0..=192000.0).contains(&info.sample_rate) {
+            return Err(format!("invalid emulator sample rate {}", info.sample_rate));
+        }
+        trace.sample_rate = info.sample_rate;
         trace.samples = std::mem::take(&mut *PCM.lock().map_err(|_| "audio lock")?);
         if trace.samples.len() >= 1_000_000 {
             return Err("emulator audio exceeded sample cap".into());

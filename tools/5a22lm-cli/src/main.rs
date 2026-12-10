@@ -93,7 +93,7 @@ fn dispatch() -> Result<(), String> {
         }
         "lifecycle" => finish("lifecycle", json, lifecycle::check(&repo,flag_path(&args,"--core").as_deref())),
         "eval" => finish("eval", json, corpus_eval::run(&repo, &args)),
-        "sound-check" => finish("sound-check",json,sound::check(&repo,&flag_path(&args,"--core").ok_or("sound-check needs --core")?)),
+        "sound-check" => finish("sound-check",json,sound::check_capture(&repo,&flag_path(&args,"--core").ok_or("sound-check needs --core")?,flag_path(&args,"--capture").as_deref())),
         "action-desk-check" => finish("action-desk-check",json,projection::action_desk(&repo,&args,true)),
         "phrase-replay" => finish("phrase-replay", json, projection::phrase_replay(&repo,&args)),
         "phrase-check" => finish("phrase-check", json, phrase::check(&repo, flag_path(&args, "--core").as_deref())),
@@ -550,7 +550,7 @@ VERBS:
   snes9x-check --core <libretro.so> [--json]
             Cold boot the title, reject a swapped title and verify scalar kernel outputs.
   midnight-check [--model-on] [--core <libretro.so>] [--capture <file.png|file.ppm>] [--json]
-  sound-check --core <libretro.so>
+  sound-check --core <libretro.so> [--capture <file.wav>]
   action-desk-check --core <libretro.so> [--capture <file.png|file.ppm>]
   phrase-replay --core <libretro.so> [--prompt <text>]
   phrase-check [--core <libretro.so>]

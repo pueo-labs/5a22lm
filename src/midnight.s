@@ -31,6 +31,7 @@ SHADOW = $0800
     jmp return_voice
     jmp cancel_voice
 .include "midnight_live.inc"
+.include "station_audio.inc"
 .endif
 .include "night_log.inc"
 .proc reset
@@ -53,6 +54,7 @@ SHADOW = $0800
     lda #0
     sta f:VOICE
     sta f:VOICE_LEN
+    sta f:CUE_EPOCH
 .endif
     stz a:PICK
     stz a:CLUE

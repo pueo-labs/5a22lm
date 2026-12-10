@@ -252,6 +252,7 @@ pub(crate) fn scene_bank(
     };
     let mut rom = rombuild::diagnostic(repo, "midnight.s", defines, MARKER)?;
     if let Some(tok) = tokenizer {
+        crate::sound::install(repo, &mut rom)?;
         crate::padbench::install_piece_tiles(&mut rom, tok, |ch| if ch == '.' { 29 } else { 28 })?;
     }
     let at = rom

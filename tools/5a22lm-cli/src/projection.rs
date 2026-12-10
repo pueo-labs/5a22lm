@@ -1279,21 +1279,17 @@ fn verify_night(
     if let Some(path) = capture {
         crate::scene_tiles::publish_capture(&frame, path)?;
     }
-    let cancel = emu::drive(
-        core,
-        rom,
-        None,
-        210,
-        false,
-        Some(crate::midnight::cancelled_buttons),
-    )?;
+    let (_, uninterrupted) = emu::drive_audio(core, rom, 250, crate::midnight::listen_buttons)?;
+    crate::sound::verify_windows(&uninterrupted, &[(95, 125, 500), (210, 240, 0)])?;
+    let (cancel, audio) = emu::drive_audio(core, rom, 210, crate::midnight::cancelled_buttons)?;
+    let cue = crate::sound::verify_windows(&audio, &[(30, 45, 0), (90, 120, 500), (153, 168, 0)])?;
     let frame = emu::crop_black(cancel.frame.as_ref().ok_or("missing cancelled watch")?);
     crate::scene_tiles::verify_caption(&frame, 17, "RAW ENTRY KEPT")?;
     if cancel.wram.get(0x1544) != Some(&0) || cancel.wram.get(0x3306) != Some(&0) {
         return Err("cancelled radio changed the clue or retained generated text".into());
     }
     Ok(format!(
-        "Live radio {}: T1/T2 matched, IDs {:?}, CRC {crc:04X}, frame {}, decoded {text:?}; authored clue and cancelled raw ending matched",
+        "Live radio {}: T1/T2 matched, IDs {:?}, CRC {crc:04X}, frame {}, decoded {text:?}; authored clue and cancelled raw ending matched; stereo before tuning, during inference and after cancel: {cue}",
         sfc::sha256_hex(rom),
         &ids[restored..],
         run.frames
