@@ -733,7 +733,7 @@ fn window_diff(host: &[u8], core: &[u8], base: usize) -> String {
     format!("{n} bytes differ ({})", shown.join(", "))
 }
 
-fn cross_kernels(repo: &Path, present: &[(&str, &str)]) -> Result<Vec<String>, String> {
+fn cross_kernels(repo: &Path, present: &[(&str, &str)], required: usize) -> Result<Vec<String>, String> {
     let mut lines = Vec::new();
     for job in kernel_jobs() {
         let rom = (job.link)(repo)?;
@@ -771,19 +771,84 @@ fn cross_kernels(repo: &Path, present: &[(&str, &str)]) -> Result<Vec<String>, S
             })?;
             saw += 1;
             lines.push(format!(
-                "{name} {} matched {words} host words at ${:04X} after {} frames.",
-                job.name, job.base, run.frames
+                "{name} {} matched {words} host words at ${:04X} after {} frames. ROM {}. Result {}.",
+                job.name, job.base, run.frames, crate::sfc::sha256_hex(&rom),
+                hex_bytes(&run.wram[job.base..job.base + words * 2])
             ));
         }
-        if saw < 2 {
+        if saw < required {
             return Err(format!(
-                "need two cores that publish the {} result window\n{}",
+                "need {required} cores that publish the {} result window\n{}",
                 job.name,
                 lines.join("\n")
             ));
         }
     }
     Ok(lines)
+}
+
+/// Check the six title glyphs at tile (13, 13), including the one-row shadow.
+fn exact_title(frame: &EmuFrame) -> Result<(), String> {
+    picture_title(frame)?;
+    let active = crop_black(frame);
+    if (active.width, active.height) != (256, 224) {
+        return Err(format!("unexpected title dimensions {}x{}", active.width, active.height));
+    }
+    const FIVE: [u8; 8] = [0x7e,0x40,0x40,0x7c,0x02,0x02,0x7c,0];
+    const A: [u8; 8] = [0x38,0x44,0x44,0x7c,0x44,0x44,0x44,0];
+    const TWO: [u8; 8] = [0x7c,0x04,0x04,0x7c,0x40,0x40,0x7c,0];
+    const L: [u8; 8] = [0x40,0x40,0x40,0x40,0x40,0x40,0x7c,0];
+    const M: [u8; 8] = [0x42,0x66,0x5a,0x42,0x42,0x42,0x42,0];
+    let title = [FIVE, A, TWO, TWO, L, M];
+    for (i, &px) in active.rgb.iter().enumerate() {
+        let (x, y) = (i % 256, i / 256);
+        let matches = if (104..152).contains(&x) && (104..112).contains(&y) {
+            let glyph = title[(x - 104) / 8];
+            let mask = 0x80 >> (x % 8);
+            let row = y - 104;
+            if glyph[row] & mask != 0 { is_cream(px) }
+            else if row > 0 && glyph[row - 1] & mask != 0 { is_shadow(px) }
+            else { is_field(px) }
+        } else { is_field(px) };
+        if !matches {
+            return Err(format!("title pixel differs at ({x},{y}): {px:?}"));
+        }
+    }
+    Ok(())
+}
+
+/// CI uses the pinned Snes9x release with ordinary boot RAM for the title
+/// and explicitly cleared WRAM for scalar output windows and their guards.
+pub fn snes9x_check(repo: &Path, core: &Path) -> Result<String, String> {
+    let temp = crate::scratch::Scratch::new("cold-title")?;
+    let path = temp.path().join("title.sfc");
+    rombuild::build_blank(repo, &path, false, false)?;
+    let rom = fs::read(path).map_err(|e| e.to_string())?;
+    let core_bytes = fs::read(core).map_err(|e| e.to_string())?;
+    let cold = |image: &[u8]| {
+        let run = run_frames(core, image, 8, false)?;
+        exact_title(&run.frame.ok_or("cold boot missing frame")?)
+    };
+    cold(&rom)?;
+    // Swap two title glyphs without changing the histogram or the reset path.
+    let marker = b"5A22LM-BLANK";
+    let at = rom.windows(marker.len()).position(|w| w == marker).ok_or("missing title marker")?;
+    let mut wrong = rom.clone();
+    let start = at.checked_sub(6).ok_or("missing title directory")?;
+    if wrong[start..at] != [1, 2, 3, 3, 4, 5] { return Err("unexpected title directory".into()); }
+    wrong.swap(start, start + 1);
+    crate::sfc::fix_lorom_checksum(&mut wrong)?;
+    crate::sfc::inspect(&wrong)?;
+    match cold(&wrong) {
+        Err(reason) if reason.starts_with("title pixel differs") => {}
+        other => return Err(format!("wrong-title control: {other:?}")),
+    }
+    let mut lines = vec![format!(
+        "Snes9x core {}, default options, cold boot, ordinary WRAM, frame 8, title 5A22LM matched. ROM {}, swapped title {} rejected. Kernel cases use cleared WRAM.",
+        crate::sfc::sha256_hex(&core_bytes), crate::sfc::sha256_hex(&rom), crate::sfc::sha256_hex(&wrong)
+    )];
+    lines.extend(cross_kernels(repo, &[("snes9x", core.to_str().ok_or("invalid core path")?)], 1)?);
+    Ok(lines.join("\n"))
 }
 
 pub fn check(repo: &Path) -> Result<String, String> {
@@ -1282,7 +1347,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
             lines.join("\n")
         ));
     }
-    lines.extend(cross_kernels(repo, &present)?);
+    lines.extend(cross_kernels(repo, &present, 2)?);
     let round = round_sentence(&[
         ("the opening latch", &tails),
         ("the 48-word zero", &fills),

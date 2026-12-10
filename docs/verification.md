@@ -62,3 +62,13 @@ each ID and each intermediate CRC. A synthetic two-position CI case changes
 a residual word, an earlier cache byte, a token and a CRC independently and
 requires each corruption to fail. Longer runs, live pad input, MesenCE or
 ares CI, and whole-token timing remain open.
+
+## Independent cold boot and scalar kernel CI
+
+The workflow builds the libretro core from [Snes9x 1.63](https://github.com/snes9xgit/snes9x/releases/tag/1.63), commit `921f9f7b83660eb44ad263022a57a4a029057c37`. This is a host test tool. To repeat with the core built by `make -C libretro` in that checkout, run:
+
+```sh
+cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- snes9x-check --core /absolute/path/to/snes9x_libretro.so
+```
+
+The Rust frontend gives each boot an isolated directory and uses the core defaults. On frame eight it checks every active pixel against the six intended glyphs, their shadows and the field. A second valid-checksum ROM swaps the first two glyphs. It must reach the pixel mismatch. These two boots preserve ordinary power-on WRAM. The seven kernel images use explicitly cleared WRAM so the unwritten tail guards have defined values. Receipts include core and ROM SHA-256, frames, WRAM offsets and the exact bytes matched against the Rust runner. This job uses model-free vectors. The packed-model sequence receipts and D14 emulator pair have separate evidence.

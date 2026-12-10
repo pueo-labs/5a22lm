@@ -65,6 +65,7 @@ fn dispatch() -> Result<(), String> {
         "layout" => finish("layout", json, layout::check(&repo, &args)),
         "pad-live" => finish("pad-live", json, emu::pad_live(&repo)),
         "tokenize" => finish("tokenize", json, tokenizer_cart::check(&repo, &args)),
+        "snes9x-check" => finish("snes9x-check", json, emu::snes9x_check(&repo, &flag_path(&args, "--core").ok_or("missing --core path")?)),
         "index-read" => finish("index-read", json, emu::index_read(&repo)),
         "attention-replay" => finish("attention-replay", json, attnbench::checkpoint(&repo, &args)),
         "sequence" => finish("sequence", json, projection::sequence(&repo, &args)),
@@ -500,6 +501,8 @@ VERBS:
   tokenize --text <prompt> [--tokenizer <path>] [--no-bos] [--eos] [--emu] [--json]
   sequence [--prompt <text>] [--count 2..16] [--model <path>] [--tokenizer <path>] [--emu] [--json]
             Generate greedy tokens from BOS on cartridge and compare the resident cache.
+  snes9x-check --core <libretro.so> [--json]
+            Cold boot the title, reject a swapped title and verify scalar kernel outputs.
   index-read [--json]
             Compare same-page and crossing indexed WRAM reads in two emulators.
   attention-replay [--model <path>] [--tokenizer <path>] [--emu] [--json]

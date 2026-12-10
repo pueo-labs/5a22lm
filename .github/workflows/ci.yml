@@ -67,3 +67,21 @@ jobs:
           tools/5a22lm-cli/target/release/5a22lm-cli all
           tools/5a22lm-cli/target/release/5a22lm-cli rom-check build/blank.sfc
           sha256sum build/blank.sfc
+
+      - name: Cache independent Snes9x 1.63 test core
+        uses: actions/cache@v6
+        id: snes9x-cache
+        with:
+          path: ~/.local/libretro/snes9x_libretro.so
+          key: snes9x-libretro-${{ runner.os }}-${{ runner.arch }}-921f9f7b83660eb44ad263022a57a4a029057c37
+
+      - name: Build the pinned independent emulator
+        if: steps.snes9x-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch 1.63 https://github.com/snes9xgit/snes9x.git "$RUNNER_TEMP/snes9x"
+          test "$(git -C "$RUNNER_TEMP/snes9x" rev-parse HEAD)" = 921f9f7b83660eb44ad263022a57a4a029057c37
+          make -C "$RUNNER_TEMP/snes9x/libretro" -j"$(nproc)"
+          install -Dm755 "$RUNNER_TEMP/snes9x/libretro/snes9x_libretro.so" "$HOME/.local/libretro/snes9x_libretro.so"
+
+      - name: Cold boot the title and compare kernel receipts in Snes9x
+        run: tools/5a22lm-cli/target/release/5a22lm-cli snes9x-check --core "$HOME/.local/libretro/snes9x_libretro.so"
