@@ -9,6 +9,8 @@
 //! when the cores agree, and none of those numbers is a per-MAC figure.
 //! A second image forces bank $80 at reset. Work RAM is not written before
 //! the first frame. That image is one start phase.
+//! A span that contains all of scanline 240 keeps its 1364-line number.
+//! The field is not in the latch, so the number is not corrected.
 //! Scalar kernel ROMs are compared on the host result window only.
 
 use std::ffi::{CStr, CString, c_char, c_void};
@@ -153,10 +155,9 @@ pub struct EmuRun {
     pub frame: Option<EmuFrame>,
 }
 
-/// Master clocks from one PPU latch, using 1364 clocks per scanline and 4 per dot.
-/// `bytes` is H low, H high, V low, V high. Bit 8 of each counter is the low bit
-/// of the high byte. A counter outside 0..=339 by 0..=261 is not a latch.
-pub fn hv_clocks(bytes: &[u8]) -> Option<u64> {
+/// H and V from one PPU latch. Bit 8 of each counter is the low bit of the high
+/// byte. A counter outside 0..=339 by 0..=261 is not a latch.
+fn hv_counters(bytes: &[u8]) -> Option<(u16, u16)> {
     if bytes.len() < 4 {
         return None;
     }
@@ -165,7 +166,27 @@ pub fn hv_clocks(bytes: &[u8]) -> Option<u64> {
     if h > 339 || v > 261 {
         return None;
     }
+    Some((h, v))
+}
+
+/// Master clocks from one PPU latch, using 1364 clocks per scanline and 4 per dot.
+/// `bytes` is H low, H high, V low, V high.
+pub fn hv_clocks(bytes: &[u8]) -> Option<u64> {
+    let (h, v) = hv_counters(bytes)?;
     Some(u64::from(v) * 1364 + u64::from(h) * 4)
+}
+
+/// True when the span contains every master clock of NTSC scanline 240.
+/// SNESdev Timing says that line is 1360 master clocks on field 1 with interlace
+/// off, and 1364 on a normal line. The four latch bytes do not store STAT78, so
+/// the field is unknown and this does not change `hv_span`. A latch that only
+/// starts or ends on scanline 240 does not contain the whole line.
+pub fn hv_counts_short_scanline(start: &[u8], end: &[u8]) -> Option<bool> {
+    let (hs, vs) = hv_counters(start)?;
+    let (he, ve) = hv_counters(end)?;
+    let a = u64::from(vs) * 1364 + u64::from(hs) * 4;
+    let b = u64::from(ve) * 1364 + u64::from(he) * 4;
+    Some(vs < 240 && (ve > 240 || b < a))
 }
 
 /// Clocks from the start latch to the end latch.
@@ -758,6 +779,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
     let mut lines = Vec::new();
     let mut matched = 0_usize;
     let mut mac_parts: Vec<Vec<u64>> = vec![Vec::new(); MAC_SPANS.len()];
+    let mut mac_short: Vec<Vec<bool>> = vec![Vec::new(); MAC_SPANS.len()];
     for (name, path) in &present {
         // Snes9x fills work RAM with $55 unless the harness clears it. Mesen-S
         // loses the system-RAM pointer if it is touched before the first frame,
@@ -785,6 +807,9 @@ pub fn check(repo: &Path) -> Result<String, String> {
             match hv_measure(start, end) {
                 Some(n) => {
                     mac_parts[i].push(n);
+                    if let Some(flag) = hv_counts_short_scanline(start, end) {
+                        mac_short[i].push(flag);
+                    }
                     detail.push(format!(
                         "{}={n} ({} to {})",
                         span.name,
@@ -832,6 +857,11 @@ pub fn check(repo: &Path) -> Result<String, String> {
         .map(|(span, part)| (span.name, part.as_slice()))
         .collect();
     lines.push(mac_sentence(&mac_pairs));
+    let mac_marks = span_marks(MAC_SPANS, &mac_parts, &mac_short);
+    let mac_short_note = short_line_note(&mac_marks);
+    if !mac_short_note.is_empty() {
+        lines.push(mac_short_note);
+    }
     // The fast image sets MEMSEL and jumps to bank $80. Mesen-S loses its
     // system-RAM pointer if work RAM is touched before the first frame, so
     // this image does not use the $000E mailbox.
@@ -853,6 +883,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
     let fast_expect = fast_host.wram[0x0400..MAC_RESULTS_END].to_vec();
     let mut fast_matched = 0_usize;
     let mut fast_parts: Vec<Vec<u64>> = vec![Vec::new(); MAC_SPANS.len()];
+    let mut fast_short: Vec<Vec<bool>> = vec![Vec::new(); MAC_SPANS.len()];
     for (name, path) in &present {
         let clear = *name == "snes9x";
         let run = run_core(Path::new(path), &fast_rom, 0x0010, 1, 600, clear)?;
@@ -883,6 +914,9 @@ pub fn check(repo: &Path) -> Result<String, String> {
             match hv_measure(start, end) {
                 Some(n) => {
                     fast_parts[i].push(n);
+                    if let Some(flag) = hv_counts_short_scanline(start, end) {
+                        fast_short[i].push(flag);
+                    }
                     detail.push(format!(
                         "{}={n} ({} to {})",
                         span.name,
@@ -929,6 +963,11 @@ pub fn check(repo: &Path) -> Result<String, String> {
         "Fast-path image, bank $80, one reset phase. {}",
         mac_sentence(&fast_pairs)
     ));
+    let fast_marks = span_marks(MAC_SPANS, &fast_parts, &fast_short);
+    let fast_short_note = short_line_note(&fast_marks);
+    if !fast_short_note.is_empty() {
+        lines.push(fast_short_note);
+    }
     let blank = rombuild::build_blank(repo, &repo.join("build/blank.sfc"), true, false)?;
     let image = fs::read(repo.join("build/blank.sfc")).map_err(|e| format!("read blank rom: {e}"))?;
     let _ = blank;
@@ -956,6 +995,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
     )?;
     let mut pad_ram = 0_usize;
     let mut pad_spans = Vec::new();
+    let mut pad_short = Vec::new();
     let mut pad_mesen = None;
     for (name, path) in &present {
         let clear = *name == "snes9x";
@@ -978,8 +1018,16 @@ pub fn check(repo: &Path) -> Result<String, String> {
                     hex_bytes(end)
                 )
             })?;
+            let short = hv_counts_short_scanline(start, end).ok_or_else(|| {
+                format!(
+                    "{name} pad H/V latch is not a counter (start {} end {}). A zero read is not a latch and not a console time.",
+                    hex_bytes(start),
+                    hex_bytes(end)
+                )
+            })?;
             pad_ram += 1;
             pad_spans.push(clocks);
+            pad_short.push(short);
             lines.push(format!(
                 "{name} pad screen matches the host nametable and shows cream and gold at {}x{}. The VRAM upload is {clocks} master clocks from the H/V latch (start {} end {}). That is a latch, not a console time and not a seconds-per-token figure.",
                 frame.width,
@@ -1004,7 +1052,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
             lines.join("\n")
         ));
     }
-    let upload = if pad_spans.windows(2).all(|pair| pair[0] == pair[1]) {
+    let mut upload = if pad_spans.windows(2).all(|pair| pair[0] == pair[1]) {
         format!(
             "The pad VRAM upload is {} master clocks from the H/V latch on every core that published it.",
             pad_spans[0]
@@ -1012,6 +1060,11 @@ pub fn check(repo: &Path) -> Result<String, String> {
     } else {
         "The pad VRAM upload spans differ by core, so this run does not publish one number.".to_string()
     };
+    let pad_note = short_line_note(&[("the pad VRAM upload", pad_spans.as_slice(), pad_short.as_slice())]);
+    if !pad_note.is_empty() {
+        upload.push(' ');
+        upload.push_str(&pad_note);
+    }
     let agent = crate::agentbench::linked_rom(repo)?;
     let agent_host = Cpu::run(
         &agent,
@@ -1169,7 +1222,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
         shots = " Wrote four mesen-s frames. They are not a game and not a model run.".to_string();
     }
     Ok(format!(
-        "emu: {} cores, {matched} published the result table and matched the host integer rows. A core that returns no system RAM is not a result. The blank ROM shows cream ink and a shadow on a blue field. The pad screen shows that field and ink, and a gold cursor. That picture is an emulator framebuffer, not a console photo. H/V clocks are the latch, not a console time and not a seconds-per-token figure. {upload} It is not the matrix bench. {round} It is not the five-station model round. The scalar windows for t0, math, tok, scan, rescale, and attn matched the host integer reference on every core that published system RAM. Each matrix row has its own H/V latch. A span is one number only when the cores agree. A second image forces bank $80 at reset. That image is one start phase. Issue #22 stays open.{shots}\n{}",
+        "emu: {} cores, {matched} published the result table and matched the host integer rows. A core that returns no system RAM is not a result. The blank ROM shows cream ink and a shadow on a blue field. The pad screen shows that field and ink, and a gold cursor. That picture is an emulator framebuffer, not a console photo. H/V clocks are the latch, not a console time and not a seconds-per-token figure. {upload} It is not the matrix bench. {round} It is not the five-station model round. The scalar windows for t0, math, tok, scan, rescale, and attn matched the host integer reference on every core that published system RAM. Each matrix row has its own H/V latch. A span is one number only when the cores agree. A second image forces bank $80 at reset. That image is one start phase. A span that includes all of scanline 240 is named and not corrected. Issue #22 stays open.{shots}\n{}",
         present.len(),
         lines.join("\n")
     ))
@@ -1193,6 +1246,58 @@ fn require_span(name: &str, which: &str, start: &[u8], end: &[u8]) -> Result<u64
             hex_bytes(end)
         )
     })
+}
+
+fn span_marks<'a>(
+    spans: &'a [MacSpan],
+    clocks: &'a [Vec<u64>],
+    short: &'a [Vec<bool>],
+) -> Vec<(&'a str, &'a [u64], &'a [bool])> {
+    spans
+        .iter()
+        .zip(clocks.iter())
+        .zip(short.iter())
+        .map(|((span, clocks), short)| (span.name, clocks.as_slice(), short.as_slice()))
+        .collect()
+}
+
+/// Names agreed spans that contain all of scanline 240. The clock number stays.
+/// A span whose cores disagree about that line is named and not corrected.
+fn short_line_note(parts: &[(&str, &[u64], &[bool])]) -> String {
+    let mut crossed = Vec::new();
+    let mut split = Vec::new();
+    for (name, clocks, flags) in parts {
+        if clocks.len() < 2 || flags.len() != clocks.len() {
+            continue;
+        }
+        if !clocks[1..].iter().all(|span| *span == clocks[0]) {
+            continue;
+        }
+        if flags.iter().all(|flag| *flag) {
+            crossed.push(*name);
+        } else if flags.iter().any(|flag| *flag) {
+            split.push(*name);
+        }
+    }
+    let mut out = String::new();
+    if !crossed.is_empty() {
+        out.push_str(
+            "These agreed spans include all of scanline 240. SNESdev Timing says that line is 1360 master clocks on an odd NTSC field with interlace off. This latch does not store the field, so the number is not corrected: ",
+        );
+        out.push_str(&crossed.join(", "));
+        out.push('.');
+    }
+    if !split.is_empty() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(
+            "The cores do not agree that these spans include all of scanline 240, so this run does not correct them: ",
+        );
+        out.push_str(&split.join(", "));
+        out.push('.');
+    }
+    out
 }
 
 fn mac_sentence(parts: &[(&str, &[u64])]) -> String {
@@ -1781,6 +1886,73 @@ mod tests {
         assert_eq!(hv_measure(&[0, 0, 0, 0], &[0, 0, 0, 0]), None);
         assert_eq!(hv_measure(&start, &end), Some(4));
         assert_eq!(hv_measure(&[4, 0, 0, 0], &[4, 0, 0, 0]), None);
+    }
+
+    #[test]
+    fn hv_short_scanline_is_the_whole_line_only() {
+        // The earlier whole bench, V 0 to V 230. It does not include scanline 240.
+        assert_eq!(
+            hv_counts_short_scanline(&[0x64, 0x64, 0x00, 0x00], &[0x73, 0x72, 0xE6, 0xE6]),
+            Some(false)
+        );
+        // The pad upload wraps from V 89 to V 42, so it contains scanline 240.
+        assert_eq!(
+            hv_counts_short_scanline(&[0x3C, 0x3D, 0x59, 0x58], &[0x54, 0x54, 0x2A, 0x2A]),
+            Some(true)
+        );
+        // Fast-path opening pair, one scanline.
+        assert_eq!(
+            hv_counts_short_scanline(&[0x99, 0x98, 0x00, 0x00], &[0xEF, 0xEE, 0x00, 0x00]),
+            Some(false)
+        );
+        // Fast-path pattern 2, V 72 to V 90.
+        assert_eq!(
+            hv_counts_short_scanline(&[0x57, 0x56, 0x48, 0x48], &[0x57, 0x56, 0x5A, 0x5A]),
+            Some(false)
+        );
+        // Fast-path pattern 4, V 104 to V 141.
+        assert_eq!(
+            hv_counts_short_scanline(&[0xDE, 0xDE, 0x68, 0x68], &[0xB9, 0xB8, 0x8D, 0x8C]),
+            Some(false)
+        );
+        // Fast-path width-172 zero-latch row wraps from V 188 to V 19.
+        assert_eq!(
+            hv_counts_short_scanline(&[0x1F, 0x1F, 0xBC, 0xBC], &[0x65, 0x64, 0x13, 0x12]),
+            Some(true)
+        );
+        // Fast-path outer pair, V 0 to V 19. The hidden frame is not this pair.
+        assert_eq!(
+            hv_counts_short_scanline(&[0x99, 0x98, 0x00, 0x00], &[0xC6, 0xC6, 0x13, 0x12]),
+            Some(false)
+        );
+        // Ending on 240, or starting after it, does not contain the whole line.
+        assert_eq!(
+            hv_counts_short_scanline(&[0, 0, 239, 0], &[0, 0, 240, 0]),
+            Some(false)
+        );
+        assert_eq!(
+            hv_counts_short_scanline(&[0, 0, 239, 0], &[0, 0, 241, 0]),
+            Some(true)
+        );
+        assert_eq!(
+            hv_counts_short_scanline(&[0, 0, 250, 0], &[0, 0, 10, 0]),
+            Some(false)
+        );
+        assert_eq!(
+            hv_counts_short_scanline(&[0x54, 1, 0, 0], &[0, 0, 0, 0]),
+            None
+        );
+        let crossed = short_line_note(&[("the pad VRAM upload", &[292332, 292332], &[true, true])]);
+        assert!(crossed.contains("the pad VRAM upload"));
+        assert!(crossed.contains("not corrected"));
+        assert!(!crossed.contains("292332"));
+        let same = short_line_note(&[("opening latch pair", &[344, 344], &[false, false])]);
+        assert!(same.is_empty());
+        let split = short_line_note(&[("whole bench", &[10, 10], &[true, false])]);
+        assert!(split.contains("do not agree"));
+        assert!(split.contains("whole bench"));
+        let open = short_line_note(&[("whole bench", &[10, 11], &[true, true])]);
+        assert!(open.is_empty());
     }
 
     #[test]

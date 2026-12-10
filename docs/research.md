@@ -26,6 +26,8 @@ Region is NTSC throughout. Nothing here is extrapolated to PAL.
 | Internal cycles (no memory access) | 6 clocks | [source] same |
 | FastROM needs | ROM of 120 ns or faster, declared in header `$FFD5` bit 4 | [source] [fullsnes](https://problemkaputt.de/fullsnes.htm) (MEMSEL), [SNESdev: ROM header](https://snes.nesdev.org/wiki/ROM_header) |
 | Scanline | 1,364 master clocks, 40 of them lost to DRAM refresh (1,324 usable) | [source] [SNESdev: Timing](https://snes.nesdev.org/wiki/Timing) |
+| Short scanline | NTSC, interlace off, field 1, V=240, 1,360 master clocks. A normal line stays 1,364 | [source] same |
+| Long scanline | PAL, interlace on, field 1, V=311, 1,368 master clocks | [source] same |
 | Frame (NTSC, approximation) | 262 lines, 357,368 clocks, 346,888 available to the CPU | [source] same |
 | Fraction of wall time the CPU can use | 346,888 / 357,368 = 97.07% | [derived] |
 | Vertical blank | 37 lines (224-line mode), 48,988 clocks | [source] same |
