@@ -6,7 +6,7 @@ use std::path::Path;
 use crate::audit::forbidden_tracked;
 
 const TEXT_EXT: &[&str] = &[
-    "md", "s", "inc", "cfg", "rs", "toml", "yml", "yaml", "txt", "json",
+    "md", "s", "inc", "spcasm", "cfg", "rs", "toml", "yml", "yaml", "txt", "json",
 ];
 const TEXT_CAP: usize = 2 * 1024 * 1024;
 

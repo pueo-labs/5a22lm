@@ -84,7 +84,7 @@ Follow the [offline maker quickstart](docs/game-maker.md) to edit a posting and 
 
 ## Core Constraints
 
-- **65816 assembly on cart:** All ROM code is hand-written ca65 65816 assembly plus converted data tables, enforced by a 65816 auditor.
+- **Native assembly on the cartridge.** Gameplay and inference use hand-written ca65 65816 assembly. The sound processor runs original SPC700 assembly. Rust builds and checks both. Build the stereo controller diagnostic with `build --target station-sound`. A plays the lower cue, X the higher cue and B mutes it.
 - **Rust on host:** All host tooling is Rust, mirroring ricohlm; no Python.
 - **Stock cartridge only:** Plain LoROM with cartridge SRAM; SA-1 is a separate optional track.
 - **No committed binaries:** ROMs, weights, and saves stay out of git and releases.

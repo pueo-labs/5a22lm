@@ -40,10 +40,12 @@ Each call is made from the research in [research.md](research.md) and [math.md](
 **Call:** ca65/ld65 pinned to a commit; MesenCE as the primary headless emulator; `ares` or `bsnes` as the second, independent lineage; cycle counts read on the console from the PPU H/V counter latch (`$2137`, then `$213C/$213D`) with the frame length measured, not assumed.
 **Why:** ca65 is what `ricohlm` already uses and the only assembler with full Mesen debugging ([SNESdev tools](https://snes.nesdev.org/wiki/Tools)); asar and WLA-DX are viable fallbacks. `sim65` cannot run 65816, so the kernel-parity step needs a different headless harness; Wave 2 chooses it. The H/V-counter timer method is how elya-snes reports its numbers ([reported]) and avoids trusting an emulator's cycle counter. **Unverified:** that MesenCE's test runner drives SNES ROMs headlessly; M2 confirms or replaces it.
 
-## D8. Language rule: 65816 on the cartridge, Rust only on the host
+## D8. Native assembly on the cartridge and Rust on the host
 
 **Call (Dec 8, 2026, owner request at 7:02 PM PT):** Everything linked into the ROM is hand-written ca65 65816 assembly plus generated data tables. Host tools (reference, converter, verifiers, game maker, replay and hygiene checks) are Rust only, with no Python and no shell scripts beyond trivial CI glue. Rust crates are limited to the two ricohlm already uses, `flate2 = "1.1"` and `sha2 = "0.11"` ([ricohlm Cargo.toml](https://github.com/pueo-labs/ricohlm/blob/main/tools/ricohlm-cli/Cargo.toml)), and only where the same need exists.
 **Why:** The owner confirmed that 5a22lm is 65816 assembly on the cartridge and Rust only for host tooling, the same as ricohlm. This supersedes the earlier wording that host tools "may be any language".
+
+**Amendment (Dec 10, 2026).** The maintainer chose assembly appropriate to each SNES processor. Gameplay and inference use 65816. Audio may use original SPC700 assembly. The Rust packer assembles the bounded instruction set used in `src/audio/station.spcasm`. The cartridge boots the resident audio IPL, uploads the driver and sample, and sends controller events through the CPU/APU ports. No additional build dependency is required.
 
 ## D9. Docs-first repository
 

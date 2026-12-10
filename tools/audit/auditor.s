@@ -1,7 +1,7 @@
 ; 5a22lm language-rule auditor (65816).
 ;
 ; The rules enforced on this tree:
-;   R1  Cart source ends in .s or .inc.
+;   R1  CPU source ends in .s or .inc. Rust separately checks src/audio/*.spcasm.
 ;   R2  No .import, .importzp, .autoimport, .forceimport, or .macpack.
 ;   R3  .incbin is a quoted tables/ path with no ".." and no backslash.
 ;       .include is a quoted path with no "..", no backslash, and not absolute.

@@ -1,0 +1,66 @@
+; Original station cue driver. Entry $0200, directory $0300, loop $0310.
+; Four separate bidirectional ports. Port 1 holds the event, port 0 its epoch.
+; The 5A22 writes the event first and waits for the previous acknowledgement.
+clrp
+mov $f2,#$6c
+mov $f3,#$20
+mov $f2,#$0c
+mov $f3,#$60
+mov $f2,#$1c
+mov $f3,#$60
+mov $f2,#$5d
+mov $f3,#$03
+mov $f2,#$00
+mov $f3,#$50
+mov $f2,#$01
+mov $f3,#$50
+mov $f2,#$02
+mov $f3,#$00
+mov $f2,#$04
+mov $f3,#$00
+mov $f2,#$05
+mov $f3,#$00
+mov $f2,#$07
+mov $f3,#$60
+mov $f2,#$2d
+mov $f3,#$00
+mov $f2,#$3d
+mov $f3,#$00
+mov $f2,#$4d
+mov $f3,#$00
+mov $f2,#$5c
+mov $f3,#$ff
+mov a,$f4
+mov $00,a
+mov $f4,a
+mov $f7,#$a5
+idle:
+mov a,$f4
+cmp a,$00
+beq idle
+mov $00,a
+mov a,$f5
+cmp a,#$01
+beq low
+cmp a,#$02
+beq high
+; Silence is also the response to an unknown event.
+mov $f2,#$5c
+mov $f3,#$01
+bra ack
+low:
+mov $f2,#$03
+mov $f3,#$04
+bra play
+high:
+mov $f2,#$03
+mov $f3,#$06
+play:
+mov $f2,#$5c
+mov $f3,#$00
+mov $f2,#$4c
+mov $f3,#$01
+ack:
+mov a,$00
+mov $f4,a
+bra idle

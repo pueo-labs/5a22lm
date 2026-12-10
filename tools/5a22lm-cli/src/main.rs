@@ -37,6 +37,7 @@ mod scanbench;
 mod scene_tiles;
 mod sfc;
 mod stress;
+mod sound;
 mod t0;
 mod tokbench;
 mod tokenizer_cart;
@@ -92,6 +93,7 @@ fn dispatch() -> Result<(), String> {
         }
         "lifecycle" => finish("lifecycle", json, lifecycle::check(&repo,flag_path(&args,"--core").as_deref())),
         "eval" => finish("eval", json, corpus_eval::run(&repo, &args)),
+        "sound-check" => finish("sound-check",json,sound::check(&repo,&flag_path(&args,"--core").ok_or("sound-check needs --core")?)),
         "action-desk-check" => finish("action-desk-check",json,projection::action_desk(&repo,&args,true)),
         "phrase-replay" => finish("phrase-replay", json, projection::phrase_replay(&repo,&args)),
         "phrase-check" => finish("phrase-check", json, phrase::check(&repo, flag_path(&args, "--core").as_deref())),
@@ -174,13 +176,14 @@ fn check_hash(
 
 fn cmd_build(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
     let target = flag_value(args, "--target").unwrap_or_else(|| "blank".to_string());
+    if target == "station-sound" { return finish("build",json,sound::build(repo,args)); }
     if target == "action-desk" { return finish("build",json,projection::action_desk(repo,args,false)); }
     if target == "notice-board" { return finish("build",json,notice::build(repo,args)); }
     if target == "midnight" { return finish("build", json, midnight::build(repo, args)); }
     if target == "terminal" { return finish("build", json, projection::build_terminal(repo, args)); }
     if target != "blank" {
         return Err(format!(
-            "unknown build target '{target}', expected blank, terminal, midnight, action-desk or notice-board"
+            "unknown build target '{target}', expected blank, terminal, midnight, action-desk, station-sound or notice-board"
         ));
     }
     let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/blank.sfc"));
@@ -494,7 +497,7 @@ VERBS:
             past 2 MiB is rejected. A text symlink is rejected and not followed.
             A text fifo is rejected and not opened.
   build     --target terminal [--count 6..256] [--fastrom] [--dry] [--out <file.sfc>] [--force] [--dry-run]
-  build     --target action-desk|notice-board [--out <file.sfc>] [--force] [--dry-run]
+  build     --target action-desk|notice-board|station-sound [--out <file.sfc>] [--force] [--dry-run]
   build     --target midnight [--model-on] [--out <file.sfc>] [--force] [--dry-run]
   build     --target blank [--out <file.sfc>] [--force] [--dry-run] [--json]
             Assemble the blank SlowROM LoROM and patch its checksum.
@@ -547,6 +550,7 @@ VERBS:
   snes9x-check --core <libretro.so> [--json]
             Cold boot the title, reject a swapped title and verify scalar kernel outputs.
   midnight-check [--model-on] [--core <libretro.so>] [--capture <file.png|file.ppm>] [--json]
+  sound-check --core <libretro.so>
   action-desk-check --core <libretro.so> [--capture <file.png|file.ppm>]
   phrase-replay --core <libretro.so> [--prompt <text>]
   phrase-check [--core <libretro.so>]

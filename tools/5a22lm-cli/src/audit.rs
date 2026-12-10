@@ -23,6 +23,9 @@ pub struct Violation {
 pub fn audit_repo(repo: &Path) -> Result<String, String> {
     let mut violations = Vec::new();
     audit_tree(&repo.join("src"), &mut violations)?;
+    if repo.join("examples").is_dir() {
+        audit_tree(&repo.join("examples"), &mut violations)?;
+    }
     audit_tree(&repo.join("tools/audit"), &mut violations)?;
     for rel in git_visible(repo)? {
         if forbidden_tracked(&rel) {
@@ -53,6 +56,25 @@ pub fn audit_tree(dir: &Path, out: &mut Vec<Violation>) -> Result<(), String> {
     walk(dir, &mut files, 0)?;
     files.sort();
     for path in files {
+        if dir.file_name().is_some_and(|d| d == "src") && path.starts_with(dir.join("audio")) {
+            let meta = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+            let parsed = if meta.is_file() && path.extension().is_some_and(|e| e == "spcasm") {
+                let bytes = crate::sfc::read_capped(&path, 16384)?;
+                let text = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
+                crate::sound::assemble(text).map(|_| ())
+            } else {
+                Err("expected regular native SPC700 .spcasm source".into())
+            };
+            if let Err(detail) = parsed {
+                out.push(Violation {
+                    rule: "R6",
+                    path: path.display().to_string(),
+                    line: 0,
+                    detail,
+                });
+            }
+            continue;
+        }
         scan_file(&path, out)?;
     }
     Ok(())
@@ -6694,7 +6716,8 @@ fn format_violations(items: &[Violation]) -> String {
 
 fn count_sources(repo: &Path) -> Result<usize, String> {
     let mut n = 0;
-    for dir in [repo.join("src"), repo.join("tools/audit")] {
+    for dir in [repo.join("src"), repo.join("examples"), repo.join("tools/audit")] {
+        if !dir.exists() { continue; }
         let mut files = Vec::new();
         walk(&dir, &mut files, 0)?;
         n += files.len();
@@ -7753,6 +7776,24 @@ mod tests {
     fn planted_rules_fire() {
         let msg = planted_self_test().unwrap();
         assert!(msg.contains("planted"));
+    }
+
+    #[test]
+    fn audio_directory_accepts_only_native_source() {
+        let tmp = crate::scratch::Scratch::new("audio-audit").unwrap();
+        let src = tmp.path().join("src");
+        let audio = src.join("audio");
+        fs::create_dir_all(&audio).unwrap();
+        fs::write(audio.join("cue.spcasm"), "clrp").unwrap();
+        fs::write(audio.join("import.spcasm"), ".incbin driver.bin").unwrap();
+        fs::write(audio.join("sample.bin"), [0xff]).unwrap();
+        fs::write(src.join("escaped.spcasm"), "clrp").unwrap();
+        std::os::unix::fs::symlink(audio.join("cue.spcasm"), audio.join("link.spcasm")).unwrap();
+        let mut violations = Vec::new();
+        audit_tree(&src, &mut violations).unwrap();
+        assert_eq!(violations.len(), 4);
+        assert_eq!(violations.iter().filter(|v| v.rule == "R6").count(), 3);
+        assert!(violations.iter().any(|v| v.rule == "R1" && v.path.ends_with("escaped.spcasm")));
     }
 
     #[test]

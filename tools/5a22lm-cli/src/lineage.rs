@@ -97,7 +97,7 @@ pub(crate) fn write(source: &Path, output: &Path) -> Result<String, String> {
     let filename = format!("{key}.inc");
     let bytes = sfc::read_capped(&source.join(&filename), 2 * 1024 * 1024)?;
     let plan = format!(
-        "# {key} on the SNES\n\nSource {filename}, SHA256 {}.\n\n## Player interaction\n\n{}\n\n## Proposed scene\n\n{}\n\n## Controller regression check\n\n{}\n\n## Platform budget\n\nStart with stock LoROM and 128 KiB WRAM. Measure inference and VBlank separately. Reserve the hardware multiplier during inference. Keep Mode 7 calculations outside inference. Use original assembly and asset layouts. Game code owns progression, scoring and save validation. The SPC700 audio track requires a language decision before implementation. Record emulator, cartridge hash and route before publishing measurements.\n",
+        "# {key} on the SNES\n\nSource {filename}, SHA256 {}.\n\n## Player interaction\n\n{}\n\n## Proposed scene\n\n{}\n\n## Controller regression check\n\n{}\n\n## Platform budget\n\nStart with stock LoROM and 128 KiB WRAM. Measure inference and VBlank separately. Reserve the hardware multiplier during inference. Keep Mode 7 calculations outside inference. Use original assembly and asset layouts. Game code owns progression, scoring and save validation. Use original SPC700 assembly for native audio and check its output with a controller replay. Record emulator, cartridge hash and route before publishing measurements.\n",
         sfc::sha256_hex(&bytes),
         brief.interaction,
         brief.scene,

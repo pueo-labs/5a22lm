@@ -17,4 +17,4 @@
 - Any compute in the cartridge beyond its memory and mapping logic, in the baseline.
 - Emulator-only shortcuts that would not run on hardware (relying on emulator RAM sizes, unbuilt mappings or timing that real boards do not have).
 - Committing weights, ROM images or copyrighted firmware.
-- Host tooling in any language other than Rust. The repository is 65816 assembly on the cartridge and Rust on the host, with no Python and no shell scripts beyond trivial CI glue. Rust crates are limited to the two `ricohlm` uses (`sha2`, `flate2`) and only where the same need exists ([docs/decisions.md](docs/decisions.md), D8).
+- Host tooling in any language other than Rust. The repository is native assembly on the cartridge (65816 for gameplay and inference, SPC700 for audio) and Rust on the host, with no Python and no shell scripts beyond trivial CI glue. Rust crates are limited to the two `ricohlm` uses (`sha2`, `flate2`) and only where the same need exists ([docs/decisions.md](docs/decisions.md), D8).

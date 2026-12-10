@@ -950,6 +950,7 @@ pub fn snes9x_check(repo: &Path, core: &Path) -> Result<String, String> {
     lines.push(controller_check(repo, core, true)?);
     lines.push(crate::projection::synthetic_terminal(repo, core)?);
     lines.push(crate::projection::synthetic_prefix(repo, core)?);
+    lines.push(crate::sound::check(repo, core)?);
     lines.push(crate::notice::verify(repo, core, None)?);
     lines.push(crate::maker::check(repo, core)?);
     lines.push(crate::lifecycle::check(repo, Some(core))?);
@@ -1969,7 +1970,37 @@ pub(crate) fn drive_battery(core: &Path, rom: &[u8], frames: u32, buttons: fn(u3
     drive_with_budget(core, rom, None, Budget::Battery(frames, save), false, Some(buttons))
 }
 
+#[derive(Default)]
+pub(crate) struct AudioTrace {
+    pub samples: Vec<[i16; 2]>,
+    pub ends: Vec<usize>,
+}
+static RECORD_AUDIO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PCM: Mutex<Vec<[i16; 2]>> = Mutex::new(Vec::new());
+
+pub(crate) fn drive_audio(
+    core: &Path,
+    rom: &[u8],
+    frames: u32,
+    buttons: fn(u32) -> u16,
+) -> Result<(EmuRun, AudioTrace), String> {
+    if frames > 600 {
+        return Err("audio capture exceeds 600 frames".into());
+    }
+    let mut trace = AudioTrace::default();
+    let run = drive_with_budget(
+        core,
+        rom,
+        None,
+        Budget::Audio(frames, &mut trace),
+        false,
+        Some(buttons),
+    );
+    Ok((run?, trace))
+}
+
 enum Budget<'a> {
+    Audio(u32, &'a mut AudioTrace),
     Battery(u32, &'a mut [u8]),
     Frames(u32),
     Sequence(u16),
@@ -1993,6 +2024,9 @@ fn drive_with_budget(
     clear_wram: bool,
     pad_replay: Option<fn(u32) -> u16>,
 ) -> Result<EmuRun, String> {
+    // libretro exposes one callback set per loaded core; serialize the host and PCM state.
+    static SESSION: Mutex<()> = Mutex::new(());
+    let _session = SESSION.lock().map_err(|_| "emulator session lock")?;
     let temp = crate::scratch::Scratch::new("emu")?;
     let scratch = temp.path();
     let rom_path = scratch.join("rom.sfc");
@@ -2126,6 +2160,19 @@ fn run_loaded(
     mut budget: Budget<'_>,
     clear_wram: bool,
 ) -> Result<EmuRun, String> {
+    struct StopCapture;
+    impl Drop for StopCapture {
+        fn drop(&mut self) {
+            RECORD_AUDIO.store(false, std::sync::atomic::Ordering::Release);
+        }
+    }
+    let _capture = if matches!(budget, Budget::Audio(..)) {
+        PCM.lock().map_err(|_| "audio lock")?.clear();
+        RECORD_AUDIO.store(true, std::sync::atomic::Ordering::Release);
+        Some(StopCapture)
+    } else {
+        None
+    };
     unsafe { (loaded.fns.set_port)(0, DEVICE_JOYPAD) };
     // Do not ask Mesen-S for system RAM before the first frame. That call makes
     // later queries stay at size 0. Snes9x fills work RAM with $55 at load, and
@@ -2141,7 +2188,7 @@ fn run_loaded(
         unsafe { ptr::copy_nonoverlapping(save.as_ptr(), ptr, save.len()) };
     }
     let max_frames = match budget {
-        Budget::Battery(frames, _) => frames,
+        Budget::Battery(frames, _) | Budget::Audio(frames, _) => frames,
         Budget::Frames(n) => n,
         Budget::Sequence(n) => u32::from(n) * 6 * STAGE_FRAMES,
     };
@@ -2156,6 +2203,9 @@ fn run_loaded(
         }
         unsafe { (loaded.fns.run)() };
         frames += 1;
+        if let Budget::Audio(_, trace) = &mut budget {
+            trace.ends.push(PCM.lock().map_err(|_| "audio lock")?.len());
+        }
         if matches!(budget, Budget::Sequence(_)) && frames.is_multiple_of(32) {
             let (stage, pos) = with_wram(loaded, |ram| {
                 ram.get(0x1f46..0x1f48).map(|pos| {
@@ -2185,6 +2235,12 @@ fn run_loaded(
             "done flag was not set after {max_frames} frames ({})",
             tail_log()
         ));
+    }
+    if let Budget::Audio(_, trace) = &mut budget {
+        trace.samples = std::mem::take(&mut *PCM.lock().map_err(|_| "audio lock")?);
+        if trace.samples.len() >= 1_000_000 {
+            return Err("emulator audio exceeded sample cap".into());
+        }
     }
     if let Budget::Battery(_, save) = &mut budget {
         let ptr = battery_ptr(loaded, save.len())?;
@@ -2458,9 +2514,24 @@ unsafe extern "C" fn video(data: *const c_void, width: u32, height: u32, pitch: 
     state.height = height;
 }
 
-unsafe extern "C" fn audio(_left: i16, _right: i16) {}
+unsafe extern "C" fn audio(left: i16, right: i16) {
+    if RECORD_AUDIO.load(std::sync::atomic::Ordering::Acquire)
+        && let Ok(mut pcm) = PCM.lock()
+        && pcm.len() < 1_000_000
+    {
+        pcm.push([left, right]);
+    }
+}
 
-unsafe extern "C" fn audio_batch(_data: *const i16, frames: usize) -> usize {
+unsafe extern "C" fn audio_batch(data: *const i16, frames: usize) -> usize {
+    if RECORD_AUDIO.load(std::sync::atomic::Ordering::Acquire)
+        && !data.is_null()
+        && let Ok(mut pcm) = PCM.lock()
+    {
+        let n = frames.min(1_000_000 - pcm.len());
+        // libretro supplies interleaved signed stereo, two i16 values per frame.
+        pcm.extend_from_slice(unsafe { std::slice::from_raw_parts(data.cast::<[i16; 2]>(), n) });
+    }
     frames
 }
 
