@@ -1234,29 +1234,45 @@ pub(crate) fn night_check(repo: &Path, args: &[String], core: &Path) -> Result<S
     )?;
     let mut lines = vec![greedy];
     let mut distinct = std::collections::BTreeSet::new();
+    let mut first_ready = None;
     for tune in [55, 78, 107, 114] {
-        let (receipt, text) = verify_radio_draw(core, &rom, IntTransformer::load(scratch.path())?, script, &prompt, NIGHT_TOKENS, tune)?;
+        let (receipt, text, ready) = verify_radio_draw(core, &rom, IntTransformer::load(scratch.path())?, script, &prompt, NIGHT_TOKENS, (tune, None))?;
+        first_ready.get_or_insert(ready);
         distinct.insert(text);
         lines.push(receipt);
     }
     if distinct.len() < 2 {
         return Err("pulse tunings produced fewer than two different visible lines".into());
     }
+    let retune = first_ready.ok_or("missing first pulse tuning")? + 60;
+    let (again, _, _) = verify_radio_draw(core, &rom, IntTransformer::load(scratch.path())?, script, &prompt, NIGHT_TOKENS, (55, Some(retune)))?;
+    lines.push(again);
     Ok(lines.join("\n"))
 }
 
 fn verify_radio_draw(core: &Path, rom: &[u8], mut reference: IntTransformer, script: RadioScript<'_>,
-                     prompt: &[usize], count: usize, tune: u32) -> Result<(String, String), String> {
+                     prompt: &[usize], count: usize, (first_tune, retune): (u32, Option<u32>)) -> Result<(String, String, u32), String> {
     let buttons = |f| match f {
         10..=14 | 30..=34 => 1 << 8,
         20..=24 => 1 << 5,
-        _ if (tune..tune + 4).contains(&f) => 1 << 9,
+        _ if (first_tune..first_tune + 4).contains(&f)
+            || retune.is_some_and(|t| (t..t + 4).contains(&f)) => 1 << 9,
         _ => 0,
     };
     let idle = emu::drive_pad(core, rom, None, 48, buttons)?;
     let idle = emu::crop_black(idle.frame.as_ref().ok_or("missing pulse tuning hint")?);
     script.language.check(&idle, 20, "X  TUNE TO THE BEAM")?;
-    let run = emu::drive_pad(core, rom, Some((0x10, 1)), 12000, buttons)?;
+    let run = if let Some(tune) = retune {
+        // The first turn already set the done byte. Run through the second
+        // job and check its entire trace, epoch and the filed record below.
+        emu::drive_pad(core, rom, None, tune + 8000, buttons)?
+    } else {
+        emu::drive_pad(core, rom, Some((0x10, 1)), 12000, buttons)?
+    };
+    let epoch: u16 = if retune.is_some() { 2 } else { 1 };
+    if run.wram[0x0302..0x0304] != epoch.to_le_bytes() || run.wram[0x0306..0x0308] != [0, 0] {
+        return Err("retuned radio reused a job epoch or left its fragment unread".into());
+    }
     let seed = u16::from_le_bytes([run.wram[0x33e4], run.wram[0x33e5]]);
     let phase = seed ^ 0xace1;
     if phase & 255 >= 128 || phase >> 8 != phase & 255 || run.wram[0x3300] != 1 {
@@ -1302,7 +1318,8 @@ fn verify_radio_draw(core: &Path, rom: &[u8], mut reference: IntTransformer, scr
         if before != save { return Err("reading a sampled night modified SRAM".into()); }
         script.language.check(&emu::crop_black(log.frame.as_ref().ok_or("missing sampled log")?), 19, &caption)?;
     }
-    Ok((format!("Pulse tuning at frame {tune}: seed {seed:04X}, T1/T2 CRC {crc:04X}, IDs {:?}, screen {shown:?}", &ids[restored..]), shown))
+    let tune = retune.unwrap_or(first_tune);
+    Ok((format!("Pulse tuning at frame {tune}, job {epoch}: seed {seed:04X}, T1/T2 CRC {crc:04X}, IDs {:?}, screen {shown:?}", &ids[restored..]), shown, run.frames))
 }
 
 fn verify_night(
@@ -2115,7 +2132,9 @@ pub(crate) fn synthetic_prefix(repo: &Path, core: &Path) -> Result<String, Strin
         crate::midnight::verify_filing_routes(repo, core, &night, language)?;
         receipts.push(verify_night(core, &night, IntTransformer::load(scratch.path())?, script, &prompt, 4, None)?);
         if fast && matches!(language, Language::English) {
-            receipts.push(verify_radio_draw(core, &night, IntTransformer::load(scratch.path())?, script, &prompt, 4, 55)?.0);
+            let (first, _, ready) = verify_radio_draw(core, &night, IntTransformer::load(scratch.path())?, script, &prompt, 4, (55, None))?;
+            receipts.push(first);
+            receipts.push(verify_radio_draw(core, &night, IntTransformer::load(scratch.path())?, script, &prompt, 4, (55, Some(ready + 60)))?.0);
         }
     }
     let night_proof = receipts.join("\n");

@@ -449,7 +449,9 @@ Run `radio-study` with the pinned checkpoint and tokenizer for the full host int
 
 The ordinary `midnight-check --model-on` replay uses controller input to select the pulse route. It compares the sampled IDs, every traced layer, complete KV, final logits, LFSR state and the rendered line with the independent reference. It files each visible line, reboots and checks the displayed text and unchanged SRAM. A format-2 record carries the initial nonzero seed. Existing format-1 greedy broadcasts retain their zero seed. [Sampler arithmetic](math.md#two-token-sampling-on-the-live-receiver)
 
-The English FastROM for the controller comparison is `2caa0db92ffb01e9137de85c3c8f556ab95b6a452e0599302ee78052669e793c`. On Snes9x, tuning at frames 55, 78, 107 and 114 produced `VOICE. SHE`, `LOUD NOISE.`, `REAL BIRD.` and `LOUD NOISE.` with T1/T2 CRCs 6B91, F8AC, 5AED and F8AC. Frame 107 was chosen from the phase survey to exercise a rare line. The English SlowROM `bf7cc2c0eda61c3f0b67e0284d19807852acc901ae90d1e80a0c2c5a862b5034` and Japanese FastROM `61bd596882a57a41d8fcc7d97def0672a69afa37c1705d164c8490ced1b2b9ad` reproduced these four draws in Snes9x.
+The English FastROM for the controller comparison is `2caa0db92ffb01e9137de85c3c8f556ab95b6a452e0599302ee78052669e793c`. On Mesen-S and Snes9x, tuning at frames 55, 78, 107 and 114 produced `VOICE. SHE`, `LOUD NOISE.`, `REAL BIRD.` and `LOUD NOISE.` with T1/T2 CRCs 6B91, F8AC, 5AED and F8AC. Frame 107 was chosen from the phase survey to exercise a rare line. The English SlowROM `bf7cc2c0eda61c3f0b67e0284d19807852acc901ae90d1e80a0c2c5a862b5034` and Japanese FastROM `61bd596882a57a41d8fcc7d97def0672a69afa37c1705d164c8490ced1b2b9ad` reproduced these four draws in Snes9x.
+
+A separate Snes9x replay stayed on the same pulse clue after `VOICE. SHE` and pressed X again at frame 5101. The second job used epoch 2 and seed C984 and displayed `LOUD NOISE.` (T1/T2 CRC F8AC). After A filed the second job a cold boot read its seed and token IDs. Both jobs used the same cartridge and the same starting prompt.
 
 ### Prompt and caption budget comparison
 
