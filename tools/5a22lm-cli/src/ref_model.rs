@@ -532,6 +532,19 @@ pub fn softmax_f64(x: &[f64]) -> Vec<f64> {
     ex.into_iter().map(|v| v / sum).collect()
 }
 
+/// Inclusive current position, with disjoint leading sinks and recent keys.
+#[derive(Clone, Copy)]
+pub(crate) struct AttentionWindow { pub recent: usize, pub sinks: usize }
+
+impl AttentionWindow {
+    pub const FULL: Self = Self { recent: usize::MAX, sinks: 0 };
+    fn keys(self, pos: usize) -> impl Iterator<Item = usize> + Clone {
+        let end = pos + 1;
+        let recent = end.saturating_sub(self.recent);
+        (0..self.sinks.min(recent)).chain(recent..end)
+    }
+}
+
 impl FloatTransformer {
     pub fn load(model_path: &Path) -> Result<Self, String> {
         let raw = read_capped(model_path, convert::MODEL_READ_CAP)?;
@@ -591,6 +604,10 @@ impl FloatTransformer {
     }
 
     pub fn forward(&mut self, token: usize, pos: usize) -> Vec<f32> {
+        self.forward_window(token, pos, AttentionWindow::FULL)
+    }
+
+    pub(crate) fn forward_window(&mut self, token: usize, pos: usize, window: AttentionWindow) -> Vec<f32> {
         let mut x = self.emb[token * DIM..(token + 1) * DIM].to_vec();
         for l in 0..N_LAYERS {
             let xb = rmsnorm_f32(&x, &self.rms_att[l * DIM..(l + 1) * DIM]);
@@ -620,7 +637,7 @@ impl FloatTransformer {
                 let qh = &q[h * 8..(h + 1) * 8];
                 let kvh = (h / 2) * 8;
                 let mut att = Vec::with_capacity(pos + 1);
-                for t in 0..=pos {
+                for t in window.keys(pos) {
                     let ko = (l * 512 + t) * 32 + kvh;
                     let mut s = 0.0_f32;
                     for d in 0..8 {
@@ -629,7 +646,7 @@ impl FloatTransformer {
                     att.push((s * scale) as f64);
                 }
                 let probs = softmax_f64(&att);
-                for (t, &p64) in probs.iter().enumerate() {
+                for (t, &p64) in window.keys(pos).zip(&probs) {
                     let p = p64 as f32;
                     let vo = (l * 512 + t) * 32 + kvh;
                     for d in 0..8 {
@@ -786,6 +803,7 @@ pub struct IntTransformer {
     v_cache_q: Vec<i8>,
     v_cache_m: Vec<u8>,
     v_cache_e: Vec<u8>,
+    window: AttentionWindow,
     pub residual_sat: usize,
     pub other_sat: usize,
     pub max_abs_res_q11: i32,
@@ -859,6 +877,7 @@ impl IntTransformer {
             v_cache_q: vec![0; slots * 32],
             v_cache_m: vec![0; slots],
             v_cache_e: vec![0; slots],
+            window: AttentionWindow::FULL,
             residual_sat: 0,
             other_sat: 0,
             max_abs_res_q11: 0,
@@ -891,6 +910,7 @@ impl IntTransformer {
             v_cache_q: vec![0; slots * 32],
             v_cache_m: vec![0; slots],
             v_cache_e: vec![0; slots],
+            window: AttentionWindow::FULL,
             residual_sat: 0,
             other_sat: 0,
             max_abs_res_q11: 0,
@@ -898,6 +918,21 @@ impl IntTransformer {
             logits_skipped: 0,
             fixup: RefCell::new(None),
         })
+    }
+
+    /// The held-out host comparison retains original RoPE positions up to 512.
+    /// Stock constructors keep the 256-position cartridge allocation.
+    pub(crate) fn for_validation(tables: &Path, window: AttentionWindow) -> Result<Self, String> {
+        let mut model = Self::load(tables)?;
+        let slots = N_LAYERS * convert::ROPE_POSITIONS;
+        model.k_cache_q.resize(slots * 32, 0);
+        model.v_cache_q.resize(slots * 32, 0);
+        model.k_cache_e.resize(slots, 0);
+        model.v_cache_e.resize(slots, 0);
+        model.k_cache_m.resize(slots, 0);
+        model.v_cache_m.resize(slots, 0);
+        model.window = window;
+        Ok(model)
     }
 
     pub fn reset_cache(&mut self) {
@@ -946,7 +981,7 @@ impl IntTransformer {
         let mut out = Vec::with_capacity(len * N_LAYERS * 68);
         for pos in 0..len {
             for layer in 0..N_LAYERS {
-                let slot = layer * MAX_POS + pos;
+                let slot = layer * (self.v_cache_m.len() / N_LAYERS) + pos;
                 push_slot(&mut out, &self.k_cache_q, &self.k_cache_m, &self.k_cache_e, slot);
                 push_slot(&mut out, &self.v_cache_q, &self.v_cache_m, &self.v_cache_e, slot);
             }
@@ -968,7 +1003,7 @@ impl IntTransformer {
         let mut off = 0_usize;
         for pos in 0..len {
             for layer in 0..N_LAYERS {
-                let slot = layer * MAX_POS + pos;
+                let slot = layer * (self.v_cache_m.len() / N_LAYERS) + pos;
                 off = pull_slot(
                     packed,
                     off,
@@ -1283,7 +1318,9 @@ impl IntTransformer {
 
     fn forward_inner(&mut self, token: usize, pos: usize, skip_logits: bool,
         mut inputs: Option<&mut [ProjectionInput; 2]>, mut residuals: Option<&mut Vec<i16>>, mut study: Option<&mut crate::attention_mass::Study>) -> Vec<i16> {
-        assert!(pos < MAX_POS, "position {pos} is past the 256 cap");
+        let stride = self.v_cache_m.len() / N_LAYERS;
+        assert!(pos < stride, "position {pos} exceeds cache capacity {stride}");
+        let keys = self.window.keys(pos);
         let mut x = self.emb.embedding_q11(token, &mut self.residual_sat);
         for &v in &x {
             self.max_abs_res_q11 = self.max_abs_res_q11.max((v as i32).abs());
@@ -1326,7 +1363,7 @@ impl IntTransformer {
             }
             let (k_q, mk, ek) = self.quantize_vec_i16(&k, Q_QK);
             let (v_q, mv, ev) = self.quantize_vec_i16(&v, Q_RES);
-            let kv_slot = l * MAX_POS + pos;
+            let kv_slot = l * stride + pos;
             self.k_cache_q[kv_slot * 32..(kv_slot + 1) * 32].copy_from_slice(&k_q);
             self.k_cache_m[kv_slot] = mk;
             self.k_cache_e[kv_slot] = ek;
@@ -1343,8 +1380,8 @@ impl IntTransformer {
             let mut att_out_q11 = [0_i16; DIM];
             let before_heads = self.other_sat;
             let mut min_ev = 255_u8;
-            for t in 0..=pos {
-                let ts = l * MAX_POS + t;
+            for t in keys.clone() {
+                let ts = l * stride + t;
                 if self.v_cache_m[ts] != 0 && self.v_cache_e[ts] < min_ev {
                     min_ev = self.v_cache_e[ts];
                 }
@@ -1355,8 +1392,8 @@ impl IntTransformer {
                 let kvh = (h >> 1) * 8;
                 let qh_off = h * 8;
                 let mut scores_q6 = Vec::with_capacity(pos + 1);
-                for t in 0..=pos {
-                    let ts = l * MAX_POS + t;
+                for t in keys.clone() {
+                    let ts = l * stride + t;
                     let mkt = self.k_cache_m[ts] as i64;
                     if mq == 0 || mkt == 0 {
                         if metering {
@@ -1394,9 +1431,9 @@ impl IntTransformer {
                 let alternative = study.as_deref_mut().and_then(|s| s.alternatives(&scores_q6,&self.exp_lut,&probs,l,h));
                 if min_ev < 255 {
                     let mut acc_v = [0_i64; 8];
-                    for (t, &p_u8) in probs.iter().enumerate() {
-                        let pt = alternative.as_ref().map_or(i64::from(p_u8), |wide| i64::from(wide[t]));
-                        let ts = l * MAX_POS + t;
+                    for (index, (t, &p_u8)) in keys.clone().zip(&probs).enumerate() {
+                        let pt = alternative.as_ref().map_or(i64::from(p_u8), |wide| i64::from(wide[index]));
+                        let ts = l * stride + t;
                         let pw = av_pw(pt, self.v_cache_m[ts], self.v_cache_e[ts], min_ev);
                         if let Some(s) = study.as_deref_mut() {
                             s.observe_term(pt,self.v_cache_m[ts],self.v_cache_e[ts],min_ev,pw);
@@ -1899,6 +1936,14 @@ mod tests {
         assert_eq!(picked, 2);
     }
 
+    #[test]
+    fn validation_sinks_never_overlap_the_recent_window() {
+        let w = AttentionWindow { recent: 3, sinks: 2 };
+        assert_eq!(w.keys(0).collect::<Vec<_>>(), [0]);
+        assert_eq!(w.keys(4).collect::<Vec<_>>(), [0, 1, 2, 3, 4]);
+        assert_eq!(w.keys(6).collect::<Vec<_>>(), [0, 1, 4, 5, 6]);
+    }
+
     fn empty_for_argmax() -> IntTransformer {
         IntTransformer {
             sq256: vec![],
@@ -1924,6 +1969,7 @@ mod tests {
             v_cache_q: vec![],
             v_cache_m: vec![],
             v_cache_e: vec![],
+            window: AttentionWindow::FULL,
             residual_sat: 0,
             other_sat: 0,
             max_abs_res_q11: 0,

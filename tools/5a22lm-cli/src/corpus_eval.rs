@@ -1,0 +1,159 @@
+//! Teacher-forced, byte-normalized validation for the stock story model.
+use crate::ref_model::{AttentionWindow, FloatTransformer, IntTransformer, Tokenizer, softmax_f64};
+use std::{fmt::Write, path::Path};
+
+const SOURCE: &str = "94e431816c4cce81ff71e4408ff8d3bda9a42e8d2663986697c3954288cb38b4";
+const FIXTURE: &str = "8be04e94de0435810c751e86ab8fe9e1566144da600446a3383316bfb57796ab";
+
+fn stories(bytes: &[u8]) -> Result<Vec<&str>, String> {
+    let digest = crate::sfc::sha256_hex(bytes);
+    if digest != SOURCE && digest != FIXTURE {
+        return Err(
+            "expected the pinned TinyStories V1 validation source or its 300-story fixture".into(),
+        );
+    }
+    let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+    let records: Vec<_> = text
+        .split("<|endoftext|>")
+        .take(300)
+        .map(|s| {
+            let s = s.trim();
+            if s.len() <= 480 {
+                s
+            } else {
+                let excerpt = &s[..s.floor_char_boundary(480)];
+                excerpt.rsplit_once(' ').map_or(excerpt, |(body, _)| body)
+            }
+        })
+        .collect();
+    let joined = records.join("\n<|endoftext|>\n") + "\n";
+    if crate::sfc::sha256_hex(joined.as_bytes()) != FIXTURE {
+        return Err("validation excerpt extraction differs from the pinned fixture".into());
+    }
+    Ok(records)
+}
+
+#[derive(Default)]
+struct Metrics {
+    positions: usize,
+    float_bits: f64,
+    integer_bits: f64,
+    top1: usize,
+    top5: usize,
+    kl: f64,
+}
+impl Metrics {
+    fn score(&mut self, target: usize, float: &[f32], int: &[i16]) {
+        let pf = softmax_f64(&float.iter().map(|&v| f64::from(v)).collect::<Vec<_>>());
+        let pi = softmax_f64(
+            &int.iter()
+                .map(|&v| f64::from(v) / 512.0)
+                .collect::<Vec<_>>(),
+        );
+        self.positions += 1;
+        self.float_bits -= pf[target].log2();
+        self.integer_bits -= pi[target].log2();
+        let best = (0..float.len())
+            .max_by(|&a, &b| float[a].total_cmp(&float[b]).then(b.cmp(&a)))
+            .unwrap();
+        let rank = (0..int.len())
+            .filter(|&i| int[i] > int[best] || (int[i] == int[best] && i < best))
+            .count();
+        self.top1 += usize::from(rank == 0);
+        self.top5 += usize::from(rank < 5);
+        self.kl += pf
+            .iter()
+            .zip(pi)
+            .map(|(&p, q)| p * (p / q).ln())
+            .sum::<f64>();
+    }
+}
+
+pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
+    let corpus =
+        crate::flag_path(args, "--corpus").ok_or("eval requires --corpus <validation file>")?;
+    let recent = match crate::flag_value(args, "--window").as_deref() {
+        None | Some("full") => usize::MAX,
+        Some(v) => v
+            .parse::<usize>()
+            .ok()
+            .filter(|n| [64, 112, 144, 256].contains(n))
+            .ok_or("--window expects full, 64, 112, 144 or 256")?,
+    };
+    let sinks = match crate::flag_value(args, "--sinks").as_deref() {
+        None | Some("0") => 0,
+        Some("4") if recent != usize::MAX => 4,
+        _ => return Err("--sinks expects 0 or 4 with a finite window".into()),
+    };
+    let bytes = crate::sfc::read_capped(&corpus, 20_000_000)?;
+    let records = stories(&bytes)?;
+    let model =
+        crate::flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
+    let tok =
+        crate::flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
+    let tables = crate::scratch::Scratch::new("corpus")?;
+    crate::convert::convert_stock(&model, &tok, tables.path(), false, false)?;
+    let tokenizer = Tokenizer::load(&tok)?;
+    let window = AttentionWindow { recent, sinks };
+    let mut f = FloatTransformer::load(&model)?;
+    let mut i = IntTransformer::for_validation(tables.path(), window)?;
+    let mut metrics = Metrics::default();
+    let mut by_position = [(0usize, 0.0, 0.0); 8];
+    let mut sat = 0;
+    let mut byte_count = 0;
+    for record in records {
+        f.reset_cache();
+        i.reset_cache();
+        byte_count += record.len();
+        let ids = tokenizer.encode(record, true, false);
+        if !(2..=513).contains(&ids.len()) {
+            return Err("unexpected evaluation token length".into());
+        }
+        for (pos, pair) in ids.windows(2).enumerate() {
+            let old = (metrics.float_bits, metrics.integer_bits);
+            metrics.score(
+                pair[1],
+                &f.forward_window(pair[0], pos, window),
+                &i.forward(pair[0], pos),
+            );
+            let bucket = &mut by_position[pos / 64];
+            bucket.0 += 1;
+            bucket.1 += metrics.float_bits - old.0;
+            bucket.2 += metrics.integer_bits - old.1;
+        }
+        sat += i.residual_sat;
+    }
+    if (byte_count, metrics.positions) != (141668, 66296) || !metrics.kl.is_finite() {
+        return Err("validation geometry or probabilities differ".into());
+    }
+    let n = metrics.positions as f64;
+    let b = byte_count as f64;
+    let w = if recent == usize::MAX {
+        "full".into()
+    } else {
+        recent.to_string()
+    };
+    let mut result = format!(
+        "stories260K host validation, 300 stories, {byte_count} bytes, {} positions, fixture {FIXTURE}, recent {w}, sinks {sinks}\nfloat BPB {:.6}, int BPB {:.6}, token PPL {:.6}/{:.6}, top1 {:.4}%, top5 {:.4}%, KL {:.6} nats, residual saturations {sat}",
+        metrics.positions,
+        metrics.float_bits / b,
+        metrics.integer_bits / b,
+        (metrics.float_bits / n).exp2(),
+        (metrics.integer_bits / n).exp2(),
+        100.0 * metrics.top1 as f64 / n,
+        100.0 * metrics.top5 as f64 / n,
+        metrics.kl / n
+    );
+    for (bucket, (n, f, i)) in by_position.into_iter().enumerate().filter(|(_, b)| b.0 > 0) {
+        write!(
+            result,
+            "\npositions {}..{} ({n}) float/int bits per token {:.6}/{:.6}",
+            bucket * 64,
+            bucket * 64 + 63,
+            f / n as f64,
+            i / n as f64
+        )
+        .unwrap();
+    }
+    Ok(result)
+}

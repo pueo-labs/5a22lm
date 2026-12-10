@@ -532,3 +532,40 @@ agreed on 24,216 emulator frames for the previous kernel and 22,732 for
 the exact cutoff. The optimized ROM digest is
 `bef4563e270b57ccaea1d8d9e62853c31dae542d2f7e588e1287c786f839c21c`.
 This measures the entire fixed-scene run through the last decision.
+
+### Teacher-forced quality by retained context
+
+The Rust host `eval --corpus <path>` accepts the pinned validation text
+or its exact 300-excerpt fixture. It checks the resulting corpus hash,
+scores each next token once from BOS without EOS, and excludes separators
+from the 141,668-byte denominator. There are 66,296 scored positions.
+An optional `--window` keeps the stated number of recent positions
+including the current one. `--sinks 4` adds up to four nonoverlapping
+leading keys. The host retains absolute RoPE positions across the entire
+excerpt using the emitted 512-position table. This experiment measures
+masking quality. Stock cartridge storage remains 256 positions.
+[Validation source](https://huggingface.co/datasets/roneneldan/TinyStories/blob/f54c09fd23315a6f9c86f9dc80f725de7d8f9c64/TinyStories-valid.txt)
+and [fixture extraction rule](https://github.com/pueo-labs/Tokens4NES/blob/main/test/corpus/README.md).
+
+| Recent | Sinks | Float bits/byte | Integer bits/byte | Float winner ranks first in integer |
+| ---: | ---: | ---: | ---: | ---: |
+| full | 0 | 0.817696 | 0.823991 | 95.4537% |
+| 64 | 0 | 0.840433 | 0.846534 | 95.3693% |
+| 64 | 4 | 0.838830 | 0.844979 | 95.4869% |
+| 112 | 0 | 0.822749 | 0.828695 | 95.4733% |
+| 112 | 4 | 0.821819 | 0.828021 | 95.3798% |
+| 144 | 0 | 0.819118 | 0.825220 | 95.4326% |
+| 144 | 4 | 0.818834 | 0.824990 | 95.4537% |
+| 256 | 0 | 0.817696 | 0.823985 | 95.4537% |
+| 256 | 4 | 0.817696 | 0.823992 | 95.4552% |
+
+The full excerpt produces float/integer token perplexity 3.357380/3.388832,
+99.9925% top-five agreement, mean KL 0.008589 nats and four residual
+saturations. Float BPB reproduces the preliminary issue value. Integer
+top-one agreement of 95.4537% falls outside the issue's proposed tolerance
+around 96.85%. The independently implemented sister-project Rust receipt
+matches this run to the published precision. Its older eight-passage
+regression measured 1.218/1.216 float/integer BPB over 814 bytes.
+The command also prints loss in 64-position buckets. These are host
+teacher-forcing receipts, separate from cartridge parity and player-rated
+writing quality. [Lineage comparison](https://github.com/pueo-labs/Tokens4NES/blob/main/docs/harness-and-evals.md).

@@ -9,6 +9,7 @@ mod attnbench;
 mod attention_mass;
 mod audit;
 mod context;
+mod corpus_eval;
 mod convert;
 mod cpu;
 mod emu;
@@ -73,6 +74,7 @@ fn dispatch() -> Result<(), String> {
             if args.iter().any(|s| s == "--model-on") { return finish("midnight-check", json, projection::night_check(&repo, &args, &core)); }
             finish("midnight-check", json, midnight::verify(&repo, &core, flag_path(&args, "--capture").as_deref()))
         }
+        "eval" => finish("eval", json, corpus_eval::run(&repo, &args)),
         "mass-study" => finish("mass-study", json, attention_mass::run(&repo, &args)),
         "rope-study" => finish("rope-study", json, mathbench::rope_study()),
         "index-read" => finish("index-read", json, emu::index_read(&repo)),
@@ -519,6 +521,8 @@ VERBS:
   snes9x-check --core <libretro.so> [--json]
             Cold boot the title, reject a swapped title and verify scalar kernel outputs.
   midnight-check [--model-on] [--core <libretro.so>] [--capture <file.ppm>] [--json]
+  eval --corpus <path> [--window full|64|112|144|256] [--sinks 0|4] [--json]
+            Score the 300 frozen validation excerpts with float and integer arithmetic.
   mass-study [--prompt <text>] [--model <path>] [--tokenizer <path>] [--json]
             Measure attention mass and compare two host arithmetic controls on pinned inputs.
   rope-study [--json]
