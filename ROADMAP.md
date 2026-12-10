@@ -165,6 +165,8 @@ English and Japanese editions sharing the interaction contract; captures labeled
 Starts from: [`ricohlm` Wave 10](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md) and its [kit guide](https://github.com/pueo-labs/ricohlm/blob/main/docs/kit-guide.md). Pushes: WRAM for the runtime's workspace, DMA for save and display copies.
 
 Versioned 65816 transformer runtime and ABI, an unrelated starter ROM (Village Notice Board), kit guide with memory, frame and cancel contracts, and the Rust host CLI verbs `doctor`, `inspect`, `pack`, `convert`, `build`.
+The relocatable 65816 lifecycle controller now passes all eight shared ABI cases at two WRAM direct pages on the Rust CPU, Mesen-S and Snes9x. The independent consumer and DMA handoff during a genuine model request remain open. [Calling convention](docs/feature-parity.md#using-the-stock-lifecycle-controller).
+
 **Exit:** Super Village Notice Board uses the kit with no Midnight Signal code copied; the converter output is byte-for-byte reproducible.
 
 ## Wave 11: grow by using the kit in different games [PLANNED]

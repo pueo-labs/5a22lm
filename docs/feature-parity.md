@@ -210,3 +210,33 @@ Before a wave is pushed to main:
 Waves 26, 27, and 28 in the roadmap are a second bug hunt, a second security pass, and a measured pass over the playbook, after the cartridge list exists. One pass during each wave is not the last pass.
 
 The local pad framebuffer check crops black overscan and verifies every gold pixel of the M at keyboard tile (14, 10). Moving the same number of gold pixels to a different key fails the check. The host nametable check independently verifies tile 13 and its palette at that position.
+
+### Using the stock lifecycle controller
+
+Include `src/story_runtime.inc` in the consumer's code bank. Set D to an
+aligned private WRAM page, enter in native A16/X16 and reserve 28 bytes
+at offsets $00 through $1B. The controller uses 16-bit fields and local
+JSR/RTS. Keep the consumer's selected page across calls and restore its
+prior D before returning to unrelated code.
+
+1. Pass the backend availability check in A to `rt_init` (one means ready).
+2. Set the candidate address, bank, prompt length and output limit. Keep
+   the prompt bytes immutable for the lifetime of the request.
+   `rt_begin_job` returns carry clear and an epoch 1 through 255, or carry
+   set and a refusal code. Prompt and generation must fit 256 positions.
+3. Supply a same-bank `rt_advance` callback and a compile-time
+   `RT_FRAGMENT_CAP`. Each call advances one generation step. The
+   callback owns the fragment storage, bounds every write, restores D
+   and A16/X16, returns the byte length in A and sets carry on completion.
+   `rt_step` checks cancellation before and after the callback and
+   refuses to overwrite an unread fragment.
+4. Pass the live epoch to `rt_get_fragment`. A positive length transfers
+   the existing bytes to the caller once. Copy them before stepping again.
+   Signal cancellation from NMI by setting the flag at the caller's
+   known WRAM address. The backend checks it at safe compute boundaries.
+   `rt_cancel` invalidates the fragment and leaves the next job admissible.
+
+`lifecycle` runs the eight shared ABI cases at D=$0600 and D=$1200.
+The deterministic fixture backend supplies five bytes of length for the
+handoff test. The real Midnight Signal model and its DMA path have their
+own integration receipts. [Shared lifecycle fixture provenance](https://github.com/pueo-labs/Tokens4NES/blob/88562fe45c738d5dff58c046d2ea9d680cf3bb3f/test/abi/lifecycle-v1.txt).

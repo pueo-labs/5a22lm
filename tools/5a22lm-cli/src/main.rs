@@ -20,6 +20,7 @@ mod mac;
 mod macbench;
 mod midnight;
 mod layout;
+mod lifecycle;
 mod projection;
 mod scratch;
 mod mathbench;
@@ -29,6 +30,7 @@ mod ref_model;
 mod rescalebench;
 mod rombuild;
 mod scanbench;
+mod scene_tiles;
 mod sfc;
 mod stress;
 mod t0;
@@ -75,6 +77,7 @@ fn dispatch() -> Result<(), String> {
             if args.iter().any(|s| s == "--model-on") { return finish("midnight-check", json, projection::night_check(&repo, &args, &core)); }
             finish("midnight-check", json, midnight::verify(&repo, &core, flag_path(&args, "--capture").as_deref()))
         }
+        "lifecycle" => finish("lifecycle", json, lifecycle::check(&repo,flag_path(&args,"--core").as_deref())),
         "eval" => finish("eval", json, corpus_eval::run(&repo, &args)),
         "mass-study" => finish("mass-study", json, attention_mass::run(&repo, &args)),
         "rope-study" => finish("rope-study", json, mathbench::rope_study()),
@@ -291,6 +294,7 @@ fn cmd_all(repo: &Path, json: bool) -> Result<(), String> {
     let built = format_report(&report, &out);
     let mac = macbench::check(repo)?;
     let kernels = t0::check(repo)?;
+    let lifecycle = lifecycle::check(repo,None)?;
     let rope = mathbench::rope_study()?;
     let context = context::check()?;
     let tools_rule = tools::check()?;
@@ -304,7 +308,7 @@ fn cmd_all(repo: &Path, json: bool) -> Result<(), String> {
         "all",
         json,
         Ok(format!(
-            "{audit}\n{built}\n{mac}\n{kernels}\n{rope}\n{context}\n{tools_rule}\n{prefix_rule}\n{stress_rule}\n{agent_rule}\n{agent_loop}\n{pad_screen}\n{hygiene}"
+            "{audit}\n{built}\n{mac}\n{kernels}\n{lifecycle}\n{rope}\n{context}\n{tools_rule}\n{prefix_rule}\n{stress_rule}\n{agent_rule}\n{agent_loop}\n{pad_screen}\n{hygiene}"
         )),
     )
 }
@@ -522,6 +526,8 @@ VERBS:
   snes9x-check --core <libretro.so> [--json]
             Cold boot the title, reject a swapped title and verify scalar kernel outputs.
   midnight-check [--model-on] [--core <libretro.so>] [--capture <file.ppm>] [--json]
+  lifecycle [--core <libretro.so>] [--json]
+            Run the shared ABI fixture at two WRAM direct pages.
   eval --corpus <path> [--samplers] [--window full|64|112|144|256] [--sinks 0|4] [--json]
             Score the 300 frozen validation excerpts with float and integer arithmetic.
   mass-study [--prompt <text>] [--model <path>] [--tokenizer <path>] [--json]

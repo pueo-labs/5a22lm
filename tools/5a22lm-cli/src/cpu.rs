@@ -635,9 +635,8 @@ impl Cpu {
 
     /// Increment or decrement an absolute cell. A is preserved. Flags follow
     /// the value that was written.
-    fn rmw_abs(&mut self, inc: bool) -> Result<(), String> {
-        let addr = self.fetch16()?;
-        let value = self.read_m(self.dbr, addr)?;
+    fn rmw(&mut self, bank: u8, addr: u16, inc: bool) -> Result<(), String> {
+        let value = self.read_m(bank, addr)?;
         let new = if self.m8() {
             let b = value as u8;
             u16::from(if inc {
@@ -652,7 +651,7 @@ impl Cpu {
         };
         let saved = self.a;
         self.a = new;
-        self.write_m(self.dbr, addr)?;
+        self.write_m(bank, addr)?;
         self.set_nz_width(new, self.m8());
         self.a = saved;
         Ok(())
@@ -806,8 +805,19 @@ impl Cpu {
                 let value = self.read_m(0, addr)?;
                 self.adc(value)?;
             }
-            0xEE => self.rmw_abs(true)?,
-            0xCE => self.rmw_abs(false)?,
+            0xEE | 0xCE => {
+                let addr = self.fetch16()?;
+                self.rmw(self.dbr, addr, op == 0xEE)?;
+            }
+            0xE6 => {
+                let off = self.fetch()?;
+                self.rmw(0, self.dp(off), true)?;
+            }
+            0xC5 => {
+                let off = self.fetch()?;
+                let value = self.read_m(0, self.dp(off))?;
+                self.cmp_a(value);
+            }
             0x48 => {
                 if self.m8() {
                     self.push8(self.a as u8)?;
