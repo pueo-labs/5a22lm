@@ -345,7 +345,7 @@ pub fn picture_title(frame: &EmuFrame) -> Result<(), String> {
 pub(crate) fn terminal_text_row(frame: &EmuFrame, row: usize, text: &str) -> Result<(), String> {
     let active = crop_black(frame);
     if (active.width, active.height) != (256, 224) || row >= 28 || text.len() > 31 {
-        return Err("invalid terminal text row".into());
+        return Err(format!("invalid terminal row {row} for {text:?} on {}x{} display", active.width, active.height));
     }
     let glyphs = crate::padbench::golden_glyphs();
     for y in 0..8 {
@@ -361,6 +361,102 @@ pub(crate) fn terminal_text_row(frame: &EmuFrame, row: usize, text: &str) -> Res
         }
     }
     Ok(())
+}
+
+/// Exercise held Y, B back to the result, and a second B back to the draft.
+pub(crate) fn inspected_turn(
+    core: &Path, rom: &[u8], used: u16, draft: &str, input: fn(u32) -> u16,
+) -> Result<EmuRun, String> {
+    let mut samples = Vec::new();
+    let editor = drive_with_budget(core, rom, Some((0x10, 1)),
+        Budget::Terminal(used, &mut samples), false, Some(input))?;
+    let [finished, inspected, result]: [EmuRun; 3] = samples.try_into()
+        .map_err(|_| "missing inspector checkpoints")?;
+    let at = finished.frames;
+    let picture = inspected.frame.as_ref().ok_or("missing inspector")?;
+    terminal_text_row(picture, 2, "CACHE INSPECTOR").map_err(|e| {
+        format!(
+            "{e}, inspector page {}, ready {}, completed {}, frame {at}",
+            inspected.wram[0x542], inspected.wram[0x544], inspected.wram[0x10]
+        )
+    })?;
+    terminal_text_row(picture, 5, "CACHED POSITIONS PER LAYER")?;
+    terminal_text_row(picture, 26, "B  RETURN")?;
+    let image = crop_black(picture);
+    let letters = crate::padbench::golden_glyphs();
+    let digits = [
+        [7, 5, 5, 5, 7],
+        [2, 6, 2, 2, 7],
+        [7, 1, 7, 4, 7],
+        [7, 1, 7, 1, 7],
+        [5, 5, 7, 1, 1],
+        [7, 4, 7, 1, 7],
+        [7, 4, 7, 5, 7],
+        [7, 1, 2, 2, 2],
+        [7, 5, 7, 5, 7],
+        [7, 5, 7, 1, 7],
+    ];
+    let count = format!("{used:>3}");
+    for (layer, label) in ["ONE", "TWO", "THREE", "FOUR", "FIVE"].iter().enumerate() {
+        let pos = 0x3210 + 2 * layer;
+        if inspected.wram[pos..pos + 2] != used.to_le_bytes() {
+            return Err(format!("layer {} has the wrong KV fill", layer + 1));
+        }
+        for y in 0..8 {
+            for x in 0..256 {
+                let ink = if (72..200).contains(&x) {
+                    let col = x - 72;
+                    match y {
+                        1 | 4 => matches!(col % 8, 0 | 7),
+                        2 => col * 2 < usize::from(used),
+                        3 => col * 2 + 1 < usize::from(used),
+                        _ => false,
+                    }
+                } else if (27 * 8..30 * 8).contains(&x) {
+                    let c = count.as_bytes()[x / 8 - 27];
+                    c.is_ascii_digit()
+                        && y < 5
+                        && x % 8 < 3
+                        && digits[usize::from(c - b'0')][y] & (4 >> (x % 8)) != 0
+                } else {
+                    (x / 8)
+                        .checked_sub(1)
+                        .and_then(|col| label.as_bytes().get(col))
+                        .is_some_and(|ch| {
+                            letters[usize::from(ch - b'A' + 1)][2 * y] & (128 >> (x % 8)) != 0
+                        })
+                };
+                let pixel = image.rgb[((8 + 3 * layer) * 8 + y) * 256 + x];
+                if !(if ink {
+                    is_cream(pixel)
+                } else {
+                    is_field(pixel)
+                }) {
+                    return Err(format!("inspector layer {} differs at {x},{y}", layer + 1));
+                }
+            }
+        }
+    }
+    let after = result.frame.as_ref().ok_or("missing restored result")?;
+    terminal_text_row(after, 1, "B EDIT  Y INSPECT")?;
+    let original = crop_black(finished.frame.as_ref().ok_or("missing original result")?);
+    if crop_black(after).rgb[16 * 256..] != original.rgb[16 * 256..]
+        || result.wram[0x2800..0x3000] != finished.wram[0x2800..0x3000]
+        || result.wram[0x4000..] != finished.wram[0x4000..]
+    {
+        return Err("inspector changed the transcript or cache".into());
+    }
+    let frame = editor.frame.as_ref().ok_or("missing retained draft")?;
+    terminal_text_row(frame, 1, "A TYPE  B ERASE  START RUN")?;
+    terminal_text_row(frame, 3, draft)?;
+    if let Some(dir) = std::env::var_os("A22LM_SHOT_DIR")
+        && core.file_name() == Some(std::ffi::OsStr::new("mesen-s_libretro.so"))
+    {
+        let digest = crate::sfc::sha256_hex(rom);
+        let name = format!("terminal-inspector-{}-{draft}.png", &digest[..12]);
+        crate::scene_tiles::publish_capture(&image, &Path::new(&dir).join(name))?;
+    }
+    Ok(finished)
 }
 
 /// Independently compose the prompt and decoded result in the period font.
@@ -2020,6 +2116,7 @@ pub(crate) fn drive_audio(
 }
 
 enum Budget<'a> {
+    Terminal(u16, &'a mut Vec<EmuRun>),
     Audio(u32, &'a mut AudioTrace),
     Battery(u32, &'a mut [u8]),
     Frames(u32),
@@ -2214,7 +2311,9 @@ fn run_loaded(
         Budget::Battery(frames, _) | Budget::Audio(frames, _) => frames,
         Budget::Frames(n) => n,
         Budget::Sequence(n) => u32::from(n) * 6 * STAGE_FRAMES,
+        Budget::Terminal(n, _) => u32::from(n) * 6 * STAGE_FRAMES + 56,
     };
+    let mut inspector_start: Option<u32> = None;
     let mut previous_stage = 0;
     let mut stage_frame = 0;
     let mut frames = 0_u32;
@@ -2222,14 +2321,27 @@ fn run_loaded(
         if let Some(buttons) = pad
             && let Some(host) = HOST.lock().map_err(|_| "emu lock")?.as_mut()
         {
-            host.buttons = buttons(frames);
+            host.buttons = match inspector_start.map(|start| frames - start) {
+                Some(8..=18) => 1 << 1,
+                Some(26..=30 | 40..=45) => 1,
+                Some(_) => 0,
+                None => buttons(frames),
+            };
         }
         unsafe { (loaded.fns.run)() };
         frames += 1;
+        if let Some(start) = inspector_start {
+            if matches!(frames - start, 20 | 34 | 56) {
+                let view = finish(frames, with_wram(loaded, |ram| ram.to_vec())?);
+                if frames - start == 56 { return Ok(view); }
+                if let Budget::Terminal(_, samples) = &mut budget { samples.push(view); }
+            }
+            continue;
+        }
         if let Budget::Audio(_, trace) = &mut budget {
             trace.ends.push(PCM.lock().map_err(|_| "audio lock")?.len());
         }
-        if matches!(budget, Budget::Sequence(_)) && frames.is_multiple_of(32) {
+        if matches!(budget, Budget::Sequence(_) | Budget::Terminal(..)) && frames.is_multiple_of(32) {
             let (stage, pos) = with_wram(loaded, |ram| {
                 ram.get(0x1f46..0x1f48).map(|pos| {
                     (u16::from_le_bytes([ram[4], ram[5]]), u16::from_le_bytes([pos[0], pos[1]]))
@@ -2246,7 +2358,15 @@ fn run_loaded(
             match with_wram(loaded, |bytes| {
                 (bytes.get(addr).copied() == Some(value)).then(|| bytes.to_vec())
             }) {
-                Ok(Some(wram)) => return Ok(finish(frames, wram)),
+                Ok(Some(wram)) => {
+                    let completed = finish(frames, wram);
+                    if let Budget::Terminal(_, samples) = &mut budget {
+                        samples.push(completed);
+                        inspector_start = Some(frames);
+                    } else {
+                        return Ok(completed);
+                    }
+                }
                 Ok(None) => {}
                 Err(_) if frames == 1 => return Ok(finish(frames, Vec::new())),
                 Err(err) => return Err(err),

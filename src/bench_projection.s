@@ -825,6 +825,9 @@ phase:
     lda #1
     sta a:$0010
 done:
+.ifdef TERMINAL_OUTPUT
+    jml f:$0e8006
+.endif
     check_edit
     bra done
 .endproc

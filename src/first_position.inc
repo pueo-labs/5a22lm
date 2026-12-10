@@ -18,6 +18,12 @@
     ; 64 residual words for each layer and position without reusing a slot.
     rep #$20
     .a16
+.ifdef INSPECT_CACHE
+    ; This layer has finished and its K/V record for SEQ_POS is resident.
+    lda a:SEQ_POS
+    inc a
+    sta f:$7e3210+2*FIRST_LAYER
+.endif
 .if ::SEQ_COUNT > 16
     ; Keep every layer's raw-byte CRC plus full words at named milestones.
     lda a:SEQ_CRC

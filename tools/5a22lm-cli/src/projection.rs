@@ -470,6 +470,9 @@ fn assemble(
     if matches!(startup, Startup::Phrases | Startup::PadPhrases) && layer == Some(4) {
         args.extend(["-D", "SCORE_PHRASES"]);
     }
+    if matches!(startup, Startup::Keyboard(_)) {
+        args.extend(["-D", "INSPECT_CACHE"]);
+    }
     if matches!(startup, Startup::Keyboard(_) | Startup::PadPhrases | Startup::Night(_)) {
         args.extend(["-D", "KEYBOARD_MODEL"]);
     }
@@ -1804,13 +1807,11 @@ fn sequence_case(
                 if !Path::new(path).is_file() || (live && name == "bsnes") {
                     continue;
                 }
-                let run = emu::drive_sequence(
-                    Path::new(path),
-                    &rom,
-                    count,
-                    !live && name == "snes9x",
-                    replay.map(|(_, buttons, _)| buttons),
-                )?;
+                let run = if let Some((draft, buttons, _)) = replay {
+                    emu::inspected_turn(Path::new(path), &rom, count, draft, buttons)?
+                } else {
+                    emu::drive_sequence(Path::new(path), &rom, count, name == "snes9x", None)?
+                };
                 if run.wram.is_empty() {
                     continue;
                 }
@@ -2112,14 +2113,7 @@ pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, Str
         emu::terminal_text_row(picture, 1, hint)?;
         emu::terminal_text_row(picture, 3, "AS")?;
     }
-    let run = emu::drive(
-        core,
-        &rom,
-        Some((0x10, 1)),
-        1500 * POSITIONS as u32,
-        false,
-        Some(editor_buttons),
-    )?;
+    let run = emu::inspected_turn(core, &rom, POSITIONS as u16, "AS", editor_buttons)?;
     verify_sequence(&run.wram, &ids, &model.pack_prefix_kv(POSITIONS)?, &logits, prompt.len()-1, 0)?;
     verify_tool_trace(&run.wram, &choices, prompt.len()-1, 0)?;
     let crc = verify_layer_trace(&run.wram, &residuals, &ids, prompt.len(), 0)?;

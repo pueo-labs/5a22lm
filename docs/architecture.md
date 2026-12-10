@@ -48,7 +48,7 @@ Battery-backed settings, dual-slot power-loss-safe saves, game receipts and worl
 
 ## 4. Modern Features on Retro Hardware
 
-The terminal design has five parts. The controller, tokenizer, transcript and context gauge run on the cartridge. The standalone inspector remains open.
+The terminal design has five parts. The controller, tokenizer, transcript and context gauge run on the cartridge. The post-turn cache inspector shows five layer counts. It keeps the transcript and inspector in separate BG1 tilemaps.
 
 1. **Interactive Prompt Studio + on-ROM BPE tokenizer:** the same curated receipt presets, an on-screen keyboard controlled by the SNES pad, and on-cart greedy BPE encoding and decoding.
 2. **Deterministic decoding controls:** greedy default for T2 receipts, temperature and top-k with a visible 16-bit LFSR seed, optional repetition penalty.

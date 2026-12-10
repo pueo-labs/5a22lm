@@ -63,6 +63,7 @@ ROW_N    = 3
     jmp show_action
  .else
     jmp show_result
+    jmp inspect_controls
  .endif
 .endif
 
@@ -1181,6 +1182,9 @@ pad_fault:
 .endif
 .include "terminal_editor.inc"
 .include "terminal_output.inc"
+.ifndef ACTION_PANEL
+.include "terminal_inspector.inc"
+.endif
 .endif
 
 ; The marker and each table are one data line. The auditor judges the first

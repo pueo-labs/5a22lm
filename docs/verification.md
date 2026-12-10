@@ -414,3 +414,15 @@ The original two filing records occupy SRAM offsets 0 through 31. Starting at of
 The writer invalidates a reused destination, stages the new broadcast and publishes its marker before committing the filing. Four generations are visible, and the ring has eight positions, so a staged line cannot replace a visible one. A retry that files the same night without a reply retires the staged line. The regression compares the exact SRAM bytes from a real completed generation, then reboots, reads the line and follows it through four newer filings. Corrupt records with a valid CRC but a bad ID, count, seed, version, clue or generation are also exercised.
 
 The separate interrupted-writer diagnostic supplies the completed token buffer at the normal filing boundary. It stops after each of the 48 byte stores needed to reuse a broadcast record and commit the second filing. Each cut compares the whole 32 KiB battery image to an independent expectation and reboots the ordinary live cartridge. Both visible rows must match the last committed filing. This diagnostic isolates the publication sequence from model latency.
+
+### Terminal cache inspector
+
+After a controller-generated turn finishes, press Y on the transcript. The inspector shows how many positions each of the five layers has committed to its key/value cache. Each cell holds sixteen positions. The three digits beside a row give the exact count. B returns to the transcript and a second B returns to the draft.
+
+Each layer publishes its count at the end of its own computation, after the current position's cache writes. The five counters occupy ten WRAM bytes. The transcript stays in the BG1 map at VRAM word $0000. Opening the inspector for the first time in a turn loads its digits and the second map at $0400 during VBlank. Returning to the transcript or reopening the inspector selects the resident map through BG1SC.
+
+Run `sequence --live-pad --count 6 --mapping fast` with the pinned model and both local cores. The short replay holds Y, checks every pixel of each layer label, meter and numeric count, releases Y, presses B and compares the restored transcript and cache with the completed run. A separate B press must return to the same draft. Public CI drives the same inspector through its synthetic terminal replay.
+
+![Terminal cache inspector showing six positions in each of five layers](screens/terminal-inspector.png)
+
+This Mesen-S capture follows cancellation, replacement of AS with AQ, a completed six-position FastROM turn and one Y press. Both Mesen-S and Snes9x matched the integer reference and the returned draft for ROM `c8b018075f1a087087ee66abce30cd8bb6003fcacbb7f054cc3fb5e7b382001b`. To reproduce the image, set `A22LM_SHOT_DIR` to a fresh directory and run `sequence --cancel-pad --count 6 --mapping fast`. The replay saves the native 256 by 224 frame after checking the navigation.
