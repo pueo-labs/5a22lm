@@ -342,7 +342,8 @@ pub(crate) fn terminal_picture(
     let glyphs = crate::padbench::golden_glyphs();
     let question = [0xe0, 0x20, 0x40, 0, 0x40];
     for (base, text) in [(3, prompt), (6, continuation)] {
-        for (i, c) in text.chars().take(30 * 16).enumerate() {
+        let skipped_rows = text.chars().count().div_ceil(30).saturating_sub(16);
+        for (i, c) in text.chars().skip(skipped_rows * 30).enumerate() {
             let col = 1 + i % 30;
             let row = base + i / 30;
             for (y, &fallback) in question.iter().enumerate() {

@@ -1,6 +1,18 @@
 ; Bank 14 owns the diagnostic keyboard font. The model leaves its six-byte
 ; decision records and generated IDs in WRAM. Render those IDs after decoding
 ; the cartridge vocabulary. A screen holds 30 cells per row, up to 16 rows.
+; Y is a byte offset into the generated ID receipt. Preserve the cursor in X.
+.macro load_generated_id
+.ifdef LONG_TERMINAL
+    phx
+    tyx
+    lda f:$7e3000,x
+    plx
+.else
+    lda a:$1f50,y
+.endif
+.endmacro
+
 .proc show_result
     phb
     phd
@@ -11,19 +23,20 @@
     .i16
     lda #0
     tcd
+    stz a:$70
     lda a:$1f42
     beq @first
-    lda f:$7e27f0
+    lda f:$7e3200
     tax
     sta a:$6c
-    lda f:$7e27f2
+    lda f:$7e3202
     sta a:$64
     lda a:$1f46
     dec a
     dec a
     asl a
     tay
-    lda a:$1f50,y
+    load_generated_id
     sta a:$68
     bra @token
 @first:
@@ -60,13 +73,11 @@
     sta a:$68
     ldx #386
 @token:
-    cpx #1410
-    bcs @upload
     lda a:$1f46
     dec a
     asl a
     tay
-    lda a:$1f50,y
+    load_generated_id
     asl a
     tay
     lda display_offsets,y
@@ -86,6 +97,27 @@
 @letter:
     lda a:$66
     beq @upload
+    ; Scroll only when a new character actually needs the seventeenth row.
+    cpx #1410
+    bcc @room
+    ldx #0
+@scroll:
+    lda f:$7e29c0,x
+    sta f:$7e2980,x
+    inx
+    inx
+    cpx #960
+    bne @scroll
+    lda #0
+@erase:
+    sta f:$7e2980,x
+    inx
+    inx
+    cpx #1024
+    bne @erase
+    inc a:$70
+    ldx #1346
+@room:
     iny
     lda display_pieces,y
     and #255
@@ -100,22 +132,27 @@
     .repeat 4
         inx
     .endrepeat
-    cpx #1410
-    bcs @upload
 @more:
     dec a:$66
     bra @letter
 @upload:
     txa
-    sta f:$7e27f0
+    sta f:$7e3200
     lda a:$64
-    sta f:$7e27f2
+    sta f:$7e3202
     lda a:$1f42
     bne @delta
     stz a:$6c
     lda #2048
     bra @size
 @delta:
+    lda a:$70
+    beq @changed
+    lda #384
+    sta a:$6c
+    lda #1024
+    bra @size
+@changed:
     txa
     sec
     sbc a:$6c

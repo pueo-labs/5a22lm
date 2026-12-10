@@ -459,7 +459,7 @@ VERBS:
             space or dot cannot hide the suffix either. A text file
             past 2 MiB is rejected. A text symlink is rejected and not followed.
             A text fifo is rejected and not opened.
-  build     --target terminal [--count 6..16] [--fastrom] [--out <file.sfc>] [--force] [--dry-run]
+  build     --target terminal [--count 6..256] [--fastrom] [--out <file.sfc>] [--force] [--dry-run]
   build     --target blank [--out <file.sfc>] [--force] [--dry-run] [--json]
             Assemble the blank SlowROM LoROM and patch its checksum.
   rom-check <file.sfc> [--json]
@@ -507,7 +507,7 @@ VERBS:
   tokenize --text <prompt> [--tokenizer <path>] [--no-bos] [--eos] [--emu] [--json]
   sequence [--mapping slow|fast] [--prompt <text> | --live-pad] [--count 2..256] [--model <path>] [--tokenizer <path>] [--emu] [--json]
             Generate greedy tokens and compare the resident cache. --live-pad verifies two
-            real controller sequences with the on-cartridge tokenizer (6 to 16 positions).
+            real controller sequences with the on-cartridge tokenizer (6 to 256 positions).
   snes9x-check --core <libretro.so> [--json]
             Cold boot the title, reject a swapped title and verify scalar kernel outputs.
   mass-study [--prompt <text>] [--model <path>] [--tokenizer <path>] [--json]

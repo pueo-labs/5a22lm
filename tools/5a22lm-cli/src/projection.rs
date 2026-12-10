@@ -704,11 +704,14 @@ fn forward_image(
     };
     let mut rom = pack.image.clone();
     if let Some(tok) = keyboard {
-        if !(6..=16).contains(&positions) {
-            return Err("live keyboard needs 6 to 16 positions".into());
+        if !(6..=256).contains(&positions) {
+            return Err("live keyboard needs 6 to 256 positions".into());
         }
-        let mut pad =
-            crate::padbench::link_screen(repo, &["LIVE_PAD", "LIVE_COMPOSE", "TERMINAL_INPUT"])?;
+        let mut defines = vec!["LIVE_PAD", "LIVE_COMPOSE", "TERMINAL_INPUT"];
+        if positions > 16 {
+            defines.push("LONG_TERMINAL");
+        }
+        let mut pad = crate::padbench::link_screen(repo, &defines)?;
         crate::padbench::install_display_pieces(&mut pad, tok)?;
         let encoder = crate::tokenizer_cart::live_image(repo, tok)?;
         for (bank, code) in [(14, pad), (15, encoder)] {
@@ -940,8 +943,8 @@ pub(crate) fn build_terminal(repo: &Path, args: &[String]) -> Result<String, Str
     let count = if args.iter().any(|s| s == "--count") {
         crate::flag_value(args, "--count")
             .and_then(|s| s.parse::<u16>().ok())
-            .filter(|n| (6..=16).contains(n))
-            .ok_or("--count expects 6 through 16")?
+            .filter(|n| (6..=256).contains(n))
+            .ok_or("--count expects 6 through 256")?
     } else {
         6
     };
@@ -1227,6 +1230,7 @@ fn synthetic_pack(dir: &Path) -> Result<layout::Packed, String> {
 }
 
 pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, String> {
+    const POSITIONS: usize = 17;
     let scratch = Scratch::new("synthetic-terminal")?;
     let pack = synthetic_pack(scratch.path())?;
     // Long pieces exercise wrapping, spaces and the fallback glyph even
@@ -1234,6 +1238,7 @@ pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, Str
     let mut vocab: Vec<_> = (0..512)
         .map(|i| format!("ring {i} bell ").into_bytes())
         .collect();
+    vocab[0] = b"ring the bell three times. then play a song! listen for the echo. ".to_vec();
     for (id, text) in [(400, " "), (401, "A"), (402, "S")] {
         vocab[id] = text.as_bytes().to_vec();
     }
@@ -1249,7 +1254,7 @@ pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, Str
         false,
         &dispatch,
         ForwardMode::Keyboard {
-            positions: 6,
+            positions: POSITIONS as u16,
             tokenizer: &tok,
         },
     )?;
@@ -1260,7 +1265,7 @@ pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, Str
     let mut choices = Vec::new();
     let mut logits = Vec::new();
     let mut next = 1;
-    for pos in 0..6 {
+    for pos in 0..POSITIONS {
         let input = prompt.get(pos).copied().unwrap_or(next);
         logits = model.forward_layers(input, pos, &mut residuals);
         next = model.sample_next(&logits, 1, 16, 0, &[], false).0;
@@ -1271,20 +1276,23 @@ pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, Str
         core,
         &rom,
         Some((0x10, 1)),
-        9000,
+        1500 * POSITIONS as u32,
         false,
         Some(editor_buttons),
     )?;
-    verify_sequence(&run.wram, &ids, &model.pack_prefix_kv(6)?, &logits, prompt.len()-1)?;
+    verify_sequence(&run.wram, &ids, &model.pack_prefix_kv(POSITIONS)?, &logits, prompt.len()-1)?;
     verify_tool_trace(&run.wram, &choices, prompt.len()-1)?;
     let crc = verify_layer_trace(&run.wram, &residuals, &ids, prompt.len())?;
     let output = &ids[prompt.len() - 1..];
     let text: String = output.iter().map(|&id| tok.decode(0, id)).collect();
+    if text.chars().count() <= 480 {
+        return Err(format!("synthetic continuation {output:?} only reached {} characters", text.chars().count()));
+    }
     let partial = emu::drive(
         core,
         &rom,
         Some((0x1f42, 1)),
-        9000,
+        1500 * POSITIONS as u32,
         false,
         Some(editor_buttons),
     )?;
