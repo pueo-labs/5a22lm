@@ -6,9 +6,12 @@
 ; A nonzero byte at $000F makes NMI write $211B, which must change a sum.
 ; A nonzero byte at $000E takes the FastROM path (bank $80, MEMSEL set).
 ; $0020 is the opening H/V latch. $0024 is the next latch, with no row between
-; them. $0028 through $0048 close the nine rows, in directory order, every
-; four bytes. $004C closes the bench. Each latch is H low, H high, V low, V
-; high. The host core reads the counters as 0. A zero read is not a duration.
+; them. $0028 through $0048 close the first nine rows, in directory order,
+; every four bytes. $004C closes the width-172 zero-latch row. $0050 closes
+; the bench. Each latch is H low, H high, V low, V high. The host core reads
+; the counters as 0. A zero read is not a duration. The width-172 zero-latch
+; row is a counted loop. Its unrolled body does not fit in this 32 KiB bank.
+; $0054 is that loop's scratch, past the closing latch. It is not a latch.
 
 .p816
 .smart
@@ -196,6 +199,67 @@ skip:
 skip:
 .endmacro
 
+; Width 172, pattern 0, the same ports as mac_a. The unrolled body is
+; 172 times 18 bytes, and this bank does not have that much free. The loop
+; builds (0, W) and (x, 0) from w172f and x172f, stores them at $211A and
+; $211C, and adds $2135. $0054 holds the two words. $0058 holds the index.
+; Call with A=16 and the index flag set. Returns the same way. The result
+; slot is $0448. The span includes this loop. It is not divided by 172.
+.proc zero_172
+    .a16
+    .i8
+    jsr clear_acc
+    sep #$20
+    .a8
+    stz z:$1C
+    rep #$20
+    .a16
+    rep #$10
+    .i16
+    ldy #$0000
+@row:
+    pha
+    tya
+    sta a:$0058
+    sep #$20
+    .a8
+    lda #$00
+    sta a:$0054
+    lda a:w172f, y
+    sta a:$0055
+    lda a:x172f, y
+    sta a:$0056
+    lda #$00
+    sta a:$0057
+    rep #$20
+    .a16
+    lda a:$0054
+    tax
+    lda a:$0056
+    tay
+    stx z:$1A
+    sty z:$1C
+    pla
+    clc
+    adc z:$35
+    bvc @keep
+    jsr fix24
+@keep:
+    pha
+    ldx a:$0058
+    inx
+    txa
+    tay
+    pla
+    cpy #172
+    bne @row
+    sep #$10
+    .i8
+    ldy #72
+    jsr store_pass
+    rts
+.endproc
+
 .proc reset
     sei
     clc
@@ -280,7 +344,10 @@ fast_body:
     jsr store_pass
     ldy #$48
     jsr latch_at
+    jsr zero_172
     ldy #$4c
+    jsr latch_at
+    ldy #$50
     jsr latch_at
     sep #$20
     .a8
@@ -348,7 +415,7 @@ xw64:
 
 marker:
     .byte "5A22LM-MACBENCH", 0
-    .byte 9
+    .byte 10
     .byte 2, 64, 0
     .byte 2, 172, 0
     .byte 2, 64, 1
@@ -358,6 +425,7 @@ marker:
     .byte 0, 64, 0
     .byte 0, 172, 0
     .byte 1, 64, 0
+    .byte 1, 172, 0
 
 .segment "HEADER"
 title:

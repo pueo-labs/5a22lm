@@ -50,9 +50,11 @@ const CORES: &[(&str, &str)] = &[
     ("snes9x", "/usr/lib/libretro/snes9x_libretro.so"),
 ];
 
-/// Offsets of the nine 4-byte result records inside the $0400 table.
-/// The bench does not write the bytes between records.
-const RECORD_AT: [usize; 9] = [0, 8, 16, 24, 32, 40, 48, 56, 64];
+/// Offsets of the ten 4-byte result records inside the $0400 table.
+/// The window runs through the last 8-byte slot. The bench does not write
+/// the bytes between records. Those bytes are part of the compare.
+const MAC_RESULTS_END: usize = 0x0450;
+const RECORD_AT: [usize; 10] = [0, 8, 16, 24, 32, 40, 48, 56, 64, 72];
 
 struct HostState {
     system_dir: CString,
@@ -248,14 +250,19 @@ const MAC_SPANS: &[MacSpan] = &[
         to: 0x0048,
     },
     MacSpan {
-        name: "closing latch",
+        name: "zero-latch width 172 pattern 0",
         from: 0x0048,
         to: 0x004C,
     },
     MacSpan {
+        name: "closing latch",
+        from: 0x004C,
+        to: 0x0050,
+    },
+    MacSpan {
         name: "whole bench",
         from: 0x0020,
-        to: 0x004C,
+        to: 0x0050,
     },
 ];
 
@@ -745,7 +752,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
     if host.wram[0x0010] != 1 {
         return Err("host matrix bench did not set the done flag".to_string());
     }
-    let expect = host.wram[0x0400..0x0444].to_vec();
+    let expect = host.wram[0x0400..MAC_RESULTS_END].to_vec();
     let mut lines = Vec::new();
     let mut matched = 0_usize;
     let mut mac_parts: Vec<Vec<u64>> = vec![Vec::new(); MAC_SPANS.len()];
@@ -755,13 +762,13 @@ pub fn check(repo: &Path) -> Result<String, String> {
         // so only Snes9x is cleared here. The "All 0s" option covers Mesen-S.
         let clear = *name == "snes9x";
         let run = run_core(Path::new(path), &mac, 0x0010, 1, 600, clear)?;
-        if run.wram.len() < 0x0444 {
+        if run.wram.len() < MAC_RESULTS_END {
             lines.push(format!(
                 "{name} does not publish system RAM. The result table was not read."
             ));
             continue;
         }
-        let got = &run.wram[0x0400..0x0444];
+        let got = &run.wram[0x0400..MAC_RESULTS_END];
         if !records_match(&expect, got) {
             return Err(format!(
                 "{name} matrix result differs from the host core after {} frames. {}",
@@ -1157,22 +1164,17 @@ fn round_sentence(parts: &[(&str, &[u64])]) -> String {
 }
 
 fn records_match(expect: &[u8], got: &[u8]) -> bool {
-    RECORD_AT.iter().all(|&at| expect.get(at..at + 4) == got.get(at..at + 4))
+    expect == got && RECORD_AT.iter().all(|&at| at + 4 <= expect.len())
 }
 
 fn mismatch(expect: &[u8], got: &[u8], wram: &[u8]) -> String {
     let mut at = Vec::new();
-    for base in RECORD_AT {
-        let Some(row_e) = expect.get(base..base + 4) else {
-            continue;
-        };
-        let Some(row_g) = got.get(base..base + 4) else {
-            continue;
-        };
-        for (i, (a, b)) in row_e.iter().zip(row_g.iter()).enumerate() {
-            if a != b && at.len() < 6 {
-                at.push(format!("${:04X} host {a:02X} core {b:02X}", 0x0400 + base + i));
-            }
+    for (i, (a, b)) in expect.iter().zip(got.iter()).enumerate() {
+        if a != b && at.len() < 6 {
+            at.push(format!(
+                "${:04X} host {a:02X} core {b:02X}",
+                0x0400 + i
+            ));
         }
     }
     let mail = wram.get(0x0E..0x28).unwrap_or(&[]);
@@ -1648,9 +1650,15 @@ mod tests {
         assert!(!differ.contains("whole bench is"));
         let missing = mac_sentence(&[("closing latch", &[8])]);
         assert!(missing.contains("does not publish one number"));
-        assert_eq!(MAC_SPANS.len(), 12);
+        assert_eq!(MAC_SPANS.len(), 13);
         assert_eq!(MAC_SPANS[0].from, 0x0020);
+        assert_eq!(MAC_SPANS[10].name, "zero-latch width 172 pattern 0");
+        assert_eq!(MAC_SPANS[10].from, 0x0048);
+        assert_eq!(MAC_SPANS[11].name, "closing latch");
         assert_eq!(MAC_SPANS[MAC_SPANS.len() - 1].name, "whole bench");
+        assert_eq!(RECORD_AT.len(), 10);
+        assert_eq!(RECORD_AT[9], 72);
+        assert!(RECORD_AT.iter().all(|&at| at + 4 <= MAC_RESULTS_END - 0x0400));
         let mut prev_to = 0x0020_usize;
         for span in &MAC_SPANS[..MAC_SPANS.len() - 1] {
             assert_eq!(span.from, prev_to);

@@ -4,8 +4,10 @@
 //! fix-up count. Clock totals are the host bus model (each access charged at
 //! 6 or 8 master clocks). They are not an emulator measurement and they are
 //! not a seconds-per-token figure. The ROM stores an H/V latch with no row
-//! between the first pair, after each of the nine rows, and at the end.
+//! between the first pair, after each of the ten rows, and at the end.
 //! The host core reads those counter bytes as zero. That zero is not a duration.
+//! The width-172 zero-latch row is a counted loop. The 32 KiB bank cannot hold
+//! that row unrolled. Its result is still the integer dot product.
 
 use std::fs;
 use std::path::Path;
@@ -244,7 +246,7 @@ fn check_nmi(rom: &[u8]) -> Result<(), String> {
 }
 
 fn row_bytes(wram: &[u8]) -> &[u8] {
-    &wram[0x0400..0x0400 + 9 * 8]
+    &wram[0x0400..0x0400 + 10 * 8]
 }
 
 #[cfg(test)]
@@ -256,6 +258,6 @@ mod tests {
     fn bench_rom_matches_the_dot_product() {
         let repo = repo_root_from_manifest();
         let detail = check(&repo).unwrap();
-        assert!(detail.contains("9 rows"));
+        assert!(detail.contains("10 rows"));
     }
 }
