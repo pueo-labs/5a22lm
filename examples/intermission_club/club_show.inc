@@ -111,6 +111,17 @@ seats: .byte 20,131,46,123,71,136,90,120,108,134,140,126,163,135,181,118,204,132
     lda titles,x
     jsr line
     lda a:PHASE
+.ifdef CLUB_GAME
+    cmp #5
+    bne :+
+    lda #club_working
+    jsr main_line
+    lda #club_wait_buttons
+    jsr sub_line
+    lda #club_door
+    jmp @hint
+:
+.endif
     cmp #4
     beq @list
     lda a:ROOM
@@ -174,6 +185,15 @@ seats: .byte 20,131,46,123,71,136,90,120,108,134,140,126,163,135,181,118,204,132
     lda #folds
 @receipt:
     jsr sub_line
+.ifdef CLUB_GAME
+    jsr filed_tag
+    beq :+
+    ldy #6*64+4
+    jsr line
+    lda #club_book_keys
+    jmp @hint
+:
+.endif
     bra @list_hint
 @no_cards:
     lda #empty
@@ -195,10 +215,25 @@ seats: .byte 20,131,46,123,71,136,90,120,108,134,140,126,163,135,181,118,204,132
     jsr sub_line
     lda a:WAITING
     bne @hold
+.ifdef CLUB_GAME
+    lda #club_offer
+.else
     lda #next
+.endif
     jmp @hint
 @tag:
+.ifdef CLUB_GAME
+    lda f:$7e3520
+    cmp #2
+    bne :+
+    lda f:$7e364a
+    bra @print_tag
+:
+.endif
     lda tags,x
+.ifdef CLUB_GAME
+@print_tag:
+.endif
     jsr main_line
     lda a:ROOM
     asl

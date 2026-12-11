@@ -10,7 +10,7 @@
 .ifdef WIDE_DRAFT
 .include "terminal_layout.inc"
 .endif
-.if .defined(MUSEUM_LIVE) .or .defined(COMET_LIVE) .or .defined(NOTICE_LIVE) .or .defined(TURTLE_LIVE)
+.if .defined(MUSEUM_LIVE) .or .defined(COMET_LIVE) .or .defined(NOTICE_LIVE) .or .defined(TURTLE_LIVE) .or .defined(CLUB_LIVE)
 SCENE_LIVE = 1
 .endif
 .ifdef NIGHT_ENTRY
@@ -623,7 +623,11 @@ action_next:
 .endif
     .if ::FIRST_LAYER = 0
 .if .not (.defined(TERMINAL_INPUT) .or .defined(NIGHT_ENTRY))
+.ifdef SINK_RING64
+        lda f:$0e8000
+.else
         lda seq_prompt_len
+.endif
         sta a:SEQ_PREFIX_LEN
 .endif
     .endif
@@ -742,7 +746,14 @@ phase:
                 lda a:$1f76,x
 .endif
 .else
+.ifdef SINK_RING64
+                lda f:$0e8002,x
+    ; A sentinel consumes the previous native prediction between turns.
+                cmp #$ffff
+                beq @generated
+.else
                 lda seq_prompt_ids,x
+.endif
 .endif
                 sta a:SEQ_TOKEN
 @generated:
@@ -994,7 +1005,9 @@ x2: .res 172, 0
 .endif
 
 .segment "HEADER"
-.ifdef TURTLE_LIVE
+.ifdef CLUB_LIVE
+.byte "INTERMISSION CLUB    "
+.elseif .defined(TURTLE_LIVE)
 .byte "SUPER TURTLE         "
 .elseif .defined(MUSEUM_LIVE)
 .byte "THE FERRY CHEST      "
@@ -1016,7 +1029,7 @@ x2: .res 172, 0
 .else
 .byte $20
 .endif
-.if .defined(NIGHT_ENTRY) .or .defined(MUSEUM_LIVE) .or .defined(TURTLE_LIVE)
+.if .defined(NIGHT_ENTRY) .or .defined(MUSEUM_LIVE) .or .defined(TURTLE_LIVE) .or .defined(CLUB_LIVE)
 .byte $02
 .else
 .byte $00
@@ -1026,14 +1039,19 @@ x2: .res 172, 0
 .else
 .byte $05
 .endif
-.if .defined(MUSEUM_LIVE) .or .defined(TURTLE_LIVE)
+.if .defined(MUSEUM_LIVE) .or .defined(TURTLE_LIVE) .or .defined(CLUB_LIVE)
 .byte $01
 .elseif .defined(NIGHT_ENTRY)
 .byte $05
 .else
 .byte $00
 .endif
-.byte $01,$00,$00
+.byte $01,$00
+.ifdef CLUB_LIVE
+.byte 1
+.else
+.byte 0
+.endif
 .word 0,0
 .segment "VECTORS"
 .word 0,0,rti_stub,rti_stub,rti_stub

@@ -23,6 +23,9 @@
     lda f:$004212
     and #1
     bne @auto_read
+.ifdef CLUB_LIVE
+.include "club_nmi.inc"
+.endif
 .ifdef TURTLE_LIVE
     ; Single producer for the foreground game service. Each controller
     ; sample is committed after its two bytes. No kernel register or shared

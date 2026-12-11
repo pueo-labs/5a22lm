@@ -71,6 +71,38 @@
     asl a
     asl a
     tay
+.ifdef SINK_RING64
+    ; Softmax vectors stay chronological while physical recent slots wrap.
+    lda a:$001a
+    cmp #RING_SINKS
+    bcc @offset
+    lda a:SEQ_POS
+    cmp #RING_SLOTS
+    bcc @linear
+    sec
+    sbc #(RING_SLOTS-1)
+    clc
+    adc a:$001a
+    sec
+    sbc #RING_SINKS
+    and #(RING_RECENT-1)
+    clc
+    adc #RING_SINKS
+    bra @offset
+@linear:
+    lda a:$001a
+@offset:
+    asl a
+    asl a
+    sta a:$00f0
+    asl a
+    asl a
+    asl a
+    asl a
+    clc
+    adc a:$00f0
+    sta a:$00f0
+.endif
     lda a:$00f0
     clc
     adc a:$00f2

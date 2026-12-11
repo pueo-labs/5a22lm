@@ -238,7 +238,7 @@ const SEATS: [(usize, usize); 10] = [
     (204, 132),
     (227, 121),
 ];
-pub(super) fn check_stage(
+pub(crate) fn check_stage(
     view: &crate::emu::RgbImage,
     late: bool,
     pose: usize,

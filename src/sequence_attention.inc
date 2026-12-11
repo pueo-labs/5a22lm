@@ -9,6 +9,13 @@ SEQ_PREFIX_LEN = $1f4e
 SEQ_IDS   = $1f50
 SEQ_EMB   = $1f80
 
+.ifdef SINK_RING64
+RING_SINKS = 4
+RING_RECENT = 64
+RING_SLOTS = RING_SINKS + RING_RECENT
+.assert (RING_RECENT & (RING_RECENT-1)) = 0, error, "recent ring must be a power of two"
+.endif
+
 .scope sequence_head
 cache_query = SEQ_QUERY
 cache_head = SEQ_HEAD
@@ -24,6 +31,16 @@ cache_head = SEQ_HEAD
     .a16
     .i16
     lda a:SEQ_POS
+.ifdef SINK_RING64
+    cmp #RING_SINKS
+    bcc :+
+    sec
+    sbc #RING_SINKS
+    and #(RING_RECENT-1)
+    clc
+    adc #RING_SINKS
+:
+.endif
     asl a
     asl a
     sta a:$00f0
@@ -52,6 +69,12 @@ cache_head = SEQ_HEAD
 @history:
     .a16
     inc a
+.ifdef SINK_RING64
+    cmp #(RING_SLOTS+1)
+    bcc :+
+    lda #RING_SLOTS
+:
+.endif
     sta a:$0056
     ldx #0
 @save_query:

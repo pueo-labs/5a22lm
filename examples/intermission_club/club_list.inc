@@ -9,6 +9,12 @@ SLOT_EXTENT=9
 .faraddr SAVE
 .word SLOT_STRIDE,SLOT_EXTENT
 .byte 4
+.ifdef CLUB_GAME
+.byte "T4SR",1,7
+.faraddr SAVE+64
+.word 64,33
+.byte 4
+.endif
 .popseg
 .proc read_list
     .a16
@@ -56,6 +62,9 @@ SLOT_EXTENT=9
     and #255
     sta a:HISTORY+2
 @done:
+.ifdef CLUB_GAME
+    jsr read_token_page
+.endif
     rts
 valid:
     phx
@@ -112,6 +121,9 @@ valid:
     lda #0
     sta a:TRACE_N
     jsr store
+.ifdef CLUB_GAME
+    jsr write_token_page
+.endif
     inx
     lda a:GEN
     jsr store
@@ -146,6 +158,9 @@ valid:
 store:
     sta f:SAVE,x
 .ifdef TRACE_STORES
+.ifdef CLUB_GAME
+    jsr trace_token_store
+.else
     phy
     ldy a:TRACE_N
     sta a:$0601,y
@@ -155,6 +170,7 @@ store:
     iny
     sty a:TRACE_N
     ply
+.endif
 .endif
     rts
 .endproc

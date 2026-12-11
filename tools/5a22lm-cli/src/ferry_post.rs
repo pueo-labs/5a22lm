@@ -2,6 +2,8 @@
 use super::*;
 #[path = "ferry_art.rs"]
 mod art;
+#[path = "ferry_long.rs"]
+mod long_route;
 const MARK: &[u8] = b"FERRY-POST-ASSETS\0";
 
 fn lettering(text: &str) -> Vec<u8> {
@@ -16,7 +18,12 @@ fn lettering(text: &str) -> Vec<u8> {
         .collect()
 }
 
-fn install(repo: &Path, rom: &mut [u8], tok: &crate::ref_model::Tokenizer) -> Result<(), String> {
+fn install(
+    repo: &Path,
+    rom: &mut [u8],
+    tok: &crate::ref_model::Tokenizer,
+    long: bool,
+) -> Result<(), String> {
     let (mut data, tiles) = art::build();
     data.extend(&tiles);
     let mut strings = Vec::new();
@@ -32,8 +39,11 @@ fn install(repo: &Path, rom: &mut [u8], tok: &crate::ref_model::Tokenizer) -> Re
         .collect();
     let pattern = format!("TILE_BYTES={}", tiles.len());
     let text = format!("PIECE_BYTES={}", strings.len());
-    let mut bank =
-        crate::rombuild::diagnostic(repo, "examples/ferry_post/desk.s", &[&pattern, &text], MARK)?;
+    let mut flags = vec![pattern.as_str(), text.as_str()];
+    if long {
+        flags.push("FERRY_LONG");
+    }
+    let mut bank = crate::rombuild::diagnostic(repo, "examples/ferry_post/desk.s", &flags, MARK)?;
     let start = bank
         .windows(MARK.len())
         .position(|v| v == MARK)
@@ -72,27 +82,33 @@ pub(crate) fn run(repo: &Path, args: &[String], check: bool) -> Result<String, S
     )?;
     let tok = crate::ref_model::Tokenizer::load(&scratch.path().join("tokenizer.bin"))?;
     let prompt = tok.encode("A", true, false);
+    let long = args.iter().any(|a| a == "--long-reply");
+    let mode = if long {
+        super::saved_replay::Mode::FerryLong
+    } else {
+        super::saved_replay::Mode::Ferry
+    };
+    let version = if long { "4/20-choice" } else { "4/6" };
     let identity = sfc::sha256_bytes(
         format!(
-            "ferry-post/1;Q9-top2-T16;west-east;A;4/6;{};{}",
+            "ferry-post/1;Q9-top2-T16;west-east;A;{version};{};{}",
             receipt.model_sha256, receipt.tok_sha256
         )
         .as_bytes(),
     );
     let pack = layout::from_tables(scratch.path())?;
-    let mut rom = super::saved_replay::image(
-        repo,
-        scratch.path(),
-        &pack,
-        &tok,
-        &prompt,
-        &["SAVED_REPLAY", "FERRY_CARD"],
-        &identity,
-    )?;
-    install(repo, &mut rom, &tok)?;
+    let mut rom =
+        super::saved_replay::image(repo, scratch.path(), &pack, &tok, &prompt, mode, &identity)?;
+    install(repo, &mut rom, &tok, long)?;
     pack.verify_cartridge(&rom, true)?;
     if !check {
-        let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/ferry-post.sfc"));
+        let out = flag_path(args, "--out").unwrap_or_else(|| {
+            repo.join(if long {
+                "build/ferry-long.sfc"
+            } else {
+                "build/ferry-post.sfc"
+            })
+        });
         if out.extension().and_then(|v| v.to_str()) != Some("sfc") {
             return Err("Ferry Post needs a .sfc output".into());
         }
@@ -104,6 +120,9 @@ pub(crate) fn run(repo: &Path, args: &[String], check: bool) -> Result<String, S
         ));
     }
     let core = flag_path(args, "--core").ok_or("ferry-check needs --core")?;
+    if long {
+        return long_route::check(&core, &rom, scratch.path(), &prompt, &tok, args);
+    }
     let mut model = IntTransformer::load(scratch.path())?;
     let mut ids = Vec::new();
     let mut inputs = Vec::new();

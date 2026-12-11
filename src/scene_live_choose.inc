@@ -1,5 +1,12 @@
 ; Called after normalization and all 512 classifier rows. Select a legal
 ; word from the native logits. Ties keep the first token in ROM order.
+.macro scene_word delta
+.ifdef CLUB_GAME
+    lda f:$7e3640+delta,x
+.else
+    lda live_vocab+delta,x
+.endif
+.endmacro
 .proc live_choose
     .a16
     .i16
@@ -15,14 +22,14 @@
     beq @read
     ldx #4
 @read:
-    lda live_vocab,x
+    scene_word 0
     asl
     tay
     lda a:$1800,y
     sta f:$7e3530,x
     eor #$8000
     sta a:$1c02
-    lda live_vocab+2,x
+    scene_word 2
     asl
     tay
     lda a:$1800,y
@@ -31,10 +38,10 @@
     cmp a:$1c02
     beq @first
     bcc @first
-    lda live_vocab+2,x
+    scene_word 2
     bra @emit
 @first:
-    lda live_vocab,x
+    scene_word 0
 @emit:
     sta a:$1c00
     pha

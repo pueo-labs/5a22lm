@@ -8,6 +8,9 @@
     jmp amend
     jmp filed
     jmp dock
+.ifdef FERRY_LONG
+    jmp reply
+.endif
 
 PAGE = $7e3740
 REJECTED = $7e3742
@@ -16,6 +19,7 @@ SHEET = $7e3746
 COLUMNS = $7e3748
 LETTER = $7e374a
 WORD_INDEX = $7e374c
+LONG_IDS = $7e3000
 LIVE_IDS = $7e1f50
 SAVE = $700000
 
@@ -183,6 +187,44 @@ SAVE = $700000
     bra @choose
 .endproc
 
+.ifdef FERRY_LONG
+; Preserve the native sampled winner and the other row in its top-two pair.
+; Both controls consume the same single native LFSR draw.
+.proc reply
+    enter
+    lda f:$7e1c00
+    sta f:$7e3750
+    asl a
+    cmp f:$7e1c04
+    bne @other_is_best
+    lda f:$7e1c08
+    bra @other
+@other_is_best:
+    lda f:$7e1c04
+@other:
+    lsr a
+    sta f:$7e3752
+    lda #10
+    jsr show
+@key:
+    jsr press
+    bit #$0040
+    bne @switch
+    bit #$0080
+    beq @key
+    lda f:$7e3750
+    bra @send
+@switch:
+    lda f:$7e3752
+@send:
+    sta f:$7e1c00
+    sta f:$7e3754
+    lda #5
+    jsr show
+    leave
+.endproc
+.endif
+
 delivered:
     lda #8
     jsr show
@@ -275,6 +317,20 @@ delivered:
     and #$ff
     bne @line
     lda f:SHEET
+.ifdef FERRY_LONG
+    cmp #10
+    bne :+
+    ldy #17*32+2
+    sty VMADD
+    lda f:$7e3750
+    jsr display_piece
+    ldy #21*32+2
+    sty VMADD
+    lda f:$7e3752
+    jsr display_piece
+    bra @visible
+:
+.endif
     cmp #6
     bne @visible
     ldy #22*32+2
@@ -286,7 +342,11 @@ delivered:
 @word:
     lda f:WORD_INDEX
     tax
+.ifdef FERRY_LONG
+    lda f:LONG_IDS,x
+.else
     lda f:LIVE_IDS,x
+.endif
     asl a
     tax
     lda a:pieces,x
@@ -308,7 +368,11 @@ delivered:
     inc a
     inc a
     sta f:WORD_INDEX
+.ifdef FERRY_LONG
+    cmp #40
+.else
     cmp #12
+.endif
     bcc @word
 @visible:
     sep #$20
@@ -322,6 +386,34 @@ delivered:
     sta f:PAGE
     rts
 .endproc
+
+.ifdef FERRY_LONG
+.proc display_piece
+    .a16
+    .i16
+    asl a
+    tax
+    lda a:pieces,x
+    tax
+    lda a:0,x
+    cmp #32
+    bne :+
+    ldx #space_name
+:
+    ldy #28
+@letter:
+    lda a:0,x
+    and #$ff
+    beq @done
+    jsr glyph
+    inx
+    dey
+    bne @letter
+@done:
+    rts
+space_name: .asciiz "SPACE"
+.endproc
+.endif
 
 .proc glyph
     .a16
@@ -338,6 +430,14 @@ delivered:
 .endproc
 
 sheets: .word take, outbound, correction, filing, resume, sailing, choose, closed, posted, back
+.ifdef FERRY_LONG
+    .word choices
+choices: .asciiz "SEND YOUR RADIO REPLY"
+    .asciiz "A   SEND SAMPLED PIECE"
+    .asciiz " "
+    .asciiz "X   SEND OTHER PIECE"
+    .byte 0
+.endif
 take: .asciiz "FERRY POST"
     .asciiz "WEST PIER MAIL BAG"
     .asciiz "RADIO CALL SIGN A"

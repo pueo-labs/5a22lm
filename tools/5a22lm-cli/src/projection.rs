@@ -14,6 +14,8 @@ use std::{fs, path::Path};
 
 #[path = "scene_words.rs"]
 mod scene_words;
+#[path = "club_live.rs"]
+pub(crate) mod club_live;
 #[path = "turtle_live.rs"]
 pub(crate) mod turtle_live;
 #[path = "notice_live.rs"]
@@ -1782,6 +1784,9 @@ pub(crate) fn build_terminal(repo: &Path, args: &[String]) -> Result<String, Str
 
 #[path = "packed_attention.rs"]
 mod packed_attention;
+
+#[path = "context_ring.rs"]
+pub(crate) mod context_ring;
 
 #[path = "ferry_post.rs"]
 pub(crate) mod ferry_post;

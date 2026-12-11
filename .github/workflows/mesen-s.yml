@@ -78,6 +78,7 @@ jobs:
           "$cli" pulse-check --core "$core"
           "$cli" pulse-check --echo --core "$core"
           "$cli" console-bench --suite intermission --core "$core"
+          "$cli" console-bench --suite intermission --fixture-model --core "$core"
           "$cli" console-bench --suite turtle --fixture-model --core "$core"
           "$cli" console-bench --suite turtle --core "$core"
           "$cli" console-bench --suite stage --core "$core"

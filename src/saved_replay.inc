@@ -1,9 +1,12 @@
-; Six-position offline diagnostic. One immutable checkpoint after position 3.
+; The diagnostic and both ferry routes share one checkpoint after position 3.
 ; SRAM: commit word, identity (32), four input IDs and pending ID (10),
-; next sampler state (2), CRC16 (2). Only 48 bytes are used.
+; next sampler state (2), CRC16 (2). The base record uses 48 bytes.
+; Ferry Post adds a route card and delivery receipt in bytes 48 through 55.
 SAVE = $700000
 SAVE_IDENTITY = $0e8000
 SAVE_ROUTE = $7e3700
+LONG_INPUTS = $7e3800
+LONG_STATES = $7e3840
 SAVE_INPUTS = $7e3702
 SAVE_STATES = $7e3710
 SAVE_CRC = $7e3720
@@ -130,7 +133,11 @@ SAVE_CRC = $7e3720
     sta a:SEQ_TOKEN
 @record:
     lda a:SEQ_TOKEN
+.ifdef FERRY_LONG
+    sta f:LONG_INPUTS,x
+.else
     sta f:SAVE_INPUTS,x
+.endif
     rts
 .endproc
 .endif
@@ -157,12 +164,22 @@ SAVE_CRC = $7e3720
     bra @record
 @draw:
     jsr radio_sample
+.ifdef FERRY_LONG
+    lda a:SEQ_POS
+    cmp #4
+    bne @record
+    jsl f:$8f800f
+.endif
 @record:
     lda a:SEQ_POS
     asl a
     tax
     lda f:PULSE_STATE
+.ifdef FERRY_LONG
+    sta f:LONG_STATES,x
+.else
     sta f:SAVE_STATES,x
+.endif
     rts
 .endproc
 
@@ -171,7 +188,7 @@ SAVE_CRC = $7e3720
     .i16
     lda a:SEQ_POS
 .ifdef FERRY_CARD
-    cmp #6
+    cmp #SEQ_COUNT
     bne :+
     jsl f:$8f800c
 :
@@ -202,7 +219,11 @@ SAVE_CRC = $7e3720
     bne @identity
     ldx #0
 @ids:
+.ifdef FERRY_LONG
+    lda f:LONG_INPUTS,x
+.else
     lda f:SAVE_INPUTS,x
+.endif
     sta f:SAVE+34,x
     inx
     inx

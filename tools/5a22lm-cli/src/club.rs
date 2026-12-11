@@ -2,16 +2,20 @@
 use crate::{emu, flag_path, rombuild, scene_tiles, sfc, sound};
 use std::{collections::BTreeMap, path::Path};
 #[path = "club_art.rs"]
-mod art;
+pub(crate) mod art;
 const MARKER: &[u8] = b"INTERMISSION-CLUB-ART\0";
 const A: u16 = 1 << 8;
 const X: u16 = 1 << 9;
 const START: u16 = 1 << 3;
 const SELECT: u16 = 1 << 2;
 const RIGHT: u16 = 1 << 7;
-fn image(repo: &Path, variant: Option<&str>) -> Result<Vec<u8>, String> {
+pub(crate) fn image(repo: &Path, variant: Option<&str>) -> Result<Vec<u8>, String> {
+    let defs: Vec<_> = variant.into_iter().collect();
+    image_with_flags(repo, &defs)
+}
+pub(crate) fn image_with_flags(repo: &Path, defs: &[&str]) -> Result<Vec<u8>, String> {
     let mut flags = vec!["APU_IMAGE_BYTES=1424"];
-    flags.extend(variant);
+    flags.extend_from_slice(defs);
     let mut rom = rombuild::diagnostic(repo, "examples/intermission_club/club.s", &flags, MARKER)?;
     let start = rom
         .windows(MARKER.len())
@@ -127,7 +131,9 @@ fn image(repo: &Path, variant: Option<&str>) -> Result<Vec<u8>, String> {
     }
     sfc::fix_lorom_checksum(&mut rom)?;
     sfc::preflight(&rom)?;
-    sfc::BoardProfile::Intermission.verify(&rom)?;
+    if !defs.contains(&"CLUB_GAME=1") {
+        sfc::BoardProfile::Intermission.verify(&rom)?;
+    }
     Ok(rom)
 }
 fn pad(f: u32, late: bool, prop: bool, hit: bool) -> u16 {
@@ -173,6 +179,26 @@ fn isolation(run: &emu::EmuRun) -> Result<(), String> {
     )
 }
 pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, String> {
+    let live = args.iter().any(|s| s == "--model-on");
+    let fixture = args.iter().any(|s| s == "--fixture-model");
+    if live && fixture {
+        return Err("choose one Intermission model source".into());
+    }
+    if args.iter().any(|s| {
+        s == "--model-sha256" || (!live && matches!(s.as_str(), "--model" | "--tokenizer"))
+    }) {
+        return Err("Intermission uses pinned model and tokenizer paths with --model-on".into());
+    }
+    if args
+        .iter()
+        .any(|s| matches!(s.as_str(), "--auditions" | "--audition-order"))
+        && (!bench || !(live || fixture))
+    {
+        return Err("Intermission auditions need console-bench and a model source".into());
+    }
+    if live || fixture {
+        return crate::projection::club_live::run(repo, args, bench);
+    }
     let rom = image(repo, None)?;
     let digest = sfc::sha256_hex(&rom);
     if !bench {

@@ -11,15 +11,32 @@ fn word(bytes: &[u8], at: usize) -> u16 {
     u16::from_le_bytes([bytes[at], bytes[at + 1]])
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Mode {
+    Diagnostic,
+    Ferry,
+    FerryLong,
+}
+impl Mode {
+    fn configuration(self) -> (u16, &'static [&'static str]) {
+        match self {
+            Self::Diagnostic => (6, &["SAVED_REPLAY"]),
+            Self::Ferry => (6, &["SAVED_REPLAY", "FERRY_CARD"]),
+            Self::FerryLong => (20, &["SAVED_REPLAY", "FERRY_CARD", "FERRY_LONG"]),
+        }
+    }
+}
+
 pub(super) fn image(
     repo: &Path,
     tables: &Path,
     pack: &layout::Packed,
     tok: &crate::ref_model::Tokenizer,
     prompt: &[usize],
-    flags: &'static [&'static str],
+    mode: Mode,
     identity: &[u8; 32],
 ) -> Result<Vec<u8>, String> {
+    let (positions, flags) = mode.configuration();
     let dispatch = crate::tools::dispatch_rows(tok)?;
     let mut rom = forward_image(
         repo,
@@ -28,7 +45,7 @@ pub(super) fn image(
         true,
         &dispatch,
         ForwardMode::CacheReplay {
-            positions: COUNT as u16,
+            positions,
             prompt,
             flags,
         },
@@ -81,7 +98,7 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
         &pack,
         &tok,
         &prompt,
-        &["SAVED_REPLAY"],
+        Mode::Diagnostic,
         &tag(&receipt.model_sha256, &receipt.tok_sha256, 1),
     )?;
     let mut model = IntTransformer::load(scratch.path())?;

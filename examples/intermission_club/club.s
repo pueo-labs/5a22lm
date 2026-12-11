@@ -32,6 +32,12 @@ OBJ_TILE=$74
 OBJ_COLOR=$76
 OBJ_ATTR=$78
 .segment "CODE"
+.ifdef CLUB_GAME
+    jmp reset
+    jmp club_done
+    jmp club_cancel
+    jmp live_choose
+.endif
 .proc reset
     sei
     clc
@@ -99,6 +105,9 @@ OBJ_ATTR=$78
     jsr upload
     rep #$20
     .a16
+.ifdef CLUB_GAME
+    jsr club_wipe
+.endif
     jsr read_list
     jsr change_view
     sep #$20
@@ -112,6 +121,17 @@ OBJ_ATTR=$78
     inc a:FRAME
     jsr flush
     jsr audience
+.ifdef CLUB_GAME
+    lda f:$7e3520
+    cmp #2
+    bne :+
+    lda f:$7e3660
+    cmp #2
+    bcs :+
+    inc a
+    sta f:$7e3660
+:
+.endif
     lda a:PAD
     bit #$2000
     beq @act
@@ -130,6 +150,9 @@ OBJ_ATTR=$78
     stz a:EARLY
     stz a:FILED
     stz a:ACT_AT
+.ifdef CLUB_GAME
+    jsr club_wipe
+.endif
     jsr read_list
     jsr change_view
     jmp @frame
@@ -147,12 +170,29 @@ OBJ_ATTR=$78
     bne @keys
     jsr captions
 @keys:
+.ifdef CLUB_GAME
+    lda a:PAD
+    bit #$4000
+    beq @regular
+    lda a:PHASE
+    cmp #1
+    bne @regular
+    lda a:WAITING
+    bne @regular
+    jsr club_request
+    jmp @frame
+@regular:
+.endif
     lda a:PAD
     bit #$8000
     beq @book
     jsr silence
     stz a:WAITING
     stz a:PHASE
+.ifdef CLUB_GAME
+    lda #0
+    sta f:$7e3520
+.endif
     stz a:EARLY
     stz a:FILED
     jmp @text
@@ -169,6 +209,14 @@ OBJ_ATTR=$78
     lda a:PHASE
     cmp #4
     bne @playing
+.ifdef CLUB_GAME
+    lda a:PAD
+    bit #$0010
+    beq :+
+    jsr club_reprise
+    jmp @frame
+:
+.endif
     lda a:PAD
     bit #$0300
     beq @idle
@@ -232,6 +280,14 @@ OBJ_ATTR=$78
     inc a:EARLY
     bra @text
 @deliver:
+.ifdef CLUB_GAME
+    lda a:PHASE
+    bne :+
+    sta f:$7e3520
+    sta f:$7e352a
+    sta f:$7e352c
+:
+.endif
     inc a:PHASE
     lda a:FRAME
     sta a:ACT_AT
@@ -296,7 +352,13 @@ OBJ_ATTR=$78
     lda #$18
     sta a:$4301
     stx a:$4302
+.ifdef CLUB_GAME
+    ; Assets come from bank 15, except the HUD staged in the low WRAM mirror.
+    lda #$8f
+    sta a:$4304
+.else
     stz a:$4304
+.endif
     sty a:$4305
     lda #1
     sta a:$420b
@@ -415,8 +477,14 @@ OBJ_ATTR=$78
 @done:
     rts
 .endproc
+.ifdef CLUB_GAME
+.include "club_live.inc"
+.endif
 .include "club_show.inc"
 .include "club_list.inc"
+.ifdef CLUB_GAME
+.include "club_archive.inc"
+.endif
 .include "pad_map.inc"
 .include "station_audio.inc"
 rti_stub: rti

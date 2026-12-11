@@ -122,6 +122,7 @@ jobs:
           "$cli" pulse-check --echo --core "$core" --wav "$RUNNER_TEMP/pulse-glass-echo.wav"
           cmp "$RUNNER_TEMP/pulse-glass-echo.wav" docs/audio/pulse-glass-echo.wav
           "$cli" console-bench --suite intermission --core "$core" --capture "$RUNNER_TEMP/intermission-matinee.png" --late-capture "$RUNNER_TEMP/intermission-cabaret.png" --wav "$RUNNER_TEMP/intermission-matinee.wav"
+          "$cli" console-bench --suite intermission --fixture-model --core "$core"
           cmp "$RUNNER_TEMP/intermission-matinee.png" docs/screens/intermission-matinee.png
           cmp "$RUNNER_TEMP/intermission-cabaret.png" docs/screens/intermission-cabaret.png
           cmp "$RUNNER_TEMP/intermission-matinee.wav" docs/audio/intermission-matinee.wav

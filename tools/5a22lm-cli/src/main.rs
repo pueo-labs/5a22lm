@@ -143,6 +143,7 @@ fn dispatch() -> Result<(), String> {
         "voice-duration" => finish("voice-duration",json,voice_duration::study(&repo, &args)),
         "sound-check" => finish("sound-check",json,sound::check_capture(&repo,&flag_path(&args,"--core").ok_or("sound-check needs --core")?,flag_path(&args,"--capture").as_deref())),
         cmd @ ("ferry-post" | "ferry-check") => finish(cmd, json, projection::ferry_post::run(&repo, &args, cmd == "ferry-check")),
+        "context-ring-check" => finish("context-ring-check",json,projection::context_ring::run(&repo,&args)),
         "saved-replay-check" => finish("saved-replay-check", json, projection::saved_replay::run(&repo, &args)),
         "station-head-check" => finish("station-head-check", json, projection::station_head::run(&repo, &args)),
         "action-desk-check" => finish("action-desk-check",json,projection::action_desk(&repo,&args,true)),
@@ -718,8 +719,9 @@ VERBS:
   midnight-check [--language en|ja] [--model-on [--fastrom] [--cutoffs both|probability|gap|neither]] [--core <libretro.so>] [--capture <file.png|file.ppm>] [--json]
   sound-check --core <libretro.so> [--capture <file.wav>]
   build --target action-desk [--station-policy indexed|full|authored]
-  ferry-post [--out <game.sfc>] [--force]
-  ferry-check --core <libretro.so> [--capture <dock.png>]
+  context-ring-check --core <libretro.so>
+  ferry-post [--long-reply] [--out <game.sfc>] [--force]
+  ferry-check [--long-reply] --core <libretro.so> [--capture <dock.png>]
   saved-replay-check --core <libretro.so>
   station-head-check --core <libretro.so>
             Compare closed station rows with the full classifier on stock FastROM.

@@ -322,10 +322,12 @@ impl BoardProfile {
         };
         board_header(&report, name, mode, size, ram_size)?;
         let live_museum = matches!(self, Self::Museum) && size == 9;
+        let live_club = matches!(self, Self::Intermission) && size == 9;
         let version = rom[LOROM_HEADER + 0x1b];
         if &rom[LOROM_HEADER..LOROM_HEADER + 21] != title
             || rom[LOROM_HEADER + 0x1a] != 0
-            || (version != 0 && !(live_museum && version == 1))
+            || (live_club && version != 1)
+            || (version != 0 && !((live_club || live_museum) && version == 1))
         {
             return Err(format!("{name}: wrong cartridge title, maker code or release version"));
         }
@@ -344,6 +346,13 @@ impl BoardProfile {
             return Err(format!("{name}: save layout differs from the selected board at $00:FF90"));
         }
         let mut result = format!("{name}: {capacity} bytes of battery SRAM; {slots} records of {bytes} bytes, stride {spacing}, reserved $70:{start:04X} through $70:{:04X}", end - 1);
+        if live_club {
+            const LIVE_SETS: &[u8] = b"T4SR\x01\x07\x40\x00\x70\x40\x00\x21\x00\x04";
+            if &rom[SAVE_LAYOUT + 14..SAVE_LAYOUT + 28] != LIVE_SETS {
+                return Err("Intermission Club: incorrect live set list layout at $00:FF9E".into());
+            }
+            result.push_str("; four 33-byte live set records, stride 64, reserved $70:0040 through $70:013F");
+        }
         if matches!(self, Self::Museum) {
             let extension = &rom[SAVE_LAYOUT + 14..SAVE_LAYOUT + 28];
             if version == 1 || extension.starts_with(b"T4SR") {
@@ -1013,6 +1022,21 @@ mod tests {
                 assert!(profile.verify(&live).unwrap_err().contains("FFD5"));
                 live[LOROM_HEADER + 0x15] = 0x30;
                 fix_lorom_checksum(&mut live).unwrap();
+                if matches!(profile, BoardProfile::Intermission) {
+                    assert!(profile.verify(&live).unwrap_err().contains("version"));
+                    live[LOROM_HEADER + 0x1b] = 1;
+                    fix_lorom_checksum(&mut live).unwrap();
+                    assert!(profile.verify(&live).unwrap_err().contains("live set list"));
+                    let extension = SAVE_LAYOUT + 14;
+                    live[extension..extension + 14].copy_from_slice(b"T4SR\x01\x07\x40\x00\x70\x40\x00\x21\x00\x04");
+                    for i in 0..14 {
+                        let mut bad = live.clone();
+                        bad[extension + i] ^= 1;
+                        fix_lorom_checksum(&mut bad).unwrap();
+                        assert!(profile.verify(&bad).unwrap_err().contains("live set list"));
+                    }
+                    fix_lorom_checksum(&mut live).unwrap();
+                }
                 profile.verify(&live).unwrap();
                 live[SAVE_LAYOUT + 9] = 8;
                 fix_lorom_checksum(&mut live).unwrap();

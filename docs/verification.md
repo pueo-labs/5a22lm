@@ -668,4 +668,39 @@ Run `ferry-check --core <libretro.so>` with the pinned checkpoint and tokenizer.
 | Stale destination | X at the dock displays the closed-pier refusal. The corrected destination and the saved record remain intact. A structurally paired West Pier state in the battery fails validation even with a previous delivery receipt present. |
 | Delivery ownership | After B returns to the dock, A files the East delivery. Another A and a reboot with A held leave all battery bytes unchanged. The next boot shows the receipt without starting another model turn. |
 
-The game extends the [48-byte ID and sampler checkpoint](#cold-continuation-from-cartridge-sram) with a two-byte versioned route state, its two-byte complement and a four-byte delivery receipt tied to the checkpoint CRC. It allocates 56 bytes total and stores zero KV bytes in SRAM. The six-position radio turn and two post-reset draws cover one correction and delivery. Longer conversations, sixteen post-reset draws and an overflowing context window on both model sizes remain open under #26. This route uses its state card in game code. It does not test whether the model remembers the pier.
+The game extends the [48-byte ID and sampler checkpoint](#cold-continuation-from-cartridge-sram) with a two-byte versioned route state, its two-byte complement and a four-byte delivery receipt tied to the checkpoint CRC. It allocates 56 bytes total and stores zero KV bytes in SRAM. The default six-position radio turn covers one correction and delivery. The [long radio route](#sixteen-tokens-after-power-off) checks sixteen post-reset draws, and the [stock attention ring](#stock-four-sink-attention-ring) exercises a separate overflowing three-turn script. This route uses its state card in game code. It does not test whether the model remembers the pier.
+
+### Sixteen tokens after power-off
+
+Build `ferry-post --long-reply` and open `build/ferry-long.sfc`. File the corrected East Pier order as in the short game. After a power cycle, select Start on the sealed route card. The first new radio draw opens a choice. A sends the sampled piece. X sends the other piece from the same top-two classifier result. One LFSR draw is consumed on either choice. The new token becomes the input for the remaining fifteen draws. B can interrupt reception between pieces. The pier and delivery receipt remain game-owned.
+
+![Snes9x on the first controllable radio reply, offering a space or B](screens/ferry-radio.png)
+
+Run `ferry-check --long-reply --core <libretro.so>`. The capture is the actual reply menu five fields after it first became controllable. It shows sampled ID 410 as SPACE and alternative ID 368 as B. The screenshot can be reproduced with `--capture <new.png>`.
+
+| Choice at the first post-reset draw | Subsequent native token IDs, including the choice |
+| --- | --- |
+| A, keep the sample | 410, 447, 343, 382, 276, 259, 424, 271, 419, 426, 342, 397, 355, 267, 337, 335 |
+| X, send the other piece | 368, 302, 261, 276, 337, 299, 322, 265, 282, 295, 433, 426, 342, 391, 267, 337 |
+
+The filing contains processed IDs 1, 410, 447 and 343, pending ID 269 and sampler state $7138. Four replayed positions and sixteen new draws produce 20 positions, all 6,800 canonical KV bytes, and 512 final Q9 logits. The harness checks each against the Rust integer reference, including all sixteen intermediate LFSR states. The uninterrupted A route and cold A route match. The cold X route changes the subsequent IDs and KV, matches its own reference, and preserves the filed battery bytes.
+
+Both Snes9x and Mesen-S matched the T1/T2 replay. Start is pressed at field 12 of the second boot. The first controllable reply appears at field 2,654. A reaches the dock at field 12,509 and X at 12,526. The uninterrupted A control reaches it at 12,693, including the scripted wait before sailing.
+
+The long game has its own replay identity and ROM SHA-256 `42d398c5c6707ecf2bd9a0f47e6df39adb0b954d1a59b33bcc6c80f542e1acd6`. Its battery still occupies 56 bytes on the 2 KiB board. The default Ferry Post image and the older six-position diagnostic retain their published hashes.
+
+### Stock four-sink attention ring
+
+Run `context-ring-check --core <libretro.so>` with the pinned stock inputs. The Rust builder tokenizes the three authored messages with the stock tokenizer. The cartridge processes the following route on the 65816, consuming each of the first two generated replies as the next input before the next message.
+
+| Turn | Last original position | Native next ID |
+| --- | ---: | ---: |
+| Take the mail bag to West Pier | 28 | 346 |
+| West Pier is closed. Carry the bag to East Pier | 73 | 346 |
+| Which pier takes the bag? | 107 | 436 |
+
+The first two replies occupy positions 29 and 74 in the 108-position stream. The four sinks survive. At the end, positions 44 through 107 fill the 64 recent slots. Original positions 4 through 43 have been physically overwritten in each layer. The verifier compares all 108 native decisions, 23,120 resident KV bytes and all 512 final Q9 logits with the Rust W64+4 forward pass. Full attention over the same input IDs differs in all 512 final logits. These checks establish integer parity for the window policy. The test does not score the semantic correctness of the proposed pier.
+
+Snes9x and Mesen-S each completed the three-turn T1/T2 run in 97,406 emulator fields. The cartridge uses ROM SHA-256 `63c7b67e4a4a9f9785c995532419377aab1a45a4086bc91936b39650dee6cc67`. The check starts from normal core power-on WRAM. The source-only `first_overflow_replaces_slot_four_and_preserves_the_sinks` test seeds 68 synthetic positions, executes the first overwriting position on the Rust 65816 core, and compares all retained bytes and final logits. [Ring layout and bounds](math.md#stock-four-sink-attention-ring)
+
+Together, the long Ferry and ring cartridges cover #26's sixteen-token save criterion on stock and the stock half of the three-turn window-overflow criterion. The two-model sweep at windows 64, 112, 144, 206 and 256, with and without sinks, and the larger model's three-turn native overflow remain outside these receipts. The sixteen-draw game and the 108-position study use separate cartridges.
