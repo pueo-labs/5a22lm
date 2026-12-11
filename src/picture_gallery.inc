@@ -281,20 +281,80 @@ G_MAGIC = $a7
     rts
 .endproc
 
+; X files the print unless the newest postcard already holds it.
+.proc gallery_file
+    .a16
+    .i16
+    jsr gallery_same
+    bcc @save
+    lda #3
+    sta a:G_TAG
+    rts
+@save:
+    jmp gallery_save
+.endproc
+
+; Carry set when the newest postcard already holds this caption, lighting
+; and print, so a second X press does not file an identical card.
+.proc gallery_same
+    .a16
+    .i16
+    lda a:G_DATA+3
+    and #255
+    beq @differs
+    lda a:G_DATA+4
+    and #255
+    cmp a:LENGTH
+    bne @differs
+    lda a:G_DATA+5
+    and #255
+    cmp a:COOL
+    bne @differs
+    ldx #0
+@prompt:
+    cpx a:LENGTH
+    beq @pixels
+    lda a:G_DATA+6,x
+    eor a:DRAFT,x
+    and #255
+    bne @differs
+    inx
+    bra @prompt
+@pixels:
+    ldx #0
+@cell:
+    lda a:G_DATA+70,x
+    eor a:CELLS,x
+    and #255
+    bne @differs
+    inx
+    cpx #192
+    bne @cell
+    sec
+    rts
+@differs:
+    clc
+    rts
+.endproc
+
+; The print fills tile rows 2 to 25. Status and captions use row 1 and the
+; controls row 26, both from column 2, inside a CRT's visible area.
 .proc picture_controls
     .a16
     .i16
-    ldy #26*64+2
+    ldy #26*64+4
     lda a:G_MODE
     bne @album
     ldx #picture_hint
     jsr gallery_text
-    ldy #27*64+2
+    ldy #1*64+4
     lda a:G_TAG
     cmp #1
     beq @saved
     cmp #2
     beq @empty
+    cmp #3
+    beq @same
 .ifdef POSTCARD_TURN
     ldx #turn_hint
     jmp gallery_text
@@ -306,26 +366,12 @@ G_MAGIC = $a7
     bra @label
 @empty:
     ldx #empty_hint
+    bra @label
+@same:
+    ldx #same_hint
 @label:
     jmp gallery_text
 @album:
-    ldx #browse_hint
-    jsr gallery_text
-    ldy #0
-    ldx a:G_OFFSET
-    lda a:G_DATA+4,x
-    and #255
-    sta a:G_KEEP
-@prompt:
-    lda a:G_DATA+6,x
-    and #255
-    jsr put_letter
-    inx
-    dec a:G_KEEP
-    bne @prompt
-    ldy #27*64+2
-    ldx #card_hint
-    jsr gallery_text
     lda a:G_INDEX
     jsr gallery_number
     ldx #of_hint
@@ -333,7 +379,44 @@ G_MAGIC = $a7
     lda a:G_DATA+3
     and #255
     dec a
-    jmp gallery_number
+    jsr gallery_number
+    ldx #browse_hint
+    jsr gallery_text
+    ; The filed caption sits above the card. A caption longer than the 28
+    ; safe columns stops at its last word break that fits.
+    ldx a:G_OFFSET
+    lda a:G_DATA+4,x
+    and #255
+    cmp #29
+    bcc @fits
+    lda #28
+    sta a:G_KEEP
+@space:
+    txa
+    clc
+    adc a:G_KEEP
+    tay
+    lda a:G_DATA+6,y
+    and #255
+    cmp #' '
+    beq @cut
+    dec a:G_KEEP
+    bne @space
+    lda #28
+    bra @fits
+@cut:
+    lda a:G_KEEP
+@fits:
+    sta a:G_KEEP
+    ldy #1*64+4
+@prompt:
+    lda a:G_DATA+6,x
+    and #255
+    jsr put_letter
+    inx
+    dec a:G_KEEP
+    bne @prompt
+    rts
 .endproc
 
 .proc gallery_number
@@ -359,14 +442,14 @@ G_MAGIC = $a7
     rts
 .endproc
 
-picture_hint: .asciiz "START EDIT  X SAVE  Y GALLERY"
+picture_hint: .asciiz "START EDIT X SAVE Y GALLERY"
 .ifdef POSTCARD_TURN
 turn_hint: .asciiz "A POSTCARD TURNTABLE"
 .endif
 saved_hint: .asciiz "POSTCARD SAVED"
 empty_hint: .asciiz "GALLERY EMPTY"
-browse_hint: .asciiz "L NEWER  R OLDER  B RETURN"
-card_hint: .asciiz "CARD "
+same_hint: .asciiz "ALREADY SAVED"
+browse_hint: .asciiz "  L R  B BACK"
 of_hint: .asciiz " OF "
 
 number_names: .word first_number,second_number,third_number

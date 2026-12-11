@@ -289,6 +289,24 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
     if result.wram.get(0x10) != Some(&1) || result.wram.get(0x500..0x500 + CELLS) != Some(&cells) {
         return Err("native picture cells differ from integer model".into());
     }
+    // Start or B on an empty caption leaves the editor and shows a note.
+    for refused in [1 << 3, 1] {
+        let empty = emu::drive_pad(&core, &rom, None, 60, |f| match f {
+            16..=20 => 1 << 3,
+            28..=32 => 1 << 2,
+            40..=44 => refused,
+            _ => 0,
+        })?;
+        if empty.wram.get(0x34..0x36) != Some(&[0, 0]) {
+            return Err("an empty caption left the editor".into());
+        }
+        check_layout(
+            &emu::crop_black(empty.frame.as_ref().ok_or("missing empty editor")?),
+            None,
+            u8::from(score(&fit_lighting(), &features(&prompt)) >= 0),
+            &editor_labels(b"", Some(b"THE CAPTION IS EMPTY")),
+        )?;
+    }
     let frame = emu::crop_black(result.frame.as_ref().ok_or("missing picture frame")?);
     if (frame.width, frame.height) != (256, 224) {
         return Err(format!(
@@ -322,12 +340,34 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
 mod turntable;
 
 fn check_view(frame: &emu::RgbImage, cells: &[u8], cool: u8, turn: bool) -> Result<(), String> {
-    let mut labels = vec![(26, 1, VIEW_HINT)];
-    if turn { labels.push((27, 1, b"A POSTCARD TURNTABLE")); }
+    check_status(frame, cells, cool, turn.then_some(b"A POSTCARD TURNTABLE".as_slice()))
+}
+
+/// The print fills tile rows 2 to 25. The status line sits on row 1 and the
+/// controls on row 26, both from column 2 inside the CRT safe area.
+fn check_status(frame: &emu::RgbImage, cells: &[u8], cool: u8, status: Option<&[u8]>) -> Result<(), String> {
+    let mut labels = vec![(26, 2, VIEW_HINT)];
+    if let Some(text) = status { labels.push((1, 2, text)); }
     check_display(frame, cells, cool, &labels)
 }
 
-const VIEW_HINT: &[u8] = b"START EDIT  X SAVE  Y GALLERY";
+/// Editor lettering from column 2. A caption wraps every 28 letters.
+fn editor_labels<'a>(draft: &'a [u8], note: Option<&'a [u8]>) -> Vec<(usize, usize, &'a [u8])> {
+    let mut labels: Vec<(usize, usize, &[u8])> = vec![
+        (4, 2, b"PICTURE LETTERS"),
+        (8, 2, b"YOUR PROMPT"),
+        (15, 2, b"LETTER"),
+        (15, 10, b"A"),
+        (18, 2, b"LEFT RIGHT   CHOOSE LETTER"),
+        (20, 2, b"A WRITE   B ERASE"),
+        (22, 2, b"SELECT CLEAR   START PRINT"),
+    ];
+    labels.extend(draft.chunks(28).zip(10..).map(|(line, row)| (row, 2, line)));
+    labels.extend(note.map(|text| (24, 2, text)));
+    labels
+}
+
+const VIEW_HINT: &[u8] = b"START EDIT X SAVE Y GALLERY";
 
 fn check_display(
     frame: &emu::RgbImage,

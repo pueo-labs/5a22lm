@@ -73,7 +73,8 @@ impl Art {
         self.rect(x + pos, y + 3, 2, 6, 12);
     }
 }
-pub(super) fn build() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+/// The indexed 256x224 faceplate before it is cut into tiles.
+pub(super) fn canvas(echo: bool) -> Vec<u8> {
     let mut a = Art(vec![1; W * 224]);
     // Oiled wood cheeks; a recessed steel faceplate and anodized screws.
     a.rect(3, 3, 250, 218, 8);
@@ -90,6 +91,10 @@ pub(super) fn build() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     }
     a.text(20, 15, "PULSE DECK", 2, 7);
     a.text(21, 34, "NIGHT FERRY", 1, 12);
+    if echo {
+        // The echo edition names its glass delay beside the score title.
+        a.text(99, 34, "GLASS ECHO", 1, 15);
+    }
     a.rect(16, 47, 151, 20, 0);
     a.rect(18, 49, 147, 16, 1);
     // Backlit crossing: lit ferry windows, pilings and the broken reflections.
@@ -116,7 +121,7 @@ pub(super) fn build() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     a.text(80, 91, "SIXTEENTHS", 1, 5);
     a.rect(15, 101, 227, 38, 1);
     for (i, s) in ["KICK", "BASS", "TICK", "GLASS"].iter().enumerate() {
-        a.text(22, 104 + i * 8, s, 1, if i % 2 == 0 { 6 } else { 14 });
+        a.text(22, 104 + i * 8, s, 1, if i % 2 == 0 { 6 } else { 15 });
     }
     a.rect(17, 148, 221, 1, 3);
     for (x, s) in [(26, "ANSWER"), (106, "QUEUED"), (194, "PIN")] {
@@ -125,6 +130,11 @@ pub(super) fn build() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     a.text(19, 176, "A ANSWER    B ORIGINAL", 1, 7);
     a.text(19, 188, "X PIN BASS  START RESTART", 1, 5);
     a.text(19, 200, "LEFT HOUSE  RIGHT BREAK", 1, 5);
+    a.0
+}
+
+pub(super) fn build(echo: bool) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    let a = Art(canvas(echo));
     let mut palette = Vec::new();
     for [r, g, b] in RGB {
         palette.extend((r | g << 5 | b << 10).to_le_bytes());

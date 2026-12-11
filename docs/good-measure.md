@@ -19,13 +19,14 @@ starts at about 4.33 seconds.
 | When | Controller action |
 | --- | --- |
 | While the take plays | Listen hands-free. X opens or closes the notebook. The picking hand follows the actual notes. |
-| After the last note | A keeps the take. B culls it and starts the alternate riff. Pressing both chooses Cull. |
+| After the last note | A keeps the take. B culls it and starts the alternate riff. Pressing both chooses Cull. The choice waits until you press a button. |
 | With a keeper in the studio | A takes it outside. B culls it and returns to writing. |
 | After the family hears it | A plays the complete keeper again, with a fresh lead-in. B returns home with it. |
 | In either room | Start rests or wakes the musician. Rest stops playback, dims the room and keeps the caption readable. Waking starts the current take from its first note. |
 
-Unattended, an unkept take repeats after 120 quiet video frames. The family
-show starts only when you ask. There are two authored takes, Rain on Tin and
+Unattended, the studio holds the A or B choice after a take and stays quiet.
+Nothing replays on its own. Rest and wake with Start to hear the same take
+again. The family show starts only when you ask. There are two authored takes, Rain on Tin and
 Hollow Oak. Each has twelve steps, nine attacks and three rests. Cold boot
 starts with Rain on Tin and an empty keeper. The cartridge has no SRAM.
 
@@ -43,11 +44,13 @@ Use the repository CLI and the path to a staged SNES libretro core.
 ```
 
 The stock 32 KiB SlowROM cartridge is
-`f6899a51dbab15fbf498669b9c10dd2c4887394cf5431ab0e37b294e6ae9a24d`.
+`aa7b043298f320cbd13dda9c1919598395a4965af2ea5425a974f3ee28f38f44`.
 Snes9x 1.63 and Mesen-S both replayed the studio, family performance and full
 encore. They also exercised an early Keep, Cull with conflicting buttons, an
 alternate take, sleep during a note, waking, returning home with the keeper,
-and two unattended takes. The screenshots come from the Snes9x framebuffer.
+and an unattended studio that holds its choice for 520 frames without
+replaying. Each checked room frame also verifies the footer controls. The
+screenshots come from the Snes9x framebuffer.
 
 The sound CPU owns the time. Timer 0 divides its nominal 8 kHz clock by 125,
 then advances the phrase every 16 ticks. The 65816 sends a venue and take
@@ -79,7 +82,9 @@ leave space or Right to ask the bass to answer. The musician plays the
 whole phrase again. Compare the two versions of Rain on Tin below. Listen
 for the first half of beat three in the second bar, about 2.3 seconds in.
 Once you like a take, press A to keep it and A again to play it outside.
-The family hears the edit you kept.
+With the notebook open after a take, the footer shows the edit keys and,
+on the line below, A KEEP and B TRY ANOTHER. The family hears the edit you
+kept.
 
 [Hear the bass answer](audio/measure-bass-answer.wav) |
 [Hear the same guitarist leave space](audio/measure-leave-space.wav)
@@ -125,9 +130,10 @@ respectively. Both rooms use one DSP voice. The composition build takes
 ```
 
 The 32 KiB composition cartridge has SHA-256
-`890a1bb6090bbb501b287f70f04fe3a18a47f0f7840e279ea81da50a7f8fcb16`.
+`7f0ab4a388564c5bced07aff39b5273f713d429f20531a969f03ca4fadf8290f`.
 Snes9x 1.63 and Mesen-S replayed all twelve combinations of released tune,
-chooser and request. The notebook capture and linked WAVs come from Snes9x. Four diagnostic score substitutions also render each remaining
+chooser and request. Before each edit they also checked the open notebook's
+chooser line and both footer rows. The notebook capture and linked WAVs come from Snes9x. Four diagnostic score substitutions also render each remaining
 held-out motif with both fitted edits. The listener checks the DSP audio
 against every note and rest. Controls try to change a locked note, submit a
 stale revision and play an invalid bass. Zeroing all weights separately tests

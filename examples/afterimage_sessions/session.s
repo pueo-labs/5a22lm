@@ -10,6 +10,7 @@ STEP=$36
 MASK=$38
 FRAME=$3a
 COUNT=$3c
+HINT=$3e
 TRACE=$1000
 .proc reset
     sei
@@ -25,7 +26,7 @@ TRACE=$1000
     plb
     lda #0
     tcd
-    ldx #COUNT
+    ldx #HINT
 @clear:
     stz a:0,x
     dex
@@ -98,9 +99,16 @@ TRACE=$1000
     bit #$1000
     beq @choose
     lda a:BRIEF
-    beq @sample
-    bra @send
+    bne @send
+    ; Start at the selector has no take to replay yet. Say so.
+    lda #1
+    sta a:HINT
+    sep #$20
+    .a8
+    jsr draw
+    jmp @frame
 @choose:
+    .a16
     bit #$0080
     beq @other
     lda #1
@@ -117,6 +125,7 @@ TRACE=$1000
 @send:
     sta a:BRIEF
     stz a:COUNT
+    stz a:HINT
     sep #$20
     .a8
     sta a:$2141
@@ -145,7 +154,7 @@ TRACE=$1000
     lda a:MASK
     cmp #$fe
     beq @first
-    bra @frame
+    jmp @frame
 @first:
     lda a:$2142
 @changed:
@@ -195,7 +204,9 @@ TRACE=$1000
     lda #6
     bra @label
 @ready:
-    lda #0
+    lda a:HINT
+    beq @label
+    lda #7
     bra @label
 @playing:
     lda a:STEP
@@ -278,6 +289,27 @@ TRACE=$1000
     inx
     cpx #8
     bne @stem
+    ; Name the chosen take beside the room title.
+    lda a:BRIEF
+    clc
+    adc #8
+    asl
+    asl
+    asl
+    asl
+    asl
+    tax
+    ldy #0
+    lda #15*32+14
+    sta VMADD
+@take:
+    lda a:labels,x
+    sta VMDATAL
+    inx
+    inx
+    iny
+    cpy #16
+    bne @take
     sep #$20
     .a8
     rts
@@ -290,7 +322,7 @@ rti_stub: rti
 .byte "AFTERIMAGE-ART",0
 palette: .res 32
 backdrop: .res 2048
-labels: .res 7*32
+labels: .res 11*32
 lamp: .res 4
 tiles: .res TILE_BYTES
 .assert tiles + TILE_BYTES <= $ffc0, lderror, "afterimage assets cross header"

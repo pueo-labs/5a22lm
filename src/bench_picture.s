@@ -31,6 +31,7 @@ FULL_N = $38
 SUFFIX_POS = $3a
 SUBJECT_N = $3c
 RIGHT_AT = $3e
+NOTE = $6a
 DRAFT = $0700
 FEATURES = $0400
 CELLS = $0500
@@ -57,6 +58,7 @@ MAP = $0800
     stz NMITIMEN
     stz HDMAEN
     stz a:$0010
+    stz a:NOTE
 .ifdef POSTCARD_TURN
     stz BGMODE
     stz a:T_MODE
@@ -250,7 +252,7 @@ MAP = $0800
     bne @browse
     bit #$0040
     beq @open
-    jsr gallery_save
+    jsr gallery_file
     jmp @display
 @open:
     bit #$4000
@@ -300,13 +302,9 @@ MAP = $0800
     bra @load_card
 @start_editor:
     bit #$1000
-.ifdef POSTCARD_TURN
     bne :+
     jmp @view
 :
-.else
-    beq @view
-.endif
     stz a:G_TAG
     jsr paint_editor
 @edit:
@@ -315,7 +313,7 @@ MAP = $0800
     bit #$1000
     beq @move
     ldx a:LENGTH
-    beq @edit
+    beq @empty_note
     sep #$20
     .a8
     jmp @render
@@ -331,7 +329,7 @@ MAP = $0800
     bit #$8000
     beq @append
     ldx a:LENGTH
-    beq @edit
+    beq @empty_note
     dex
     stx a:LENGTH
     sep #$20
@@ -377,6 +375,14 @@ MAP = $0800
 @refresh:
     jsr paint_editor
     jmp @edit
+@empty_note:
+    .a16
+    ; Start or B on an empty caption explains why nothing happened.
+    lda #1
+    sta a:NOTE
+    jsr paint_editor
+    stz a:NOTE
+    jmp @edit
 .endproc
 
 .proc paint_editor
@@ -404,11 +410,20 @@ MAP = $0800
     jsr put_letter
     bra @letter
 @draft:
+    ; The caption wraps at 28 letters inside the safe columns 2 to 29.
     ldx #0
-    ldy #10*64
+    ldy #10*64+4
 @text:
     cpx a:LENGTH
     bcs @cursor
+    cpx #28
+    bne :+
+    ldy #11*64+4
+:
+    cpx #56
+    bne :+
+    ldy #12*64+4
+:
     lda a:DRAFT,x
     and #255
     jsr put_letter
@@ -432,6 +447,13 @@ MAP = $0800
 @selected:
     jsr put_letter
 @present:
+    lda a:NOTE
+    and #255
+    beq @upload
+    ldx #empty_note
+    ldy #24*64+4
+    jsr gallery_text
+@upload:
     sep #$20
     .a8
     jsr upload_map
@@ -548,6 +570,7 @@ MAP = $0800
 .endif
 alphabet: .byte "ABCDEFGHIJKLMNOPQRSTUVWXYZ "
 space_name: .asciiz "SPACE"
+empty_note: .asciiz "THE CAPTION IS EMPTY"
 labels:
     .word 4*64+4
     .asciiz "PICTURE LETTERS"

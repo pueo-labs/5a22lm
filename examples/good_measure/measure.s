@@ -15,7 +15,6 @@ BOOK=$4c
 EPOCH=$4e
 STEP=$50
 NOTE=$52
-IDLE=$54
 RUNS=$56
 FRAME=$58
 PAD=$5a
@@ -194,8 +193,9 @@ TRACE=$0600             ; last play: 12 pairs of elapsed frame and note ID
     jsr begin
     bra @changed
 @keep:
+    ; After a take the choice waits for A or B. Nothing replays on its own.
     bit #$0080
-    beq @rest
+    beq @paint
     lda a:VENUE
     bne @replay
     lda a:HEARD
@@ -211,15 +211,6 @@ TRACE=$0600             ; last play: 12 pairs of elapsed frame and note ID
 @replay:
     jsr begin
     bra @changed
-@rest:
-    lda a:VENUE
-    ora a:KEEPER
-    bne @paint
-    inc a:IDLE
-    lda a:IDLE
-    cmp #120
-    bcc @paint
-    jsr begin
 @changed:
     lda #1
     sta a:DIRTY
@@ -274,7 +265,6 @@ TRACE=$0600             ; last play: 12 pairs of elapsed frame and note ID
     lda #$ffff
     sta a:STEP
     stz a:POSE
-    stz a:IDLE
     stz a:TRACE_N
     inc a:RUNS
     lda a:FRAME
@@ -556,6 +546,23 @@ TRACE=$0600             ; last play: 12 pairs of elapsed frame and note ID
     ldx #again
 @end:
     jsr line
+    ; With the notebook open after a take, the second footer row keeps the
+    ; way to finish in view. Every other screen leaves it blank.
+    lda #26*32+2
+    sta VMADD
+    ldx #blank
+.ifdef COMPOSITION
+    lda a:SLEEPING
+    ora a:ACTIVE
+    ora a:VENUE
+    ora a:KEEPER
+    bne :+
+    lda a:BOOK
+    beq :+
+    ldx #choose
+:
+.endif
+    jsr line
     sep #$20
     .a8
     lda #15
@@ -612,6 +619,7 @@ watch: .asciiz "X NOTEBOOK   START REST"
 show: .asciiz "A PLAY THE YARD   B CULL"
 again: .asciiz "A PLAY AGAIN   B GO HOME"
 no_sound: .asciiz "SOUND UNIT DID NOT ANSWER"
+blank: .byte 0
 rti_stub: rti
 .byte "TOKENS4SNES-MEASURE",0
 palette: .res 64

@@ -91,6 +91,21 @@ fn image(repo: &Path) -> Result<Vec<u8>, String> {
     sfc::preflight(&rom)?;
     Ok(rom)
 }
+/// Compare a native 128 by 8 caption strip with the original lettering.
+fn caption_at(view: &emu::RgbImage, row: usize, col: usize, caption: &str) -> bool {
+    let line = art::strip(caption);
+    (0..8).all(|y| {
+        (0..128).all(|x| {
+            let pixel = view.rgb[(8 * row + y) * 256 + 8 * col + x];
+            let color = art::PALETTE[usize::from(line[y * 256 + x])];
+            pixel
+                .iter()
+                .zip(color)
+                .all(|(&v, c)| v.abs_diff((c * 255 / 31) as u8) <= 6)
+        })
+    })
+}
+
 fn check_transport(core: &Path, rom: &[u8]) -> Result<(), String> {
     let buttons = |f| match f {
         65..=67 => 1 << 8,
@@ -99,7 +114,7 @@ fn check_transport(core: &Path, rom: &[u8]) -> Result<(), String> {
         290..=292 => 1 << 3,
         _ => 0,
     };
-    let mut labels = Vec::new();
+    let chapters = [1, 1, 2, 2, 2, 2, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5];
     emu::drive_pad_checkpoints(core, rom, buttons, &[61, 158, 185, 279, 300], 0x40, |run| {
         let brief = run.wram[0x34];
         let step = run.wram[0x36];
@@ -121,20 +136,34 @@ fn check_transport(core: &Path, rom: &[u8]) -> Result<(), String> {
         if view.width != 256 || view.height < 168 {
             return Err("bad listening view dimensions".into());
         }
-        let mut label = Vec::new();
-        for y in 160..168 {
-            label.extend_from_slice(&view.rgb[y * 256 + 64..y * 256 + 192]);
+        // The chapter strip follows the reported step, and the take strip
+        // names the brief: EARLY RETURN for A, LATE RETURN for B.
+        let chapter = if mask == 0xfe { 0 } else { chapters[usize::from(step >> 4)] };
+        if !caption_at(&view, 20, 8, art::CAPTIONS[chapter])
+            || !caption_at(&view, 15, 14, art::TAKES[usize::from(brief)])
+        {
+            return Err(format!(
+                "field {} does not show {:?} and take {:?}",
+                run.frames,
+                art::CAPTIONS[chapter],
+                art::TAKES[usize::from(brief)]
+            ));
         }
-        labels.push(label);
         Ok(())
     })?;
-    if labels[0] != labels[2]
-        || labels[0] == labels[1]
-        || labels[1] != labels[3]
-        || labels[3] != labels[4]
-    {
-        return Err("transport did not restore the visible ready and playing labels".into());
-    }
+    // Start at the selector has nothing to replay; it explains A and B.
+    let start = |f| if (40..=42).contains(&f) { 1 << 3 } else { 0 };
+    emu::drive_pad_checkpoints(core, rom, start, &[52], 0x40, |run| {
+        let view = emu::crop_black(run.frame.as_ref().ok_or("missing selector screen")?);
+        if run.wram[0x34] != 0
+            || run.wram[0x38] != 0xfe
+            || !caption_at(&view, 20, 8, art::CAPTIONS[7])
+            || !caption_at(&view, 15, 14, art::TAKES[0])
+        {
+            return Err("Start at the selector gave no visible hint".into());
+        }
+        Ok(())
+    })?;
     Ok(())
 }
 

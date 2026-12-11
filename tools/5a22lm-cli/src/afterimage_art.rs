@@ -2,7 +2,7 @@
 use crate::scene_tiles;
 use std::collections::BTreeMap;
 
-const PALETTE: [[u16; 3]; 16] = [
+pub(super) const PALETTE: [[u16; 3]; 16] = [
     [3, 4, 6],
     [5, 6, 9],
     [7, 8, 12],
@@ -41,6 +41,27 @@ fn text(pixels: &mut [u8], x: usize, y: usize, s: &str, scale: usize, ink: u8) {
         }
     }
 }
+/// Chapter strips 0 to 6, then the Start hint shown at the selector.
+pub(super) const CAPTIONS: [&str; 8] = [
+    "CHOOSE A TAKE",
+    "OPEN WATER",
+    "WINDOW LIGHTS",
+    "BRIDGE BREAK",
+    "THE RETURN",
+    "LAST LIGHTS",
+    "TAKE COMPLETE",
+    "PRESS A OR B FIRST",
+];
+/// The take strip names the brief that is playing or just finished.
+pub(super) const TAKES: [&str; 3] = ["", "EARLY RETURN", "LATE RETURN"];
+
+/// One indexed 128 by 8 caption strip, as the cartridge draws it.
+pub(super) fn strip(caption: &str) -> Vec<u8> {
+    let mut line = vec![2; 256 * 8];
+    text(&mut line, 1, 1, caption, 1, 9);
+    line
+}
+
 pub(super) fn build() -> (Vec<u8>, usize) {
     let mut scene = vec![1u8; 256 * 224];
     for y in 0..224 {
@@ -135,17 +156,8 @@ pub(super) fn build() -> (Vec<u8>, usize) {
         payload.extend((r | g << 5 | b << 10).to_le_bytes());
     }
     payload.extend(map);
-    for caption in [
-        "CHOOSE A TAKE",
-        "OPEN WATER",
-        "WINDOW LIGHTS",
-        "BRIDGE BREAK",
-        "THE RETURN",
-        "LAST LIGHTS",
-        "TAKE COMPLETE",
-    ] {
-        let mut line = vec![2; 256 * 8];
-        text(&mut line, 1, 1, caption, 1, 9);
+    for caption in CAPTIONS.iter().chain(&TAKES) {
+        let line = strip(caption);
         for x in 0..16 {
             payload.extend(
                 scene_tiles::tile_id(&mut ids, &mut tiles, |u, v| line[256 * v + u], x, 0)

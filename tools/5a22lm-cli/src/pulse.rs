@@ -198,7 +198,7 @@ pub(crate) fn put(rom: &mut [u8], marker: &[u8], payload: &[u8]) -> Result<(), S
 }
 fn image(repo: &Path, echo: bool) -> Result<(Vec<u8>, usize), String> {
     let apu = bank(echo)?;
-    let (mut gfx, map, tiles) = art::build();
+    let (mut gfx, map, tiles) = art::build(echo);
     let size = format!("APU_IMAGE_BYTES={}", apu.len());
     let count = format!("TILE_BYTES={}", tiles.len());
     let mut rom = rombuild::diagnostic(repo, "examples/pulse_deck/deck.s", &[&size, &count], ART)?;
@@ -262,7 +262,7 @@ fn check_echo(args: &[String], rom: &[u8], digest: &str) -> Result<String, Strin
     let core = flag_path(args, "--core").ok_or("pulse-check needs --core")?;
     let fields = 175usize;
     let capture = flag_path(args, "--capture");
-    let views = if capture.is_some() { &[100][..] } else { &[] };
+    let views = &[100][..];
     let (performance, wet) = emu::drive_audio_views(&core, rom, fields as u32, |_| 0, views)?;
     let (steps, sampled) = events(&performance)?;
     let boot = fields
@@ -359,8 +359,9 @@ fn check_echo(args: &[String], rom: &[u8], digest: &str) -> Result<String, Strin
             "unexpected glass echo delay {lag} pairs versus {nominal}, waveform correlation {agreement:.5} versus {immediate:.5} immediate"
         ));
     }
+    let (_, frame) = wet.views.first().ok_or("missing echo performance screen")?;
+    verify_faceplate(&emu::crop_black(frame), true)?;
     if let Some(path) = capture {
-        let (_, frame) = wet.views.first().ok_or("missing echo performance screen")?;
         scene_tiles::publish_capture(&emu::crop_black(frame), &path)?;
     }
     if let Some(path) = flag_path(args, "--wav") {
@@ -457,6 +458,24 @@ fn audible_downbeat(pcm: &[[i16; 2]]) -> bool {
     })
 }
 
+/// The title strip, including the echo edition's GLASS ECHO label, and the
+/// part names must match the original faceplate pixel for pixel.
+fn verify_faceplate(view: &emu::RgbImage, echo: bool) -> Result<(), String> {
+    let art = art::canvas(echo);
+    for (y, xs) in [(32..42, 16..170), (102..136, 16..72)] {
+        for y in y {
+            for x in xs.clone() {
+                let pixel = view.rgb[y * 256 + x];
+                let color = art::RGB[usize::from(art[y * 256 + x])];
+                if pixel.iter().zip(color).any(|(&v, c)| v.abs_diff((c * 255 / 31) as u8) > 6) {
+                    return Err(format!("Pulse Deck faceplate differs at {x},{y}, echo={echo}"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn verify_hud(view: &emu::RgbImage, mode: u8, pending: bool, pin: bool) -> Result<(), String> {
     if (view.width, view.height) != (256, 224) {
         return Err("Pulse Deck needs a 256 by 224 native view".into());
@@ -531,8 +550,8 @@ fn check_game(args: &[String], rom: &[u8], aram: usize, digest: &str) -> Result<
         460..=462 => 1 << 3,
         _ => 0,
     };
-    let (run, edited) = emu::drive_audio_views(&core, rom, 590, route, &[90, 148, 325])?;
-    if edited.views.len() != 3 {
+    let (run, edited) = emu::drive_audio_views(&core, rom, 590, route, &[90, 148, 325, 589])?;
+    if edited.views.len() != 4 {
         return Err("missing performance screen checkpoint".into());
     }
     let (steps, sampled) = events(&run)?;
@@ -564,6 +583,7 @@ fn check_game(args: &[String], rom: &[u8], aram: usize, digest: &str) -> Result<
     if rewind != 1 {
         return Err(format!("expected one boundary restart, got {rewind}"));
     }
+
     let compare = |lo, hi| differences(&edited, &baseline, lo, hi, 0);
     let boot = 590usize
         .checked_sub(sampled)
@@ -592,10 +612,26 @@ fn check_game(args: &[String], rom: &[u8], aram: usize, digest: &str) -> Result<
         edited
             .views
             .iter()
-            .zip([(0, true, true), (1, false, true), (0, true, false)])
+            .zip([(0, true, true), (1, false, true), (0, true, false), (0, false, false)])
     {
         verify_hud(&emu::crop_black(frame), mode, pending, pin)?;
     }
+    verify_faceplate(&emu::crop_black(&edited.views[1].1), false)?;
+    // With no other edit waiting, Start alone lights QUEUED at once and the
+    // lamp goes out when the restarted bar one sounds.
+    let (restart_run, restart_views) =
+        emu::drive_audio_views(&core, rom, 240, |f| if (70..=72).contains(&f) { 1 << 3 } else { 0 }, &[76, 236])?;
+    let (restart_steps, restart_sampled) = events(&restart_run)?;
+    let restart_boot = 240usize.checked_sub(restart_sampled).ok_or("game clock leads the emulator")?;
+    let bar_one = restart_steps
+        .iter()
+        .find(|&&(f, step, _)| f + restart_boot > 76 && step == 0)
+        .map(|&(f, _, _)| f + restart_boot);
+    if restart_views.views.len() != 2 || !bar_one.is_some_and(|f| f < 234) {
+        return Err(format!("Start did not restart at the next bar one: {bar_one:?}"));
+    }
+    verify_hud(&emu::crop_black(&restart_views.views[0].1), 0, true, false)?;
+    verify_hud(&emu::crop_black(&restart_views.views[1].1), 0, false, false)?;
     let genres = |frame| match frame {
         65..=68 => 1 << 7,   // Right: breakbeat
         200..=203 => 1 << 6, // Left: house
@@ -667,7 +703,7 @@ fn check_game(args: &[String], rom: &[u8], aram: usize, digest: &str) -> Result<
     if let Some(path) = flag_path(args, "--wav") {
         sound::publish_wav(&edited, &path)?;
     }
-    Ok(format!("Super Pulse Deck {digest}, {aram} ARAM bytes, {} successive SPC steps, commits {commits:?}, pinned/undone/open stereo differences {locked:?}/{undo:?}/{unlocked:?}, one bar-boundary restart, breakbeat differences {genre_diff:?}, {beats} audible downbeats spanning edits, cancelled edit, six native HUDs and all 128 steps through natural wrap.",steps.len()))
+    Ok(format!("Super Pulse Deck {digest}, {aram} ARAM bytes, {} successive SPC steps, commits {commits:?}, pinned/undone/open stereo differences {locked:?}/{undo:?}/{unlocked:?}, one bar-boundary restart, breakbeat differences {genre_diff:?}, {beats} audible downbeats spanning edits, cancelled edit, nine native HUDs including a queued restart and all 128 steps through natural wrap.",steps.len()))
 }
 
 #[cfg(test)]
@@ -676,7 +712,7 @@ mod tests {
     #[test]
     fn oversized_sample_bank_cannot_overlap_the_stock_header() {
         let repo = rombuild::repo_root_from_manifest();
-        let (_, _, tiles) = art::build();
+        let (_, _, tiles) = art::build(true);
         let count = format!("TILE_BYTES={}", tiles.len());
         let error = rombuild::diagnostic(
             &repo,
