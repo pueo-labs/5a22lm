@@ -49,7 +49,11 @@ READY = $0010
 .else
     jsr read_case
 .endif
-    stz a:LAST_PAD
+    rep #$20
+    .a16
+    ; A button held through power-on is not a press until it is released.
+    lda #$ffff
+    sta a:LAST_PAD
     sep #$20
     .a8
     lda #$8f

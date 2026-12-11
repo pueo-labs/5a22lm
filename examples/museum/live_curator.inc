@@ -101,6 +101,8 @@ LIVE_KIT = $7e35c0
     sta f:$7e3204
     lda #$2100
     tcd
+    phk
+    plb
     sep #$20
     .a8
     lda #$81
@@ -134,6 +136,10 @@ live_done:
     lda #2
 live_restore:
     sta f:LIVE_RENDER
+    ; The inference banks may leave any data bank. NMITIMEN is an absolute
+    ; store, so restore the program bank before touching it.
+    phk
+    plb
     sep #$20
     .a8
     lda #1
@@ -141,8 +147,6 @@ live_restore:
     rep #$30
     .a16
     .i16
-    phk
-    plb
     lda f:LIVE_STACK
     tcs
     lda #$1200

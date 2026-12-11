@@ -1048,7 +1048,12 @@ resume_night:
     jml f:$008000
 .endif
 abort_night:
+    ; Return through the same mirror the reset used to enter bank 15.
+.ifdef FASTPATH
+    jml f:$8f8006
+.else
     jml f:$0f8006
+.endif
 .endif
 layer_body = reset::body
 .ifdef SCORE_PHRASES

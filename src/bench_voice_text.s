@@ -51,8 +51,9 @@ FONT = PORTRAIT_BYTES/32-27
     dex
     dex
     bpl @clear
-    stz a:PAD
+    ; A button held through power-on is not a press until it is released.
     lda #$ffff
+    sta a:PAD
     sta a:OLD_CURSOR
     stz a:DIRTY
     stz a:TICKS

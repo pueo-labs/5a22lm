@@ -58,7 +58,7 @@ struct Key {
     m16: bool,
     x16: bool,
     pbr: u8,
-    calls: Vec<(usize, u8)>,
+    calls: Vec<(usize, u8, usize)>,
     flags: Vec<(bool, bool)>,
 }
 
@@ -260,7 +260,7 @@ pub(super) fn check(rom: &[u8], reset: u16) -> Result<Outcome, String> {
         let mut flags = key.flags.clone();
         let mut calls = key.calls.clone();
         let fall = i + len;
-        let mut go = |at: usize, pbr: u8, m16: bool, x16: bool, calls: Vec<(usize, u8)>, flags: Vec<(bool, bool)>, f: Facts| {
+        let mut go = |at: usize, pbr: u8, m16: bool, x16: bool, calls: Vec<(usize, u8, usize)>, flags: Vec<(bool, bool)>, f: Facts| {
             work.push((Key { at, m16, x16, pbr, calls, flags }, f));
         };
         let jump = |bank: u8, addr: u16| file_of(rom, bank, addr);
@@ -280,7 +280,7 @@ pub(super) fn check(rom: &[u8], reset: u16) -> Result<Outcome, String> {
                 }
             },
             0x60 | 0x6B => {
-                if let Some((ret, bank)) = calls.pop() {
+                if let Some((ret, bank, _)) = calls.pop() {
                     go(ret, bank, m16, x16, calls, flags, Facts { a: None, word: None, ..next });
                 }
             }
@@ -289,8 +289,10 @@ pub(super) fn check(rom: &[u8], reset: u16) -> Result<Outcome, String> {
                 if calls.len() >= CALL_DEPTH {
                     return Ok(Outcome::NotChecked(format!("reset calls nest deeper than {CALL_DEPTH} at {}", bus_of_file(i))));
                 }
-                if let Some(to) = jump(bank, operand16()) {
-                    calls.push((fall, key.pbr));
+                // A call back into a routine already on the call stack
+                // repeats states this walk has already reached.
+                if let Some(to) = jump(bank, operand16()).filter(|&to| calls.iter().all(|c| c.2 != to) && to != start) {
+                    calls.push((fall, key.pbr, to));
                     go(to, bank, m16, x16, calls, flags, Facts { a: None, word: None, pushed: None, ..next });
                 }
             }

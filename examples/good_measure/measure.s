@@ -51,6 +51,9 @@ TRACE=$0600             ; last play: 12 pairs of elapsed frame and note ID
     dex
     dex
     bpl @clear
+    ; A button held through power-on is not a press until it is released.
+    lda #$ffff
+    sta a:LAST_PAD
 .ifdef COMPOSITION
     lda #255
     sta a:EDIT

@@ -71,8 +71,10 @@ MAP = $0800
     stz a:T_PROBES
 .endif
     jsr gallery_init
-    ldx #0
+    ; A button held through power-on is not a press until it is released.
+    ldx #$ffff
     stx a:LAST_PAD
+    ldx #0
     stx a:CURSOR
 @copy_prompt:
     lda prompt,x
@@ -171,6 +173,37 @@ MAP = $0800
     jsr picture_controls
     sep #$20
     .a8
+    ; A picture already on screen keeps its mode, tiles and font. Only the
+    ; palette and map change, and both go in during one VBlank, so the next
+    ; picture replaces the last without a blank frame between them.
+    lda a:$0010
+    beq @cold
+.ifdef POSTCARD_TURN
+    lda a:T_MODE
+    bne @cold
+.endif
+@live_visible:
+    lda a:$4212
+    bmi @live_visible
+@live_blank:
+    lda a:$4212
+    bpl @live_blank
+    stz CGADD
+    ldx #0
+    lda a:COOL
+    beq @live_colors
+    ldx #8
+@live_colors:
+    lda palette,x
+    sta CGDATA
+    inx
+    txa
+    and #7
+    bne @live_colors
+    stz a:$0010
+    jsr upload_map
+    jmp @shown
+@cold:
     lda #$8f
     sta INIDISP
     stz BGMODE
@@ -228,6 +261,7 @@ MAP = $0800
     cpx #432
     bne @font
     jsr upload_map
+@shown:
     lda #1
     sta a:$0010
     sta NMITIMEN

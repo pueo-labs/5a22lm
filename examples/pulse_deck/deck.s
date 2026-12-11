@@ -42,6 +42,9 @@ TRACE=$1000
     dex
     dex
     bpl @clear
+    ; A button held through power-on is not a press until it is released.
+    lda #$ffff
+    sta a:LAST_PAD
     lda #$ff
     sta a:STEP
     sep #$20

@@ -51,6 +51,7 @@ RADIO_FONT_WORD = $4000
     .a16
     sep #$20
     .a8
+    vblank_edge
     lda #$80
     sta INIDISP
     stz HDMAEN
@@ -90,8 +91,7 @@ RADIO_FONT_WORD = $4000
     ldy #$2400+14*32+2
     ldx #card_hold
     jsr card_line
-    lda #15
-    sta INIDISP
+    show_in_vblank 15
     rep #$20
     .a16
     rts
@@ -173,6 +173,8 @@ RADIO_FONT_WORD = $4000
     sta f:$7e3204
     lda #$2100
     tcd
+    phk
+    plb
     sep #$20
     .a8
     lda #$81
@@ -198,17 +200,20 @@ comet_done:
     lda #2
 comet_restore:
     sta f:LIVE_FINISHED
+    ; The inference banks may leave any data bank. NMITIMEN is an absolute
+    ; store, so restore the program bank before touching it.
+    phk
+    plb
     sep #$20
     .a8
     lda #1
     sta NMITIMEN
+    vblank_edge
     lda #$80
     sta INIDISP
     rep #$30
     .a16
     .i16
-    phk
-    plb
     lda f:LIVE_STACK
     tcs
     lda #0
@@ -273,8 +278,7 @@ comet_restore:
     jsr chart_line
     sep #$20
     .a8
-    lda #15
-    sta INIDISP
+    show_in_vblank 15
     rep #$20
     .a16
     rts

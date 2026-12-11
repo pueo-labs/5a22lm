@@ -14,9 +14,9 @@ The controls below were read from the 65816 input code. Emulator waits come from
 
 ## Before you start
 
-- **Buttons act on a fresh press.** Holding a button does not repeat it. Comet Dispatch's Y magnifier and TURTLE's walking use held buttons. Ferry Post reads the buttons held at a press after all buttons were released.
+- **Buttons act on a fresh press.** Holding a button does not repeat it. Comet Dispatch's Y magnifier and TURTLE's walking use held buttons. Ferry Post reads the buttons held at a press after all buttons were released. A button held while the console powers on counts only after it is released and pressed again.
 - **Only controller 1 is read.**
-- **On-screen "LR" means the D-pad.** Intermission Club uses "LR" for D-pad Left and Right. Notice Board and TURTLE spell out LEFT RIGHT. Intermission's set list also uses the R shoulder button for a reprise.
+- **A left and right pointer pair means the D-pad.** Intermission Club draws a left pointer and a right pointer before its paging and choice prompts for D-pad Left and Right. Notice Board and TURTLE spell out LEFT RIGHT. Intermission's set list also uses the R shoulder button for a reprise.
 - **B cancels inference on a fresh press.** If B was already held when the model started, release it and press it again.
 - **To replay a battery game from the beginning,** erase its save file on the flash cartridge.
 

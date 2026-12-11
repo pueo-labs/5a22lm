@@ -126,7 +126,9 @@ unknown: .asciiz "NO SUCH POSTING"
     stz z:FILED
     stz z:MAP_READY
     stz z:UPLOAD_PEAK
-    stz z:PREVIOUS
+    ; A button held through power-on is not a press until it is released.
+    lda #$ffff
+    sta z:PREVIOUS
     sep #$20
     .a8
     lda #$8f

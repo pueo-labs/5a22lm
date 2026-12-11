@@ -47,7 +47,9 @@ MAP = $0800
     tcd
     phk
     plb
-    stz a:LAST_PAD
+    ; A button held through power-on is not a press until it is released.
+    lda #$ffff
+    sta a:LAST_PAD
     stz a:PAINT_EDGE
     stz a:$0010
     stz a:ACTIVE_PEAK

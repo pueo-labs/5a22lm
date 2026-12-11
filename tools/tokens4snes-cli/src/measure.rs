@@ -45,6 +45,9 @@ fn bank(model: Option<&policy::Model>) -> Result<Vec<u8>, String> {
     } else {
         sound::assemble(base)?
     };
+    if bytes.len() > 0x110 {
+        return Err(format!("measure driver is {} bytes and overlaps its take table at $0310", bytes.len()));
+    }
     bytes.resize(0x160, 0);
     for (i, notes) in TAKES.iter().enumerate() {
         let begin = 0x110 + i * 16;

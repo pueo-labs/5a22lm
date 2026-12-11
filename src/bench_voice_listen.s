@@ -31,7 +31,9 @@ KANA = FONT+27
     tcd
     phk
     plb
-    stz a:PAD
+    ; A button held through power-on is not a press until it is released.
+    lda #$ffff
+    sta a:PAD
     stz a:PICK
     stz a:POLICY
     stz a:COUNT

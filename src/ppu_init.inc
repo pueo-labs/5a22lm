@@ -36,3 +36,31 @@
     pla
     plp
 .endmacro
+
+; Wait for the start of the next VBlank, so a forced blank that follows
+; begins on a frame boundary instead of tearing the visible frame. A is
+; 8-bit and the data bank is a system bank. Clobbers A.
+.macro vblank_edge
+    .local visible, blank
+visible:
+    lda a:$4212
+    bmi visible
+blank:
+    lda a:$4212
+    bpl blank
+.endmacro
+
+; Turn the display on at `level` inside a VBlank. Work that finished
+; within the current VBlank shows at once; otherwise the screen stays
+; blank to the next VBlank, so no frame is drawn half blank. A is 8-bit.
+.macro show_in_vblank level
+    .local wait, on
+    lda a:$4212
+    bmi on
+wait:
+    lda a:$4212
+    bpl wait
+on:
+    lda #level
+    sta INIDISP
+.endmacro

@@ -45,6 +45,10 @@ pub(crate) fn assemble(text: &str) -> Result<Vec<u8>, String> {
             ("setc", None) if operands.is_empty() => code.push(0x80),
             ("sbc", Some(("a", dp))) => code.extend([0xa4, byte(dp)?]),
             ("inc", None) => code.extend([0xab, byte(operands)?]),
+            ("mov", Some(("a", imm))) if imm.starts_with('#') => code.extend([0xe8, byte(&imm[1..])?]),
+            ("mov", Some(("y", imm))) if imm.starts_with('#') => code.extend([0x8d, byte(&imm[1..])?]),
+            // MOVW dp,YA stores A at dp and then Y at dp+1.
+            ("movw", Some((dp, "ya"))) => code.extend([0xda, byte(dp)?]),
             ("mov", Some(("x", dp))) => code.extend([0xf8, byte(dp)?]),
             ("mov", Some(("a", indexed))) if indexed.ends_with("+x") => {
                 let address = indexed
@@ -102,6 +106,9 @@ const MARKER: &[u8] = b"TOKENS4SNES-AUDIO\0";
 pub(crate) fn install(repo: &Path, rom: &mut [u8]) -> Result<(), String> {
     let raw = crate::sfc::read_capped(&repo.join("src/audio/station.spcasm"), 16384)?;
     let driver = assemble(std::str::from_utf8(&raw).map_err(|e| e.to_string())?)?;
+    if driver.len() > 256 {
+        return Err(format!("station driver is {} bytes and overlaps the directory at $0300", driver.len()));
+    }
     let at = rom
         .windows(MARKER.len())
         .position(|w| w == MARKER)
@@ -306,6 +313,66 @@ mod tests {
             "foo:\nfoo:\nclrp",
         ] {
             assert!(assemble(src).is_err());
+        }
+    }
+
+    /// DSP register writes in program order, read as the subset this
+    /// assembler emits: `MOV $F2,#reg` then `MOV $F3,#value` or `MOV $F3,A`,
+    /// and `MOVW $F2,YA` after `MOV A,#` and `MOV Y,#`.
+    fn dsp_writes(code: &[u8]) -> Vec<(u8, u8)> {
+        let (mut i, mut a, mut y, mut reg) = (0, None, None, None);
+        let mut writes = Vec::new();
+        while i < code.len() {
+            let op = code[i];
+            let len = match op {
+                0x6f | 0x20 | 0x80 => 1,
+                0x3f | 0xf5 | 0x8f => 3,
+                _ => 2,
+            };
+            match (op, code.get(i + 1..i + len)) {
+                (0xe8, Some(&[v])) => a = Some(v),
+                (0x8d, Some(&[v])) => y = Some(v),
+                (0x8f, Some(&[r, 0xf2])) => reg = Some(r),
+                (0x8f, Some(&[v, 0xf3])) => writes.push((reg.unwrap(), v)),
+                (0xc4, Some(&[0xf3])) => writes.push((reg.unwrap(), a.unwrap_or(0xee))),
+                (0xda, Some(&[0xf2])) => {
+                    reg = a;
+                    writes.push((a.unwrap(), y.unwrap()));
+                }
+                (0xe4 | 0xf5, _) => a = None,
+                _ => {}
+            }
+            i += len;
+        }
+        writes
+    }
+
+    /// FLG keeps echo writes off first. EVOL left and right and EDL are zero
+    /// before any voice is keyed on.
+    fn echo_is_quiet_before_key_on(name: &str, code: &[u8]) {
+        let writes = dsp_writes(code);
+        let kon = writes.iter().position(|&(r, _)| r == 0x4c).unwrap_or(writes.len());
+        assert_eq!(writes.first(), Some(&(0x6c, 0x20)), "{name}: FLG is not the first DSP write");
+        for reg in [0x2c, 0x3c, 0x7d] {
+            let at = writes.iter().position(|&(r, _)| r == reg);
+            assert!(at.is_some_and(|at| at < kon), "{name}: DSP ${reg:02x} is not written before KON");
+            assert_eq!(writes[at.unwrap()].1, 0, "{name}: DSP ${reg:02x}");
+        }
+    }
+
+    #[test]
+    fn every_driver_silences_power_on_echo_before_keying() {
+        for (name, src) in [
+            ("station", include_str!("../../../src/audio/station.spcasm")),
+            ("measure", include_str!("../../../src/audio/measure.spcasm")),
+            ("voice_init", include_str!("../../../src/audio/voice_init.spcasm")),
+            ("voice_units", include_str!("../../../src/audio/voice_units.spcasm")),
+        ] {
+            echo_is_quiet_before_key_on(name, &assemble(src).unwrap());
+        }
+        for echo in [false, true] {
+            let bank = crate::pulse::bank(echo).unwrap();
+            echo_is_quiet_before_key_on("pulse setup", &bank[0x100..0x200]);
         }
     }
 }

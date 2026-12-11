@@ -28,8 +28,10 @@
 .else
     jsr station_screen
 .endif
-    stz a:$12
-    stz a:$13
+    ; A button held through power-on is not a press until it is released.
+    lda #$ff
+    sta a:$12
+    sta a:$13
     stz a:$14
     stz a:$15
 .ifndef VOICE_PORTRAIT

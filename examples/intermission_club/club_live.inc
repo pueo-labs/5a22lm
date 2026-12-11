@@ -181,6 +181,8 @@ zero: .byte 0
     sta f:$7e3204
     lda #$2100
     tcd
+    phk
+    plb
     sep #$20
     .a8
     lda #$81
@@ -205,6 +207,10 @@ club_done:
     lda #2
 club_restore:
     sta f:LIVE_FINISHED
+    ; The inference banks may leave any data bank. NMITIMEN is an absolute
+    ; store, so restore the program bank before touching it.
+    phk
+    plb
     sep #$20
     .a8
     lda #1
@@ -214,8 +220,6 @@ club_restore:
     rep #$30
     .a16
     .i16
-    phk
-    plb
     lda f:LIVE_STACK
     tcs
     lda #0
@@ -346,7 +350,7 @@ club_reprise:
     jmp club_present
 @none:
     rts
-club_book_keys: .byte "LR PAGES  "
+club_book_keys: .byte "[] PAGES  "
 club_one_keys: .asciiz "R REPRISE  B BACK"
 .ifdef CLUB_LONG
 club_offer: .asciiz "A HOUSE  Y LONG TAG  B FOLD"

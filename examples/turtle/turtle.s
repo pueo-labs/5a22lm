@@ -53,6 +53,9 @@ ARRIVAL=$70
     dex
     dex
     bpl @clear
+    ; A button held through power-on is not a press until it is released.
+    lda #$ffff
+    sta a:LAST_PAD
     lda #24
     sta a:POS
     jsr read_journal

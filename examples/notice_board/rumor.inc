@@ -120,6 +120,8 @@ LIVE_GAME = $7e3580
     sta f:$7e3204
     lda #$2100
     tcd
+    phk
+    plb
     sep #$20
     .a8
     lda #$81
