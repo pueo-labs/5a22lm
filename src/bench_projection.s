@@ -4,6 +4,7 @@
 .p816
 .smart
 .include "hw.inc"
+.include "ppu_init.inc"
 .ifdef STATION_PLAY
 .include "station_play_layout.inc"
 .endif
@@ -750,6 +751,7 @@ body:
     stz a:$0021
     lda #$80
     sta a:$2100
+    ppu_quiet
 .ifdef DISPLAY
     lda #1
     sta a:$2105

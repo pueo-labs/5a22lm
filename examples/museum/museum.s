@@ -3,6 +3,7 @@
 .p816
 .smart
 .include "hw.inc"
+.include "ppu_init.inc"
 .segment "CODE"
 .ifdef MUSEUM_GAME
     jmp reset
@@ -53,15 +54,11 @@ READY = $0010
     .a8
     lda #$8f
     sta INIDISP
+    ppu_quiet
     stz NMITIMEN
     stz HDMAEN
     stz a:READY
-    stz SETINI
-    stz MOSAIC
-    stz CGWSEL
-    stz CGADSUB
     stz TS
-    stz TMW
     stz BG1SC
     lda #1
     sta BGMODE

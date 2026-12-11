@@ -1,6 +1,7 @@
 .p816
 .smart
 .include "hw.inc"
+.include "ppu_init.inc"
 .segment "CODE"
 LAST_PAD=$30
 MAP=$0800
@@ -47,13 +48,10 @@ TRACE=$1000
     .a8
     lda #$80
     sta INIDISP
+    ppu_quiet
     stz NMITIMEN
     stz HDMAEN
-    stz SETINI
-    stz MOSAIC
     stz TS
-    stz CGWSEL
-    stz CGADSUB
     jsr install_station_audio
     sta a:EPOCH
     lda #1

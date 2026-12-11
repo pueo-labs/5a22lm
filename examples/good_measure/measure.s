@@ -2,6 +2,7 @@
 .p816
 .smart
 .include "hw.inc"
+.include "ppu_init.inc"
 .segment "CODE"
 LAST_PAD=$30
 MAP=$0800
@@ -58,12 +59,9 @@ TRACE=$0600             ; last play: 12 pairs of elapsed frame and note ID
     .a8
     lda #$8f
     sta INIDISP
+    ppu_quiet
     stz NMITIMEN
     stz HDMAEN
-    stz MOSAIC
-    stz SETINI
-    stz CGWSEL
-    stz CGADSUB
     stz TS
     jsr install_station_audio
     sta a:EPOCH

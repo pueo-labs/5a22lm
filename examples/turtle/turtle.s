@@ -2,6 +2,7 @@
 .p816
 .smart
 .include "hw.inc"
+.include "ppu_init.inc"
 .segment "CODE"
 LAST_PAD=$30
 MAP=$0800
@@ -62,12 +63,9 @@ ARRIVAL=$70
     .a8
     lda #$8f
     sta INIDISP
+    ppu_quiet
     stz NMITIMEN
     stz HDMAEN
-    stz MOSAIC
-    stz SETINI
-    stz CGWSEL
-    stz CGADSUB
     stz TS
     jsr install_station_audio
     sta a:EPOCH
@@ -423,8 +421,13 @@ ARRIVAL=$70
     sta a:CALL_ROUTE
     inc a
     sta a:$2141
-    inc a:EPOCH
+    ; Zero means the driver never answered. A wrap skips it.
     lda a:EPOCH
+    inc a
+    bne :+
+    inc a
+:
+    sta a:EPOCH
     sta a:$2140
 @done:
     rep #$20
@@ -450,8 +453,13 @@ ARRIVAL=$70
     sep #$20
     .a8
     sta a:$2141
-    inc a:EPOCH
+    ; Zero means the driver never answered. A wrap skips it.
     lda a:EPOCH
+    inc a
+    bne :+
+    inc a
+:
+    sta a:EPOCH
     sta a:$2140
     rep #$20
     .a16

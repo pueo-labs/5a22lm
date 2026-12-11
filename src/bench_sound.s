@@ -1,6 +1,7 @@
 .p816
 .smart
 .include "hw.inc"
+.include "ppu_init.inc"
 .segment "CODE"
 .proc reset
     sei
@@ -20,6 +21,7 @@
     .a8
     lda #$80
     sta INIDISP
+    ppu_quiet
     stz NMITIMEN
 .ifdef VOICE_PORTRAIT
     jsr portrait_init

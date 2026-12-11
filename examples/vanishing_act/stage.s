@@ -2,6 +2,7 @@
 .p816
 .smart
 .include "hw.inc"
+.include "ppu_init.inc"
 .segment "CODE"
 LAST_PAD = $30
 PAINT_EDGE = $32
@@ -56,15 +57,12 @@ MAP = $0800
     .a8
     lda #$8f
     sta INIDISP
+    ppu_quiet
     stz NMITIMEN
     jsr install_station_audio
     sta a:BELL_EPOCH
     stz HDMAEN
-    stz SETINI
-    stz MOSAIC
     stz TS
-    stz CGWSEL
-    stz CGADSUB
     lda #1
     sta BGMODE
     sta TM

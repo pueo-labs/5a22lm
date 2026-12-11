@@ -3,6 +3,7 @@
 .p816
 .smart
 .include "hw.inc"
+.include "ppu_init.inc"
 .segment "CODE"
 PAD = $12
 EPOCH = $16
@@ -71,6 +72,7 @@ FONT = PORTRAIT_BYTES/32-27
     .a8
     lda #$80
     sta INIDISP
+    ppu_quiet
     stz NMITIMEN
     jsr portrait_init
     jsr install_station_audio

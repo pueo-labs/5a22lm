@@ -10,6 +10,9 @@ use std::fs;
 use std::io::Read;
 use std::path::Path;
 
+#[path = "display_init.rs"]
+mod display_init;
+
 pub const LOROM_HEADER: usize = 0x7FC0;
 pub const MIN_ROM: usize = 32 * 1024;
 pub const MAX_ROM: usize = 8 * 1024 * 1024;
@@ -245,11 +248,15 @@ pub fn preflight(rom: &[u8]) -> Result<Vec<String>, String> {
     check_sram_header(rom)?;
     check_destination(rom)?;
     check_nmi_latch(rom)?;
-    Ok(vec![
+    let mut notes = vec![
         "HDMA tables are not checked; a table is not separable from other bytes without a map or an execution trace".to_string(),
         "weight column bank boundaries are not checked without the converter layout".to_string(),
         "game save allocation is not checked without a game-specific layout".to_string(),
-    ])
+    ];
+    if let display_init::Outcome::NotChecked(why) = display_init::check(rom, report.reset)? {
+        notes.push(format!("display register init is not checked: {why}"));
+    }
+    Ok(notes)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -2,6 +2,7 @@
 .p816
 .smart
 .include "hw.inc"
+.include "ppu_init.inc"
 .include "night_beam.inc"
 PAGE = $1540
 PICK = $1542
@@ -107,14 +108,11 @@ NIGHT_FONT_BYTES = 480
     .a8
     lda #$8f
     sta INIDISP
+    ppu_quiet
     stz NMITIMEN
     stz HDMAEN
     stz TM
     stz TS
-    stz SETINI
-    stz MOSAIC
-    stz CGWSEL
-    stz CGADSUB
     lda #9
     sta BGMODE
     stz BG1SC

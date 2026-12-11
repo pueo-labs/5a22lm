@@ -3,6 +3,7 @@
 .p816
 .smart
 .include "hw.inc"
+.include "ppu_init.inc"
 .include "mac_cost_input.inc"
 .segment "CODE"
 .include "mac_visible_marks.inc"
@@ -217,8 +218,8 @@ weight:
     .a8
     lda #$80
     sta INIDISP
+    ppu_quiet
     stz HDMAEN
-    stz SETINI
 .if ::NMI_TEST
     lda #1
     sta a:$2105

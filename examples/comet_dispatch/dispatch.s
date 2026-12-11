@@ -2,6 +2,7 @@
 .p816
 .smart
 .include "hw.inc"
+.include "ppu_init.inc"
 LAST_PAD = $30
 MAP = $0800
 PHASE = $40             ; 0 survey, 1 flying, 2 filed
@@ -55,6 +56,7 @@ MISSES = $60
     .a8
     lda #$8f
     sta INIDISP
+    ppu_quiet
     stz NMITIMEN
     stz HDMAEN
     jsr install_station_audio
@@ -64,10 +66,6 @@ MISSES = $60
     lda #1
     sta TM
     stz TS
-    stz MOSAIC
-    stz SETINI
-    stz CGWSEL
-    stz CGADSUB
     stz M7SEL
     stz BG1HOFS
     stz BG1HOFS

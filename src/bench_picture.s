@@ -3,6 +3,7 @@
 .p816
 .smart
 .include "hw.inc"
+.include "ppu_init.inc"
 .include "picture_size.inc"
 .ifdef POSTCARD_TURN
 T_MODE = $52
@@ -55,6 +56,7 @@ MAP = $0800
     .a8
     lda #$8f
     sta INIDISP
+    ppu_quiet
     stz NMITIMEN
     stz HDMAEN
     stz a:$0010
