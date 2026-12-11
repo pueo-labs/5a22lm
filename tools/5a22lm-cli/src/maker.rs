@@ -107,6 +107,71 @@ fn scaffold(project: &Path, with_pin: bool) -> Result<String, String> {
     Ok(format!("Created Notice Board in {}", project.display()))
 }
 
+/// A project is data: it may change its scene, captions and assembly, but it
+/// may not reach outside its own directory. ld65 writes wherever a linker
+/// config names a file, and ca65 reads any path given to .include or .incbin,
+/// so the link config must be the starter's own and every assembler path must
+/// stay inside the project. A symlink anywhere in the tree is refused.
+fn admit_project(project: &Path) -> Result<(), String> {
+    const MAX_ENTRIES: usize = 4096;
+    let meta = fs::symlink_metadata(project).map_err(|e| format!("{}: {e}", project.display()))?;
+    if !meta.is_dir() {
+        return Err(format!("{} is not a project directory", project.display()));
+    }
+    for (name, bytes) in FILES.iter().filter(|(name, _)| name.starts_with("cfg/")) {
+        let found = sfc::read_capped(&project.join(name), 64 * 1024)?;
+        if found != *bytes {
+            return Err(format!("{name} differs from the starter's link config; the maker links only its own map"));
+        }
+    }
+    let mut pending = vec![project.to_path_buf()];
+    let mut seen = 0usize;
+    while let Some(dir) = pending.pop() {
+        for entry in fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+            let path = entry.map_err(|e| e.to_string())?.path();
+            seen += 1;
+            if seen > MAX_ENTRIES {
+                return Err(format!("project has more than {MAX_ENTRIES} entries"));
+            }
+            let kind = fs::symlink_metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?.file_type();
+            if kind.is_symlink() {
+                return Err(format!("project symlink {} is not allowed", path.display()));
+            }
+            if kind.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let assembly = matches!(path.extension().and_then(|e| e.to_str()), Some("s" | "inc"));
+            if !kind.is_file() || !assembly {
+                continue;
+            }
+            let text = sfc::read_capped(&path, 2 * 1024 * 1024)?;
+            if let Err(reason) = check_assembler_paths(&String::from_utf8_lossy(&text)) {
+                return Err(format!("{}: {reason}", path.display()));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Reject .include and .incbin operands that are absolute or climb with "..".
+fn check_assembler_paths(text: &str) -> Result<(), String> {
+    for (n, line) in text.lines().enumerate() {
+        let code = line.split(';').next().unwrap_or("");
+        let lower = code.to_ascii_lowercase();
+        for directive in [".incbin", ".include"] {
+            let Some(at) = lower.find(directive) else { continue };
+            let rest = &code[at + directive.len()..];
+            let quoted = rest.split('"').nth(1).ok_or_else(|| format!("line {}: {directive} needs a quoted relative path", n + 1))?;
+            let climbs = quoted.split(['/', '\\']).any(|part| part == "..");
+            if quoted.is_empty() || quoted.starts_with(['/', '\\', '~']) || quoted.contains(':') || climbs {
+                return Err(format!("line {}: {directive} \"{quoted}\" leaves the project", n + 1));
+            }
+        }
+    }
+    Ok(())
+}
+
 // The trace records actual map updates and kernel use by VBlank interval.
 // Keep this fixture independent of the starter so older scaffolds can run it.
 fn verify_mode7_schedule(project: &Path, scratch: &Path, core: &Path) -> Result<String, String> {
@@ -183,6 +248,7 @@ pub(crate) fn run(args: &[String]) -> Result<String, String> {
             if stock && fixture {
                 return Err("choose a stock or fixture model for the maker replay".into());
             }
+            admit_project(&project)?;
             let snapshot = crate::emu::CoreSnapshot::new(&core)?;
             let rom = notice::image(&project, false)?;
             let scratch = crate::scratch::Scratch::new("maker-frame")?;
@@ -370,6 +436,37 @@ pub(crate) fn check(repo: &Path, core: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn verify_admits_a_fresh_scaffold_and_refuses_escapes() {
+        let temp = crate::scratch::Scratch::new("maker-admit-test").unwrap();
+        let project = temp.path().join("village");
+        scaffold(&project, false).unwrap();
+        admit_project(&project).unwrap();
+
+        let cfg = project.join("cfg/lorom32.cfg");
+        let original = fs::read(&cfg).unwrap();
+        let mut hostile = original.clone();
+        hostile.extend_from_slice(b"# file = \"/tmp/elsewhere\"\n");
+        fs::write(&cfg, &hostile).unwrap();
+        assert!(admit_project(&project).unwrap_err().contains("link config"));
+        fs::write(&cfg, &original).unwrap();
+
+        let scene = project.join("examples/notice_board/notice.s");
+        let source = fs::read_to_string(&scene).unwrap();
+        for line in [".incbin \"/etc/hostname\"", "  .include \"../../../secret.inc\"", ".INCBIN \"~/key\""] {
+            fs::write(&scene, format!("{source}\n{line}\n")).unwrap();
+            assert!(admit_project(&project).unwrap_err().contains("leaves the project"), "{line}");
+        }
+        fs::write(&scene, format!("{source}\n; .incbin \"/etc/hostname\" stays a comment\n")).unwrap();
+        admit_project(&project).unwrap();
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("/etc", project.join("test/escape")).unwrap();
+            assert!(admit_project(&project).unwrap_err().contains("symlink"));
+        }
+    }
 
     #[test]
     fn concurrent_receipt_publishers_return_one_complete_winner() {

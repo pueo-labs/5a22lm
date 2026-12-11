@@ -375,6 +375,8 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     let tok =
         crate::flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
     let temp = crate::scratch::Scratch::new("mass-study")?;
+    let inputs = crate::scratch::Scratch::new("mass-study-inputs")?;
+    let (model, tok) = crate::convert::snapshot_pinned(&model, &tok, inputs.path())?;
     crate::convert::convert_stock(&model, &tok, temp.path(), false, false)?;
     let tokenizer = Tokenizer::load(&tok)?;
     if args.iter().any(|arg| arg == "--facts") {

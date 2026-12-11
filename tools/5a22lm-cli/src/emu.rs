@@ -69,8 +69,10 @@ const RECORD_AT: [usize; 10] = [0, 8, 16, 24, 32, 40, 48, 56, 64, 72];
 
 struct HostState {
     cold_title: bool,
-    system_dir: CString,
-    save_dir: CString,
+    // A core may keep these pointers past retro_deinit, and cores are loaded
+    // with RTLD_NODELETE. One small leaked string per session keeps them valid.
+    system_dir: &'static std::ffi::CStr,
+    save_dir: &'static std::ffi::CStr,
     pixels: Vec<u8>,
     width: u32,
     height: u32,
@@ -2285,8 +2287,8 @@ fn drive_with_budget(
         let mut host = HOST.lock().map_err(|_| "emu lock")?;
         *host = Some(HostState {
             cold_title: matches!(budget, Budget::ColdTitle(_)),
-            system_dir: system,
-            save_dir: save,
+            system_dir: Box::leak(system.into_boxed_c_str()),
+            save_dir: Box::leak(save.into_boxed_c_str()),
             pixels: Vec::new(),
             width: 0,
             height: 0,

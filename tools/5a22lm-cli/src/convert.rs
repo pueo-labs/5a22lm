@@ -28,6 +28,28 @@ pub const LUT_BYTES: usize = 14_080;
 pub const MODEL_READ_CAP: usize = 2 * 1024 * 1024;
 pub const TOK_READ_CAP: usize = 1024 * 1024;
 
+/// Read the checkpoint and tokenizer once, check both pinned SHA-256 digests
+/// and copy the checked bytes into `dir`. Callers load only the copies, so a
+/// file replaced after the check cannot reach the model.
+pub(crate) fn snapshot_pinned(model: &Path, tok: &Path, dir: &Path) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
+    let mut out = Vec::new();
+    for (path, cap, expected, name) in [
+        (model, MODEL_READ_CAP, EXPECTED_MODEL_SHA256, "model.bin"),
+        (tok, TOK_READ_CAP, EXPECTED_TOK_SHA256, "tok.bin"),
+    ] {
+        let bytes = crate::sfc::read_capped(path, cap)?;
+        let found = sha256_hex(&bytes);
+        if found != expected {
+            return Err(format!("{} SHA-256 {found} is not the pinned {expected}", path.display()));
+        }
+        let copy = dir.join(name);
+        fs::write(&copy, &bytes).map_err(|e| format!("{}: {e}", copy.display()))?;
+        out.push(copy);
+    }
+    let tok = out.pop().unwrap();
+    Ok((out.pop().unwrap(), tok))
+}
+
 pub struct MatrixShape {
     pub name: &'static str,
     pub n_out: usize,

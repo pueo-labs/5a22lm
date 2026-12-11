@@ -385,6 +385,8 @@ fn cmd_t3(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
     if steps == 0 || steps > ref_model::MAX_POS {
         return Err(format!("steps must be 1 to {}", ref_model::MAX_POS));
     }
+    let inputs = scratch::Scratch::new("t3-inputs")?;
+    let (model, tok) = convert::snapshot_pinned(&model, &tok, inputs.path())?;
     let report = ref_model::run_t3_fidelity_suite(&model, &tok, &tables, steps)?;
     let pct = (report.top1_matches as f64) * 100.0 / (report.positions as f64);
     finish(
@@ -528,10 +530,13 @@ fn json_escape(s: &str) -> String {
     out
 }
 
+/// The argument after `name`. Another flag is never taken as its value, so
+/// `--out --force` is a missing output rather than a file named `--force`.
 fn flag_value(args: &[String], name: &str) -> Option<String> {
     args.iter()
         .position(|a| a == name)
         .and_then(|i| args.get(i + 1))
+        .filter(|v| !v.starts_with("--"))
         .cloned()
 }
 

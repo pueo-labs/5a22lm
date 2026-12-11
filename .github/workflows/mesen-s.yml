@@ -13,19 +13,20 @@ jobs:
   verify:
     name: Cold title, T0 kernels and live controller
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     env:
       RUSTUP_TOOLCHAIN: stable
       CC65_COMMIT: 555282497c3ecf8b313d87d5973093af19c35bd5
       MESEN_COMMIT: 9e4fdeb9b336470bc96beb8765b2e79c86a2da1e
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Restore pinned assembler and emulator binaries
         id: tools
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.local/tokens4snes-verification
           key: mesen-s-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.CC65_COMMIT }}-${{ env.MESEN_COMMIT }}
