@@ -1,0 +1,31 @@
+; $2000..$2fff contains 1024 cleared stereo samples. The stock upload
+; includes the whole ring. Keep writes off until the fourth step has passed.
+mov $f2,#$6d
+mov $f3,#$20
+mov $f2,#$7d
+mov $f3,#$02
+mov $f2,#$0d
+mov $f3,#$00
+mov $f2,#$2c
+mov $f3,#$00
+mov $f2,#$3c
+mov $f3,#$00
+mov $f2,#$0f
+mov $f3,#$00
+mov $f2,#$1f
+mov $f3,#$00
+mov $f2,#$2f
+mov $f3,#$00
+mov $f2,#$3f
+mov $f3,#$00
+mov $f2,#$4f
+mov $f3,#$00
+mov $f2,#$5f
+mov $f3,#$00
+mov $f2,#$6f
+mov $f3,#$00
+mov $f2,#$7f
+mov $f3,#$7f
+mov $f2,#$4d
+mov $f3,#$08
+ret

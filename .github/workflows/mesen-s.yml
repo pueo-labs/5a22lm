@@ -76,6 +76,7 @@ jobs:
           "$cli" console-bench --suite picture --turntable --core "$core"
           "$cli" console-bench --suite picture --ordered-features --prints test/painter/signal-flags.txt --prompt "the diamond flag over the bars flag" --core "$core"
           "$cli" pulse-check --core "$core"
+          "$cli" pulse-check --echo --core "$core"
           "$cli" console-bench --suite intermission --core "$core"
           "$cli" console-bench --suite turtle --fixture-model --core "$core"
           "$cli" console-bench --suite turtle --core "$core"

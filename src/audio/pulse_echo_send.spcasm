@@ -1,0 +1,12 @@
+; At eight timer ticks per step, step four is over 240 ms after setup.
+; This also gives the DSP time to adopt EDL if an old ring was active.
+mov a,$03
+cmp a,#$04
+beq enable
+ret
+enable:
+mov $f2,#$6c
+mov $f3,#$00
+mov $f2,#$3c
+mov $f3,#$38
+ret

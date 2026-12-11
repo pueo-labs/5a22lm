@@ -85,7 +85,7 @@ fn sample(id: usize) -> Vec<u8> {
     b.extend([1, 0, 0, 0, 0, 0, 0, 0, 0]);
     b
 }
-fn bank() -> Result<Vec<u8>, String> {
+fn bank(echo: bool) -> Result<Vec<u8>, String> {
     let mut setup = String::from("clrp\n");
     let mut dsp =
         |reg: u8, value: u8| writeln!(setup, "mov $f2,#${reg:02x}\nmov $f3,#${value:02x}").unwrap();
@@ -117,12 +117,21 @@ fn bank() -> Result<Vec<u8>, String> {
             dsp(id as u8 * 16 + reg, v);
         }
     }
+    let step = include_str!("../../../src/audio/pulse_step.spcasm");
+    let echo_step;
+    let step = if echo {
+        setup.push_str("call $1c00\n");
+        echo_step = format!("call $1d00\n{step}");
+        &echo_step
+    } else {
+        step
+    };
     setup.push_str("ret\n");
     let mut b = vec![0u8; 0x0f00];
     for (at, src) in [
         (0, include_str!("../../../src/audio/pulse_clock.spcasm")),
-        (0x100, &setup),
-        (0x200, include_str!("../../../src/audio/pulse_step.spcasm")),
+        (0x100, setup.as_str()),
+        (0x200, step),
     ] {
         let p = sound::assemble(src)?;
         b[at..at + p.len()].copy_from_slice(&p);
@@ -163,6 +172,16 @@ fn bank() -> Result<Vec<u8>, String> {
         b[d + 2..d + 4].copy_from_slice(&where_.to_le_bytes());
         b.extend(sample(id));
     }
+    if echo {
+        let program = sound::assemble(include_str!("../../../src/audio/pulse_echo.spcasm"))?;
+        let enable = sound::assemble(include_str!("../../../src/audio/pulse_echo_send.spcasm"))?;
+        if b.len() + 0x200 > 0x1c00 || program.len() > 0x100 || enable.len() > 0x100 {
+            return Err("Pulse Deck sample bank overlaps echo code or delay line".into());
+        }
+        b.resize(0x3000 - 0x200, 0);
+        b[0x1a00..0x1a00 + program.len()].copy_from_slice(&program);
+        b[0x1b00..0x1b00 + enable.len()].copy_from_slice(&enable);
+    }
     b.resize(b.len().next_multiple_of(16), 0);
     Ok(b)
 }
@@ -177,8 +196,8 @@ fn put(rom: &mut [u8], marker: &[u8], payload: &[u8]) -> Result<(), String> {
         .copy_from_slice(payload);
     Ok(())
 }
-fn image(repo: &Path) -> Result<(Vec<u8>, usize), String> {
-    let apu = bank()?;
+fn image(repo: &Path, echo: bool) -> Result<(Vec<u8>, usize), String> {
+    let apu = bank(echo)?;
     let (mut gfx, map, tiles) = art::build();
     let size = format!("APU_IMAGE_BYTES={}", apu.len());
     let count = format!("TILE_BYTES={}", tiles.len());
@@ -213,10 +232,17 @@ fn image(repo: &Path) -> Result<(Vec<u8>, usize), String> {
     Ok((rom, apu.len()))
 }
 pub(crate) fn run(repo: &Path, args: &[String], check: bool) -> Result<String, String> {
-    let (rom, aram) = image(repo)?;
+    let echo = args.iter().any(|arg| arg == "--echo");
+    let (rom, aram) = image(repo, echo)?;
     let digest = sfc::sha256_hex(&rom);
     if !check {
-        let file = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/pulse-deck.sfc"));
+        let file = flag_path(args, "--out").unwrap_or_else(|| {
+            repo.join(if echo {
+                "build/pulse-deck-echo.sfc"
+            } else {
+                "build/pulse-deck.sfc"
+            })
+        });
         if file.extension().and_then(|s| s.to_str()) != Some("sfc") {
             return Err("expected .sfc output".into());
         }
@@ -227,7 +253,123 @@ pub(crate) fn run(repo: &Path, args: &[String], check: bool) -> Result<String, S
             "Super Pulse Deck, 32 KiB LoROM, {aram} uploaded ARAM bytes, SHA256 {digest}"
         ));
     }
+    if echo {
+        return check_echo(args, &rom, &digest);
+    }
     check_game(args, &rom, aram, &digest)
+}
+fn check_echo(args: &[String], rom: &[u8], digest: &str) -> Result<String, String> {
+    let core = flag_path(args, "--core").ok_or("pulse-check needs --core")?;
+    let fields = 175usize;
+    let capture = flag_path(args, "--capture");
+    let views = if capture.is_some() { &[100][..] } else { &[] };
+    let (performance, wet) = emu::drive_audio_views(&core, rom, fields as u32, |_| 0, views)?;
+    let (steps, sampled) = events(&performance)?;
+    let boot = fields
+        .checked_sub(sampled)
+        .ok_or("invalid echo boot field")?;
+    let start = steps
+        .iter()
+        .find(|s| s.1 == 4)
+        .ok_or("echo send never opened")?
+        .0
+        + boot;
+    let mut control = rom.to_vec();
+    let code = sound::assemble(include_str!("../../../src/audio/pulse_echo.spcasm"))?;
+    let at = rom
+        .windows(code.len())
+        .position(|w| w == code)
+        .ok_or("missing echo setup")?;
+    let send = sound::assemble("mov $f2,#$4d\nmov $f3,#$08\nret")?;
+    if !code.ends_with(&send) {
+        return Err("missing glass echo send".into());
+    }
+    control[at + code.len() - 3] = 0; // immediate value written to DSP EON
+    sfc::fix_lorom_checksum(&mut control)?;
+    sfc::preflight(&control)?;
+    let (dry_run, dry) = emu::drive_audio(&core, &control, fields as u32, |_| 0)?;
+    if events(&dry_run)? != (steps.clone(), sampled)
+        || steps.len() < 16
+        || wet.ends != dry.ends
+        || wet.samples.len() != dry.samples.len()
+    {
+        return Err("dry control changed playback timing".into());
+    }
+    let change = differences(&wet, &dry, start + 4, fields - 1, 2)?;
+    let first = wet
+        .samples
+        .iter()
+        .zip(&dry.samples)
+        .position(|(a, b)| i32::from(a[1]).abs_diff(i32::from(b[1])) > 2)
+        .ok_or("echo produced no delayed glass")?;
+    let first_field = wet.ends.partition_point(|&end| end <= first);
+    if change[0] != 0
+        || change[1] < 500
+        || first_field.abs_diff(start + 2) > 2
+        || differences(&wet, &dry, 1, start.saturating_sub(1), 0)? != [0, 0]
+    {
+        return Err(format!(
+            "echo route differs: step four field {start}, first echo {first_field}, changed samples {change:?}"
+        ));
+    }
+    // Isolate the dry glass instrument with the same clocks and mixing levels.
+    // Change only its KON bit in all eight score rows at each of 128 steps.
+    let apu = control
+        .windows(AUDIO.len())
+        .position(|w| w == AUDIO)
+        .ok_or("missing pulse upload")?
+        + AUDIO.len();
+    for mask in &mut control[apu + 0xb00..apu + 0xf00] {
+        *mask &= !8;
+    }
+    sfc::fix_lorom_checksum(&mut control)?;
+    let (muted_run, muted) = emu::drive_audio(&core, &control, fields as u32, |_| 0)?;
+    if events(&muted_run)? != (steps.clone(), sampled)
+        || wet.ends != muted.ends
+        || wet.samples.len() != muted.samples.len()
+    {
+        return Err("glass control changed playback timing".into());
+    }
+    let echo_signal = |i: usize| f64::from(wet.samples[i][1]) - f64::from(dry.samples[i][1]);
+    let glass_signal = |i: usize| f64::from(dry.samples[i][1]) - f64::from(muted.samples[i][1]);
+    let correlation = |lag: usize| {
+        let (mut cross, mut a, mut b) = (0., 0., 0.);
+        for i in (wet.ends[start + 5]..wet.samples.len()).step_by(4) {
+            let x = glass_signal(i - lag);
+            let y = echo_signal(i);
+            cross += x * y;
+            a += x * x;
+            b += y * y;
+        }
+        cross / (a * b).sqrt()
+    };
+    let nominal = (wet.sample_rate * 0.032).round() as usize;
+    let (lag, agreement) = (nominal - 64..=nominal + 64)
+        .map(|lag| (lag, correlation(lag)))
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .ok_or("empty echo delay range")?;
+    let immediate = correlation(0);
+    if !agreement.is_finite()
+        || !immediate.is_finite()
+        || agreement < 0.90
+        || lag.abs_diff(nominal) > 12
+        || agreement - immediate < 0.5
+    {
+        return Err(format!(
+            "unexpected glass echo delay {lag} pairs versus {nominal}, waveform correlation {agreement:.5} versus {immediate:.5} immediate"
+        ));
+    }
+    if let Some(path) = capture {
+        let (_, frame) = wet.views.first().ok_or("missing echo performance screen")?;
+        scene_tiles::publish_capture(&emu::crop_black(frame), &path)?;
+    }
+    if let Some(path) = flag_path(args, "--wav") {
+        sound::publish_wav(&wet, &path)?;
+    }
+    Ok(format!(
+        "Pulse Deck glass echo {digest}, cleared 4096-byte delay at $2000. {} equal step reports, score step four field {start}, first delayed sample field {first_field}, left/right changed samples {change:?}, glass delay {lag} output pairs, waveform correlation {agreement:.5} versus {immediate:.5} at zero lag.",
+        steps.len()
+    ))
 }
 type Step = (usize, u8, u8);
 fn events(run: &emu::EmuRun) -> Result<(Vec<Step>, usize), String> {
