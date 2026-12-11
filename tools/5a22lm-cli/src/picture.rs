@@ -126,6 +126,26 @@ fn decode(weights: &[i8], prompt: &str) -> Vec<u8> {
         .collect()
 }
 
+// The cartridge takes the first interior ASCII conjunction after removing lighting.
+fn postcard(weights: &[i8], prompt: &str) -> Vec<u8> {
+    let subject = subject_text(prompt);
+    let split =
+        subject.as_bytes().windows(5).enumerate().find(|(i, word)| {
+            *i > 0 && *i + 5 < subject.len() && word.eq_ignore_ascii_case(b" and ")
+        });
+    let Some((at, _)) = split else {
+        return decode(weights, subject);
+    };
+    let left = decode(weights, &subject[..at]);
+    let right = decode(weights, &subject[at + 5..]);
+    let mut cells = Vec::with_capacity(CELLS);
+    for (a, b) in left.chunks_exact(16).zip(right.chunks_exact(16)) {
+        cells.extend_from_slice(&a[4..12]);
+        cells.extend_from_slice(&b[4..12]);
+    }
+    cells
+}
+
 fn image(repo: &Path, prompt: &str, weights: &[i8]) -> Result<Vec<u8>, String> {
     if prompt.trim().is_empty() || prompt.len() > 64 || prompt.contains('\0') {
         return Err("picture needs a nonempty prompt up to 64 UTF-8 bytes".into());
@@ -207,7 +227,7 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
     }
     let core = flag_path(args, "--core").ok_or("picture suite requires --core")?;
     let result = emu::drive(&core, &rom, None, 90, false, None)?;
-    let cells = decode(&weights, subject_text(&prompt));
+    let cells = postcard(&weights, &prompt);
     let buttons = |f| match f {
         16..=20 | 78..=83 => 1 << 3, // Start opens the editor and later prints.
         28..=32 => 1 << 2,           // Select clears the supplied prompt.
@@ -340,9 +360,17 @@ pub(crate) fn study() -> Result<String, String> {
     use std::fmt::Write;
     let trained = fit(false)?;
     let mut library = Vec::new();
+    let mut originals = Vec::new();
     for record in PRINTS.trim().split("\n\n") {
         let (captions, grid) = record.split_once('\n').ok_or("missing scene")?;
         let cells = parse_grid(grid)?;
+        originals.push((
+            captions
+                .split('|')
+                .next()
+                .ok_or("missing subject caption")?,
+            cells.clone(),
+        ));
         for caption in captions.split('|') {
             library.push((caption, cells.clone()));
         }
@@ -445,6 +473,31 @@ pub(crate) fn study() -> Result<String, String> {
         }
         writeln!(report, "lighting edits {label}: {exact}/1152 unchanged ink indices, foreground intersection/union {intersection}/{union}").unwrap();
     }
+    // All ordered pairs of different training subjects. No training image
+    // contains a pair. Compare target crops, not just distinct output hashes.
+    let mut whole_correct = 0;
+    let mut panel_correct = 0;
+    let mut total = 0;
+    for (i, (left, a)) in originals.iter().enumerate() {
+        for (j, (right, b)) in originals.iter().enumerate() {
+            if i == j {
+                continue;
+            }
+            let prompt = format!("{left} and {right}");
+            let whole = decode(&trained, &prompt);
+            let panels = postcard(&trained, &prompt);
+            for pos in 0..CELLS {
+                let x = pos % 16;
+                let source = if x < 8 { a } else { b };
+                let target = source[pos - x + 4 + x % 8];
+                whole_correct += usize::from(whole[pos] == target);
+                panel_correct += usize::from(panels[pos] == target);
+                total += 1;
+            }
+        }
+    }
+    let pairs = total / CELLS;
+    writeln!(report, "{pairs} ordered subject pairs: single decoder {whole_correct}/{total} intended ink indices, two panels {panel_correct}/{total}").unwrap();
     Ok(report)
 }
 
@@ -483,6 +536,21 @@ mod tests {
                 let prompt = format!("{subject} {light}");
                 assert_eq!(score(&row, &features(&prompt)) >= 0, expected, "{prompt}");
             }
+        }
+    }
+
+    #[test]
+    fn composition_reverses_distinct_panels_and_preserves_single_subjects() {
+        let w = fit(false).unwrap();
+        let ab = postcard(&w, "a sailboat and a pine tree at dusk");
+        let ba = postcard(&w, "A PINE TREE AND A SAILBOAT at dawn");
+        assert_ne!(ab, ba);
+        for (a, b) in ab.chunks_exact(16).zip(ba.chunks_exact(16)) {
+            assert_eq!(a[..8], b[8..]);
+            assert_eq!(a[8..], b[..8]);
+        }
+        for text in ["sand", " and a bell", "a bell and ", "灯"] {
+            assert_eq!(postcard(&w, text), decode(&w, text));
         }
     }
 

@@ -21,6 +21,26 @@ struct Tensors<'a> {
 }
 
 impl Tensors<'_> {
+    fn matrix(
+        &mut self,
+        name: &str,
+        rows: usize,
+        cols: usize,
+        biased: bool,
+    ) -> Result<Linear, String> {
+        let bias = if biased {
+            self.take(&format!("{name}.bias"), rows, None)?
+        } else {
+            Vec::new()
+        };
+        let weights = self.take(&format!("{name}.weight"), rows, Some(cols))?;
+        Ok(Linear {
+            weights,
+            bias,
+            cols,
+        })
+    }
+
     // The upstream file and config are pinned. Match every named descriptor
     // exactly and consume its bytes in order, including the final tensor.
     fn take(&mut self, name: &str, rows: usize, cols: Option<usize>) -> Result<Vec<f32>, String> {
@@ -144,65 +164,110 @@ fn bank_local_context(reserve: usize, layers: usize, layer_bytes: usize) -> usiz
         .unwrap_or(0)
 }
 
-pub(crate) fn study(dir: &Path) -> Result<String, String> {
-    pinned(dir, "config.json", CONFIG, 8192)?;
-    pinned(dir, "tokenizer.json", TOKENIZER, 512 * 1024)?;
-    let bytes = pinned(dir, "model.safetensors", WEIGHTS, 9 * 1024 * 1024)?;
-    let (size, body) = bytes
-        .split_first_chunk::<8>()
-        .ok_or("missing safetensors header")?;
-    let size = usize::try_from(u64::from_le_bytes(*size)).map_err(|_| "oversize tensor header")?;
-    let (head, payload) = body
-        .split_at_checked(size)
-        .ok_or("incomplete tensor header")?;
-    let header = std::str::from_utf8(head)
-        .map_err(|_| "invalid header text")?
-        .trim_end()
-        .strip_prefix("{\"__metadata__\":{\"format\":\"pt\"}")
-        .ok_or("unexpected tensor metadata")?;
-    let mut file = Tensors {
-        header,
-        payload,
-        offset: 0,
-    };
-    let mut fit = Fit::default();
-    fit.matrix(
-        &file.take("model.embed_tokens.weight", 1024, Some(128))?,
-        1024,
-        128,
-        &[],
-    )?;
-    for layer in 0..8 {
-        let prefix = format!("model.layers.{layer}");
-        fit.norm(&file.take(&format!("{prefix}.input_layernorm.weight"), 128, None)?);
-        for (name, rows, cols) in [("down", 128, 512), ("gate", 512, 128), ("up", 512, 128)] {
-            let data = file.take(
-                &format!("{prefix}.mlp.{name}_proj.weight"),
-                rows,
-                Some(cols),
+struct Linear {
+    weights: Vec<f32>,
+    bias: Vec<f32>,
+    cols: usize,
+}
+struct Block {
+    input: Vec<f32>,
+    post: Vec<f32>,
+    down: Linear,
+    gate: Linear,
+    up: Linear,
+    k: Linear,
+    o: Linear,
+    q: Linear,
+    v: Linear,
+}
+struct Model {
+    embedding: Vec<f32>,
+    layers: Vec<Block>,
+    norm: Vec<f32>,
+    params: usize,
+}
+
+#[path = "qwen_forward.rs"]
+mod forward;
+pub(crate) use forward::validate;
+
+impl Model {
+    fn load(dir: &Path) -> Result<Self, String> {
+        pinned(dir, "config.json", CONFIG, 8192)?;
+        pinned(dir, "tokenizer.json", TOKENIZER, 512 * 1024)?;
+        let bytes = pinned(dir, "model.safetensors", WEIGHTS, 9 * 1024 * 1024)?;
+        let (size, body) = bytes
+            .split_first_chunk::<8>()
+            .ok_or("missing safetensors header")?;
+        let size =
+            usize::try_from(u64::from_le_bytes(*size)).map_err(|_| "oversize tensor header")?;
+        let (head, payload) = body
+            .split_at_checked(size)
+            .ok_or("incomplete tensor header")?;
+        let header = std::str::from_utf8(head)
+            .map_err(|_| "invalid header text")?
+            .trim_end()
+            .strip_prefix("{\"__metadata__\":{\"format\":\"pt\"}")
+            .ok_or("unexpected tensor metadata")?;
+        let mut file = Tensors {
+            header,
+            payload,
+            offset: 0,
+        };
+        let embedding = file.take("model.embed_tokens.weight", 1024, Some(128))?;
+        let mut layers = Vec::with_capacity(8);
+        for i in 0..8 {
+            let prefix = format!("model.layers.{i}");
+            let input = file.take(&format!("{prefix}.input_layernorm.weight"), 128, None)?;
+            let down = file.matrix(&format!("{prefix}.mlp.down_proj"), 128, 512, false)?;
+            let gate = file.matrix(&format!("{prefix}.mlp.gate_proj"), 512, 128, false)?;
+            let up = file.matrix(&format!("{prefix}.mlp.up_proj"), 512, 128, false)?;
+            let post = file.take(
+                &format!("{prefix}.post_attention_layernorm.weight"),
+                128,
+                None,
             )?;
-            fit.matrix(&data, rows, cols, &[])?;
+            let k = file.matrix(&format!("{prefix}.self_attn.k_proj"), 32, 128, true)?;
+            let o = file.matrix(&format!("{prefix}.self_attn.o_proj"), 128, 128, false)?;
+            let q = file.matrix(&format!("{prefix}.self_attn.q_proj"), 128, 128, true)?;
+            let v = file.matrix(&format!("{prefix}.self_attn.v_proj"), 32, 128, true)?;
+            layers.push(Block {
+                input,
+                post,
+                down,
+                gate,
+                up,
+                k,
+                o,
+                q,
+                v,
+            });
         }
-        fit.norm(&file.take(
-            &format!("{prefix}.post_attention_layernorm.weight"),
-            128,
-            None,
-        )?);
-        for (name, rows) in [("k", 32), ("o", 128), ("q", 128), ("v", 32)] {
-            let base = format!("{prefix}.self_attn.{name}_proj");
-            let bias = if name == "o" {
-                Vec::new()
-            } else {
-                file.take(&format!("{base}.bias"), rows, None)?
-            };
-            let data = file.take(&format!("{base}.weight"), rows, Some(128))?;
-            fit.matrix(&data, rows, 128, &bias)?;
+        let norm = file.take("model.norm.weight", 128, None)?;
+        if file.header != "}" || file.offset != file.payload.len() {
+            return Err("unexpected tensor tail".into());
+        }
+        Ok(Self {
+            embedding,
+            layers,
+            norm,
+            params: file.offset / 4,
+        })
+    }
+}
+
+pub(crate) fn study(dir: &Path) -> Result<String, String> {
+    let model = Model::load(dir)?;
+    let mut fit = Fit::default();
+    fit.matrix(&model.embedding, 1024, 128, &[])?;
+    for l in &model.layers {
+        fit.norm(&l.input);
+        fit.norm(&l.post);
+        for m in [&l.down, &l.gate, &l.up, &l.k, &l.o, &l.q, &l.v] {
+            fit.matrix(&m.weights, m.weights.len() / m.cols, m.cols, &m.bias)?;
         }
     }
-    fit.norm(&file.take("model.norm.weight", 128, None)?);
-    if file.header != "}" || file.offset != file.payload.len() {
-        return Err("unexpected tensor tail".into());
-    }
+    fit.norm(&model.norm);
     let wrms = fit
         .weight_squared_error
         .map(|s| (s / fit.biased_weights as f64).sqrt());
@@ -213,7 +278,7 @@ pub(crate) fn study(dir: &Path) -> Result<String, String> {
     let total = fit.weights + fit.scales + fit.biases + 2 * fit.gains;
     Ok(format!(
         "Pinned tinyqwen2m, {params} float parameters in 98 tensors. {matrices} tied-once matrices, {weights} weight bytes, {scales} scale bytes, {biases} bias bytes, {norms} norm bytes if all fit: {total} bytes before code, LUTs and tokenizer.\nApplying stock row scales directly to Q/K/V biases would clip {clips}/{biases}; peak {peak_bias} rounded units. Q4.11 overflows {over}/{gains} normalization gains; peak magnitude {peak_gain:.6}.\nJoint bias/weight fitting changes {changed} row scales. Weight-only vs joint scale RMSE across biased projection weights {w0:.8}/{w1:.8}; bias RMSE {b0:.8}/{b1:.8}.\nStock-style packed KV: {kv} bytes/position, {full} bytes at 256, {cap} whole positions in 112 KiB before bank padding, {bank_limit} with complete bank-local layers and the low 16 KiB reserved. Width-512 raw sum bound {raw_bound}. Host format study only.",
-        params = file.offset / 4,
+        params = model.params,
         matrices = fit.matrices,
         weights = fit.weights,
         scales = fit.scales,

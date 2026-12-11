@@ -4,6 +4,9 @@
 .p816
 .smart
 .include "hw.inc"
+.if .defined(MUSEUM_LIVE) .or .defined(COMET_LIVE)
+SCENE_LIVE = 1
+.endif
 .ifdef NIGHT_ENTRY
 .include "night_beam.inc"
 .endif
@@ -16,7 +19,7 @@
 .ifdef ACTION_INPUT
     jmp action_next_entry
 .endif
-.elseif .defined(MUSEUM_LIVE)
+.elseif .defined(SCENE_LIVE)
     jml f:$8f8006
 .elseif .defined(NIGHT_ENTRY)
     jmp abort_night
@@ -393,7 +396,7 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
 .include "rom_prefix.inc"
 .endif
 
-.if .defined(TERMINAL_INPUT) .or .defined(NIGHT_ENTRY) .or .defined(MUSEUM_LIVE)
+.if .defined(TERMINAL_INPUT) .or .defined(NIGHT_ENTRY) .or .defined(SCENE_LIVE)
 .include "terminal_nmi.inc"
 .ifdef NIGHT_ENTRY
 .include "night_flash_steps.inc"
@@ -408,7 +411,7 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
     rep #$30
     .a16
     .i16
-.ifdef MUSEUM_LIVE
+.ifdef SCENE_LIVE
     sep #$20
     .a8
     lda #1
@@ -648,7 +651,7 @@ phase:
                 tax
 .ifdef ACTION_INPUT
                 lda f:$7e3900,x
-.elseif .defined(MUSEUM_LIVE)
+.elseif .defined(SCENE_LIVE)
                 lda f:$7e3540,x
 .elseif .defined(TERMINAL_INPUT)
                 lda a:$1f76,x
@@ -904,6 +907,8 @@ x2: .res 172, 0
 .segment "HEADER"
 .ifdef MUSEUM_LIVE
 .byte "THE FERRY CHEST      "
+.elseif .defined(COMET_LIVE)
+.byte "SUPER COMET DISPATCH "
 .elseif .defined(NIGHT_ENTRY)
 .byte "SUPER MIDNIGHT SIGNAL"
 .elseif .defined(ACTION_INPUT)
@@ -941,7 +946,7 @@ x2: .res 172, 0
 .word 0,0,rti_stub,rti_stub,rti_stub
 .ifdef TIMED
 .word count_nmi
-.elseif .defined(TERMINAL_INPUT) .or .defined(NIGHT_ENTRY) .or .defined(MUSEUM_LIVE)
+.elseif .defined(TERMINAL_INPUT) .or .defined(NIGHT_ENTRY) .or .defined(SCENE_LIVE)
 .word terminal_nmi
 .else
 .word rti_stub

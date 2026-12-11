@@ -264,4 +264,5 @@ mod tests {
 
 #[path = "voice_units.rs"]
 mod units;
+pub(crate) use units::text::{build_text, pronounce};
 pub(crate) use units::{build, compose};

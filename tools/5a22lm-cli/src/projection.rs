@@ -12,6 +12,10 @@ use crate::{
 };
 use std::{fs, path::Path};
 
+#[path = "scene_words.rs"]
+mod scene_words;
+#[path = "comet_live.rs"]
+pub(crate) mod comet_live;
 #[path = "museum_live.rs"]
 pub(crate) mod museum_live;
 

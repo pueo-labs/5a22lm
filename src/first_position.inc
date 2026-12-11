@@ -182,7 +182,7 @@ CLASS_WINNER = $1c00
     cpx #1024
     bne @argmax
 .endif
-.ifdef MUSEUM_LIVE
+.ifdef SCENE_LIVE
     jsl f:$8f8009
 .endif
 .ifdef NIGHT_OUTPUT
@@ -294,7 +294,7 @@ terminal_record_decision:
 .endif
     inc a:SEQ_POS
     inc a:$0004
-.ifdef MUSEUM_LIVE
+.ifdef SCENE_LIVE
     lda a:SEQ_POS
     cmp f:$7e3524
     bcc :+

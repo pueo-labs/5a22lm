@@ -1,7 +1,5 @@
 //! Replay gallery controls on one cartridge and power-cycle its actual SRAM.
-use super::{
-    Path, VIEW_HINT, check_display, decode, emu, features, fit_lighting, score, subject_text,
-};
+use super::{Path, VIEW_HINT, check_display, emu, features, fit_lighting, postcard, score};
 const PAGE: usize = 1024;
 const BODY: usize = 4 + 3 * 258;
 const NEXT: u16 = 1 << 11;
@@ -40,7 +38,7 @@ fn check(
     text: &str,
     position: Option<(u8, u8)>,
 ) -> Result<(), String> {
-    let cells = decode(weights, subject_text(text));
+    let cells = postcard(weights, text);
     let cool = u8::from(score(&fit_lighting(), &features(text)) >= 0);
     if run.wram.get(0x500..0x500 + 192) != Some(cells.as_slice())
         || run.wram.get(0x36) != Some(&cool)
@@ -84,7 +82,7 @@ fn verify_record(page: &[u8], seq: u16, prompts: &[&str], weights: &[i8]) -> Res
     }
     for (i, prompt) in prompts.iter().enumerate() {
         let at = 5 + 258 * i;
-        let cells = decode(weights, subject_text(prompt));
+        let cells = postcard(weights, prompt);
         let cool = u8::from(score(&fit_lighting(), &features(prompt)) >= 0);
         if usize::from(page[at]) != prompt.len()
             || page[at + 1] != cool

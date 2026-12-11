@@ -97,10 +97,13 @@ jobs:
           cli=tools/5a22lm-cli/target/release/5a22lm-cli
           core="$HOME/.local/libretro/snes9x_libretro.so"
           "$cli" console-bench --suite picture --prompt "a little sailboat at dusk" --core "$core" --capture "$RUNNER_TEMP/picture-letters.png"
+          "$cli" console-bench --suite picture --prompt "a sailboat and a pine tree at dusk" --core "$core" --capture "$RUNNER_TEMP/picture-pair.png"
+          cmp "$RUNNER_TEMP/picture-pair.png" docs/screens/picture-pair.png
           "$cli" console-bench --suite stage --core "$core" --capture "$RUNNER_TEMP/vanishing-act.png"
           "$cli" museum-check --core "$core" --capture "$RUNNER_TEMP/ferry-chest.png" --turn-capture "$RUNNER_TEMP/ferry-turntable.png"
           "$cli" console-bench --suite comet --core "$core" --capture "$RUNNER_TEMP/comet-dispatch.png"
           cmp "$RUNNER_TEMP/comet-dispatch.png" docs/screens/comet-dispatch.png
+          "$cli" console-bench --suite comet --fixture-model --core "$core"
           "$cli" museum-check --fixture-model --core "$core"
           cmp "$RUNNER_TEMP/ferry-chest.png" docs/screens/ferry-chest.png
           cmp "$RUNNER_TEMP/ferry-turntable.png" docs/screens/ferry-turntable.png
@@ -110,6 +113,11 @@ jobs:
 
       - name: Check native playback of a quantized four-part audio envelope
         run: tools/5a22lm-cli/target/release/5a22lm-cli console-bench --suite voice --core "$HOME/.local/libretro/snes9x_libretro.so"
+
+      - name: Replay controller text entry and native pronunciation
+        run: |
+          tools/5a22lm-cli/target/release/5a22lm-cli voice-pronounce --core "$HOME/.local/libretro/snes9x_libretro.so" --screenshot "$RUNNER_TEMP/voice-workshop.png"
+          cmp "$RUNNER_TEMP/voice-workshop.png" docs/screens/voice-workshop.png
 
       - name: Replay both native syllable orders and interrupt playback
         run: tools/5a22lm-cli/target/release/5a22lm-cli voice-compose --core "$HOME/.local/libretro/snes9x_libretro.so"

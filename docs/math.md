@@ -794,8 +794,7 @@ The aggregate 112 KiB allowance would hold 210 positions. Keeping each
 complete layer in one WRAM bank and reserving the low 16 KiB gives a
 maximum of **192 positions**, three layers in bank $7E and five in $7F.
 That is a capacity bound before any additional candidate-specific scratch.
-This host study does not implement Qwen2 tokenization, inference or a
-cartridge. The playable stock model remains stories260K.
+The [Qwen2 host forward check](qwen-study.md) validates float32 logits on a five-token prefix. Rust tokenizer parity, a stock integer forward pass and a linked candidate cartridge remain open. The playable stock model remains stories260K.
 
 ### Raw-story weight-only control
 
@@ -820,7 +819,7 @@ The beam has 128 timing phases. The initial seed repeats that phase in both byte
 
 ## Native picture decoder
 
-Picture Letters hashes each lowercased ASCII byte (other UTF-8 bytes pass through) with its predecessor using `((3 * previous) XOR current) AND 63`. Bucket zero also contributes one intercept term. A prompt of at most 64 bytes gives 1 to 65 terms. Each of 384 output bits uses a signed int8 weight row and the sign test `sum >= 0`. The ROM stores weights biased by 128. The largest unsigned sum is 16575 and the bias threshold is at most 8320, both exact in 16 bits. Deduplicating identical 64-byte rows preserves the sign and both bits of every cell. Each pair selects one of the four SNES palette entries. For six recognized trailing light phrases, the shape rows use only the subject prefix, including the intercept. Both the sum and its bias threshold use that shorter count. One additional 64-byte signed row uses the full caption, accumulator bounds and sign test to select the whole four-color CGRAM palette. The second palette costs eight ROM bytes. Each print writes eight color bytes. [Model lab](model-lab.md#picture-letters)
+Picture Letters hashes each lowercased ASCII byte (other UTF-8 bytes pass through) with its predecessor using `((3 * previous) XOR current) AND 63`. Bucket zero also contributes one intercept term. A prompt of at most 64 bytes gives 1 to 65 terms. Each of 384 output bits uses a signed int8 weight row and the sign test `sum >= 0`. The ROM stores weights biased by 128. The largest unsigned sum is 16575 and the bias threshold is at most 8320, both exact in 16 bits. Deduplicating identical 64-byte rows preserves the sign and both bits of every cell. Each pair selects one of the four SNES palette entries. For six recognized trailing light phrases, the shape rows use only the subject prefix, including the intercept. Both the sum and its bias threshold use that shorter count. One additional 64-byte signed row uses the full caption, accumulator bounds and sign test to select the whole four-color CGRAM palette. The second palette costs eight ROM bytes. Each print writes eight color bytes. For a caption containing an interior ASCII “ and ”, each subject gets an independent intercept and predecessor reset. Each dot product has at most 65 terms as before. Two shape passes reuse the same weights and one 192-byte WRAM buffer collects eight center columns per subject on each of the twelve rows. [Model lab](model-lab.md#picture-letters)
 
 
 ### Voice sample representation

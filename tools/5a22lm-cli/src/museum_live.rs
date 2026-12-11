@@ -1,8 +1,7 @@
 //! Link the Museum in bank 15 with the same five projection banks used by
 //! the stock terminal. The host supplies prompt IDs and vocabulary only.
-use super::{
-    ForwardMode, IntTransformer, Path, Scratch, convert, emu, flag_path, forward_image, layout, sfc,
-};
+use super::scene_words::{Words, expected, tables};
+use super::{ForwardMode, Path, Scratch, emu, flag_path, forward_image, layout, sfc};
 use crate::ref_model::Tokenizer;
 #[path = "museum_live_file.rs"]
 mod file;
@@ -10,79 +9,6 @@ const PROMPTS: [&str; 2] = ["gull", "cuts"];
 const WORDS: [&str; 4] = ["I", "we", "saw", "named"];
 const LIVE_MARKER: &[u8] = b"MUSEUM-LIVE-PROMPTS\0";
 const KERNEL_FLAGS: &[&str] = &["MUSEUM_LIVE=1", "KEYBOARD_MODEL=1"];
-
-fn tables(repo: &Path, args: &[String]) -> Result<Scratch, String> {
-    let dir = Scratch::new("museum-model")?;
-    let model = flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
-    let vocab = flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
-    convert::convert_stock(&model, &vocab, dir.path(), false, false)?;
-    Ok(dir)
-}
-
-struct Words {
-    prompts: [Vec<usize>; 2],
-    allowed: [usize; 4],
-}
-impl Words {
-    fn new(tok: &Tokenizer) -> Result<Self, String> {
-        let prompts = PROMPTS.map(|text| tok.encode(text, true, false));
-        if prompts
-            .iter()
-            .any(|p| p.len() > 15 || p.first() != Some(&1))
-        {
-            return Err("Museum prompt exceeds the short sequence budget".into());
-        }
-        let mut allowed = [0; 4];
-        for (index, text) in WORDS.iter().enumerate() {
-            let ids = tok.encode(text, false, false);
-            let [id] = ids.as_slice() else {
-                return Err(format!("Museum word {text:?} is not one token"));
-            };
-            if tok.decode(0, *id).trim() != *text {
-                return Err("Museum word does not match its vocabulary piece".into());
-            }
-            allowed[index] = *id;
-        }
-        Ok(Self { prompts, allowed })
-    }
-    fn install(&self, game: &mut [u8]) -> Result<(), String> {
-        let program = game
-            .get_mut(..sfc::LOROM_HEADER)
-            .ok_or("truncated Museum game")?;
-        let at = program
-            .windows(LIVE_MARKER.len())
-            .position(|w| w == LIVE_MARKER)
-            .ok_or("missing Museum prompt slot")?
-            + LIVE_MARKER.len();
-        let data = program
-            .get_mut(at..at + 76)
-            .ok_or("truncated Museum prompt slot")?;
-        for (slot, ids) in data[..68]
-            .as_chunks_mut::<34>()
-            .0
-            .iter_mut()
-            .zip(&self.prompts)
-        {
-            for (dest, value) in slot
-                .as_chunks_mut::<2>()
-                .0
-                .iter_mut()
-                .zip(std::iter::once(&ids.len()).chain(ids.iter()))
-            {
-                *dest = (*value as u16).to_le_bytes();
-            }
-        }
-        for (dest, id) in data[68..]
-            .as_chunks_mut::<2>()
-            .0
-            .iter_mut()
-            .zip(self.allowed)
-        {
-            *dest = (id as u16).to_le_bytes();
-        }
-        Ok(())
-    }
-}
 
 fn linked(
     repo: &Path,
@@ -107,7 +33,7 @@ fn linked_game(
         defines.push("LIVE_FILE_TRACE=1");
     }
     let mut game = crate::museum::image(repo, &defines)?;
-    words.install(&mut game)?;
+    words.install_marked(&mut game, LIVE_MARKER)?;
     let program = &mut game[..sfc::LOROM_HEADER];
     let at = program
         .windows(LIVE_MARKER.len())
@@ -156,42 +82,10 @@ pub(crate) fn build(repo: &Path, args: &[String]) -> Result<Vec<u8>, String> {
     linked(
         repo,
         dir.path(),
-        &Words::new(&tok)?,
+        &Words::from_labels(&tok, PROMPTS, WORDS)?,
         &layout::from_tables(dir.path())?,
         &crate::tools::dispatch_rows(&tok)?,
     )
-}
-
-struct Expected {
-    ids: Vec<usize>,
-    scores: Vec<i16>,
-    kv: Vec<u8>,
-    logits: Vec<i16>,
-}
-
-fn expected(dir: &Path, prompt: &[usize], allowed: &[usize; 4]) -> Result<Expected, String> {
-    let mut model = IntTransformer::load(dir)?;
-    let mut logits = Vec::new();
-    for (pos, &id) in prompt.iter().enumerate() {
-        logits = model.forward(id, pos);
-    }
-    let mut ids = Vec::new();
-    let mut scores = Vec::new();
-    for (step, row) in allowed.as_chunks::<2>().0.iter().enumerate() {
-        let values = [logits[row[0]], logits[row[1]]];
-        scores.extend(values);
-        let id = row[usize::from(values[1] > values[0])];
-        ids.push(id);
-        if step == 0 {
-            logits = model.forward(id, prompt.len());
-        }
-    }
-    Ok(Expected {
-        ids,
-        scores,
-        kv: model.pack_prefix_kv(prompt.len() + 1)?,
-        logits,
-    })
 }
 
 const A: u16 = 1 << 8;
@@ -231,7 +125,7 @@ pub(crate) fn check(repo: &Path, args: &[String], core: &Path) -> Result<String,
         let pack = layout::from_tables(dir.path())?;
         (
             dir,
-            Words::new(&tok)?,
+            Words::from_labels(&tok, PROMPTS, WORDS)?,
             pack,
             crate::tools::dispatch_rows(&tok)?,
         )
@@ -268,15 +162,11 @@ pub(crate) fn check(repo: &Path, args: &[String], core: &Path) -> Result<String,
         (1, vec![RIGHT, A, B, RIGHT, A, X], 6),
     ] {
         let prefix = &words.prompts[pair];
-        let Expected {
-            ids,
-            scores,
-            kv,
-            logits,
-        } = expected(dir.path(), prefix, &words.allowed)?;
+        let prediction = expected(dir.path(), prefix, &words.allowed)?;
+        let ids = &prediction.ids;
+        let scores = &prediction.scores;
         let run = emu::drive_pad(core, &rom, Some((0x3520, 2)), 18000, |f| buttons(f, &keys))?;
         let ram = run.wram_prefix(131072)?;
-        let word = |address: usize| i16::from_le_bytes([ram[address], ram[address + 1]]);
         if ram[0x3520] != 2 || ram[0x42..0x4a] != [2, 0, seen, 0, 1, 0, 0, 0] {
             return Err(format!(
                 "museum live pair {pair} incomplete at {} frames: state {:?}, layer/position {:?}/{:?}",
@@ -286,33 +176,7 @@ pub(crate) fn check(repo: &Path, args: &[String], core: &Path) -> Result<String,
                 ram.get(0x1f46..0x1f4a)
             ));
         }
-        for (i, &id) in ids.iter().enumerate() {
-            if word(0x352a + 2 * i) as usize != id {
-                return Err(format!("Museum model token {i} differs"));
-            }
-        }
-        for (i, &score) in scores.iter().enumerate() {
-            if word(0x3530 + 2 * i) != score {
-                return Err(format!("Museum classifier score {i} differs"));
-            }
-        }
-        for (i, &logit) in logits.iter().enumerate() {
-            if word(0x1800 + 2 * i) != logit {
-                return Err(format!("Museum full classifier row {i} differs"));
-            }
-        }
-        for (pos, record) in kv.as_chunks::<340>().0.iter().enumerate() {
-            for (layer, base) in [0x4000, 0x8400, 0x10000, 0x14400, 0x18800]
-                .into_iter()
-                .enumerate()
-            {
-                if ram[base + pos * 68..base + (pos + 1) * 68]
-                    != record[layer * 68..(layer + 1) * 68]
-                {
-                    return Err(format!("Museum KV differs at position {pos} layer {layer}"));
-                }
-            }
-        }
+        prediction.verify(ram)?;
         let line = format!(
             "LIVE  {} {} {}",
             WORDS[usize::from(ids[0] == words.allowed[1])].to_ascii_uppercase(),

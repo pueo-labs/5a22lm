@@ -76,6 +76,10 @@ fn label(canvas: &mut [u8], y: usize, text: &str, ink: u8) {
 }
 
 pub(super) fn art() -> (Vec<u8>, usize) {
+    art_for(false)
+}
+
+pub(super) fn art_for(workshop: bool) -> (Vec<u8>, usize) {
     let mut canvas = vec![0; W * H];
     for y in 40..168usize {
         for x in 40..216usize {
@@ -112,8 +116,14 @@ pub(super) fn art() -> (Vec<u8>, usize) {
     }
     label(&mut canvas, 23, "CAPE ORION", 5);
     label(&mut canvas, 155, "FIELD RECORDER", 5);
-    label(&mut canvas, 185, "A  MA MOO     X  MOO MA", 5);
-    label(&mut canvas, 201, "B  STOP", 4);
+    if workshop {
+        label(&mut canvas, 3, "VOICE WORKSHOP", 5);
+        label(&mut canvas, 176, "PAD LETTER   A ADD   Y ERASE", 5);
+        label(&mut canvas, 208, "X SPEAK   B STOP   START CLEAR", 5);
+    } else {
+        label(&mut canvas, 185, "A  MA MOO     X  MOO MA", 5);
+        label(&mut canvas, 201, "B  STOP", 4);
+    }
 
     let mut ids = BTreeMap::new();
     let mut patterns = Vec::new();
@@ -136,6 +146,13 @@ pub(super) fn art() -> (Vec<u8>, usize) {
         for tx in 0..2 {
             let id = scene_tiles::tile_id(&mut ids, &mut patterns, |x, y| mouth(x, y, pose), tx, 0);
             map.extend(id.to_le_bytes());
+        }
+    }
+    if workshop {
+        // Dedicated glyphs use the portrait's light ink (palette entry 5).
+        for glyph in scene_tiles::lettering() {
+            patterns.extend(glyph);
+            patterns.extend(glyph);
         }
     }
     let pattern_bytes = patterns.len();

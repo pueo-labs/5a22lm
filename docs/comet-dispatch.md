@@ -13,11 +13,11 @@ next contact still flies.
 | --- | --- |
 | Before launch | Hold Y to magnify the orbital chart. Release to restore the full chart. A launches. |
 | In flight | Up or Down moves the beacon one lane per press. A redirects. Steering and firing can share a frame. |
-| After the third contact | Read the number saved. A clears the old log and launches another shift. |
+| After the third contact | Read the number saved. A clears the old log and launches another shift. On the optional model cartridge, X calls the radio and B stops a pending response. |
 
 ## The cartridge
 
-The 32 KiB stock SlowROM uses the 65816 for the entire shift. This edition
+The authored 32 KiB stock SlowROM uses the 65816 for the entire shift. This edition
 needs no checkpoint, battery or enhancement chip. The NES game contributed
 its three lanes, three-frame movement and eight-column capture window.
 The SNES chart has original chunky Mode 7 tiles, a banded moon and radio
@@ -58,9 +58,50 @@ frame. The two cores expand native colors to eight-bit channels slightly
 differently. Stereo PCM checks on each core detect the three high redirect
 cues at about 750 Hz, with silence before the first and after the last.
 
-The result screen currently reports the authored flight outcome. Issue #5
-still calls for a model-generated sign-off grounded in a specific flight,
-a measured Mode 1 background-inference comparison, two simultaneous
-contacts with recoveries, and a player comparison of model and authored
-sign-offs. These emulator receipts cover the single-contact, three-wave
-cartridge. [Flight roadmap](https://github.com/pueo-labs/tokens4snes/issues/5)
+## Optional stock radio
+
+With the pinned stories260K checkpoint and tokenizer staged locally, build the
+512 KiB FastROM edition. It fits a plain LoROM board with 128 KiB console WRAM
+and no battery. At the results screen, A still retries immediately. X tunes
+the receiver. The Mode 7 orbital chart gives way to a Mode 1 listening card
+so the signed inference kernel can use the same PPU registers. B stops it
+and restores the chart and full flight log. [Sign-off assembly](../examples/comet_dispatch/signoff.inc) | [Native model replay](../tools/5a22lm-cli/src/comet_live.rs)
+
+```sh
+"$CLI" build --target comet-dispatch --model-on --out build/comet-dispatch-live.sfc
+"$CLI" console-bench --suite comet --model-on --core "$CORE" --capture build/comet-signoff.png
+"$CLI" console-bench --suite comet --fixture-model --core "$CORE"
+```
+
+![All three rescue lamps lit above the receiver's final words, WE HAD THE SIGNAL](screens/comet-signoff.png)
+
+The game sends the tokenizer's IDs for `safe` after three saves and `lost`
+after any miss. The first model step chooses between I and WE. The second
+conditions on that choice and ranks SAW and HAD. Both use signed logits from
+the full classifier. Game code prints the surrounding radio label and
+THE SIGNAL, and independently reports the rescue count. These four possible
+phrases make the model's limited authorship visible. Player preference over
+the authored result is still unmeasured.
+
+| Real controller route | Prompt IDs including BOS | Predicted IDs | Display | Completion frame |
+| --- | --- | --- | --- | ---: |
+| Rescue all three | 1, 296, 431, 411 | 382, 381 | WE HAD THE SIGNAL | 2883 |
+| Miss all three | 1, 401, 356 | 382, 394 | WE SAW THE SIGNAL | 2324 |
+
+Both cores received X at frame 231. Both completed at the frames shown with
+T1/T2 parity against the integer reference for both IDs, four candidate
+scores, all 512 final logits and each live five-layer KV record. The pinned
+512 KiB cartridge SHA-256 is
+`4126d7071f6c1e8f8cbdeb107edfb2d5e435b32a67634ddb682b37be39442ef5`.
+The suite also presses X during the 180-frame alternating-steering test, checks
+that the model cartridge takes every edge, and compares its score with the
+32 KiB game. Separate replays cancel the listening card before a word and
+after the first word, then check the next shift starts with no stale sign-off.
+
+The synthetic suite uses independently generated weights and two probe
+prefixes. Its reversed final choices exercise the same rendering and replay
+checks without a checkpoint download. It measures implementation behavior.
+
+Issue #5 still calls for a measured Mode 1 background-inference comparison,
+two simultaneous contacts with recoveries, and blind player comparisons on
+distinct neutral, near-miss and recovery logs. [Flight roadmap](https://github.com/pueo-labs/tokens4snes/issues/5)

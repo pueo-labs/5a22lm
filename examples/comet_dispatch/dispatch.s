@@ -24,6 +24,13 @@ BEEP = $62
 MISSES = $60
 .segment "CODE"
 
+.ifdef COMET_GAME
+    jmp reset
+    jmp comet_done
+    jmp comet_cancel
+    jmp live_choose
+.endif
+
 .proc reset
     sei
     clc
@@ -121,6 +128,9 @@ MISSES = $60
     tay
     cpx #896
     bne @row
+    .ifdef COMET_GAME
+    jsr setup_radio
+    .endif
     jsr paint
     sep #$20
     .a8
@@ -143,7 +153,13 @@ MISSES = $60
 
     lda a:PHASE
     cmp #1
+.ifdef COMET_GAME
+    bne :+
+    jmp @flight
+:
+.else
     beq @flight
+.endif
     lda a:LAST_PAD
     and #$4000
     cmp a:ZOOM
@@ -165,10 +181,31 @@ MISSES = $60
     rep #$20
     .a16
 @launch:
+.ifdef COMET_GAME
+    lda a:PHASE
+    cmp #2
+    bne :+
+    lda a:PAD
+    bit #$0040            ; X requests a sign-off after the full flight log exists
+    beq :+
+    jsr comet_request
+    jmp @loop
+:
+.endif
     lda a:PAD
     bit #$0080
     beq @loop
     inc a:SHIFTS
+.ifdef COMET_GAME
+    lda #0
+    sta f:LIVE_FINISHED
+    sta f:LIVE_IDS
+    sta f:LIVE_IDS+2
+    lda #25*128+2
+    sta VMADD
+    ldx #controls
+    jsr chart_line
+.endif
     stz a:WAVE
     stz a:LANE
     stz a:COLUMN
@@ -273,6 +310,13 @@ MISSES = $60
     sta a:STATUS
 @signal:
     jsr paint
+.ifdef COMET_GAME
+    lda a:PHASE
+    cmp #2
+    bne :+
+    jsr radio_hint
+:
+.endif
     jmp @loop
 @traffic:
     jsr traffic
@@ -467,6 +511,9 @@ MISSES = $60
     rts
 .endproc
 
+.ifdef COMET_GAME
+.include "signoff.inc"
+.endif
 .include "pad_map.inc"
 .include "station_audio.inc"
 rows: .word 11*128+3,15*128+3,19*128+3

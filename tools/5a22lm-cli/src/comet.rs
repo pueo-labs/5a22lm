@@ -220,8 +220,9 @@ fn atlas() -> Result<(Vec<u8>, Vec<u8>), String> {
     Ok((chart, tiles.into_iter().flatten().collect()))
 }
 
-fn image(repo: &Path) -> Result<Vec<u8>, String> {
-    let mut rom = rombuild::diagnostic(repo, "examples/comet_dispatch/dispatch.s", &[], MARKER)?;
+pub(crate) fn image(repo: &Path, defines: &[&str]) -> Result<Vec<u8>, String> {
+    let mut rom =
+        rombuild::diagnostic(repo, "examples/comet_dispatch/dispatch.s", defines, MARKER)?;
     let at = rom
         .windows(MARKER.len())
         .position(|w| w == MARKER)
@@ -239,7 +240,16 @@ fn image(repo: &Path) -> Result<Vec<u8>, String> {
     Ok(rom)
 }
 
-fn perfect(f: u32) -> u16 {
+pub(crate) fn busy(f: u32) -> u16 {
+    match f {
+        20 => A,
+        21..=200 if f.is_multiple_of(2) => DOWN,
+        21..=200 => UP,
+        _ => 0,
+    }
+}
+
+pub(crate) fn perfect(f: u32) -> u16 {
     match f {
         20 | 66 | 112 | 158 => A,
         72 | 118 => DOWN,
@@ -248,10 +258,28 @@ fn perfect(f: u32) -> u16 {
 }
 
 pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, String> {
-    let rom = image(repo)?;
+    let model_on = args.iter().any(|s| s == "--model-on");
+    let fixture = args.iter().any(|s| s == "--fixture-model");
+    if fixture && (!bench || model_on) {
+        return Err("use --fixture-model only in an independent Comet bench run".into());
+    }
+    if bench && (model_on || fixture) {
+        return crate::projection::comet_live::check(repo, args, fixture);
+    }
+    let rom = if model_on {
+        crate::projection::comet_live::build(repo, args)?
+    } else {
+        image(repo, &[])?
+    };
     let hash = sfc::sha256_hex(&rom);
     if !bench {
-        let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/comet-dispatch.sfc"));
+        let out = flag_path(args, "--out").unwrap_or_else(|| {
+            repo.join(if model_on {
+                "build/comet-dispatch-live.sfc"
+            } else {
+                "build/comet-dispatch.sfc"
+            })
+        });
         if out.extension().and_then(|s| s.to_str()) != Some("sfc") {
             return Err("expected .sfc output".into());
         }
@@ -291,17 +319,7 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
             }),
             [1, 0, 1, 0, 0],
         ),
-        (
-            "busy",
-            201,
-            (|f| match f {
-                20 => A,
-                21..=200 if f % 2 == 0 => DOWN,
-                21..=200 => UP,
-                _ => 0,
-            }),
-            [1, 2, 1, 0, 0],
-        ),
+        ("busy", 201, busy, [1, 2, 1, 0, 0]),
         ("perfect", 168, perfect, [2, 3, 2, 3, 7]),
         (
             "misses",

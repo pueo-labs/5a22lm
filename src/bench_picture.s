@@ -17,6 +17,8 @@ LENGTH = $34
 COOL = $36
 FULL_N = $38
 SUFFIX_POS = $3a
+SUBJECT_N = $3c
+RIGHT_AT = $3e
 DRAFT = $0700
 FEATURES = $0400
 CELLS = $0500
@@ -88,53 +90,14 @@ MAP = $0800
     rep #$20
     .a16
     jsr shape_length
-    jsr set_terms
-    lda #weights
-    sta a:P
-    stz a:DEST
-@predict:
-    jsr dot
-    ldx a:DEST
-    sep #$20
-    .a8
-    sta a:$0600,x
-    rep #$20
-    .a16
-    inc a:DEST
-    lda a:DEST
-    cmp #PICTURE_ROWS
-    bne @predict
+    sta a:SUBJECT_N
     lda a:FULL_N
     jsr set_terms
-    jsr dot                  ; Next row selects the four CGRAM inks.
+    lda #lighting
+    sta a:P
+    jsr dot
     sta a:COOL
-    ldx #0
-    stz a:DEST
-@cell:
-    lda slots,x
-    and #255
-    tay
-    lda a:$0600,y
-    and #1
-    sta a:CUSTOM_TILE
-    inx
-    lda slots,x
-    and #255
-    tay
-    lda a:$0600,y
-    and #1
-    asl a
-    ora a:CUSTOM_TILE
-    ldy a:DEST
-    sep #$20
-    .a8
-    sta a:CELLS,y
-    rep #$20
-    .a16
-    inc a:DEST
-    inx
-    cpx #384
-    bne @cell
+    jsr draw_subjects
 @display:
     ldx #0
 @clear:
@@ -437,6 +400,56 @@ MAP = $0800
     rts
 .endproc
 
+.proc predict_cells
+    .a16
+    .i16
+    jsr set_terms
+    lda #weights
+    sta a:P
+    stz a:DEST
+@predict:
+    jsr dot
+    ldx a:DEST
+    sep #$20
+    .a8
+    sta a:$0600,x
+    rep #$20
+    .a16
+    inc a:DEST
+    lda a:DEST
+    cmp #PICTURE_ROWS
+    bne @predict
+    ldx #0
+    stz a:DEST
+@cell:
+    lda slots,x
+    and #255
+    tay
+    lda a:$0600,y
+    and #1
+    sta a:CUSTOM_TILE
+    inx
+    lda slots,x
+    and #255
+    tay
+    lda a:$0600,y
+    and #1
+    asl a
+    ora a:CUSTOM_TILE
+    ldy a:DEST
+    sep #$20
+    .a8
+    sta a:CELLS,y
+    rep #$20
+    .a16
+    inc a:DEST
+    inx
+    cpx #384
+    bne @cell
+    rts
+.endproc
+
+.include "picture_pair.inc"
 .include "pad_map.inc"
 .include "picture_gallery.inc"
 alphabet: .byte "ABCDEFGHIJKLMNOPQRSTUVWXYZ "

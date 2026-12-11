@@ -115,6 +115,7 @@ fn dispatch() -> Result<(), String> {
         }
         "lifecycle" => finish("lifecycle", json, lifecycle::check(&repo,flag_path(&args,"--core").as_deref())),
         "eval" => finish("eval", json, corpus_eval::run(&repo, &args)),
+        "voice-pronounce" => finish("voice-pronounce", json, voice::pronounce(&repo, &args)),
         "voice-compose" => finish("voice-compose",json,voice::compose(&repo, &args)),
         "voice-study" => finish("voice-study",json,voice::study(&repo, &args)),
         "voice-duration" => finish("voice-duration",json,voice_duration::study(&repo, &args)),
@@ -124,6 +125,7 @@ fn dispatch() -> Result<(), String> {
         "phrase-check" => finish("phrase-check", json, phrase::check(&repo, flag_path(&args, "--core").as_deref())),
         "phrase-study" => finish("phrase-study", json, phrase::run(&repo, &args)),
         "mass-study" => finish("mass-study", json, attention_mass::run(&repo, &args)),
+        "qwen-forward" => finish("qwen-forward", json, flag_path(&args, "--input").ok_or_else(|| "missing --input directory".to_string()).and_then(|dir| qwen_fit::validate(&dir))),
         "qwen-fit" => finish("qwen-fit", json, flag_path(&args, "--input").ok_or_else(|| "missing --input directory".to_string()).and_then(|dir| qwen_fit::study(&dir))),
         "rope-study" => finish("rope-study", json, mathbench::rope_study()),
         "index-read" => finish("index-read", json, emu::index_read(&repo)),
@@ -203,6 +205,7 @@ fn check_hash(
 
 fn cmd_build(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
     let target = flag_value(args, "--target").unwrap_or_else(|| "blank".to_string());
+    if target == "voice-workshop" { return finish("build", json, voice::build_text(repo, args)); }
     if target == "signal-voice" { return finish("build", json, voice::build(repo, args)); }
     if target == "comet-dispatch" { return finish("build", json, comet::run(repo, args, false)); }
     if target == "museum" { return finish("build", json, museum::build(repo, args)); }
@@ -215,7 +218,7 @@ fn cmd_build(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
     if target == "terminal" { return finish("build", json, projection::build_terminal(repo, args)); }
     if target != "blank" {
         return Err(format!(
-            "unknown build target '{target}', expected blank, terminal, midnight, action-desk, comet-dispatch, museum, notice-board, picture, signal-voice, station-sound or vanishing-act"
+            "unknown build target '{target}', expected blank, terminal, midnight, action-desk, comet-dispatch, museum, notice-board, picture, signal-voice, station-sound, voice-workshop or vanishing-act"
         ));
     }
     let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/blank.sfc"));
@@ -585,7 +588,8 @@ VERBS:
   build     --target terminal [--count 6..256] [--fastrom] [--dry] [--out <file.sfc>] [--force] [--dry-run]
   build     --target picture --prompt <text> [--out <file.sfc>] [--force]
   build     --target vanishing-act [--volunteer learned|attentive|distracted] [--out <file.sfc>] [--force]
-  build     --target action-desk|comet-dispatch|museum|notice-board|signal-voice|station-sound [--out <file.sfc>] [--force] [--dry-run]
+  build     --target action-desk|museum|notice-board|signal-voice|station-sound|voice-workshop [--out <file.sfc>] [--force] [--dry-run]
+  build     --target comet-dispatch [--model-on] [--out <file.sfc>] [--force] [--dry-run]
   build     --target midnight [--language en|ja] [--model-on [--fastrom] [--cutoffs both|probability|gap|neither]] [--out <file.sfc>] [--force] [--dry-run]
   build     --target blank [--out <file.sfc>] [--force] [--dry-run] [--json]
             Assemble the blank SlowROM LoROM and patch its checksum.
@@ -643,6 +647,8 @@ VERBS:
   mesen-s-check --core <libretro.so> [--json]
             Cold boot the title, reject a swapped title and verify scalar kernel outputs.
   picture-codebook [--shape-palettes] [--out <preview.sfc>] [--core <libretro.so>] [--capture <preview.png>] [--force]   Fit native 4bpp patches and measure held-out reconstruction.
+  voice-pronounce --core <libretro.so> [--capture <new.wav>] [--screenshot <new.png>]
+            Replay the interactive pronunciation workshop.
   voice-compose   --core <libretro.so> [--out <new.sfc>] [--capture <new.wav>] [--screenshot <new.png>]
   voice-duration  --labels <JSUT BASIC5000 lab directory> [--core <libretro.so>]
   voice-study     --pcm <mono.s16le> --rate <8000|12000|16000> [--core <libretro.so> [--capture <new.wav>]]
@@ -653,6 +659,7 @@ VERBS:
   student-warmup --input <shard> --revision <dataset-commit> --sha256 <shard-hash> --out <path> [--json]
       Prepare complete TinyStories training records for a 64-token stock student.
   radio-study [--prompt <text>] [--tokens 1..32] [--model <path>] [--tokenizer <path>] [--json]
+  console-bench --suite comet --core <libretro.so> [--model-on|--fixture-model] [--capture <new.png>]
   museum-check --core <libretro.so> [--model-on] [--capture <new.png>] [--turn-capture <new.png>]
   midnight-check [--language en|ja] [--model-on [--fastrom] [--cutoffs both|probability|gap|neither]] [--core <libretro.so>] [--capture <file.png|file.ppm>] [--json]
   sound-check --core <libretro.so> [--capture <file.wav>]
@@ -672,6 +679,8 @@ VERBS:
             Score the 300 frozen validation excerpts with float and integer arithmetic.
   mass-study [--prompt <text> | --corpus <validation-file> | --facts] [--model <path>] [--tokenizer <path>] [--json]
             Measure attention mass and compare two host arithmetic controls on pinned inputs.
+  qwen-forward --input <directory-with-pinned-hf-files> [--json]
+            Compare the incremental host forward pass with independent full-prefix logits.
   qwen-fit --input <directory-with-pinned-hf-files> [--json]
             Check tied matrix, bias and bank-local context fit for the pinned Qwen2 candidate.
   rope-study [--json]

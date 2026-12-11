@@ -2149,7 +2149,7 @@ pub(crate) fn drive_audio_views(
     core: &Path,
     rom: &[u8],
     frames: u32,
-    buttons: fn(u32) -> u16,
+    buttons: impl Fn(u32) -> u16,
     checkpoints: &[u32],
 ) -> Result<(EmuRun, AudioTrace), String> {
     if checkpoints.len() > 32 || checkpoints.iter().any(|&frame| frame == 0 || frame > frames) {
