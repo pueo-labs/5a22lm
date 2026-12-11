@@ -221,7 +221,12 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
         crate::flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
     let tok =
         crate::flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
+    let stock_context = args.iter().any(|a| a == "--stock-context");
+    let expected = crate::flag_value(args, "--model-sha256");
     if let Some(candidate) = crate::flag_path(args, "--tiny1m") {
+        if expected.is_some() || stock_context {
+            return Err("--tiny1m has its own pinned checkpoints and context policy".into());
+        }
         if recent != usize::MAX || sinks != 0 || args.iter().any(|a| a == "--samplers") {
             return Err("--tiny1m compares two full-context float models only".into());
         }
@@ -254,33 +259,66 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
         return Err("--raw-stories requires --tiny1m".into());
     }
     let tables = crate::scratch::Scratch::new("corpus")?;
-    crate::convert::convert_stock(&model, &tok, tables.path(), false, false)?;
-    let tokenizer = Tokenizer::load(&tok)?;
+    // Read once so a trainer replacing its checkpoint cannot mix float and integer revisions.
+    let snapshot = tables.path().join("input.bin");
+    std::fs::write(
+        &snapshot,
+        crate::sfc::read_capped(&model, crate::convert::MODEL_READ_CAP)?,
+    )
+    .map_err(|e| e.to_string())?;
+    let meta = crate::convert::convert_candidate(
+        &snapshot,
+        &tok,
+        tables.path(),
+        expected
+            .as_deref()
+            .unwrap_or(crate::sfc::EXPECTED_MODEL_SHA256),
+    )?;
+    let label = if meta.model_sha256 == crate::sfc::EXPECTED_MODEL_SHA256 {
+        "stories260K"
+    } else {
+        "stock-fit candidate"
+    };
+    let identity = format!(
+        "{label} model {} tokenizer {} fixture {FIXTURE}",
+        meta.model_sha256, meta.tok_sha256
+    );
+    let tokenizer = Tokenizer::load(&tables.path().join("tokenizer.bin"))?;
     if args.iter().any(|a| a == "--samplers") {
-        if crate::sfc::sha256_hex(&bytes) != SOURCE || recent != usize::MAX || sinks != 0 {
+        if crate::sfc::sha256_hex(&bytes) != SOURCE
+            || recent != usize::MAX
+            || sinks != 0
+            || stock_context
+        {
             return Err(
                 "--samplers requires the full pinned validation source and full context".into(),
             );
         }
-        return crate::decoding_eval::study(
+        let comparison = crate::decoding_eval::study(
             std::str::from_utf8(&bytes).map_err(|e| e.to_string())?,
             &records,
             tables.path(),
             &tokenizer,
-        );
+        )?;
+        return Ok(format!("{identity} source {SOURCE}\n{comparison}"));
     }
     let window = AttentionWindow { recent, sinks };
-    let mut f = FloatTransformer::load(&model)?;
+    let mut f = FloatTransformer::load(&snapshot)?;
     let mut i = IntTransformer::for_validation(tables.path(), window)?;
     let mut metrics = Metrics::default();
     let mut by_position = [(0usize, 0.0, 0.0); 8];
     let mut sat = 0;
     let mut byte_count = 0;
+    let mut included = 0;
     for record in records {
+        let ids = tokenizer.encode(record, true, false);
+        if stock_context && ids.len() > 257 {
+            continue;
+        }
+        included += 1;
         f.reset_cache();
         i.reset_cache();
         byte_count += record.len();
-        let ids = tokenizer.encode(record, true, false);
         if !(2..=513).contains(&ids.len()) {
             return Err("unexpected evaluation token length".into());
         }
@@ -298,7 +336,12 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
         }
         sat += i.residual_sat;
     }
-    if (byte_count, metrics.positions) != (141668, 66296) || !metrics.kl.is_finite() {
+    let geometry = if stock_context {
+        (296, 139756, 65241)
+    } else {
+        (300, 141668, 66296)
+    };
+    if (included, byte_count, metrics.positions) != geometry || !metrics.kl.is_finite() {
         return Err("validation geometry or probabilities differ".into());
     }
     let n = metrics.positions as f64;
@@ -309,7 +352,7 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
         recent.to_string()
     };
     let mut result = format!(
-        "stories260K host validation, 300 stories, {byte_count} bytes, {} positions, fixture {FIXTURE}, recent {w}, sinks {sinks}\nfloat BPB {:.6}, int BPB {:.6}, token PPL {:.6}/{:.6}, top1 {:.4}%, top5 {:.4}%, KL {:.6} nats, residual saturations {sat}",
+        "{identity}\nhost validation, {included}/300 stories, {byte_count} bytes, {} positions, recent {w}, sinks {sinks}\nfloat BPB {:.6}, int BPB {:.6}, token PPL {:.6}/{:.6}, top1 {:.4}%, top5 {:.4}%, KL {:.6} nats, residual saturations {sat}",
         metrics.positions,
         metrics.float_bits / b,
         metrics.integer_bits / b,

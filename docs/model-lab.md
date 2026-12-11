@@ -67,6 +67,28 @@ applies the same integer development and paired-fact promotion checks. For both 
 "$cli" student-refine --fact-contrast --resume build/contrast-7.state --keep-trial --out build/contrast-trial.bin
 ```
 
+### Check what fine-tuning costs on ordinary stories
+
+Use the same pinned 300-excerpt validation fixture as the baseline. With
+`--stock-context`, the evaluator scores each complete excerpt that fits in
+256 forward passes, including the BOS input. It omits four longer excerpts.
+Both models see the same 139,756 source bytes and 65,241 next-token targets.
+The receipt identifies the checkpoint, tokenizer and fixture, and reports
+float and integer bits per byte, top-one and top-five agreement, KL divergence
+and residual saturation. Lower bits per byte means the model assigned more
+probability to the observed text.
+
+```sh
+"$cli" eval --stock-context --corpus "$fixture"
+"$cli" eval --stock-context --corpus "$fixture" --model build/gain-fit.bin --model-sha256 "$candidate_sha256"
+```
+
+On this corpus the baseline scored 0.814906 float and 0.821187 integer
+bits per byte. The rejected 64-gain trial above scored 0.848078 and 0.854293
+respectively. Both recorded four residual saturations. The trial regressed
+in each of the four position buckets. Its improved dialogue development loss
+came at a measurable cost to general story prediction.
+
 ## Prepare TinyStories warmup data
 
 Use a permitted local UTF-8 shard of complete records from the training split, ending at a literal `<|endoftext|>`. The command accepts up to 1 MiB per shard and 16384 bytes per story. Supply the upstream dataset commit and the SHA-256 of the exact shard. Only the stock tokenizer is supported.

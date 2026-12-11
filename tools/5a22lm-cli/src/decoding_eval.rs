@@ -114,7 +114,7 @@ pub(crate) fn study(
     let db = WordModel::train(source);
     let mut model = IntTransformer::load(tables)?;
     let mut report = String::from(
-        "stories260K host sampler comparison, 20 prompts, at most 96 new tokens, seed 1234 hex",
+        "host sampler comparison, 20 prompts, at most 96 new tokens, seed 1234 hex",
     );
     for (label, sampler) in [
         ("greedy", Sampler::Greedy),
