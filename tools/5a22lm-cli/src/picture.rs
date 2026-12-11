@@ -26,6 +26,28 @@ const INKS: [[u16; 4]; 2] = [
     [0x732c, 0x6627, 0x48e5, 0x2463],
 ];
 
+// An explicit caption convention lets the shape decoder keep every subject byte.
+const LIGHT_SUFFIXES: [&str; 6] = [
+    " at dawn",
+    " at dusk",
+    " in sunlight",
+    " in moonlight",
+    " in amber light",
+    " in blue light",
+];
+
+fn subject_text(prompt: &str) -> &str {
+    for suffix in LIGHT_SUFFIXES {
+        if let Some(subject_len) = prompt.len().checked_sub(suffix.len())
+            && subject_len > 0
+            && prompt.as_bytes()[subject_len..].eq_ignore_ascii_case(suffix.as_bytes())
+        {
+            return &prompt[..subject_len];
+        }
+    }
+    prompt
+}
+
 fn fit_lighting() -> [i8; 64] {
     let mut row = [0i8; 64];
     for _ in 0..32 {
@@ -121,7 +143,14 @@ fn image(repo: &Path, prompt: &str, weights: &[i8]) -> Result<Vec<u8>, String> {
         slots
             .push(u8::try_from(index).map_err(|_| "picture exceeds 256 distinct classifier rows")?);
     }
-    let size = format!("PICTURE_ROWS = {}\n", rows.len());
+    let mut size = format!(
+        "PICTURE_ROWS = {}\n.macro emit_light_suffixes\n",
+        rows.len()
+    );
+    for suffix in LIGHT_SUFFIXES {
+        size.push_str(&format!(".byte {}, \"{}\"\n", suffix.len(), suffix));
+    }
+    size.push_str(".byte 0\n.endmacro\n");
     let mut rom = rombuild::diagnostic_with_include(
         repo,
         "bench_picture.s",
@@ -177,7 +206,7 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
     }
     let core = flag_path(args, "--core").ok_or("picture suite requires --core")?;
     let result = emu::drive(&core, &rom, None, 90, false, None)?;
-    let cells = decode(&weights, &prompt);
+    let cells = decode(&weights, subject_text(&prompt));
     let buttons = |f| match f {
         16..=20 | 78..=83 => 1 << 3, // Start opens the editor and later prints.
         28..=32 => 1 << 2,           // Select clears the supplied prompt.
@@ -362,14 +391,28 @@ pub(crate) fn study() -> Result<String, String> {
     }
     // Light-only edits have identical target geometry. Score the visible
     // foreground separately so that preserving blank paper cannot mask drift.
-    for (label, weights) in [("published", &trained), ("augmented", &augmented)] {
+    for (label, weights) in [
+        ("full-caption", &trained),
+        ("augmented", &augmented),
+        ("subject-only", &trained),
+    ] {
         let mut exact = 0;
         let mut intersection = 0;
         let mut union = 0;
         for subject in ["a bell", "my sailboat", "the moth"] {
             for (from, to) in [("at dawn", "at dusk"), ("in sunlight", "in moonlight")] {
-                let a = decode(weights, &format!("{subject} {from}"));
-                let b = decode(weights, &format!("{subject} {to}"));
+                let predict = |p: &str| {
+                    decode(
+                        weights,
+                        if label == "subject-only" {
+                            subject_text(p)
+                        } else {
+                            p
+                        },
+                    )
+                };
+                let a = predict(&format!("{subject} {from}"));
+                let b = predict(&format!("{subject} {to}"));
                 for (&left, right) in a.iter().zip(b) {
                     exact += usize::from(left == right);
                     intersection += usize::from(left != 0 && right != 0);
@@ -385,6 +428,25 @@ pub(crate) fn study() -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_terminal_lighting_phrases_leave_the_shape_input() {
+        for suffix in LIGHT_SUFFIXES {
+            assert_eq!(
+                subject_text(&format!("灯{}", suffix.to_ascii_uppercase())),
+                "灯"
+            );
+            assert_eq!(subject_text(suffix), suffix);
+        }
+        for text in [
+            "a dawn bird",
+            "at dusk",
+            "moonlight over a lake",
+            "a lake at dusk!",
+        ] {
+            assert_eq!(subject_text(text), text);
+        }
+    }
+
     #[test]
     fn lighting_transfers_to_held_out_subjects() {
         let row = fit_lighting();

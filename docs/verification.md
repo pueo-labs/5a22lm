@@ -309,7 +309,7 @@ The first README gallery shows frame 48 of each authored route on Mesen-S (core 
 | English watch | `ba2404d9d7e5eed7bc9ddd82873316e2456018b1f0c6f2922a678b734e7308d6` |
 | Japanese watch | `12ebe64b3c10c0f2d6b643469306ce704767ebf77739cae5f1685ed84761caa8` |
 | Village notices | `cecbaa730f00da08d15baeab0be9e085ff4c6c743ec0a40ab81a5d5f49a0fe50` |
-| Sailboat at dusk | `b501d6b1b81409be85cf0a5a21f10ad7706cb7d545165c60ae99a05796628f64` |
+| Sailboat at dusk | `a5f14af861433e9e5d67789dd17beb85e5e7fdc5635fc232d7887855884915c4` |
 | Curtain call | `98cc4e820c8ec199923e79fa71ca13013370102f3178453852842c30bd64615c` |
 
 ```sh

@@ -15,6 +15,8 @@ LAST_PAD = $30
 CURSOR = $32
 LENGTH = $34
 COOL = $36
+FULL_N = $38
+SUFFIX_POS = $3a
 DRAFT = $0700
 FEATURES = $0400
 CELLS = $0500
@@ -81,13 +83,11 @@ MAP = $0800
     bra @encode
 @ready:
     inx
-    stx a:N
+    stx a:FULL_N
     rep #$20
     .a16
-    txa
-    xba
-    lsr a
-    sta a:ZERO_POINT
+    jsr shape_length
+    jsr set_terms
     lda #weights
     sta a:P
     stz a:DEST
@@ -103,6 +103,8 @@ MAP = $0800
     lda a:DEST
     cmp #PICTURE_ROWS
     bne @predict
+    lda a:FULL_N
+    jsr set_terms
     jsr dot                  ; Next row selects the four CGRAM inks.
     sta a:COOL
     ldx #0
@@ -404,6 +406,69 @@ labels:
     .word 22*64+4
     .asciiz "SELECT CLEAR   START PRINT"
     .word 0
+; Return the number of subject features, including the intercept. A terminal
+; lighting phrase can change the inks while the shape keeps its subject.
+.proc shape_length
+    .a16
+    .i16
+    ldx #0
+@record:
+    lda light_suffixes,x
+    and #255
+    beq @full
+    sta a:SUM
+    inx
+    stx a:SUFFIX_POS
+    lda a:LENGTH
+    sec
+    sbc a:SUM
+    beq @skip
+    bcc @skip
+    tay
+@byte:
+    lda a:DRAFT,y
+    and #255
+    cmp #'A'
+    bcc @compare
+    cmp #'Z'+1
+    bcs @compare
+    ora #$20
+@compare:
+    sep #$20
+    .a8
+    cmp light_suffixes,x
+    rep #$20
+    .a16
+    bne @skip
+    iny
+    inx
+    cpy a:LENGTH
+    bne @byte
+    lda a:FULL_N
+    sec
+    sbc a:SUM
+    rts
+@skip:
+    lda a:SUFFIX_POS
+    clc
+    adc a:SUM
+    tax
+    bra @record
+@full:
+    lda a:FULL_N
+    rts
+.endproc
+
+.proc set_terms
+    .a16
+    sta a:N
+    xba
+    lsr a
+    sta a:ZERO_POINT
+    rts
+.endproc
+
+light_suffixes: emit_light_suffixes
 .proc dot
     .a16
     .i16

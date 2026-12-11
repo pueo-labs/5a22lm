@@ -10,7 +10,7 @@ Order of the waves follows `ricohlm`: the platform first, then one good scene, t
 
 ## Playable checkpoint and upcoming waves
 
-Cape Orion has English and Japanese authored routes, an optional live English receiver with greedy and pulse-timed sampling, and a four-entry battery journal that can redisplay filed broadcasts from their saved token IDs. Picture Letters learns a whole-print lighting palette from captions. Per-tile shape and palette prediction from text remains open in [#7](https://github.com/pueo-labs/tokens4snes/issues/7). The terminal, Action Desk, Village Notice Board, Picture Letters and The Vanishing Act rehearsal also build today. [Build and play](README.md) · [Reproduce the emulator checks](docs/verification.md)
+Cape Orion has English and Japanese authored routes, an optional live English receiver with greedy and pulse-timed sampling, and a four-entry battery journal that can redisplay filed broadcasts from their saved token IDs. Picture Letters learns a whole-print lighting palette from captions. Its six supported lighting edits preserve the drawn subject. Per-tile shape and palette prediction from text remains open in [#7](https://github.com/pueo-labs/tokens4snes/issues/7). The terminal, Action Desk, Village Notice Board, Picture Letters and The Vanishing Act rehearsal also build today. [Build and play](README.md) · [Reproduce the emulator checks](docs/verification.md)
 
 | Work wave | Issues and exit evidence |
 | --- | --- |
