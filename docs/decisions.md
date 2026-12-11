@@ -198,3 +198,15 @@ live KV record, 512 final logits and CRC F8AC. The second route switches
 the filing choice while inference is active, cancels and verifies the raw
 entry on screen and in battery SRAM. The CLI reports all three cartridge
 hashes with each pair of routes.
+
+| Board | Core | Eight-token relay and flash challenge | Cancel and raw filing |
+| --- | --- | --- | --- |
+| SlowROM | Snes9x 1.63 | 30 bytes, $01E2, frame 6009 | 28 bytes, $01E4, frame 125 |
+| SlowROM | Mesen-S | 30 bytes, $01E2, frame 6009 | 28 bytes, $01E4, frame 125 |
+| FastROM | Snes9x 1.63 | 30 bytes, $01E2, frame 5011 | 29 bytes, $01E3, frame 125 |
+| FastROM | Mesen-S | 30 bytes, $01E2, frame 5011 | 28 bytes, $01E4, frame 125 |
+
+Each address is the lowest written byte. The deepest observed route left
+226 bytes untouched in the stack page. This gives a measured bound for
+these controller replays with the shipping stock ABI. Changes to the NMI,
+kernel call tree or queue placement require another run.
