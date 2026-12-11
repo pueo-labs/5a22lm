@@ -99,6 +99,16 @@ jobs:
           grep -F 'visible pin "PINNED  SPOTTED"' village-receipt/receipt.txt
           "$cli" rom-check village-receipt/notice-live.sfc
 
+      - name: Build and preflight every authored playtest cartridge
+        run: |
+          cli=tools/5a22lm-cli/target/release/5a22lm-cli
+          "$cli" playtest-kit --authored-only --out-dir "$RUNNER_TEMP/playtest"
+          test "$(wc -l < "$RUNNER_TEMP/playtest/SHA256SUMS")" -eq 21
+          for set in "" --long-set; do
+            "$cli" build --target intermission-club --fixture-model $set --out "$RUNNER_TEMP/club-fixture.sfc" --force
+            "$cli" rom-check "$RUNNER_TEMP/club-fixture.sfc" --intermission
+          done
+
       - name: Compare native picture inference and the displayed pixels with the Rust decoder
         run: |
           for prompt in "a little sailboat" "a bell at dawn" "a bell at dusk"; do

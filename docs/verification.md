@@ -660,7 +660,7 @@ Start sails on. After a power cycle, Start reopens the route and rebuilds the si
 
 The Snes9x capture is field 3,275 after power-on. The controller pressed Start at field 12. The four radio pieces, 343, 269, 410 and 447, display as **MY AND A**. The last two were generated after restoring sampler state $7138. The game reads its destination from the validated route card. The model supplies the radio text and has no delivery authority.
 
-Run `ferry-check --core <libretro.so>` with the pinned checkpoint and tokenizer. Add `--capture <new.png>` to capture the dock. Both emulators used ROM SHA-256 `eab01645b8c809e17a5da63db8c4218f5fc3088b36f23ff3a869fb666e2e551f`.
+Run `ferry-check --core <libretro.so>` with the pinned checkpoint and tokenizer. Add `--capture <new.png>` to capture the dock. Both emulators used ROM SHA-256 `8baf2fa8052725a350a488dd913f9aba53522a47c216cc6446392e6d315a1c13`.
 
 | T1/T2 six-position check | Native result |
 | --- | --- |
@@ -689,7 +689,9 @@ The filing contains processed IDs 1, 410, 447 and 343, pending ID 269 and sample
 
 Both Snes9x and Mesen-S matched the T1/T2 replay. Start is pressed at field 12 of the second boot. The first controllable reply appears at field 2,654. A reaches the dock at field 12,509 and X at 12,526. The uninterrupted A control reaches it at 12,693, including the scripted wait before sailing.
 
-The long game has its own replay identity and ROM SHA-256 `42d398c5c6707ecf2bd9a0f47e6df39adb0b954d1a59b33bcc6c80f542e1acd6`. Its battery still occupies 56 bytes on the 2 KiB board. The default Ferry Post image and the older six-position diagnostic retain their published hashes.
+The long game has its own replay identity and ROM SHA-256 `776cc08dbcd8067761db6abf13eba54e1b3b477d201ae55fe0cb70f8f31c8bcf`. Its battery still occupies 56 bytes on the 2 KiB board. The older six-position diagnostic retains its published hash.
+
+Both Ferry Post images run SEI, CLC, XCE and CLD before restoring bank zero with PHK and PLB, and restate bank zero after the save check, so `rom-check` proves their FastROM enable. The earlier images, `eab01645...` and `42d398c5...`, put PHK and PLB before CLD and failed that preflight. Their token IDs, fields and screenshots were unchanged by the fix on both cores.
 
 ### Stock four-sink attention ring
 

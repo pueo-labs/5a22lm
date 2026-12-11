@@ -1,0 +1,261 @@
+# Hardware playtest guide
+
+This guide goes with the playtest kit. One command builds and checks every playable cartridge:
+
+```sh
+"$cli" playtest-kit
+```
+
+The kit writes numbered images, `MANIFEST.md` and `SHA256SUMS` to `build/playtest/`. Every image passes the generic `rom-check` preflight, and each image with a game board profile also passes that profile. Live editions need `models/stories260K.bin` and `models/tok512.bin`. Without them, or with `--authored-only`, the kit builds the authored cartridges and lists the skipped live editions. Use `--force` to replace an earlier kit. The kit refuses to delete a file it did not write.
+
+Every image is a plain LoROM cartridge. A flash cartridge reads the map mode, ROM speed and battery size from the header. FastROM images need a board and console that run FastROM. The manifest lists the speed and battery size of each image.
+
+The controls below were read from the 65816 input code. Emulator waits come from [the verification guide](verification.md). None has been timed on a console yet.
+
+## Before you start
+
+- **Buttons act on a fresh press.** Holding a button does not repeat it. Comet Dispatch's Y magnifier and TURTLE's walking use held buttons. Ferry Post reads the buttons held at a press after all buttons were released.
+- **Only controller 1 is read.**
+- **On-screen "LR" means the D-pad.** Notice Board, Intermission Club and TURTLE use "LR" for D-pad Left and Right. Intermission's set list also uses the R shoulder button for a reprise.
+- **B cancels inference on a fresh press.** If B was already held when the model started, release it and press it again.
+- **To replay a battery game from the beginning,** erase its save file on the flash cartridge.
+
+## Feedback form
+
+Copy this for each cartridge. The SHA-256 comes from `MANIFEST.md`.
+
+```text
+Image: NN-name.sfc   SHA-256 (first 16): ________________
+Console and region:        Flash cartridge and firmware:
+Booted to a picture: yes / no      Sound: yes / no / wrong
+Played to: (screen or ending reached)
+Long waits, timed with a clock (button pressed to first visible output, to finished):
+Battery: survived power-off? which screen showed it?
+Broken: (what you did, what you expected, what happened)
+Confusing: (a word, a button, a screen)
+Looks or sounds off on a TV (overscan, colors, flicker, volume):
+Would you play it again? What would make it better?
+```
+
+## Super Midnight Signal
+
+Images 01 to 05. You keep the night watch at Cape Orion, choose a clue about a transmission and decide what goes in the battery logbook. 01 and 02 are authored. 03 to 05 add the live radio receiver.
+
+**Controls**
+
+| Screen | Buttons |
+| --- | --- |
+| Title | A or Start takes the watch. Select opens Past Nights. Live editions: Y switches between live and tape. Every boot starts live. |
+| Clue | D-pad chooses the voice stamp or the service pulses. A or Start inspects it. B returns to the title. X answers the day watch after at least one night has been filed. |
+| Watch log | D-pad chooses FILE A CORRECTION or KEEP THE RAW ENTRY. A or Start files to the battery. B returns to the clue. Tape: X plays the archive. Live: X receives the radio, and X again replaces the line. |
+| Receiving (live) | D-pad still moves the filing cursor. A or Start files at once and drops the partial line. B skips the reply. Y plays the lighthouse challenge: press when the beam points low, high, low, high. |
+| Ending, Past Nights | A, Start or B return to the title. |
+
+**Try this**
+
+1. Press Select at the title. A new battery shows NO NIGHTS FILED. Press B.
+2. Press A, Down and A for the pulses. Press X for the tape, Down, then A. RAW ENTRY KEPT appears.
+3. File the voice stamp with a correction. Select at the title shows two rows, newest first.
+4. Power off and on. Press Select, then B, then A, then X to hear the day watch call back.
+5. Live: on the voice stamp, press X and play the lighthouse challenge until the lamp lights. File after the line finishes. Emulators show " loud noise.".
+6. Live: on the pulses, press X at a different point in the sweep. Press B during reception, then X again.
+7. Live: power off and on, then press Select. Each night filed after a finished reply shows its LIVE line.
+
+**Battery** 32 KiB: four filings and eight saved broadcasts. **Waits** from X in emulation: first letters in about 10 s (FastROM) or 12 s (SlowROM), the whole line in about 83 s or 99 s.
+
+## Village Notice Board
+
+Images 06 and 07. Read the village postings, follow the kettle and lamp clues and return Mira's kettle.
+
+**Controls:** D-pad Left and Right choose a posting. A or Start reads it. B folds the caption. Live edition: X asks for a rumor and B folds it.
+
+**Try this**
+
+1. Read LOST KETTLE, EVENING LAMP and RETURN TO MIRA. THE KETTLE IS HOME appears.
+2. Live: press X before reading Mira. READ MIRA AND A CLUE FIRST appears.
+3. Live: read Mira and a clue, keep that clue selected and press X. Wait for the rumor, then try B on another.
+
+**Battery** none. **Waits** about 95 to 105 s for a rumor.
+
+## The Ferry Chest
+
+Images 08 and 09. Three exhibits came from the quay. Find the one that matches the ledger: a gull mark and two cuts.
+
+| Screen | Buttons |
+| --- | --- |
+| Hall | D-pad Left and Right choose an exhibit. A inspects. Y claims it. Select opens the case file once one exists. |
+| Plate | D-pad opens the turntable. X gives the curator note. Live: X asks the live curator and L gives the authored note. Y claims. B returns to the hall. |
+| Turntable | D-pad rotates through five angles. A recenters. B returns to the plate. |
+| Case closed | Start opens a new case. Select opens the case file. |
+| Curator thinking (live) | B cancels. |
+
+**Try this:** inspect all three exhibits and rotate each one. Claim a wrong exhibit, then the right one. Power off and on, then press Select in the hall. Live: ask the curator about the right exhibit after inspecting a matching pair.
+
+**Battery** 2 KiB: the solved case and, live, the curator's words. **Waits** not yet published for the live curator.
+
+## Super Comet Dispatch
+
+Images 10 and 11. Guide three comets home on a Mode 7 orbital chart.
+
+**Controls:** hold Y to magnify the chart. A launches. In flight, Up and Down move the beacon one lane, and A redirects while the comet is amber. On the results card A starts a new shift. Live: X tunes the radio and B stops it.
+
+**Try this:** redirect too early, then on time. Put one comet on the wrong lane. Fly a perfect shift and a shift with misses, and on the live edition press X after each.
+
+**Battery** none. **Waits** about 35 to 44 s for the live radio. The amber window is about 0.4 s. Note whether it feels fair on a console.
+
+## Super TURTLE
+
+Images 12 and 13. Walk a turtle around a pond, keep a four-page battery journal and dive under the willow log.
+
+| Screen | Buttons |
+| --- | --- |
+| Bank | Hold D-pad Left or Right to walk. Near either end, hold Up for the reed path or Down for the clover path. A listens and takes a note. B discards the note. Start keeps the note, rests and changes the season. Select pages the journal. X dives at the east end, after the call ends and with the D-pad released. Live: Y asks for a thought. |
+| Underwater | B surfaces. A surfaces with an east note. Y opens the close view, where Left and Right drift. |
+| Thought (live) | You can keep walking. B, Start, Select or A interrupt it, and so does walking away from the log. |
+
+**Try this:** walk the reed path to the log, listen, dive and rest. Walk the clover path on the next visit. Page the journal, power off and check that the journal and season are kept. Live: keep one route, note the other at the log, then press Y and wander.
+
+**Battery** 2 KiB. **Waits** not yet published for the live thought. Please time one.
+
+## Intermission Club
+
+Images 14 to 16. You are the emcee in two rooms. Land the callback that this audience actually heard.
+
+| Screen | Buttons |
+| --- | --- |
+| Any stage | Select switches rooms and wipes the current set. B folds back to the premise. X opens the set list. |
+| Premise | D-pad Left and Right change the premise. A opens the set. |
+| Setup | Wait for the pause, then A delivers the tag. Live: Y asks the model instead. |
+| Tag | D-pad Left and Right change the callback. A lands it after the pause. |
+| Ending | Start files the set once. A starts a new set. |
+| Set list | D-pad Left and Right turn pages. B returns. Live: the R shoulder button reprises a stored tag. |
+| Live wait | A tips your hat. B uses the house tag. Select changes room. |
+
+**Try this:** land the right and the wrong callback and file both. Press A during the pause. Switch to the cabaret with Select. Power off and check both rooms' set lists. Live: ask with Y, then reprise a filed tag with R after a power cycle.
+
+**Battery** 2 KiB with a set list per room. **Waits** about 74 to 84 s. After about 136 s the house tag takes over. Image 16 spends more time on a five-piece tag.
+
+## The Vanishing Act
+
+Images 17 to 19 have three volunteers: learned, attentive and distracted. Cue the volunteer, then swap the prop while they look away.
+
+**Controls:** D-pad Left and Right move your hand. A raises a silk on your side. Y rings the bell. B swaps the prop. Select starts a new show, and is the only button on the curtain call.
+
+**Try this:** press B with no cue. Cue the side you are swapping and get caught. Cue the other side, then swap. Finish three acts, then compare the same cues on the other two volunteers without knowing which is which.
+
+**Battery** 8 KiB: the best catch count per volunteer, shown on the curtain call. **Waits** none.
+
+## Picture Letters
+
+Images 20 and 21. A small image model on the console draws a four-ink print from your caption.
+
+| Screen | Buttons |
+| --- | --- |
+| Print | Start edits the caption. X saves a postcard. Y opens the gallery. Image 21: A shows the print on the turntable. |
+| Editor | D-pad Left and Right choose a letter. A adds it. B deletes. Select clears. Start prints a caption that is not empty. |
+| Gallery | R shows older cards and L newer ones. B leaves. Image 21: A shows the card on the turntable. |
+| Turntable | D-pad Left and Right rotate. B returns. Start edits that card's caption. |
+
+**Try this:** print `A BELL AT DAWN`, then `A BELL AT DUSK`. Print `A SAILBOAT AND A PINE TREE AT DUSK`, then swap the two subjects. Save four postcards, power off and open the gallery.
+
+**Battery** 2 KiB: the three newest postcards. **Waits** none. Check whether the caption at the left edge is cut off on your TV.
+
+## Super Pulse Deck
+
+Images 22 and 23. Night Ferry loops on a four-voice groovebox. Changes land on the next downbeat.
+
+**Controls:** X pins or unpins the bass. A queues the answer and B the original. D-pad Left queues House and Right queues Break. Start restarts at bar one. The lamps show QUEUED, ANSWER, HOUSE, BREAK and PIN.
+
+**Try this:** pin the bass, queue the answer, then cancel it with B before the downbeat. Switch grooves. Image 23: listen for the glass echo on the right.
+
+**Battery** none. **Waits** none.
+
+## Afterimage Sessions
+
+Image 24. A sixteen-bar house set over a pixel river. Decide whether the kick comes back with the hook at bar nine or two bars later.
+
+**Controls:** A plays the early return. B plays the late return. Start replays the current take. X stops.
+
+**Try this:** play both takes and compare the return. Restart one in the middle.
+
+**Battery** none. **Waits** none. The cartridge is silent until the first press.
+
+## A Good Measure
+
+Images 25 and 26. A guitarist chooses a take in the studio and plays it for the family outdoors.
+
+**Controls:** Start rests or wakes. X opens the notebook while a take plays. After a take: A keeps it, B culls it and plays the other riff. With a keeper, A goes outside. Outside, A plays again and B goes home. Image 26, after a take with the notebook open: Y chooses FITTED, CONTOUR RULE or AUTHORED, Left leaves space and Right answers.
+
+**Try this:** cull the first take, keep the second, play it outdoors, then go home. Image 26: audition all three bass choices.
+
+**Battery** none. **Waits** none. You have about two seconds after a take ends before it replays.
+
+## Super story terminal
+
+Images 27 to 29. Type a short prompt and the console continues it with the stock model.
+
+| Screen | Buttons |
+| --- | --- |
+| Editor | D-pad moves on the keyboard. A types, Select inserts a space, B erases. L and R browse FOG, OWL and KEY, and Y copies one. X cycles GREEDY and TOP TWO at temperatures HALF, ONE and TWO. Start runs. |
+| Writing | B stops and returns to the draft with the decoding choice. |
+| Transcript | B returns to the editor. Y opens the cache inspector, and B returns. |
+
+**Try this:** copy FOG and run it greedy. Open the inspector. Choose TEMP TWO, press B partway, then run it again to the end. Type your own eight cells.
+
+**Battery** none. **Waits** about 89 s (FastROM) to 107 s (SlowROM) before the first piece of a ten-ID prompt. Image 29 holds 256 positions. Filling the whole context takes over an hour.
+
+## Action Desk and Station Shift
+
+Images 30 and 31. Type a two- or three-letter order and the model proposes one of five legal actions.
+
+**Controls:** the editor works as on the terminal, with three letters. Start runs and B returns to the draft. On the proposal, A accepts and X asks for one follow-up. Image 31: D-pad Left and Right overrule the action and A files it.
+
+**Try this:** run AS, accept, then ask for the follow-up. Run AQ and cancel it once. Image 31: overrule a wrong proposal, file both orders, and finish the shift.
+
+**Battery** none. **Waits** about 33 s for AS and about 4 minutes for AQ.
+
+## Ferry Post
+
+Images 32 and 33. Carry a mail bag across the harbor while the model writes the radio chatter. A battery route card lets you power off at sea.
+
+**Controls:** A takes the bag and files the correction. Start sails on and resumes from the desk. B at sea cancels to the desk. At the dock, A delivers to the East Pier and X tries the closed West Pier. Image 33 adds a choice of radio piece: A keeps the sample and X sends the alternative.
+
+**Try this:** file the correction and power off at SAFE TO POWER OFF. Resume and cancel once at sea. Try the West Pier, then deliver east. Power off and check the receipt. Erase the save to play again.
+
+**Battery** 2 KiB. **Waits** about 57 s to reach the dock, or about 3.5 minutes on image 33.
+
+## Voice Workshop
+
+Image 34. Type a short phrase and the field recorder speaks the sounds it knows: M, AH, OO, P and S.
+
+**Controls:** D-pad Left and Right step through letters, and Up and Down jump five. A adds a letter, Y erases one and Start clears. X speaks and B stops.
+
+**Try this:** speak SOUP. Stop it partway. Type `SOUP MOO`. Type a letter it cannot say.
+
+**Battery** none. **Waits** none.
+
+## Signal Voice
+
+Image 35. A portrait speaks two syllable orders from three shared sound units, and its mouth follows the audio processor.
+
+**Controls:** A plays one order, X the other, and B stops. The screen has no text.
+
+**Try this:** compare A and X, then stop one during the first vowel. Watch whether the mouth closes when the sound stops.
+
+**Battery** none. **Waits** none.
+
+## Kana listening
+
+Image 36 plays ASA, SAMA and MAMA with two timing policies. This kit builds the fixture edition, whose durations exist for regression tests. Listening judgments need the fitted edition from `voice-duration --listen --labels`.
+
+**Controls:** D-pad Left and Right choose the reading. A plays per-phone timing, X plays phrase-edge timing and B stops.
+
+**Battery** none. **Waits** none.
+
+## Station sound diagnostic
+
+Image 37. A native SPC700 stereo check. The screen stays black on purpose.
+
+**Controls:** A plays a low tone, X a higher tone and B mutes.
+
+**Battery** none. **Waits** none.

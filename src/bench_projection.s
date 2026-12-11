@@ -470,12 +470,12 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
     sei
     clc
     xce
+    cld
 .ifdef FERRY_CARD
     ; An in-flight return can arrive from any layer bank.
     phk
     plb
 .endif
-    cld
     rep #$30
     .a16
     .i16
@@ -645,6 +645,11 @@ action_next:
 .ifdef SAVED_REPLAY
     .if ::FIRST_LAYER = 0
     jsr saved_boot
+.ifdef FERRY_CARD
+    ; Restate bank zero so the FastROM enable below is a provable bank-zero store.
+    phk
+    plb
+.endif
     .endif
 .endif
     .if ::FIRST_LAYER = 0
