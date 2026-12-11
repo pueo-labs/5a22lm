@@ -7,6 +7,7 @@ The project's first priority is the reusable part: Rust tools that train and fit
 **Tools, evals and approaches**
 
 - **Model maker.** Rust tools bring existing open checkpoints to the console and make new models optimized for it: prepare data, train on a CPU, fit each model to the cartridge's ROM, work RAM and cycle budget, quantize it to the console's integer formats, pack it into the image and check every native result against the integer reference. Text, picture, decision and speech timing models all come out of the same toolchain. [Model maker issue](https://github.com/pueo-labs/tokens4snes/issues/39)
+- **Custom models.** Start with the roster, recommended order and improvement loop in [Custom models: start here](docs/models/README.md).
 - **Evals.** Held-out bits per byte, context and sampler sweeps, picture recall on withheld drawings, speech timing error, and game-level evaluations that compare a model with its authored control. [Model lab](docs/model-lab.md)
 - **Verification.** A Rust integer reference, an auditor that runs on the 65816, a ROM preflight, and replays in two independent emulators that must agree byte for byte. [Verification](docs/verification.md)
 - **Integration patterns.** Inference between frames while the controller, music and display stay live; legal-action scoring so a model can only propose moves the game allows; battery saves that store token IDs; authored fallbacks when a model is absent. [Architecture](docs/architecture.md)

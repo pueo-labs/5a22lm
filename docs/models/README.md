@@ -1,0 +1,147 @@
+# Custom models: start here
+
+This page is the entry point for the custom-model work. It is written for someone who has a fresh clone and `gh` access and nothing else. Read it, pick an issue from the roster, and follow the improvement loop. The tracking issue on GitHub is [Custom models: start here](https://github.com/pueo-labs/tokens4snes/issues?q=is%3Aissue+label%3Amodel+%22Custom+models%3A+start+here%22) (label `model`).
+
+**Speed figures on this page.** Every custom-model speed or latency figure below is an estimate with no parity tier: no custom kernel has run on a 65816 or in an emulator yet. Stock figures name their tier.
+
+## What custom models are for
+
+The cartridge already runs the published `stories260K` checkpoint in int8, verified token by token against the Rust integer reference on Snes9x and Mesen-S (T1/T2 parity, FastROM host bus model). That stays the **stock reference**: unmodified, always buildable, and the baseline every custom model is compared with.
+
+Custom models are the **expected default** for the features they serve, alongside that reference (owner decision, December 2026, recorded as D21 in [docs/decisions.md](../decisions.md)). They exist because the stock model is too slow and too general for most game jobs. The stock token costs 7.21 s at position 1 and 27.73 s at position 255 on the bus model (T1/T2 parity, measured), and about 1.25 times that live. A custom model is designed backwards from a console budget: clocks per token, WRAM, ROM and SRAM. It buys quality with cheap ROM (lookup tables, routed experts, precomputed prefix states, concept libraries) and spends clocks only on a small ternary core.
+
+Rules that keep this honest:
+
+- Every custom model is separately named and identified by digest. None alters a published checkpoint.
+- A custom model replaces the stock model in a feature only when it beats the named baseline on a sealed evaluation and, where players see it, in a human comparison.
+- Weights are never committed. Neither are ROM images.
+- Host tools are Rust only. The cartridge side is original 65816 (and SPC700 for audio).
+
+## What to read
+
+| File | What it gives you |
+| --- | --- |
+| [model-design-spec.md](model-design-spec.md) | The design spec: budgets per use case, architectures, data sources with licenses, training recipe, quality bars, build order and risks. **Read this first.** |
+| [language-models.md](language-models.md) | The language model study: cost model, ternary lookup kernel, hypotheses H1 to H9 that the spec cites. |
+| [console-graphics.md](console-graphics.md) | Text to console graphics: planner, composer, critic, shape programs, evaluation design. |
+| [open-art-sources.md](open-art-sources.md) | Art, icon and sketch sources with licenses for the concept library. |
+| [decision-models.md](decision-models.md) | Learned decision models for games, and when authored rules should win. |
+| [speech.md](speech.md) | Text to speech on the SPC700: front end, timing, back end options. |
+| [japanese-support.md](japanese-support.md) | Japanese data, teachers, fonts, tokenizer and the timing refit. |
+| [pulse-deck-fun.md](pulse-deck-fun.md) | Pulse Deck and the agentic song maker pipeline (input for #83). |
+| [arch-experiments.md](arch-experiments.md) | Matched-cost architecture comparison trained on the host. Source of the model-maker default below. |
+
+Each research file starts with a status note. Where a report disagrees with this page, this page wins.
+
+## Default architecture for the model maker
+
+[arch-experiments.md](arch-experiments.md) trained five model families at matched estimated 65816 cost and found the same ranking at both budgets. The recommended default for the model maker (#39) is:
+
+- a ternary, token-shift gated linear recurrence (minGRU style, no KV cache) with SwiGLU channel mixing;
+- an untied ternary output head and an int8 input embedding;
+- hashed bigram and trigram embedding tables in ROM, added to the input;
+- optional distillation from `stories260K`, which costs nothing at inference.
+
+Held-out bits per byte against the int8 transformer on today's stock kernels:
+
+| Budget (estimated mean s/token, no parity tier) | Recurrent core + ROM n-gram tables | int8 transformer |
+| --- | ---: | ---: |
+| about 0.9 s | 1.231 | 1.888 |
+| about 3.9 s | 1.170 | 1.637 |
+
+Read these with the report's limits. All speeds are cost-model estimates with no parity tier, resting on a lookup kernel that has not run on a 65816. The runs used 2M to 4M training tokens and every curve was still falling. The metric is TinyStories perplexity, not recall or game usefulness. And the experiment trained on TinyStories, which is CDLA-Sharing-1.0 and GPT-generated: acceptable for a host-only architecture comparison, not as shipped training data. Measure the lookup kernel on the 65816 first (H1, H2), then run the six RTX 4090 follow-ups listed in #71.
+
+## Roster
+
+Priority: P0 is shared infrastructure, P1 starts first, P5 starts last. "Ready" means an agent can start useful work today without waiting on another item.
+
+| Issue | Model | Job | Priority | Depends on | Status |
+| --- | --- | --- | --- | --- | --- |
+| [#39](https://github.com/pueo-labs/tokens4snes/issues/39) | Model maker | Rust `model` verbs (recipe, fit, data, train, quant, eval, pack, verify), multithreaded CPU trainer with QAT and distillation | P0 | none | Ready. The existing stock-shape trainer (`student-warmup`, `student-train`, `student-refine`) is the starting point. |
+| [#71](https://github.com/pueo-labs/tokens4snes/issues/71) | GPU training | Burn and CubeCL backends as optional cargo features; the Windows RTX 4090 runbook | P0 | #39 trainer for the runbook commands | Ready for the feature scaffolding and CI compile checks. Runbook commands blocked on #39. |
+| none yet | Kernel receipts (H1, H2) | Measured cost of a T0-exact ternary group-of-3 row kernel, a static-scale attention head and a recurrent channel update | P0 | none | Ready. Go or no-go for every ternary model on the console. No issue exists yet; open one before starting. |
+| none yet | Sealed eval sets | The owner's 22 picture prompts as `test/painter`, generated caption strata, 60 paired-fact families, a recall probe, a recent-concepts list | P0 | none | Ready. No issue exists yet; open one before starting. |
+| [#73](https://github.com/pueo-labs/tokens4snes/issues/73) | Fast picture planner | Caption to complete scene plan in one pass, for the composer | P1 | composer (PR #84), #39, sealed caption sets; kernel receipts for the cartridge build | Ready on the host: data pipeline, baseline, sealed sets. Cartridge build blocked on PR #84 and the kernel receipts. |
+| [#75](https://github.com/pueo-labs/tokens4snes/issues/75) | Picture critic | Score a scene against its caption, name the worst problem | P1 | #73 plan format; composer (PR #84) | Ready for the exact checklist critic (no training). Learned critic blocked on #73. |
+| [#77](https://github.com/pueo-labs/tokens4snes/issues/77) | Speech front end | Words to phones, stress and timing for the SPC700 voice | P2 | none | Ready: lexicon coverage test (speech H5) and the Japanese timing refit without JSUT. |
+| [#78](https://github.com/pueo-labs/tokens4snes/issues/78) | Decisions | Opponents and helpers; compiled tables first | P2 | none | Ready: exploit analyzer, counterfactual checks, linear baselines, Vanishing Act playset redesign. |
+| [#76](https://github.com/pueo-labs/tokens4snes/issues/76) | Harbor-2 chat | Shared language backbone for dialogue and story text | P3 | kernel receipts, #39, #71, sealed paired-fact sets | Blocked on the kernel receipts and #39. The retrieve, rerank and fill pipeline can start now. |
+| [#74](https://github.com/pueo-labs/tokens4snes/issues/74) | Shape-program writer | Shape programs for subjects the library lacks | P4 | #76 backbone, #73 | Blocked on #76 and #73. |
+| [#80](https://github.com/pueo-labs/tokens4snes/issues/80) | Japanese text | Kana output for Super Midnight Signal and other kana screens | P4 | #76; #77 for speech | Timing refit (with #77) and authored line families ready now. Text model blocked on #76. |
+| [#79](https://github.com/pueo-labs/tokens4snes/issues/79) | Idea Machine pitch | Buildable game pitches on the console | P5 | #76, #69, game maker (#20) | Blocked on #76 and #69. |
+| [#83](https://github.com/pueo-labs/tokens4snes/issues/83) | Song writer | Topic, title or lick to a full song with lyrics | P5 | rules maker; #76 for lyrics; #42, #40 | Ready for the rules-first maker (no model). Lyrics model blocked on #76. |
+
+Related issues: rights manifest and release gate #49, save slots #82, picture cartridge #7, voice #8, A Good Measure #40 to #43, Idea Machine #69.
+
+## Recommended order
+
+1. **Shared infrastructure, in parallel.** Kernel receipts H1 and H2, the sealed eval sets, the #39 trainer and verbs, and the #71 GPU features. The receipts are the cheapest information in the whole plan and every ternary model depends on them. If the ternary kernel measures above about 80 clocks per weight, the ternary track stops (spec section 8).
+2. **#73 fast picture planner first.** Reasons:
+   - The cartridge composer in PR #84 reads one of eight fixed captions with a keyword planner. It needs this planner to accept typed captions.
+   - It is not autoregressive, so it needs no language-model speed breakthrough. Estimated 0.4 to 1.5 s per pass (estimate, no parity tier).
+   - Its baseline is weak: the keyword planner knows about 28 concepts and drops secondary subjects.
+   - Its data is mostly synthetic and project-owned (composer scenes), and its training run is small.
+3. **#75 exact critic alongside #73.** The planner's ship bar and the agent loop both need it, and the exact part needs no training.
+4. **#77 speech front end and #78 decisions.** Cheap, independent, and mostly tables and trees on the cartridge. Good parallel work for a second agent.
+5. **#76 Harbor-2.** The largest bet. It waits on measured kernels. Its retrieve, rerank and fill pipeline can start earlier.
+6. **#74, #80, #79, #83.** These build on the Harbor-2 backbone. Their rules-first or data-only parts (Japanese authored lines, the rules song maker) can start any time.
+
+## The improvement loop
+
+Every model is made the same way: make, eval, refine, repeat.
+
+1. **Recipe and fit.** Write the recipe (use case, budget row from spec section 1, board). `model fit` rejects any shape that breaks the budget before training: matrix input width against the 8 KiB low mirror, WRAM, SRAM, ROM, accumulator bounds.
+2. **Data.** Build the dataset with every source in the #49 manifest. Split by family before augmentation. Seal the test split and record its digest.
+3. **Train.** CPU by default; GPU through the optional Burn and CubeCL features (#71). Training runs of two days or more per model on the RTX 4090 are acceptable. Record the backend, seed and trainer revision.
+4. **Quantize and evaluate.** Export the exact integer model. Score the integer reference on the dev split only. Float metrics are reported but never promote a model.
+5. **Refine.** Change one variable at a time (width, mixer, vocabulary, data mix, distillation) and keep every result, including failures.
+6. **Repeat** until the dev results clear the ship bar with margin. Then run the sealed evaluation once and log it.
+7. **Pack and verify.** Pack for the cartridge and verify byte for byte against the Rust integer reference on both cores.
+
+The `model` verbs are proposed in #39 and do not all exist yet. Until they land, use the existing stock-shape trainer verbs and keep the same evidence.
+
+## Data and licensing rules (brief)
+
+- **Order of preference:** project-made data first (grammars, authored lines, composer scenes, self-play), then CC0 or public domain, then CC BY with attribution. Permissive code licenses (BSD, MIT, Apache-2.0) are fine for host tools and data with attribution.
+- **Never in the ROM:** non-commercial (NC), no-derivatives (ND), share-alike (SA) or GPL material. JSUT is dropped entirely. eSpeak NG and MBROLA rules and tables are reference only.
+- **Teachers:** Apache-2.0 open-weight models only, such as Olmo 3 and Qwen3.5 small (check each checkpoint's own LICENSE file). No Llama, no Gemma, no paid APIs.
+- **TinyStories and SimpleStories-JA** are comparison corpora, not main training data for shipped models: both were generated by OpenAI models.
+- **Images:** project-made or code-generated art first. Commercial game screenshots are local reference only; `model refs` does an agentic description pass over them, and neither the images nor the descriptions ship.
+- **Every source** used for a shipped model goes in the #49 rights manifest: URL, revision or snapshot date, SHA-256, license, obligations and attribution text. Recheck licenses before each training run.
+- This is engineering diligence, not legal advice. The owner reviews the manifest before any release.
+
+Details are in [model-design-spec.md](model-design-spec.md) section 3 and [open-art-sources.md](open-art-sources.md).
+
+## What a run must hand back
+
+A training run is finished when it returns all of these:
+
+1. **Model card:** name, digest, architecture and shape, tokenizer, data cutoff of every source, teacher and teacher cutoff, training backend (CPU, CUDA, ROCm, Metal, Vulkan), seed, trainer revision, and the budget row it targets.
+2. **Rights manifest entry** in #49 for every dataset, teacher and asset used.
+3. **Eval receipts:** dev-split curves for every refine step, the single sealed run with its digest, the named baseline on the same set, seed variance, and any human study with its pre-registered size.
+4. **Parity:** byte-for-byte agreement between the packed model on the cartridge and the Rust integer reference on both Snes9x and Mesen-S, for every mapping the model ships on.
+5. **Speed, only beside its parity tier:** measured fields or seconds per token on both cores, with the setup. No speed number without its tier.
+
+Weights and ROMs are never committed. Name them by SHA-256 and hand them over the way the owner asks.
+
+## Decisions made (December 2026)
+
+- Custom console-optimized models are the expected default, alongside the stock `stories260K` reference (D21).
+- Host tools are Rust only.
+- GPU training is vendor-neutral through Burn and CubeCL, as optional cargo features: CUDA, ROCm, Metal, Vulkan or WebGPU, plus a CPU path. The owner approved these dependencies (D21). The default build keeps its current crates.
+- The work runs as a make, eval, refine, repeat loop. Runs of two days or more per model on the RTX 4090 are acceptable.
+- Data preference: project-made, then CC0 or public domain, then CC BY. No NC, ND, SA or GPL material in the ROM.
+- Teachers: Apache-2.0 only (Olmo 3, Qwen3.5 small). No Llama, Gemma or paid APIs.
+- Commercial game screenshots are local reference only.
+- Japanese (#80):
+  - Drop JSUT entirely and refit the Japanese timing table from permitted sources.
+  - No owner-made Japanese recordings. Japanese speech uses permitted sources only: the Kokoro Speech Dataset (public domain) as the main voice, Common Voice JA (CC0) for coverage, and the ITA corpus (Unlicense) for prompt text.
+  - Generated Japanese text is kana only.
+  - SimpleStories-JA is a comparison only, never training data.
+
+## Open owner decisions
+
+- **Quick Draw stroke data** (#73, #74): frequency only, as now, or also stroke data as a prior for the shape-program writer?
+- **Teacher runtime** (#39): a Rust inference crate such as candle, or teacher data generated outside the repository and imported with a manifest?
+- **Dataset hosting** (#39, #71): where to publish synthetic datasets and searched recipes, so a laptop user can train without the search.
+- **Optional, not needed for the plan:** paid human raters for studies (volunteers are the default), and native-speaker review of Japanese output (#80).
