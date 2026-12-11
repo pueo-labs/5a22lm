@@ -37,11 +37,11 @@ pub struct SfcReport {
     pub bytes: usize,
 }
 
-/// Read a regular file, and never more than `cap` bytes.
+/// Open a regular file.
 ///
 /// Check the opened handle before reading. On Linux and BSD, a nonblocking
 /// open also prevents a FIFO from stalling the reader before that check.
-pub fn read_capped(path: &Path, cap: usize) -> Result<Vec<u8>, String> {
+pub(crate) fn open_regular(path: &Path) -> Result<fs::File, String> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(any(target_os = "linux", target_vendor = "apple", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))]
@@ -63,6 +63,13 @@ pub fn read_capped(path: &Path, cap: usize) -> Result<Vec<u8>, String> {
     if !meta.is_file() {
         return Err(format!("{} is not a regular file", path.display()));
     }
+    Ok(file)
+}
+
+/// Read a regular file, and never more than `cap` bytes.
+pub fn read_capped(path: &Path, cap: usize) -> Result<Vec<u8>, String> {
+    let file = open_regular(path)?;
+    let meta = file.metadata().map_err(|e| format!("stat {}: {e}", path.display()))?;
     if meta.len() > cap as u64 {
         return Err(format!(
             "{} is {} bytes, over the {cap} byte cap",

@@ -271,6 +271,10 @@ fn digest(tok: &Tokenizer, records: &[&str]) -> Result<(usize, String), String> 
 
 pub(crate) fn study(dir: &Path, args: &[String]) -> Result<String, String> {
     use std::fmt::Write;
+    let weight_only = args.iter().any(|a| a == "--weight-only");
+    if weight_only && crate::flag_path(args, "--corpus").is_none() {
+        return Err("--weight-only requires --corpus".into());
+    }
     let tok = Tokenizer::load(dir)?;
     let generated: Vec<_> = (0..=255u8)
         .map(|b| {
@@ -316,7 +320,7 @@ pub(crate) fn study(dir: &Path, args: &[String]) -> Result<String, String> {
             ));
         }
         write!(report,"\nAll 300 published excerpts round-trip and match upstream IDs: {n} tokens, {} UTF-8 bytes, SHA-256 {hash}.",records.iter().map(|s|s.len()).sum::<usize>()).unwrap();
-        let eval = super::forward::corpus_quality(dir, &tok, &records)?;
+        let eval = super::forward::corpus_quality(dir, &tok, &records, weight_only)?;
         write!(report, "\n{eval}").unwrap();
     }
     Ok(report)

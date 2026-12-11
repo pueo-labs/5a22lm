@@ -13,8 +13,13 @@ const TEXT_CAP: usize = 2 * 1024 * 1024;
 pub fn run_hygiene(repo: &Path) -> Result<String, String> {
     let files = crate::audit::git_visible(repo)?;
     let mut errors = Vec::new();
-    if let Err(reason) = check_screens(repo, &files) {
-        errors.push(reason);
+    for (directory, extension, manifest) in [
+        ("docs/screens/", "png", "docs/screenshot-sha256.txt"),
+        ("docs/audio/", "wav", "docs/audio-sha256.txt"),
+    ] {
+        if let Err(reason) = check_media(repo, &files, directory, extension, manifest) {
+            errors.push(reason);
+        }
     }
     for rel in &files {
         let ext = crate::audit::extension_key(rel);
@@ -55,33 +60,50 @@ pub fn run_hygiene(repo: &Path) -> Result<String, String> {
     Ok(format!("hygiene passed ({} files)", files.len()))
 }
 
-/// Match the published inventory against the whole visible screen directory.
-fn check_screens(repo: &Path, files: &[String]) -> Result<(), String> {
-    const MANIFEST: &str = "docs/screenshot-sha256.txt";
-    let mut screens: Vec<_> = files
+/// Match the published inventory against every visible file in its directory.
+fn check_media(repo: &Path, files: &[String], directory: &str, extension: &str, manifest: &str) -> Result<(), String> {
+    let mut assets: Vec<_> = files
         .iter()
-        .filter(|rel| rel.starts_with("docs/screens/"))
+        .filter(|rel| rel.starts_with(directory))
         .collect();
-    screens.sort_unstable();
+    assets.sort_unstable();
     let mut actual = String::new();
-    for rel in screens {
+    for rel in assets {
         let path = repo.join(rel);
-        if path.extension().and_then(|ext| ext.to_str()) != Some("png") {
-            return Err(format!("unexpected screenshot asset: {rel}"));
+        if path.extension().and_then(|ext| ext.to_str()) != Some(extension) {
+            return Err(format!("unexpected {extension} asset: {rel}"));
         }
-        text_file_reason(&path).map_err(|reason| format!("{rel}: {reason}"))?;
-        let bytes = crate::sfc::read_capped(&path, TEXT_CAP)?;
+        let digest = if extension == "png" {
+            text_file_reason(&path).map_err(|reason| format!("{rel}: {reason}"))?;
+            crate::sfc::sha256_hex(&crate::sfc::read_capped(&path, TEXT_CAP)?)
+        } else {
+            // A recording can be longer than a text file. Hash it in bounded memory.
+            use sha2::{Digest, Sha256};
+            if std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?.is_symlink() {
+                return Err(format!("published recording is a symlink: {rel}"));
+            }
+            let mut file = crate::sfc::open_regular(&path)?;
+            let mut hash = Sha256::new();
+            use std::io::Read;
+            let mut buffer = [0u8; 16384];
+            loop {
+                let count = file.read(&mut buffer).map_err(|e| format!("read {rel}: {e}"))?;
+                if count == 0 { break; }
+                hash.update(&buffer[..count]);
+            }
+            crate::sfc::format_sha256(&hash.finalize().into())
+        };
         use std::fmt::Write;
-        writeln!(actual, "{}  {rel}", crate::sfc::sha256_hex(&bytes)).unwrap();
+        writeln!(actual, "{digest}  {rel}").unwrap();
     }
-    if actual.is_empty() && !files.iter().any(|rel| rel == MANIFEST) {
+    if actual.is_empty() && !files.iter().any(|rel| rel == manifest) {
         return Ok(());
     }
-    let path = repo.join(MANIFEST);
-    text_file_reason(&path).map_err(|reason| format!("{MANIFEST}: {reason}"))?;
+    let path = repo.join(manifest);
+    text_file_reason(&path).map_err(|reason| format!("{manifest}: {reason}"))?;
     if actual.as_bytes() != crate::sfc::read_capped(&path, TEXT_CAP)? {
         return Err(format!(
-            "published screen inventory differs from {MANIFEST}"
+            "published {extension} inventory differs from {manifest}"
         ));
     }
     Ok(())
@@ -172,6 +194,7 @@ mod tests {
         std::fs::write(root.join(&first), b"frame").unwrap();
         let line = format!("{}  {first}\n", crate::sfc::sha256_hex(b"frame"));
         std::fs::write(root.join(&list), line).unwrap();
+        let check_screens = |root: &Path, files: &[String]| check_media(root, files, "docs/screens/", "png", "docs/screenshot-sha256.txt");
         let mut files = vec![first.clone(), list];
         assert!(check_screens(root, &files).is_ok());
         std::fs::write(root.join(&first), b"changed").unwrap();
@@ -184,6 +207,24 @@ mod tests {
         files.remove(0);
         files.pop();
         assert!(check_screens(root, &files).is_err());
+    }
+
+    #[test]
+    fn audio_inventory_hashes_the_whole_recording() {
+        let temp = crate::scratch::Scratch::new("audio-inventory").unwrap();
+        let root = temp.path();
+        let path = "docs/audio/willow.wav";
+        let manifest = "docs/audio-sha256.txt";
+        std::fs::create_dir_all(root.join("docs/audio")).unwrap();
+        let mut samples = vec![0u8; TEXT_CAP + 5];
+        std::fs::write(root.join(path), &samples).unwrap();
+        std::fs::write(root.join(manifest), format!("{}  {path}\n", crate::sfc::sha256_hex(&samples))).unwrap();
+        let files = vec![path.to_string(), manifest.to_string()];
+        let verify = || check_media(root, &files, "docs/audio/", "wav", manifest);
+        verify().unwrap();
+        *samples.last_mut().unwrap() = 1;
+        std::fs::write(root.join(path), samples).unwrap();
+        assert!(verify().unwrap_err().contains("inventory differs"));
     }
 
     #[test]

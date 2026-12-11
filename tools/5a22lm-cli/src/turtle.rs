@@ -29,8 +29,9 @@ const SHELL_PALETTE: [[u16; 3]; 16] = [
     [0, 0, 0],
     [0, 0, 0],
 ];
-fn image(repo: &Path, trace: bool) -> Result<Vec<u8>, String> {
-    let opts: &[&str] = if trace { &["TRACE_STORES=1"] } else { &[] };
+#[path = "turtle_dive.rs"]
+mod dive;
+fn image(repo: &Path, opts: &[&str]) -> Result<Vec<u8>, String> {
     let mut rom = rombuild::diagnostic(repo, "examples/turtle/turtle.s", opts, MARKER)?;
     sound::install(repo, &mut rom)?;
     let apu = rom
@@ -116,13 +117,14 @@ fn image(repo: &Path, trace: bool) -> Result<Vec<u8>, String> {
             }
         }
     }
-    if chr.len() > 20480 {
+    if chr.len() > 14336 {
         return Err(format!(
             "pond and lettering exceed tile bank: {}",
             chr.len()
         ));
     }
     rom[at..at + chr.len()].copy_from_slice(&chr);
+    dive::install(&mut rom)?;
     sfc::fix_lorom_checksum(&mut rom)?;
     sfc::BoardProfile::Turtle.verify(&rom)?;
     sfc::preflight(&rom)?;
@@ -203,7 +205,7 @@ fn verify_pixels(
     Ok(())
 }
 pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, String> {
-    let rom = image(repo, false)?;
+    let rom = image(repo, &[])?;
     let hash = sfc::sha256_hex(&rom);
     if !bench {
         let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/turtle.sfc"));
@@ -216,8 +218,13 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
         return Ok(format!("Super TURTLE, 32 KiB battery LoROM {hash}"));
     }
     let core = flag_path(args, "--core").ok_or("turtle needs --core")?;
-    let (run, audio) =
-        emu::drive_audio_views(&core, &rom, 555, route, &[89, 97, 138, 144, 149, 267, 511, 540])?;
+    let (run, audio) = emu::drive_audio_views(
+        &core,
+        &rom,
+        555,
+        route,
+        &[89, 97, 138, 144, 149, 267, 511, 540],
+    )?;
     let ram = run.wram_prefix(0x70)?;
     if (ram[0x40], ram[0x42], ram[0x48], ram[0x46], ram[0x50]) != (228, 1, 1, 5, 4) {
         return Err(format!("pond visits disagreed: {:02x?}", &ram[0x40..0x70]));
@@ -297,12 +304,13 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
         sound::publish_wav(&audio, &path)?;
     }
     battery(repo, &core, &rom)?;
+    dive::check(repo, &core, &rom, args)?;
     Ok(format!(
-        "Super TURTLE {hash}. Both paths reached the same log, discarded observation stayed out of the journal, four-page journal recovered at each store. Two-note calls: {evidence}"
+        "Super TURTLE {hash}. Both paths reached the same log, discarded observation stayed out of the journal, four-page journal recovered at each store. Willow dive, drift, both returns and Mode 1 arithmetic probe passed. Two-note calls: {evidence}"
     ))
 }
 fn battery(repo: &Path, core: &Path, rom: &[u8]) -> Result<(), String> {
-    let trace = image(repo, true)?;
+    let trace = image(repo, &["TRACE_STORES=1"])?;
     let mut save = vec![255; 2048];
     let mut prior = [0u8; 4];
     for (day, note) in [(1u8, 1u8), (2, 3), (3, 2), (4, 1), (5, 3)] {

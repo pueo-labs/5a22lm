@@ -123,7 +123,11 @@ fn phrase(frame: u32) -> u16 {
 
 pub(super) const PHRASE: KeyboardReplay = ("FOG WALL", phrase, 492);
 
-pub(super) fn check_phrase(core: &Path, rom: &[u8]) -> Result<(), String> {
+pub(super) fn check_phrase(
+    core: &Path,
+    rom: &[u8],
+    published: Option<&Path>,
+) -> Result<(), String> {
     // Replace the restored eight-cell phrase with a starter at the end of this
     // editor-only route. The separate full turn resubmits the phrase instead.
     let buttons = |f| {
@@ -137,7 +141,7 @@ pub(super) fn check_phrase(core: &Path, rom: &[u8]) -> Result<(), String> {
         core,
         rom,
         buttons,
-        &[238, 338, 358, 482, 491],
+        &[238, 265, 338, 358, 482, 491],
         0x25,
         |run| {
             let frame = run.frames;
@@ -148,7 +152,23 @@ pub(super) fn check_phrase(core: &Path, rom: &[u8]) -> Result<(), String> {
             };
             let image = run.frame.as_ref().ok_or("missing long editor frame")?;
             emu::terminal_text_row(image, 3, draft)?;
+            if frame == 265 {
+                return emu::terminal_text_row(image, 1, "WRITING  B EDIT");
+            }
+            emu::terminal_text_row(image, 1, "A TYPE  B ERASE  START RUN")?;
             emu::terminal_text_row(image, 17, "SELECT SPACE   EIGHT CELLS")?;
+            if frame == 338
+                && let Some(path) = published
+            {
+                let actual = emu::encode_png(&emu::crop_black(image))?;
+                let expected = crate::sfc::read_capped(path, 1024 * 1024)?;
+                if actual != expected {
+                    return Err(format!(
+                        "Mesen-S eight-cell editor differs from {} at field {frame}",
+                        path.display()
+                    ));
+                }
+            }
             if frame == 338
                 && core.file_name() == Some(std::ffi::OsStr::new("mesen-s_libretro.so"))
                 && let Some(dir) = std::env::var_os("A22LM_SHOT_DIR")

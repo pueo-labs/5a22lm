@@ -78,8 +78,7 @@ fn main() -> ExitCode {
 fn dispatch() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
-        print_help();
-        return Ok(());
+        return print_help();
     }
     let json = args.iter().any(|a| a == "--json");
     if args[0] == "game-maker" {
@@ -458,31 +457,26 @@ fn format_report(report: &SfcReport, path: &Path) -> String {
     )
 }
 
-fn finish(verb: &str, json: bool, result: Result<String, String>) -> Result<(), String> {
-    match result {
-        Ok(detail) => {
-            if json {
-                println!(
-                    "{{\"ok\":true,\"verb\":\"{}\",\"detail\":\"{}\"}}",
-                    verb,
-                    json_escape(&detail)
-                );
-            } else {
-                println!("{detail}");
-            }
-            Ok(())
-        }
-        Err(err) => {
-            if json {
-                println!(
-                    "{{\"ok\":false,\"verb\":\"{}\",\"detail\":\"{}\"}}",
-                    verb,
-                    json_escape(&err)
-                );
-            }
-            Err(err)
-        }
+fn output_line(line: std::fmt::Arguments<'_>) -> Result<(), String> {
+    use std::io::Write;
+    match writeln!(std::io::stdout().lock(), "{line}") {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        Err(err) => Err(format!("write standard output: {err}")),
     }
+}
+
+fn finish(verb: &str, json: bool, result: Result<String, String>) -> Result<(), String> {
+    if json {
+        let detail = match &result { Ok(s) | Err(s) => s };
+        output_line(format_args!(
+            "{{\"ok\":{},\"verb\":\"{}\",\"detail\":\"{}\"}}",
+            result.is_ok(), verb, json_escape(detail)
+        ))?;
+    } else if let Ok(detail) = &result {
+        output_line(format_args!("{detail}"))?;
+    }
+    result.map(|_| ())
 }
 
 fn json_escape(s: &str) -> String {
@@ -528,9 +522,9 @@ fn read_capped(path: &Path, cap: usize) -> Result<Vec<u8>, String> {
     sfc::read_capped(path, cap)
 }
 
-fn print_help() {
-    println!(
-        "5a22lm-cli 0.1.0 - offline Rust developer CLI for 5a22lm
+fn print_help() -> Result<(), String> {
+    output_line(format_args!(
+        "5a22lm-cli 0.1.0 - offline Rust developer CLI for Tokens4SNES
 
 USAGE:
   5a22lm-cli <VERB> [OPTIONS]
@@ -682,7 +676,7 @@ VERBS:
   student-warmup --input <shard> --revision <dataset-commit> --sha256 <shard-hash> --out <path> [--json]
       Prepare complete TinyStories training records for a 64-token stock student.
   radio-study [--prompt <text>] [--tokens 1..32] [--model <path>] [--tokenizer <path>] [--json]
-  console-bench --suite turtle --core <libretro.so> [--capture <spring.png>] [--return-capture <autumn.png>] [--wav <walk.wav>]
+  console-bench --suite turtle --core <libretro.so> [--capture <spring.png>] [--return-capture <autumn.png>] [--dive-capture <wide.png>] [--close-capture <near.png>] [--wav <walk.wav>]
   console-bench --suite measure --composition --core <libretro.so> [--capture <frame.png>] [--wav <answer.wav>] [--space-wav <space.wav>]
   console-bench --suite measure --core <libretro.so> [--capture <studio.png>] [--yard-capture <yard.png>] [--rest-capture <rest.png>] [--wav <session.wav>]
   console-bench --suite comet --core <libretro.so> [--model-on|--fixture-model] [--capture <new.png>]
@@ -705,7 +699,7 @@ VERBS:
             Score the 300 frozen validation excerpts with float and integer arithmetic.
   mass-study [--prompt <text> | --corpus <validation-file> | --facts] [--model <path>] [--tokenizer <path>] [--json]
             Measure attention mass and compare two host arithmetic controls on pinned inputs.
-  qwen-tokenizer --input <directory> [--text <text>] [--corpus <validation-file>] [--json]
+  qwen-tokenizer --input <directory> [--text <text>] [--corpus <validation-file> [--weight-only]] [--json]
             Check the pinned BPE and a 300-excerpt float evaluation against upstream.
   qwen-forward --input <directory-with-pinned-hf-files> [--json]
             Compare the incremental host forward pass with independent full-prefix logits.
@@ -800,10 +794,10 @@ VERBS:
             receipt, the agent receipt, and emu stay separate.
             CI has no model file.
 
-Later waves add t1t2, the Super cartridges, and the rest of the ricohlm
-verb list. Pass --repo-root <dir> when the checkout is not the default.
+See README.md for playable cartridges and ROADMAP.md for the remaining waves.
+Pass --repo-root <dir> when the checkout is not the default.
 --json prints one object and still uses the exit code."
-    );
+    ))
 }
 
 #[cfg(test)]

@@ -28,14 +28,14 @@ A caption mismatch after a source edit gives the first differing pixel. Check th
 
 ## Run your edited scene with the stock transformer
 
-The scaffold includes the native rumor backend. The release tool uses your project for both editions of the scene and a local runtime checkout for the packed transformer. From outside the checkout, name its path explicitly. Stage the checkpoint and tokenizer in its `models/` directory. A source-only trial can use `--fixture-model` in place of `--model-on`.
+The scaffold includes the native rumor backend. The Rust CLI uses your project for both editions of the scene and a local runtime checkout for the packed transformer. From outside the checkout, name its path explicitly. Stage the checkpoint and tokenizer in its `models/` directory. A source-only trial can use `--fixture-model` in place of `--model-on`.
 
 ```sh
 "$CLI" game-maker verify --project my-village --core "$CORE" \
   --repo-root /path/to/tokens4snes --model-on --out live-replay
 ```
 
-Open `live-replay/notice-live.sfc` and `live-replay/rumor.png`. The bundle also contains the 32 KiB authored cartridge. The 512 KiB FastROM edition uses your edited postings and the same clue rules. Try changing the missing-kettle caption in both the assembly and the independent text expectations to `MIRA NEEDS HER COPPER KETTLE`. Cancelling a rumor with B and opening the posting again with A must show that new line. The verifier checks that exact recovery on the live image. It also checks the authored ending without inference, both model outputs against Rust, late cancellation after one word, and refusal of a false source. The receipt records the core, both cartridge hashes, the displayed rumor, the selected IDs and completion frames. The fixture uses synthetic weights and fixed diagnostic prompts. The stock edition uses the two original Mira prompts. Editing a caption changes the posting the player reads.
+Open `live-replay/notice-live.sfc` and `live-replay/rumor.png`. The bundle also contains the 32 KiB authored cartridge. The 512 KiB FastROM edition uses your edited postings and the same clue rules. Try changing the missing-kettle caption in both the assembly and the independent text expectations to `MIRA NEEDS HER COPPER KETTLE`. Cancelling a rumor with B and opening the posting again with A must show that new line. The verifier checks that exact recovery on the live image. It also checks the authored ending without inference, both model outputs against Rust, late cancellation after one word, and refusal of a false source. The receipt records the core, both cartridge hashes, the displayed rumor, the selected IDs and completion frames. The fixture uses synthetic weights and fixed diagnostic prompts. The stock edition uses the two original Mira prompts. Editing a caption changes the posting the player reads. With the example missing-kettle edit, both cores replayed FastROM `66ab550da1d25532b7e9002cc29e8a28c6a6be47d6be4e69e296d5c89875db54` and restored the edited caption after cancellation.
 
 ## Check the Mode 7 schedule
 

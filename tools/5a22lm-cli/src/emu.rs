@@ -1093,7 +1093,10 @@ fn platform_check(repo: &Path, snapshot: &CoreSnapshot, name: &'static str) -> R
 }
 
 pub fn mesen_s_check(repo: &Path, core: &Path) -> Result<String, String> {
-    Ok(platform_check(repo, &CoreSnapshot::new(core)?, "mesen-s")?.join("\n"))
+    let snapshot = CoreSnapshot::new(core)?;
+    let mut lines = platform_check(repo, &snapshot, "mesen-s")?;
+    lines.push(crate::projection::synthetic_phrase_editor(repo, &snapshot.path)?);
+    Ok(lines.join("\n"))
 }
 
 pub fn snes9x_check(repo: &Path, core: &Path) -> Result<String, String> {

@@ -26,3 +26,27 @@ The verified repertoire contains all code points U+0000 through U+00FF, plus U+0
 For the float reference, reset K/V at each excerpt, prepend BOS and predict every source token once with teacher forcing. Exclude EOS. Divide summed base-two negative log probability by 141,668 original UTF-8 bytes. The independent Transformers reference evaluated each full causal sequence once with eager attention, then applied float64 log-softmax to its float32 logits. Both the upstream full sequence and the incremental Rust replay returned 0.54231953 bits/byte to eight decimal places and selected the observed next ID on 31,780 of 45,172 positions. The Rust command checks the same top-one total and requires aggregate negative log probability to agree within 0.1 bit across the corpus.
 
 This is a float32 result for a particular English excerpt set. Context sweeps, integer inference, native tokenizer placement and cartridge performance remain open. See the [stock board and bias study](math.md#qwen2-stock-board-and-bias-study) for the candidate's ROM and WRAM bounds.
+
+## Weight-only int8 on the same validation excerpts
+
+Run `qwen-tokenizer --input <checkpoint-dir> --corpus <TinyStories-valid.txt> --weight-only`. The complete source SHA-256 is `94e431816c4cce81ff71e4408ff8d3bda9a42e8d2663986697c3954288cb38b4`, and the extracted fixture SHA-256 is `8be04e94de0435810c751e86ab8fe9e1566144da600446a3383316bfb57796ab`. The command checks the upstream ordered token-ID digest above before scoring. Both models receive each target once, with a fresh cache and BOS per excerpt. All 45,172 predictions contribute to the same 141,668-byte denominator.
+
+The stock converter rounds each matrix row to signed bytes in [-127, 127] using its two-byte mantissa/exponent scale and nearest-even rounding. The host reconstructs float32 weights from these codes for inference. The tied embedding serves both token lookup and output classification and is quantized once. Q/K/V biases, RMSNorm gains, activations, rotary arithmetic and KV cache retain float32 precision. The independent full-sequence Transformers check applied the same row-scale rule to the 57 distinct rank-two tensors before the forward pass. It used float64 log-softmax and the same source token IDs.
+
+| Measured quantity | Float baseline | Weight-only int8 |
+| --- | ---: | ---: |
+| Bits per original UTF-8 byte | 0.54231953 | 0.54195856 |
+| Observed target ranked first | 31,780 / 45,172 | 31,767 / 45,172 |
+| Float winner ranked first | | 44,762 / 45,172 (99.09%) |
+| Float winner in top five | | 45,172 / 45,172 (100%) |
+| Mean KL from float distribution, nats per target | | 0.00043954 |
+
+The independent PyTorch full-sequence replay returned 0.54195855 bits/byte, 31,767 correct targets, 44,761 matching winners, 45,172 top-five matches and mean KL 0.00043954. The CLI checks the matrix storage, target accuracy and top-five count exactly. It allows 0.1 bit of aggregate loss difference, one count of top-one agreement difference and 0.000001 nats in mean KL between the two float32 implementations.
+
+Rounding lowered loss by 0.00036097 bits per byte on these excerpts and reduced the exact target count by 13. On the same 141,668 source bytes, the stock stories260K float reference scored 0.817696 bits/byte with its own tokenizer. [Stock full-context validation](math.md#teacher-forced-quality-by-retained-context)
+
+This measures matrix-weight sensitivity. The full integer experiment in issue #23 also changes activations, cache, biases and residuals. Its Q10.5 saturation and cartridge parity gates remain open. [Issue #23](https://github.com/pueo-labs/tokens4snes/issues/23)
+
+**Storage.** The 2,031,616 signed weight bytes plus 25,600 bytes for 12,800 row scales total 2,057,216 bytes. Keeping the 1,536 biases and 2,176 gains at four bytes each brings the parameter representation measured here to **2,072,064 bytes**, compared with 8,141,312 bytes of raw float32 parameters. The host uses dequantized buffers to run the experiment. These totals exclude headers, tokenizer, lookup tables, executable code and KV.
+
+The separate stock-format estimate using byte biases and Q4.11 gain words is 2,063,104 bytes before those extras. Applying weight scales directly would clip 14 biases. A proposed stock-style int8 KV cache costs 544 bytes per position, or 139,264 bytes for 256 positions. Keeping each layer inside one WRAM bank with the existing low 16 KiB reservation caps it at 192 positions before extra scratch. This experiment uses a float cache and establishes no native fit or speed. [Board budget and bias study](math.md#qwen2-stock-board-and-bias-study)

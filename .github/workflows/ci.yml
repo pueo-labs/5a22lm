@@ -110,9 +110,11 @@ jobs:
           cmp "$RUNNER_TEMP/picture-pair.png" docs/screens/picture-pair.png
           "$cli" console-bench --suite picture --prints test/painter/wharf.txt --prompt "lamp at the wharf" --core "$core" --capture "$RUNNER_TEMP/wharf-lantern.png"
           cmp "$RUNNER_TEMP/wharf-lantern.png" docs/screens/wharf-lantern.png
-          "$cli" console-bench --suite turtle --core "$core" --capture "$RUNNER_TEMP/turtle-spring.png" --return-capture "$RUNNER_TEMP/turtle-autumn.png" --wav "$RUNNER_TEMP/turtle-walk.wav"
+          "$cli" console-bench --suite turtle --core "$core" --capture "$RUNNER_TEMP/turtle-spring.png" --return-capture "$RUNNER_TEMP/turtle-autumn.png" --dive-capture "$RUNNER_TEMP/turtle-dive.png" --close-capture "$RUNNER_TEMP/turtle-dive-close.png" --wav "$RUNNER_TEMP/turtle-walk.wav"
           cmp "$RUNNER_TEMP/turtle-spring.png" docs/screens/turtle-spring.png
           cmp "$RUNNER_TEMP/turtle-autumn.png" docs/screens/turtle-autumn.png
+          cmp "$RUNNER_TEMP/turtle-dive.png" docs/screens/turtle-dive.png
+          cmp "$RUNNER_TEMP/turtle-dive-close.png" docs/screens/turtle-dive-close.png
           cmp "$RUNNER_TEMP/turtle-walk.wav" docs/audio/turtle-walk.wav
           "$cli" console-bench --suite stage --core "$core" --capture "$RUNNER_TEMP/vanishing-act.png"
           "$cli" museum-check --core "$core" --capture "$RUNNER_TEMP/ferry-chest.png" --turn-capture "$RUNNER_TEMP/ferry-turntable.png"

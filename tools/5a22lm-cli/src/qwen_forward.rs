@@ -190,30 +190,133 @@ pub(crate) fn validate(dir: &Path) -> Result<String, String> {
     ))
 }
 
+/// Store the canonical signed-byte codes and two scale bytes per row, then
+/// reconstruct the matrix in float32 for the weight-only forward pass.
+fn round_matrix(weights: &mut [f32], width: usize) -> Result<usize, String> {
+    let rows = weights.len() / width;
+    let q = crate::convert::quantize_matrix(weights, rows, width)?;
+    for (row, (values, codes)) in weights
+        .chunks_exact_mut(width)
+        .zip(q.w.chunks_exact(width))
+        .enumerate()
+    {
+        let scale = f32::from(q.sm[row]) * 2.0f32.powi(-i32::from(q.se[row]));
+        for (value, &code) in values.iter_mut().zip(codes) {
+            *value = f32::from(code) * scale;
+        }
+    }
+    Ok(q.w.len() + q.sm.len() + q.se.len())
+}
+
+impl Model {
+    fn round_matrix_weights(&mut self) -> Result<usize, String> {
+        // The output projection reads this same embedding.
+        let mut bytes = round_matrix(&mut self.embedding, 128)?;
+        for layer in &mut self.layers {
+            for matrix in [
+                &mut layer.down,
+                &mut layer.gate,
+                &mut layer.up,
+                &mut layer.k,
+                &mut layer.o,
+                &mut layer.q,
+                &mut layer.v,
+            ] {
+                bytes += round_matrix(&mut matrix.weights, matrix.cols)?;
+            }
+        }
+        Ok(bytes)
+    }
+}
+
+struct Distribution {
+    top: usize,
+    logp: Vec<f64>,
+}
+
+impl Distribution {
+    fn new(logits: &[f32]) -> Self {
+        let top = (0..logits.len())
+            .max_by(|&a, &b| logits[a].total_cmp(&logits[b]).then(b.cmp(&a)))
+            .unwrap();
+        let peak = f64::from(logits[top]);
+        let log_z = logits
+            .iter()
+            .map(|&v| (f64::from(v) - peak).exp())
+            .sum::<f64>()
+            .ln();
+        let logp = logits
+            .iter()
+            .map(|&v| (f64::from(v) - peak) - log_z)
+            .collect();
+        Self { top, logp }
+    }
+}
+
+#[derive(Default)]
+struct Comparison {
+    bits: f64,
+    correct: usize,
+    top1: usize,
+    top5: usize,
+    kl: f64,
+}
+
+impl Comparison {
+    fn score(&mut self, float: &Distribution, approx: &Distribution, target: usize) {
+        self.bits -= approx.logp[target] / std::f64::consts::LN_2;
+        self.correct += usize::from(approx.top == target);
+        self.top1 += usize::from(approx.top == float.top);
+        let winner = approx.logp[float.top];
+        let rank = approx
+            .logp
+            .iter()
+            .enumerate()
+            .filter(|&(id, &p)| p > winner || (p == winner && id < float.top))
+            .count();
+        self.top5 += usize::from(rank < 5);
+        self.kl += float
+            .logp
+            .iter()
+            .zip(&approx.logp)
+            .map(|(&p, &q)| p.exp() * (p - q))
+            .sum::<f64>();
+    }
+}
+
 pub(super) fn corpus_quality(
     dir: &Path,
     tok: &Tokenizer,
     records: &[&str],
+    weight_only: bool,
 ) -> Result<String, String> {
+    use std::fmt::Write;
     let model = Model::load(dir)?;
+    let mut matrix_bytes = 0;
+    let rounded = if weight_only {
+        let mut other = Model::load(dir)?;
+        matrix_bytes = other.round_matrix_weights()?;
+        Some(other)
+    } else {
+        None
+    };
     let mut bits = 0.;
     let mut count = 0;
     let mut correct = 0;
     let mut bytes = 0;
+    let mut comparison = Comparison::default();
     for &text in records {
         let mut session = Session::new(&model);
+        let mut approximate = rounded.as_ref().map(Session::new);
         let mut prev = 1000;
         for id in tok.encode(text)? {
             let target = usize::from(id);
-            let logits = session.step(prev)?;
-            let max = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-            let denominator = logits
-                .iter()
-                .map(|&v| (f64::from(v) - f64::from(max)).exp())
-                .sum::<f64>();
-            bits += (denominator.ln() + f64::from(max) - f64::from(logits[target]))
-                / std::f64::consts::LN_2;
-            correct += usize::from(logits.iter().position(|&v| v == max) == Some(target));
+            let float = Distribution::new(&session.step(prev)?);
+            bits -= float.logp[target] / std::f64::consts::LN_2;
+            correct += usize::from(float.top == target);
+            if let Some(q) = &mut approximate {
+                comparison.score(&float, &Distribution::new(&q.step(prev)?), target);
+            }
             count += 1;
             prev = target;
         }
@@ -227,16 +330,60 @@ pub(super) fn corpus_quality(
             "Qwen2 corpus upstream receipt differs: {count} targets, {bytes} bytes, {correct} top-one, {bits:.8} bits"
         ));
     }
-    Ok(format!(
+    let mut report = format!(
         "300 validation excerpts, float32, BOS and no EOS: {count} targets, {bytes} bytes, {correct} top-one, {:.8} bits/byte; upstream full-prefix {:.8}.",
         bits / bytes as f64,
         76829.32334651297 / 141668.
-    ))
+    );
+    if weight_only {
+        // Independent eager full-sequence PyTorch replay on the same pinned IDs.
+        // Incremental float32 dot products can change a close argmax.
+        let mean_kl = comparison.kl / count as f64;
+        if matrix_bytes != 2_057_216
+            || !comparison.bits.is_finite()
+            || (comparison.bits - 76_778.1833330602).abs() > 0.1
+            || comparison.correct != 31_767
+            || comparison.top1.abs_diff(44_761) > 1
+            || comparison.top5 != count
+            || !mean_kl.is_finite()
+            || (mean_kl - 0.00043954196866946587).abs() > 0.000001
+        {
+            return Err(format!(
+                "Qwen2 weight-only corpus differs from upstream: {matrix_bytes} matrix bytes, {:.8} bits, {} correct, top-one/top-five agreement {}/{}, KL {mean_kl:.8}",
+                comparison.bits, comparison.correct, comparison.top1, comparison.top5
+            ));
+        }
+        write!(report, "\nWeight-only int8: {matrix_bytes} bytes of signed matrix weights and row scales, float bias/gains and float KV. {:.8} bits/byte ({:+.8} vs float), {}/{} correct target top-one, float top-one in weight-only top-one/top-five {}/{count} and {}/{count}, mean KL(float || weight-only) {:.8} nats.",
+            comparison.bits / bytes as f64, (comparison.bits - bits) / bytes as f64,
+            comparison.correct, count, comparison.top1, comparison.top5, mean_kl).unwrap();
+    }
+    Ok(report)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weight_only_rows_keep_separate_scales_and_round_ties_even() {
+        let mut weights = [127., 0.5, -1.5, 63.5, 0.25, -0.75, 0., 0., 0.];
+        assert_eq!(round_matrix(&mut weights, 3).unwrap(), 15);
+        assert_eq!(weights, [127., 0., -2., 63.5, 0., -1., 0., 0., 0.]);
+    }
+
+    #[test]
+    fn comparison_counts_reference_agreement_separately_from_target_accuracy() {
+        let reference = Distribution::new(&[0., 0., 0., 0., 0., 1.]);
+        let same = Distribution::new(&[0., 0., 0., 0., 0., 1.]);
+        let mut measure = Comparison::default();
+        measure.score(&reference, &same, 0);
+        assert_eq!((measure.top1, measure.top5, measure.correct), (1, 1, 0));
+        assert_eq!(measure.kl, 0.0);
+        let tied = Distribution::new(&[0.; 6]);
+        measure.score(&reference, &tied, 0);
+        assert_eq!((measure.top1, measure.top5, measure.correct), (1, 1, 1));
+        assert!(measure.kl > 0.0);
+    }
     #[test]
     fn nonzero_position_rotates_split_halves_and_each_query_reads_earlier_values() {
         let mut head = [0.; 32];

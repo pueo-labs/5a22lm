@@ -39,7 +39,7 @@ ARRIVAL=$70
     plb
     lda #0
     tcd
-    ldx #ARRIVAL
+    ldx #DIVE_LAST
 @clear:
     stz a:0,x
     dex
@@ -61,70 +61,7 @@ ARRIVAL=$70
     stz TS
     jsr install_station_audio
     sta a:EPOCH
-    lda #1
-    sta BGMODE
-    lda #$13
-    sta TM
-    lda #$11
-    sta BG12NBA
-    stz BG1SC
-    lda #4
-    sta BG2SC
-    stz BG1HOFS
-    stz BG1HOFS
-    lda #255
-    sta BG1VOFS
-    stz BG1VOFS
-    stz BG2HOFS
-    stz BG2HOFS
-    lda #255
-    sta BG2VOFS
-    stz BG2VOFS
-    lda #2
-    sta a:$2101
-    lda #$80
-    sta VMAIN
-    ldx #$1000
-    stx VMADD
-    ldx #tiles
-    ldy #20480
-    jsr transfer
-    ldx #$4000
-    stx VMADD
-    ldx #shell
-    ldy #704
-    jsr transfer
-    ldx #0
-    stx VMADD
-    ldx #2048
-@blank:
-    stz VMDATAL
-    stz VMDATAL+1
-    dex
-    bne @blank
-    ldx #$0400+7*32
-    stx VMADD
-    ldy #704
-    ldx #water_map
-    jsr transfer
-    stz a:$2102
-    stz a:$2103
-    ldx #128
-@hide:
-    stz a:$2104
-    lda #240
-    sta a:$2104
-    stz a:$2104
-    stz a:$2104
-    dex
-    bne @hide
-    lda #10
-    sta a:$2104
-    ldx #31
-@high:
-    stz a:$2104
-    dex
-    bne @high
+    jsr bank_video
     jsr season
     rep #$20
     .a16
@@ -140,7 +77,39 @@ ARRIVAL=$70
     jsr pad_edge
     .a16
     sta a:HELD
+    lda a:FLIP_PENDING
+    beq :+
+    stz a:FLIP_PENDING
+    sep #$20
+    .a8
+    lda #15
+    sta INIDISP
+    rep #$20
+    .a16
+:
     inc a:FRAME
+    lda a:DIVE
+    beq @bank
+    jsr dive_input
+    jmp @loop
+@bank:
+    lda a:HELD
+    bit #$0040
+    beq @surface
+    lda a:LAST_PAD
+    and #$0f00
+    bne @surface
+    lda a:POS
+    cmp #200
+    bcc @surface
+    lda a:CALL_LEFT
+    bne @surface
+    lda a:EXPANDED
+    cmp #16384
+    bne @surface
+    jsr enter_dive
+    jmp @loop
+@surface:
     sep #$20
     .a8
     lda a:FRAME
@@ -249,7 +218,95 @@ ARRIVAL=$70
     sta a:COOLDOWN
 @body:
     jsr sprite
+    jsr prepare_dive
     jmp @loop
+.endproc
+; Restore both BG maps, tile bank and sprite sizes whenever returning from the dive.
+.proc bank_video
+    .a8
+    lda #1
+    sta BGMODE
+    sta a:VIDEO_MODE
+    lda #$13
+    sta TM
+    lda #$11
+    sta BG12NBA
+    stz BG1SC
+    lda #4
+    sta BG2SC
+    stz BG1HOFS
+    stz BG1HOFS
+    lda #255
+    sta BG1VOFS
+    stz BG1VOFS
+    stz BG2HOFS
+    stz BG2HOFS
+    lda #255
+    sta BG2VOFS
+    stz BG2VOFS
+    lda #2
+    sta a:$2101
+    lda #$80
+    sta VMAIN
+    ldx #$1000
+    stx VMADD
+    ldx #tiles
+    ldy #14336
+    jsr transfer
+    ldx #$4000
+    stx VMADD
+    ldx #shell
+    ldy #704
+    jsr transfer
+    ldx #0
+    stx VMADD
+    lda a:DIVE
+    beq @boot_blank
+    ; On a return, a fixed zero source clears the two BG maps in one DMA.
+    lda #9
+    sta a:$4300
+    lda #$18
+    sta a:$4301
+    ldx #blank_byte
+    stx a:$4302
+    stz a:$4304
+    ldx #4096
+    stx a:$4305
+    lda #1
+    sta a:$420b
+    bra @maps_ready
+@boot_blank:
+    ldx #2048
+@blank:
+    stz VMDATAL
+    stz VMDATAL+1
+    dex
+    bne @blank
+@maps_ready:
+    ldx #$0400+7*32
+    stx VMADD
+    ldy #704
+    ldx #water_map
+    jsr transfer
+    stz a:$2102
+    stz a:$2103
+    ldx #128
+@hide:
+    stz a:$2104
+    lda #240
+    sta a:$2104
+    stz a:$2104
+    stz a:$2104
+    dex
+    bne @hide
+    lda #10
+    sta a:$2104
+    ldx #31
+@high:
+    stz a:$2104
+    dex
+    bne @high
+    rts
 .endproc
 .proc sprite
     .a16
@@ -525,7 +582,11 @@ ARRIVAL=$70
     jsr line
     lda #24*32+2
     sta VMADD
+    ldx #explore
+    lda a:STATUS
+    beq :+
     ldx #controls
+:
     lda a:DRAFT
     beq :+
     ldx #save
@@ -542,8 +603,11 @@ ARRIVAL=$70
     jsr line
     sep #$20
     .a8
+    lda a:FLIP_PENDING
+    bne :+
     lda #15
     sta INIDISP
+:
     rep #$20
     .a16
     rts
@@ -574,12 +638,14 @@ ARRIVAL=$70
     bne @blanks
     rts
 .endproc
+.include "dive.inc"
 .include "journal.inc"
 .include "pad_map.inc"
 .include "station_audio.inc"
 spring: .asciiz "SUPER TURTLE   SPRING DAWN"
 autumn: .asciiz "SUPER TURTLE   AUTUMN DAWN"
 walk: .asciiz "TWO PATHS MEET AT THE LOG"
+explore: .asciiz "A LISTEN   X DIVE AT THE LOG"
 controls: .asciiz "A LISTEN   SELECT JOURNAL"
 directions: .asciiz "WALK LR   UP REEDS DOWN LOW"
 save: .asciiz "START KEEP AND REST   B UNDO"
@@ -594,6 +660,7 @@ clover: .asciiz "CLOVER LINED THE LOW PATH"
 reed_log: .asciiz "FROM THE REEDS TO THE LOG"
 clover_log: .asciiz "FROM THE CLOVER TO THE LOG"
 phrases: .addr empty,west,reed,clover,reed_log,clover_log
+blank_byte: .byte 0
 rti_stub: rti
 .byte "POND-DAWN-ASSETS",0
 palettes: .res 64
@@ -602,7 +669,11 @@ shoreline: .res 512
 shell: .res 704
 water_map: .res 704
 scene: .res 2432
-tiles: .res 20480
+tiles: .res 14336
+.byte "TURTLE-WILLOW-DIVE",0
+dive_colors: .res 32
+dive_map: .res 896
+dive_packed: .res 8192
 .segment "HEADER"
 .byte "SUPER TURTLE         "
 .byte $20,2,5,1,1,0,0

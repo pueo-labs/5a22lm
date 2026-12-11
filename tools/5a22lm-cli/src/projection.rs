@@ -1992,7 +1992,7 @@ fn sequence_case(
                     terminal_starters::preview(Path::new(path), &rom, true)?;
                 }
                 if args.iter().any(|s| s == "--phrase-pad") {
-                    terminal_starters::check_phrase(Path::new(path), &rom)?;
+                    terminal_starters::check_phrase(Path::new(path), &rom, None)?;
                 }
                 let run = if let Some((draft, buttons, _)) = replay {
                     emu::inspected_turn(Path::new(path), &rom, count, draft, buttons)?
@@ -2245,10 +2245,12 @@ pub(crate) fn synthetic_prefix(repo: &Path, core: &Path) -> Result<String, Strin
     ))
 }
 
-pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, String> {
-    const POSITIONS: usize = 17;
-    let scratch = Scratch::new("synthetic-terminal")?;
-    let pack = synthetic_pack(scratch.path())?;
+const SYNTHETIC_POSITIONS: usize = 17;
+const SYNTHETIC_DISPATCH: [usize; 5] = [0, 7, 511, 200, 4];
+
+fn synthetic_terminal_rom(
+    repo: &Path, tables: &Path, pack: &layout::Packed,
+) -> Result<(Vec<u8>, crate::ref_model::Tokenizer), String> {
     // Long pieces exercise wrapping, spaces and the fallback glyph even
     // with only three generated IDs. Reserve single-letter keyboard inputs.
     let mut vocab: Vec<_> = (0..512)
@@ -2262,20 +2264,32 @@ pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, Str
         vocab,
         scores: vec![1.0; 512],
     };
-    let dispatch = [0, 7, 511, 200, 4];
     let rom = forward_image(
-        repo,
-        scratch.path(),
-        &pack,
-        false,
-        &dispatch,
+        repo, tables, pack, false, &SYNTHETIC_DISPATCH,
         ForwardMode::Keyboard {
-            dry: false,
-            positions: POSITIONS as u16,
-            tokenizer: &tok,
+            dry: false, positions: SYNTHETIC_POSITIONS as u16, tokenizer: &tok,
         },
     )?;
     sfc::preflight(&rom)?;
+    Ok((rom, tok))
+}
+
+/// Called after mesen-s-check has verified the selected core's library name.
+pub(crate) fn synthetic_phrase_editor(repo: &Path, core: &Path) -> Result<String, String> {
+    let scratch = Scratch::new("synthetic-editor")?;
+    let pack = synthetic_pack(scratch.path())?;
+    let (rom, _) = synthetic_terminal_rom(repo, scratch.path(), &pack)?;
+    let published = repo.join("docs/screens/terminal-phrase.png");
+    terminal_starters::check_phrase(core, &rom, Some(&published))?;
+    Ok(format!("Synthetic terminal {}: eight-cell controller route passed, cancelled draft matched the published Mesen-S framebuffer at field 338", sfc::sha256_hex(&rom)))
+}
+
+pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, String> {
+    const POSITIONS: usize = SYNTHETIC_POSITIONS;
+    let scratch = Scratch::new("synthetic-terminal")?;
+    let pack = synthetic_pack(scratch.path())?;
+    let (rom, tok) = synthetic_terminal_rom(repo, scratch.path(), &pack)?;
+    let dispatch = SYNTHETIC_DISPATCH;
     let prompt = tok.encode("AS", true, false);
     let mut model = IntTransformer::load(scratch.path())?;
     // Force a wide margin by assigning the winning row and four lower rows
@@ -2290,7 +2304,7 @@ pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, Str
     sfc::preflight(&desk)?;
     terminal_starters::preview(core, &rom, false)?;
     terminal_starters::check_desk(core, &desk)?;
-    terminal_starters::check_phrase(core, &rom)?;
+    terminal_starters::check_phrase(core, &rom, None)?;
     let accepted=emu::drive(core,&desk,None,3040,false,Some(accept_as))?;
     let frame=accepted.frame.as_ref().ok_or("missing synthetic action receipt")?;
     for (row,line) in [(4,"AS"),(7,"FIRST TOKEN"),(10,"SEE"),(13,"ON"),(15,"ACCEPTED    B  EDIT")] { emu::terminal_text_row(frame,row,line)?; }
