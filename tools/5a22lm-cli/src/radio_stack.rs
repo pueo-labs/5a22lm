@@ -84,7 +84,7 @@ pub(crate) fn radio_stack(repo: &Path, args: &[String], core: &Path) -> Result<S
                 let shown = emu::drive_pad(core, rom, None, field, midnight::listen_buttons)?;
                 language.check(
                     &emu::crop_black(shown.frame.as_ref().ok_or("missing receiver frame")?),
-                    20,
+                    19,
                     caption,
                 )?;
                 visible.push(

@@ -196,8 +196,12 @@ READY = $0010
 .else
     bne @hall
 .endif
+    ; The hall and its inspect-first reminder share the exhibit legend.
     cpx #0
+    beq @hall_pick
+    cpx #4
     bne @inspect_key
+@hall_pick:
     bit #$0100
     beq @left
     lda a:PICK
@@ -592,7 +596,7 @@ READY = $0010
     say 18, win
     say 20, reason
     say 25, restart
-    say 27, open_file
+    say 26, open_file
     bra @draw
 @need:
     say 18, inspect_first
@@ -608,7 +612,8 @@ READY = $0010
     say 26, inspect
     lda a:CASE_VALID
     beq @draw
-    say 27, open_file
+    ; A filed case adds Select to the same legend row.
+    say 26, claim_or_file
 @draw:
     sep #$20
     .a8
@@ -637,8 +642,9 @@ both_cuts: .asciiz "BELL AND KEY SHARE TWIN CUTS"
 title: .asciiz "THE FERRY CHEST"
 lost_tag: .asciiz "ONE FERRY LOT LOST ITS TAG"
 ledger: .asciiz "LEDGER  GULL AND TWO CUTS"
-choose: .asciiz "LEFT RIGHT  CHOOSE EXHIBIT"
-inspect: .asciiz "A INSPECT     Y FILE CLAIM"
+choose: .asciiz "LEFT RIGHT CHOOSE  A INSPECT"
+inspect: .asciiz "Y FILE CLAIM"
+claim_or_file: .asciiz "Y CLAIM   SELECT  CASE FILE"
 inspect_first: .asciiz "INSPECT YOUR CHOICE FIRST"
 gull_label: .asciiz "MAKER MARK  GULL"
 wave_label: .asciiz "MAKER MARK  WAVE"
@@ -648,7 +654,7 @@ detail_controls:
 .ifdef MUSEUM_GAME
     .asciiz "X LIVE  L AUTHORED  Y CLAIM"
 .else
-    .asciiz "X AUTHORED NOTE  Y FILE CLAIM"
+    .asciiz "X AUTHORED NOTE  Y CLAIM"
 .endif
 back: .asciiz "B RETURN TO HALL"
 rejected: .asciiz "CLAIM RETURNED"

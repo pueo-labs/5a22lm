@@ -472,7 +472,8 @@ poll_watch = reset::input_loop
     .word row*64+col*2
 caption_start:
     caption message
-    .assert * - caption_start + col <= 33, error, "caption exceeds tilemap row"
+    .assert row >= 1 && row <= 26 && col >= 2, error, "caption outside the CRT safe rows"
+    .assert * - caption_start + col <= 31, error, "caption crosses the CRT safe column 29"
 .endmacro
 pages: .word title, watch, entry, corrected, original, logbook
 callbacks: .word date_changed, channel_clear, voice_named, tape_slowed
@@ -487,41 +488,41 @@ title:
     .word 0
 watch:
     line 16,2,"CAPE ORION"
-    line 18,2,"A DEAD RELAY IS ON THE AIR"
+    line 17,2,"A DEAD RELAY IS ON THE AIR"
     line 22,4,"CHECK THE VOICE STAMP"
     line 24,4,"COUNT THE SERVICE PULSES"
-    line 26,2,"PAD  TUNE    A  LOG    B  BACK"
+    line 26,2,"PAD  TUNE  A  LOG  B  BACK"
     .word 0
 callback_hint:
-    line 20,2,"X  ANSWER THE DAY WATCH"
+    line 19,2,"X  ANSWER THE DAY WATCH"
     .word $fffe
 date_changed:
-    line 19,2,"WE MOVED THE DATE ON THE CHART"
-    line 20,2,"THAT VOICE IS FROM LAST WINTER"
+    line 19,2,"WE MOVED THE CHART DATE"
+    line 20,2,"THAT VOICE WAS LAST WINTER"
     .word $fffe
 channel_clear:
-    line 19,2,"WE MARKED THE CHANNEL AS TAPE"
-    line 20,2,"THE NIGHT BOAT CAN USE IT NOW"
+    line 19,2,"CHANNEL MARKED AS OLD TAPE"
+    line 20,2,"THE NIGHT BOAT CAN USE IT"
     .word $fffe
 voice_named:
     line 19,2,"WE PLAYED THE VOICE FOR MIRA"
     line 20,2,"SHE KNEW WHO WAS ON WATCH"
     .word $fffe
 tape_slowed:
-    line 19,2,"WE RAN YOUR TAPE AT HALF SPEED"
-    line 20,2,"A BREATH AFTER THE THIRD PULSE"
+    line 19,2,"WE SLOWED YOUR TAPE BY HALF"
+    line 20,2,"A BREATH AFTER PULSE THREE"
     .word $fffe
 entry:
     line 16,2,"WATCH LOG"
     line 22,4,"FILE A CORRECTION"
     line 24,4,"KEEP THE RAW ENTRY"
-    line 26,2,"PAD  PICK   A  FILE   B  BACK"
+    line 26,2,"PAD  PICK  A  FILE  B  BACK"
     .word 0
 stamp:
-    line 18,2,"THE VOICE STAMP PREDATES YOU"
+    line 17,2,"THE VOICE STAMP PREDATES YOU"
     .word $ffff
 pulse:
-    line 18,2,"THREE PULSES FROM AN OLD TAPE"
+    line 17,2,"THREE PULSES ON AN OLD TAPE"
     .word $ffff
 .ifdef LIVE_NIGHT
 receiver_live:
@@ -532,29 +533,29 @@ receiver_archive:
     .word $fffe
 .endif
 archive_hint:
-    line 20,2,"X  HEAR THE ARCHIVE"
+    line 19,2,"X  HEAR THE ARCHIVE"
     .word $fffe
 old_voice:
-    line 20,2,"TAPE  I KEPT THE LAMP LIT"
+    line 19,2,"TAPE  I KEPT THE LAMP LIT"
     .word $fffe
 old_bells:
-    line 20,2,"TAPE  THREE BELLS THEN HOME"
+    line 19,2,"TAPE  THREE BELLS THEN HOME"
     .word $fffe
 corrected:
     line 17,2,"CORRECTION FILED"
     line 20,2,"DAY WATCH CHANGES THE CHART"
     line 22,2,"THE TAPE STAYS IN THE LOG"
-    line 26,2,"A  ANOTHER NIGHT"
+    line 26,2,"A OR B  ANOTHER NIGHT"
     .word 0
 original:
     line 17,2,"RAW ENTRY KEPT"
     line 20,2,"THE DAY CREW CAN HEAR IT ALL"
     line 22,2,"YOUR QUESTION STAYS OPEN"
-    line 26,2,"A  ANOTHER NIGHT"
+    line 26,2,"A OR B  ANOTHER NIGHT"
     .word 0
 logbook:
     line 16,2,"PAST NIGHTS"
-    line 26,2,"B  RETURN TO TITLE"
+    line 26,2,"A OR B  RETURN TO TITLE"
     .word 0
 rti_stub: rti
 .byte "TOKENS4SNES-MIDNIGHT",0

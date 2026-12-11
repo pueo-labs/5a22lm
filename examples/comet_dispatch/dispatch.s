@@ -169,11 +169,7 @@ MISSES = $60
     .a8
     lda a:ZOOM+1
     beq @normal
-    lda #$c0
-    sta M7A
-    stz M7A
-    sta M7D
-    stz M7D
+    jsr survey_scale
     bra @scaled
 @normal:
     jsr normal_scale
@@ -201,11 +197,11 @@ MISSES = $60
     sta f:LIVE_FINISHED
     sta f:LIVE_IDS
     sta f:LIVE_IDS+2
+.endif
     lda #25*128+2
     sta VMADD
     ldx #controls
     jsr chart_line
-.endif
     stz a:WAVE
     stz a:LANE
     stz a:COLUMN
@@ -310,13 +306,12 @@ MISSES = $60
     sta a:STATUS
 @signal:
     jsr paint
-.ifdef COMET_GAME
     lda a:PHASE
     cmp #2
     bne :+
-    jsr radio_hint
+    ; The results card replaces the steering legend with what works now.
+    jsr result_hint
 :
-.endif
     jmp @loop
 @traffic:
     jsr traffic
@@ -325,12 +320,97 @@ MISSES = $60
 
 .proc normal_scale
     .a8
+    stz HDMAEN
     stz M7A
     lda #1
     sta M7A
     stz M7D
     sta M7D
+    lda #128
+    sta M7X
+    stz M7X
     rts
+.endproc
+
+; Hold Y to magnify only the lanes. HDMA keeps the heading rows above line
+; 48 and the status and legend rows from line 176 at full size. With unit
+; scale the centre has no effect, so moving it to x 16 only anchors the
+; magnified band at the left margin, where the lane names stay readable.
+.proc survey_scale
+    .a8
+    lda #16
+    sta M7X
+    stz M7X
+    lda #2
+    sta a:$4310
+    sta a:$4320
+    lda #<M7A
+    sta a:$4311
+    lda #<M7D
+    sta a:$4321
+    ldx #survey_bands
+    stx a:$4312
+    stx a:$4322
+    phk
+    pla
+    sta a:$4314
+    sta a:$4324
+    lda #6
+    sta HDMAEN
+    rts
+survey_bands:
+    .byte 48
+    .word $0100
+    .byte 64
+    .word $00c0
+    .byte 64
+    .word $00c0
+    .byte 1
+    .word $0100
+    .byte 0
+.endproc
+
+; Y is free here. X is a zero-terminated caption written from VMADD.
+.proc chart_line
+    .a16
+    sep #$20
+    .a8
+    ldy #28
+@print:
+    lda a:0,x
+    beq @blank
+    inx
+    cmp #32
+    bne :+
+    lda #64
+:
+    sec
+    sbc #64
+    sta VMDATAL
+    dey
+    bne @print
+    bra @done
+@blank:
+    stz VMDATAL
+    dey
+    bne @blank
+@done:
+    rep #$20
+    .a16
+    rts
+.endproc
+
+.proc result_hint
+    .a16
+    lda #25*128+2
+    sta VMADD
+.ifdef COMET_GAME
+    ; X is printed together with the flight result, where it becomes available.
+    ldx #radio_hint
+.else
+    ldx #survey_hint
+.endif
+    jmp chart_line
 .endproc
 
 .proc blip
@@ -533,6 +613,10 @@ zero: .asciiz "NONE SAVED   A TO RETRY"
 one: .asciiz "ONE SAVED   A TO RETRY"
 two: .asciiz "TWO SAVED   A TO RETRY"
 three: .asciiz "ALL SAFE   A TO FLY AGAIN"
+controls: .asciiz "UP DOWN STEER   A REDIRECT"
+.ifndef COMET_GAME
+survey_hint: .asciiz "A RETRY   HOLD Y TO SURVEY"
+.endif
 rti_stub: rti
 .byte "TOKENS4SNES-DISPATCH",0
 palette: .res 32

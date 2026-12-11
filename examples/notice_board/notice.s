@@ -593,7 +593,7 @@ door: .asciiz "POSTING   RETURN TO MIRA"
 inspect: .asciiz "A  READ THE POSTING"
 returned: .asciiz "THE KETTLE IS HOME"
 .ifdef NOTICE_GAME
-pad_text: .asciiz "LR PICK  A READ  X RUMOR"
+pad_text: .asciiz "LEFT RIGHT  X RUMOR  B FOLD"
 .include "rumor.inc"
 .else
 pad_text: .asciiz "LEFT RIGHT  PICK   B  FOLD"

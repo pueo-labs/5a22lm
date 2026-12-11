@@ -4,7 +4,7 @@ VOICE_LEN = $7e3306
 VOICE_TEXT = $7e3340
 CUE_EPOCH = $7e33c0
 ARCHIVE_MODE = $7e33c2
-; 29 BG3 words: LIVE, one space and 24 generated tiles.
+; 28 BG3 words: LIVE, one space and 23 generated tiles end at column 29.
 VOICE_ROW = VOICE_TEXT-10
 .include "radio_sampler.inc"
 RADIO_DP = $0300
@@ -201,9 +201,9 @@ live_tiles: .word $200c,$2009,$2016,$2005
     ; X indexes output words. Y walks the length-prefixed token piece.
     clc
     adc f:VOICE_LEN
-    cmp #25
+    cmp #24
     bcc :+
-    lda #24
+    lda #23
 :
     asl a
     pha
@@ -242,7 +242,7 @@ live_tiles: .word $200c,$2009,$2016,$2005
     bra @return
 @transfer:
     ; The controller NMI owns the cursor. After a fresh VBlank edge and
-    ; auto-read, publish only row 20. SRAM and model scratch stay untouched.
+    ; auto-read, publish only row 19. SRAM and model scratch stay untouched.
     sep #$20
     .a8
 @active:
@@ -273,9 +273,9 @@ live_tiles: .word $200c,$2009,$2016,$2005
     .a16
     lda #$1801
     sta a:$4310
-    lda #58
+    lda #56
     sta a:$4315
-    lda #$0682
+    lda #$0662
     sta VMADD
     sep #$20
     .a8
@@ -389,23 +389,22 @@ restore_watch:
     lda f:VOICE
     cmp #1
     bne @status
-    ldx #21*64+4
+    ; While the model runs, B skips the relay and Y plays the lamp challenge.
+    ; The NMI draws the lamp's progress mark at column 29 of the hint row.
+    ldx #20*64+4
     ldy #flash_hint
-@hint:
-    lda $0000,y
-    and #255
-    beq @status
-    sec
-    sbc #64
-.ifndef NIGHT_JA
-    and #31
-.endif
-    ora #$2000
+    jsr put_caption
+    ldx #26*64+4
+    lda #0
+@clear_footer:
     sta a:SHADOW,x
-    iny
     inx
     inx
-    bra @hint
+    cpx #26*64+60
+    bne @clear_footer
+    ldx #26*64+4
+    ldy #receiving_footer
+    jsr put_caption
 @status:
     lda f:VOICE
     asl a
@@ -423,23 +422,8 @@ restore_watch:
     bne :+
     ldy #no_line
 :
-    ldx #20*64+4
-@label:
-    lda $0000,y
-    and #255
-    beq @text
-    sec
-    sbc #64
-.ifndef NIGHT_JA
-    and #31
-.endif
-    ora #$2000
-    sta a:SHADOW,x
-    inx
-    inx
-    iny
-    bra @label
-@text:
+    ldx #19*64+4
+    jsr put_caption
     lda f:VOICE
     cmp #2
     bne @done
@@ -453,14 +437,33 @@ restore_watch:
     bcs @done
     lda f:VOICE_TEXT,x
     ora #$2000
-    sta a:SHADOW+20*64+14,x
+    sta a:SHADOW+19*64+14,x
     inx
     inx
     bra @copy
 @done:
     rts
+; Copy one zero-terminated caption at Y to the mirror at X.
+put_caption:
+    lda $0000,y
+    and #255
+    beq @end
+    sec
+    sbc #64
+.ifndef NIGHT_JA
+    and #31
+.endif
+    ora #$2000
+    sta a:SHADOW,x
+    iny
+    inx
+    inx
+    bra put_caption
+@end:
+    rts
 voice_labels: .word quiet, pending, live, skipped
-flash_hint: caption "Y  LOW HIGH LOW HIGH"
+flash_hint: caption "Y  LOW HIGH LOW HIGH  LAMP"
+receiving_footer: caption "PAD  PICK  A  FILE  B  SKIP"
 quiet: caption "X  HEAR THE RELAY"
 tune_pulses: caption "X  TUNE TO THE BEAM"
 pending: caption "RECEIVING  B SKIP"

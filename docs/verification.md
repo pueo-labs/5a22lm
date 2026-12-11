@@ -176,7 +176,7 @@ must fail at the fourth position, fifth layer.
 | Cold scene prefix | 3016 | 4825 | 7435 |
 | DMA scene prefix | 592 | 2401 | 5011 |
 
-Mesen-S and Snes9x both observed the accepted request at field 56. Two fields after the caption-length change the verifier checked the actual screen for `LIVE  L` and `LIVE  LOUD N`. The 2,424-field saving applies to both visible milestones. Both routes reproduced all eight IDs, CRC F8AC, all 4,420 active KV bytes and the final 512 logits. The cold ROM SHA-256 was `d2c657a80b0cb274c25699ef6e21946496442d3f35d9f8ce64ec1f4941b3c3b3` and the shipped DMA ROM was `14c0e59e5d4073f2b318896230c93f812a48da750cc431236f8aee4ea6bea0f4`. These are NTSC emulator playback measurements.
+Mesen-S and Snes9x both observed the accepted request at field 56. Two fields after the caption-length change the verifier checked the actual screen for `LIVE  L` and `LIVE  LOUD N`. The 2,424-field saving applies to both visible milestones. Both routes reproduced all eight IDs, CRC F8AC, all 4,420 active KV bytes and the final 512 logits. The cold ROM SHA-256 was `87c90bcdf2818d1ff681d352f0af2f69c4b35213cab2496d235cf787a33f4a8e` and the shipped DMA ROM was `3ae5cb6865f54b924e583f9f669d81c9f362b75005a0e136994c894ec8bcaaf6`. These are NTSC emulator playback measurements.
 
 ### Interrupting a live turn
 
@@ -363,8 +363,8 @@ The first README gallery shows frame 48 of each authored route on Mesen-S (core 
 
 | Screenshot | Cartridge SHA256 |
 | --- | --- |
-| English watch | `ba2404d9d7e5eed7bc9ddd82873316e2456018b1f0c6f2922a678b734e7308d6` |
-| Japanese watch | `12ebe64b3c10c0f2d6b643469306ce704767ebf77739cae5f1685ed84761caa8` |
+| English watch | `e0aeb4ed79c8528c145b1793c0defa407c0c432e8452a255685a960bffa54a29` |
+| Japanese watch | `fd5adc19e57f5674590332a51ffe954db763a1bbabc5f010e8ab479baa0f9a15` |
 | Village notices | `cecbaa730f00da08d15baeab0be9e085ff4c6c743ec0a40ab81a5d5f49a0fe50` |
 | Sailboat at dusk | `bce1253eafe0ff1cfaebc0b91ec7b992df0e3efa05718feb2f0c84231dbe58a1` |
 | Sailboat and pine at dusk | `ad08d4ff31081c735962b11cde128ce6b08f1c7d1795dcf97c3036a11fe9963d` |
@@ -489,7 +489,7 @@ Mesen-S and Snes9x each ran the FastROM image `57a12a901f0b4d302436b7a47c1d0bb51
 
 ### Streaming the radio line during play
 
-The receiver publishes each nonempty piece to one BG3 row at VBlank. Text after the `LIVE` label comes from the cartridge tokenizer and is capped at 24 tiles. The authored clue and cursor occupy separate rows. A whitespace-only result leaves the tuning hint in place during inference and displays `NO LINE RECEIVED` at completion. The synthetic CI cartridges exercise a line longer than the tile budget and a spaces-only broadcast.
+The receiver publishes each nonempty piece to one BG3 row at VBlank. Text after the `LIVE` label comes from the cartridge tokenizer and is capped at 23 tiles so the row ends at safe column 29. The authored clue and cursor occupy separate rows. A whitespace-only result leaves the tuning hint in place during inference and displays `NO LINE RECEIVED` at completion. The synthetic CI cartridges exercise a line longer than the tile budget and a spaces-only broadcast.
 
 | Stock NTSC board | ROM SHA-256 | First visible piece | First word followed by a space | All eight tokens |
 | --- | --- | ---: | ---: | ---: |
@@ -498,7 +498,7 @@ The receiver publishes each nonempty piece to one BG3 row at VBlank. Text after 
 
 Numbers are emulator frames from reset, with X first pressed at frame 55. For the two intermediate captures the test waits for publication, advances two frames, compares the actual lettering and checks that inference is still running. These are upper bounds on first visibility. The decoded line is ` loud noise.` on both boards (T1/T2, CRC `F8AC`). The partial captures show `LIVE  L` and `LIVE  LOUD N`. A separate replay presses B immediately after the first capture and verifies the skipped caption and cleared text buffer. The full FastROM replay now takes six more frames than the earlier single-update build.
 
-The channel-one DMA version transfers the 29 words of the live row from WRAM at $7E3336 to VRAM word $0682 during VBlank. Channel zero remains available for the prefix restore and scene repaint. FastROM `4f1476848b1f083090b434180a76478a687c29bc1dd637ea84c437d8cbcae72a` reproduced the first piece at frame 648, the word boundary at 2457 and all eight tokens at 5011 in the Snes9x replay (T1/T2, CRC `F8AC`). The corresponding SlowROM image `15f3d593040235d239b1402e630508544fc241b236fae79b98089985f091bb89` reached those points at frames 766, 2939 and 6009 (Snes9x, T1/T2, CRC `F8AC`). On each board the optional lighthouse challenge completed at the same final frame as its idle run. The transfer uses pattern 1 to alternate the low and high VRAM ports and increments the VRAM word address after the high byte. [SNESdev DMA registers](https://snes.nesdev.org/wiki/DMA) and [VRAM access](https://snes.nesdev.org/wiki/Reading_and_writing_PPU_memory).
+The channel-one DMA version transfers the live row from WRAM at $7E3336 to VRAM during VBlank. The current receiver sends 28 words to VRAM word $0662, row 19, so the label and up to 23 tiles end at safe column 29. The tuning hint sits on row 20 and the receiving legend on row 26 reads PAD PICK, A FILE and B SKIP. The measurements in this section used the earlier 29-word row at $0682. Channel zero remains available for the prefix restore and scene repaint. FastROM `4f1476848b1f083090b434180a76478a687c29bc1dd637ea84c437d8cbcae72a` reproduced the first piece at frame 648, the word boundary at 2457 and all eight tokens at 5011 in the Snes9x replay (T1/T2, CRC `F8AC`). The corresponding SlowROM image `15f3d593040235d239b1402e630508544fc241b236fae79b98089985f091bb89` reached those points at frames 766, 2939 and 6009 (Snes9x, T1/T2, CRC `F8AC`). On each board the optional lighthouse challenge completed at the same final frame as its idle run. The transfer uses pattern 1 to alternate the low and high VRAM ports and increments the VRAM word address after the high byte. [SNESdev DMA registers](https://snes.nesdev.org/wiki/DMA) and [VRAM access](https://snes.nesdev.org/wiki/Reading_and_writing_PPU_memory).
 
 ### Japanese Midnight Signal
 
@@ -522,7 +522,7 @@ The diagnostic expands each 16-bit store into low and high byte stores so the co
 
 ### Playing the lighthouse sweep during inference
 
-Start the live receiver with X. The animated beam passes through four angles and lingers at each end. Press Y at the bottom, top, bottom and top to light the signal lamp. The short bars keep count. A cross marks a miss and the next bottom sweep starts a fresh attempt. The player can leave the controller alone, file either ending, or skip reception.
+Start the live receiver with X. The animated beam passes through four angles and lingers at each end. Press Y at the bottom, top, bottom and top to light the signal lamp. The hint row ends with LAMP, and the mark beside it keeps count with short bars. A cross marks a miss and the next bottom sweep starts a fresh attempt. The player can leave the controller alone, file either ending, or skip reception.
 
 `midnight-check --model-on` checks the bilingual hint and every pixel of the five feedback tiles. Its controller replay misses once, holds Y across multiple fields, then completes the sequence while the model works. A separate run leaves Y untouched. Both replays compare layer residuals, logits, generated IDs and cached keys and values with the integer reference.
 
@@ -539,7 +539,7 @@ The gull animation changes only the scene graphics. The beam and birds share 97 
 
 ### Reading a filed broadcast after reboot
 
-On either live board press X, let the reply finish, then press A to file the night. Select at the title opens Past Nights. Each retained filing with a completed, visible reply has a LIVE line underneath. The cartridge decodes the saved IDs with its resident vocabulary and displays up to the same 24 characters as the receiver. The tape cartridge reads the authored entries. Cancelling, filing while reception is pending, and a completed whitespace-only reply each leave an authored entry without a broadcast.
+On either live board press X, let the reply finish, then press A to file the night. Select at the title opens Past Nights. Each retained filing with a completed, visible reply has a LIVE line underneath. The cartridge decodes the saved IDs with its resident vocabulary and displays up to the same 23 characters as the receiver. The tape cartridge reads the authored entries. Cancelling, filing while reception is pending, and a completed whitespace-only reply each leave an authored entry without a broadcast.
 
 The original two filing records occupy SRAM offsets 0 through 31. Starting at offset 32, eight 32-byte records use the low three bits of the filing generation as their index. A record holds a commit marker, format version, generation, clue and ending, narration seed (zero for the deterministic greedy receiver), token count, eight ID words and a CRC-16/CCITT-FALSE over bytes 2 through 27. Two bytes are reserved. Format 1 identifies the stock checkpoint and tok512 vocabulary. The reader bounds the count and IDs, checks format, seed, generation and filing identity, and verifies the CRC before indexing the display table. Older saves still show their authored entries.
 
@@ -607,13 +607,13 @@ A separate Snes9x replay stayed on the same pulse clue after `VOICE. SHE` and pr
 
 ### Prompt and caption budget comparison
 
-The host integer study holds the checkpoint, temperature, top two candidates, 24-tile row and 128 phases constant. Run `radio-study --prompt "Lily heard a" --tokens 8`, substituting each row below. The final-period column counts phases whose displayed text ends with a period after trailing spaces are removed. Clipping counts phases whose decoded text exceeds the row. Neither measure evaluates meaning.
+The host integer study holds the checkpoint, temperature, top two candidates, 23-tile row and 128 phases constant. Run `radio-study --prompt "Lily heard a" --tokens 8`, substituting each row below. The final-period column counts phases whose displayed text ends with a period after trailing spaces are removed. Clipping counts phases whose decoded text exceeds the row. Neither measure evaluates meaning.
 
 | Prompt | Output tokens | Distinct visible lines | Final period, out of 128 | Clipped, out of 128 |
 | --- | ---: | ---: | ---: | ---: |
 | Lily heard a | 8 | 11 | 59 | 0 |
 | Lily heard a | 12 | 27 | 0 | 6 |
-| Lily heard a | 16 | 48 | 3 | 99 |
+| Lily heard a | 16 | 44 | 3 | 116 |
 | Lily heard the | 8 | 42 | 6 | 0 |
 | The bell rang | 8 | 55 | 3 | 0 |
 
@@ -623,7 +623,7 @@ The most frequent continuations of the two alternative prompts were `DRAWINGS. S
 
 On a later night, press X at the clue selection screen to answer the day watch. Which call arrives depends on the clue and ending of the newest valid filing. A corrected voice stamp moves the date on the chart. Keeping the same voice raw gives Mira a chance to identify the watchkeeper. The pulse endings return different reports about the cleared channel and the breath on the tape. B leaves the call, and either investigation remains available.
 
-The English and Japanese Snes9x controller replays filed all four clue and ending combinations, cold-booted the same battery, checked the two rendered lines and backed out. They compared all 32768 battery bytes before and after the call. The standalone tape, the live build and its switchable archive route use the same journal fields as earlier cartridges. A separate replay corrupted the newest slot and got the preceding call, then corrupted both and found no call. Run `midnight-check --model-on --fastrom --core <libretro.so>` or add `--language ja`. English FastROM SHA-256 is `14c0e59e5d4073f2b318896230c93f812a48da750cc431236f8aee4ea6bea0f4`. Japanese FastROM is `c0bdb595a720d88902a842a8c3aeda4e46679737eef74bc3d429d5a6176efce3`.
+The English and Japanese Snes9x controller replays filed all four clue and ending combinations, cold-booted the same battery, checked the two rendered lines and backed out. They compared all 32768 battery bytes before and after the call. The standalone tape, the live build and its switchable archive route use the same journal fields as earlier cartridges. A separate replay corrupted the newest slot and got the preceding call, then corrupted both and found no call. Run `midnight-check --model-on --fastrom --core <libretro.so>` or add `--language ja`. English FastROM SHA-256 is `3ae5cb6865f54b924e583f9f669d81c9f362b75005a0e136994c894ec8bcaaf6`. Japanese FastROM is `1b106656cb59315b337650632c9cee354093ab7e9b77f01f22b7eb25fb81f477`. On these images the reply occupies rows 19 and 20 below the relay line on row 17, with blank rows on both sides, and every line ends by safe column 29.
 
 ### Cold continuation from cartridge SRAM
 

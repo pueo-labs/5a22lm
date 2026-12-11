@@ -1332,7 +1332,7 @@ fn verify_radio_draw(core: &Path, rom: &[u8], mut reference: IntTransformer, scr
     };
     let idle = emu::drive_pad(core, rom, None, 48, buttons)?;
     let idle = emu::crop_black(idle.frame.as_ref().ok_or("missing pulse tuning hint")?);
-    script.language.check(&idle, 20, "X  TUNE TO THE BEAM")?;
+    script.language.check(&idle, 19, "X  TUNE TO THE BEAM")?;
     let run = if let Some(tune) = retune {
         // The first turn already set the done byte. Run through the second
         // job and check its entire trace, epoch and the filed record below.
@@ -1370,10 +1370,10 @@ fn verify_radio_draw(core: &Path, rom: &[u8], mut reference: IntTransformer, scr
     if run.wram[0x33e6..0x33e8] != state.to_le_bytes() {
         return Err("cartridge did not advance the radio sampler once per token".into());
     }
-    let shown: String = text.chars().take(24).collect();
+    let shown: String = text.chars().take(23).collect();
     let frame = emu::crop_black(run.frame.as_ref().ok_or("missing sampled radio frame")?);
     let caption = if shown.trim().is_empty() { "NO LINE RECEIVED".into() } else { format!("LIVE {shown}") };
-    script.language.check(&frame, 20, &caption)?;
+    script.language.check(&frame, 19, &caption)?;
     if !shown.trim().is_empty() {
         let mut save = vec![0xff; 32768];
         emu::drive_battery(core, rom, run.frames + 40, |f| {
@@ -1434,7 +1434,7 @@ fn verify_night(
             Some(crate::midnight::listen_buttons),
         )?;
         let frame = emu::crop_black(state.frame.as_ref().ok_or("missing station state")?);
-        language.check(&frame, 20, caption)?;
+        language.check(&frame, 19, caption)?;
         let phase = crate::midnight::verify_beam(&frame, state.wram[0x3310])?;
         if frames >= 95 {
             pending_phases.push(phase);
@@ -1443,7 +1443,8 @@ fn verify_night(
             let birds: Vec<_> = frame.rgb.as_chunks::<256>().0.iter().skip(48).take(12)
                 .flat_map(|row| row[207..231].iter().copied()).collect();
             bird_frames.push(birds);
-            language.check(&frame, 21, "Y  LOW HIGH LOW HIGH")?;
+            language.check(&frame, 20, "Y  LOW HIGH LOW HIGH  LAMP")?;
+            language.check(&frame, 26, "PAD  PICK  A  FILE  B  SKIP")?;
             probe_tick = u32::from(state.wram[0x3310]);
         }
     }
@@ -1503,7 +1504,7 @@ fn verify_night(
         let image = emu::crop_black(mark.frame.as_ref().ok_or("missing flash marker")?);
         for (y, mask) in glyph.into_iter().enumerate() {
             for x in 0..8 {
-                if (image.rgb[(21 * 8 + y) * 256 + 29 * 8 + x][0] > 160) != (mask & (128 >> x) != 0) {
+                if (image.rgb[(20 * 8 + y) * 256 + 29 * 8 + x][0] > 160) != (mask & (128 >> x) != 0) {
                     return Err(format!("flash {index} marker differs at {x},{y}"));
                 }
             }
@@ -1519,7 +1520,7 @@ fn verify_night(
     for &id in &ids[restored..] {
         if id != 1 && id != 2 {
             text.push_str(&tok.decode(previous, id));
-            let shown: String = text.chars().take(24).collect();
+            let shown: String = text.chars().take(23).collect();
             if first_visible.is_none() && !shown.trim().is_empty() {
                 first_visible = Some(shown.clone());
             }
@@ -1532,14 +1533,14 @@ fn verify_night(
     let frame = emu::crop_black(run.frame.as_ref().ok_or("missing live radio frame")?);
     let shown: String = text
         .chars()
-        .take(24)
+        .take(23)
         .map(|c| if c.is_ascii() { c } else { '?' })
         .collect();
     crate::midnight::verify_saved_broadcast(repo, core, rom, language, run.frames, &ids[restored..], &shown)?;
     let mut first_frame = None;
     let mut word_frame = None;
     if let Some(first) = first_visible {
-        language.check(&frame, 20, &format!("LIVE {shown}"))?;
+        language.check(&frame, 19, &format!("LIVE {shown}"))?;
         let check_fragment = |expected: &str| -> Result<u32, String> {
             let mark = emu::drive(core, rom, Some((0x33c4, expected.chars().count() as u8)), run.frames, false,
                 Some(crate::midnight::listen_buttons))?;
@@ -1548,7 +1549,7 @@ fn verify_night(
                 return Err("radio fragment appeared only after model completion".into());
             }
             let partial = emu::crop_black(visible.frame.as_ref().ok_or("missing partial radio line")?);
-            language.check(&partial, 20, &format!("LIVE {expected}"))?;
+            language.check(&partial, 19, &format!("LIVE {expected}"))?;
             Ok(visible.frames)
         };
         let visible = check_fragment(&first)?;
@@ -1560,15 +1561,15 @@ fn verify_night(
             if (visible..visible + 10).contains(&frame) { 1 } else { crate::midnight::listen_buttons(frame) }
         })?;
         let screen = emu::crop_black(cancelled.frame.as_ref().ok_or("missing cancelled partial line")?);
-        language.check(&screen, 20, "RELAY SKIPPED")?;
+        language.check(&screen, 19, "RELAY SKIPPED")?;
         if abi_word(&cancelled.wram, 0) != 5 || abi_word(&cancelled.wram, 6) != 0
             || cancelled.wram[0x33c4] != 0 || cancelled.wram[0x3340..0x3370].iter().any(|&b| b != 0) {
             return Err("cancelled fragment survived in receiver memory".into());
         }
     } else {
-        language.check(&frame, 20, "NO LINE RECEIVED")?;
+        language.check(&frame, 19, "NO LINE RECEIVED")?;
     }
-    language.check(&frame, 18, "THE VOICE STAMP PREDATES YOU")?;
+    language.check(&frame, 17, "THE VOICE STAMP PREDATES YOU")?;
     if let Some(path) = capture {
         crate::scene_tiles::publish_capture(&frame, path)?;
     }

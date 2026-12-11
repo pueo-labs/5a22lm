@@ -43,51 +43,17 @@ RADIO_FONT_WORD = $4000
     rts
 .endproc
 
-; X is printed together with the flight result, where it becomes available.
-.proc radio_hint
-    .a16
-    lda #25*128+2
-    sta VMADD
-    ldx #hint
-    jmp chart_line
-.endproc
-.proc chart_line
-    .a16
-    sep #$20
-    .a8
-    ldy #28
-@print:
-    lda a:0,x
-    beq @blank
-    inx
-    cmp #32
-    bne :+
-    lda #64
-:
-    sec
-    sbc #64
-    sta VMDATAL
-    dey
-    bne @print
-    bra @done
-@blank:
-    stz VMDATAL
-    dey
-    bne @blank
-@done:
-    rep #$20
-    .a16
-    rts
-.endproc
-
-; Install the short waiting card in a Mode 1 map independent of the orbital
-; chart. The inference kernel will own M7A/B throughout its exclusive interval.
+; Install the waiting card in a Mode 1 map independent of the orbital chart.
+; The inference kernel owns M7A/B throughout its exclusive interval, so the
+; chart cannot stay on screen. The card keeps the heading and the flight
+; result in view while the radio listens.
 .proc waiting
     .a16
     sep #$20
     .a8
     lda #$80
     sta INIDISP
+    stz HDMAEN
     lda #1
     sta BGMODE
     lda #$24
@@ -101,9 +67,40 @@ RADIO_FONT_WORD = $4000
     lda #$ff
     sta BG1VOFS
     stz BG1VOFS
-    ldx #$2400+12*32+2
-    stx VMADD
+    ldy #$2400+2*32+2
+    ldx #card_title
+    jsr card_line
+    ldy #$2400+4*32+2
+    ldx #card_watch
+    jsr card_line
+    rep #$20
+    .a16
+    lda a:SAVES
+    asl
+    tax
+    lda card_results,x
+    tax
+    sep #$20
+    .a8
+    ldy #$2400+9*32+2
+    jsr card_line
+    ldy #$2400+12*32+2
     ldx #working
+    jsr card_line
+    ldy #$2400+14*32+2
+    ldx #card_hold
+    jsr card_line
+    lda #15
+    sta INIDISP
+    rep #$20
+    .a16
+    rts
+.endproc
+
+; Y is the card's VRAM word address. X is a zero-terminated caption.
+.proc card_line
+    .a8
+    sty VMADD
 @write:
     lda a:0,x
     beq @done
@@ -118,10 +115,6 @@ RADIO_FONT_WORD = $4000
     stz VMDATAL+1
     bra @write
 @done:
-    lda #15
-    sta INIDISP
-    rep #$20
-    .a16
     rts
 .endproc
 
@@ -286,9 +279,16 @@ comet_restore:
     .a16
     rts
 
-hint: .asciiz "A RETRY   X RADIO SIGN OFF"
-controls: .asciiz "UP DOWN STEER   A REDIRECT"
+radio_hint: .asciiz "A RETRY   X RADIO SIGN OFF"
 working: .asciiz "RADIO LISTENING   B CANCEL"
+card_title: .asciiz "SUPER COMET DISPATCH"
+card_watch: .asciiz "NIGHT WATCH"
+card_hold: .asciiz "STAY ON THE LINE"
+card_results: .word none_safe,one_safe,two_safe,all_safe
+none_safe: .asciiz "NONE OF THREE SAVED"
+one_safe: .asciiz "ONE OF THREE SAVED"
+two_safe: .asciiz "TWO OF THREE SAVED"
+all_safe: .asciiz "ALL THREE COMETS SAFE"
 cancelled: .asciiz "RADIO STOPPED   A RETRY"
 replies: .word i_saw,i_had,we_saw,we_had
 i_saw: .asciiz "RADIO   I SAW THE SIGNAL"
