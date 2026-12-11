@@ -36,6 +36,42 @@ fn scaffold(project: &Path) -> Result<String, String> {
     Ok(format!("Created Notice Board in {}", project.display()))
 }
 
+// The trace records actual map updates and kernel use by VBlank interval.
+// Keep this fixture independent of the starter so older scaffolds can run it.
+fn verify_mode7_schedule(project: &Path, scratch: &Path, core: &Path) -> Result<String, String> {
+    let source = scratch.join("mode7.s");
+    fs::write(&source, include_bytes!("../../../test/notice/mode7.s")).map_err(|e| e.to_string())?;
+    let source = source.canonicalize().map_err(|e| e.to_string())?;
+    let rom = rombuild::diagnostic(
+        project,
+        source.to_str().ok_or("source encoding")?,
+        &[],
+        b"TOKENS4SNES-M7-SCHEDULE",
+    )?;
+    let replay = |held_b: bool| -> Result<([u8; 2], i16), String> {
+        let run = crate::emu::drive_pad(core, &rom, None, 8, |_| u16::from(held_b))?;
+        if run.wram[0x1404] != 0x5a {
+            return Err("Mode 7 schedule fixture did not finish".into());
+        }
+        let frames = [run.wram[0x1400], run.wram[0x1401]];
+        let product = i16::from_le_bytes([run.wram[0x1402], run.wram[0x1403]]);
+        Ok((frames, product))
+    };
+    let verify_owners = |frames: &[u8]| match frames.iter().position(|owners| owners & 3 == 3) {
+        Some(index) => Err(index + 1),
+        None => Ok(()),
+    };
+    let (clean, product) = replay(false)?;
+    if verify_owners(&clean).is_err() || clean != [1, 2] || product != -63 {
+        return Err(format!("Mode 7 schedule: expected separate map and kernel intervals and -63, observed {clean:?} and {product}"));
+    }
+    let (overlap, spoiled) = replay(true)?;
+    if verify_owners(&overlap) != Err(2) || overlap != [1, 3] || spoiled != 0 {
+        return Err(format!("Mode 7 overlap plant: expected conflict in interval 2 and zero, observed {overlap:?} and {spoiled}"));
+    }
+    Ok(format!("Mode 7 schedule fixture {}: map then kernel in separate intervals produced {product}; B planted a map update in kernel interval 2 and changed its product to {spoiled}.", sfc::sha256_hex(&rom)))
+}
+
 pub(crate) fn run(args: &[String]) -> Result<String, String> {
     if args.get(1).is_some_and(|s| s == "lineage") {
         let source =
@@ -60,9 +96,10 @@ pub(crate) fn run(args: &[String]) -> Result<String, String> {
             let paths = scenes.map(|(frame, name)| (frame, scratch.path().join(name)));
             let captures = paths.each_ref().map(|(frame, path)| (*frame, path.as_path()));
             let result = notice::verify_image(&project, &core, &captures, &rom)?;
+            let schedule = verify_mode7_schedule(&project, scratch.path(), &core)?;
             let core_hash = sfc::sha256_hex(&sfc::read_capped(&core, 128 * 1024 * 1024)?);
             let mut receipt = format!(
-                "{result}\nCore SHA256 {core_hash}\nPad A 10-14, Right 25-29, A 40-44, Right 55-59, A 70-74, B 85-89. All other frames released.\nAuthoritative clue bits 0,1,3. Ending filed at frame 80. Folded at frame 100. Foreign posting denied.\n",
+                "{result}\n{schedule}\nCore SHA256 {core_hash}\nPad A 10-14, Right 25-29, A 40-44, Right 55-59, A 70-74, B 85-89. All other frames released.\nAuthoritative clue bits 0,1,3. Ending filed at frame 80. Folded at frame 100. Foreign posting denied.\n",
             );
             let mut images = Vec::new();
             for ((frame, name), (_, path)) in scenes.iter().zip(&paths) {

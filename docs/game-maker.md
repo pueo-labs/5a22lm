@@ -26,6 +26,12 @@ The receipt identifies the ROM, emulator core, buttons and frame numbers. Open `
 
 A caption mismatch after a source edit gives the first differing pixel. Check the expected caption against the intended story beat. If assembly fails, check that both ca65 and ld65 are installed; a linker segment overflow means code and assets exceeded the bank map. Each receipt directory must be fresh so earlier captures remain available. For a second emulator, repeat the command with its core and a new receipt directory.
 
+## Check the Mode 7 schedule
+
+The maker also assembles a separate 32 KiB [register scheduling fixture](../test/notice/mode7.s) and boots it twice on the selected core. The first VBlank installs a Mode 7 identity matrix. At the next VBlank the fixture switches to Mode 1 and uses the shared multiplier for one signed kernel product, -7 times 9. With B released the two intervals record one owner each and the product is -63. Holding B requests a second map update between the operand writes and the result read. The second interval then records both owners and the changed coefficients yield zero. Verification checks the overlap and the arithmetic independently. The receipt gives the fixture ROM digest alongside the Notice Board replay.
+
+A game that uses Mode 7 must record its own map and kernel intervals. The starter uses Mode 1 and the authored archive.
+
 ## Plan a SNES follow-on
 
 Point the CLI at one of the twelve named game directories in a staged Tokens4NES checkout. Each brief identifies its assembly input by digest and records a player interaction to keep, a scene to redraw for the SNES and a controller regression to run. Proposed functionality still needs a cartridge and a replay.
