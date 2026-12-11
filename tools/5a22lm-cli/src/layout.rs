@@ -14,7 +14,49 @@ struct Piece<'a> {
 pub struct Packed {
     pub image: Vec<u8>,
     pub offsets: BTreeMap<String, usize>,
+    lengths: BTreeMap<String, usize>,
     report: String,
+}
+
+/// Compare the occupied converter ranges against the final linked stock image.
+/// Banks 0 and 10..15 contain executable code and cartridge-specific assets.
+impl Packed {
+    pub fn verify_cartridge(&self, rom: &[u8], fast: bool) -> Result<String, String> {
+        if rom.len() != BANK * BANKS {
+            return Err("stock packed layout needs a 512 KiB cartridge".into());
+        }
+        let mut bytes = 0;
+        for (name, &offset) in &self.offsets {
+            let size = self.lengths[name];
+            let bank = offset / BANK;
+            let address = 0x8000 + offset % BANK;
+            let bus_bank = bank + if fast { 0x80 } else { 0 };
+            if !(1..=9).contains(&bank) || size > 0x10000 - address {
+                return Err(format!(
+                    "{name} at ${bus_bank:02X}:${address:04X} overlaps a reserved bank or exceeds its LoROM window"
+                ));
+            }
+            let expected = &self.image[offset..offset + size];
+            if let Some(i) = rom[offset..offset + size]
+                .iter()
+                .zip(expected)
+                .position(|(a, b)| a != b)
+            {
+                return Err(format!(
+                    "{name} differs at ${bus_bank:02X}:${:04X} (file 0x{:05X}): expected ${:02X}, found ${:02X}",
+                    address + i,
+                    offset + i,
+                    expected[i],
+                    rom[offset + i]
+                ));
+            }
+            bytes += size;
+        }
+        Ok(format!(
+            "{} complete canonical ranges matched {bytes} cartridge bytes in data banks 01..09",
+            self.offsets.len()
+        ))
+    }
 }
 
 pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
@@ -120,10 +162,15 @@ pub(crate) fn plan(
         )
         .unwrap();
     }
+    let lengths = pieces
+        .iter()
+        .map(|p| (p.name.clone(), p.data.len()))
+        .collect();
     let offsets = pieces.into_iter().map(|p| (p.name, p.offset)).collect();
     Ok(Packed {
         image: packed,
         offsets,
+        lengths,
         report: out,
     })
 }
@@ -164,6 +211,19 @@ mod tests {
             &[5; 6227],
         )
         .unwrap();
+        let mut rom = text.image.clone();
+        text.verify_cartridge(&rom, true).unwrap();
+        rom[2 * BANK - 1] ^= 1;
+        let failure = text.verify_cartridge(&rom, true).unwrap_err();
+        assert!(
+            failure.contains("emb weights differs at $81:FFFF"),
+            "{failure}"
+        );
+        assert!(
+            text.verify_cartridge(&rom, false)
+                .unwrap_err()
+                .contains("$01:FFFF")
+        );
         assert!(
             text.report
                 .contains("01:8000 (81:8000 fast) 32768 bytes emb weights")

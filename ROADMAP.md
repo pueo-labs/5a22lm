@@ -14,7 +14,7 @@ Cape Orion has English and Japanese authored routes, an optional live English re
 
 | Work wave | Issues and exit evidence |
 | --- | --- |
-| Stock platform evidence | #16, #17, #22, #28, #29, #44, #45, #46, #48. Compare layouts and kernels against identical model states, qualify render budgets and repeat preflight on both board headers. |
+| Stock platform evidence | #16, #17, #22, #28, #29, #44, #45, #46, #48. Compare layouts and kernels against identical model states, qualify render budgets and verify dynamic HDMA and hot reads. Stock preflight compares all 75 canonical ranges with the finished cartridge on both board mappings. |
 | Runtime and bounded agents | #1, #14, #18, #24 through #27. Extend the cache inspector with decoding controls, finish saved context and compare on-cart choices. Replay prompts and legal actions through actual controller input. |
 | Playable lighthouse and reusable kit | #2, #3, #15, #19, #20. The four bilingual day-watch callbacks use the last valid filing. Extend standalone kit integration and maker route coverage. Compare the same authored outcomes with inference enabled and disabled. |
 | Game library | #4 through #13. Build each game's independent play loop, native audiovisual work and save behavior. Verify input remains responsive through its longest generated burst. |

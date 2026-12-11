@@ -898,6 +898,7 @@ fn forward_image(
     if sfc::inspect(&rom)?.fastrom != fast {
         return Err("first-position header mismatch".into());
     }
+    pack.verify_cartridge(&rom, fast)?;
     Ok(rom)
 }
 

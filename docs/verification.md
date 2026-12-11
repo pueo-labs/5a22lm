@@ -359,6 +359,10 @@ The replay first presses X at frame 55. The complete eight-token result arrives 
 
 The filing replay crosses each clue (operator stamp or pulse cadence) with each ending (correction or raw entry). It runs each route on the standalone tape cartridge and in both modes of the live cartridge. A direction pressed with A moves the cursor and leaves the log blank. A fresh A press files the selected ending. The replay checks the displayed choice and ending, the game state in WRAM, and equality of all 32,768 battery bytes across the three configurations for each route. Run `midnight-check --model-on --core <libretro.so>` for the full checkpoint replay.
 
+#### Checking packed model ranges
+
+After `convert` has produced the local canonical-v1 tables, run `rom-check build/midnight-live-fast.sfc --midnight-fast --packed-tables tables`. The check rebuilds the expected stock allocation from those files and compares every occupied range with the finished cartridge. A mismatched byte reports the tensor or table name, CPU bank and address, file offset and both values. The English SlowROM and FastROM receiver, FastROM terminal and Action Desk each matched 75 ranges totaling 288067 bytes. The builder also runs this check after installing layer code and game data. It checks placement and contents against the supplied files. Checkpoint provenance comes from the converter, and actual fetched addresses require execution evidence.
+
 Before flashing a local build, run `rom-check build/midnight-live.sfc --midnight-live` or `rom-check build/midnight.sfc --midnight-tape`. The builder checks the same board declarations. The live image uses 512 KiB of ROM and the standalone tape image uses 32 KiB. Both declare SlowROM, North American destination and 32 KiB of battery SRAM. The header check reports the address of a mismatched field. The controller and battery replays above exercise the actual game save.
 
 

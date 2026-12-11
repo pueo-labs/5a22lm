@@ -217,6 +217,7 @@ fn cmd_build(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
 fn cmd_rom_check(args: &[String], json: bool) -> Result<(), String> {
     let mut path = None;
     let mut board = None;
+    let mut tables = None;
     let mut options = args.iter().skip(1);
     while let Some(arg) = options.next() {
         match arg.as_str() {
@@ -224,6 +225,12 @@ fn cmd_rom_check(args: &[String], json: bool) -> Result<(), String> {
                 options.next().ok_or("--repo-root requires a directory")?;
             }
             "--json" => {}
+            "--packed-tables" => {
+                let dir = options.next().filter(|s| !s.starts_with("--")).ok_or("--packed-tables needs a canonical-v1 directory")?;
+                if tables.replace(Path::new(dir)).is_some() {
+                    return Err("choose one canonical table directory".into());
+                }
+            }
             "--midnight-live" | "--midnight-tape" | "--midnight-fast" => {
                 let profile = match arg.as_str() {
                     "--midnight-fast" => sfc::MidnightBoard::FastLive,
@@ -249,6 +256,11 @@ fn cmd_rom_check(args: &[String], json: bool) -> Result<(), String> {
         sfc::midnight_board(&bytes, profile)?;
     }
     let mut notes = sfc::preflight(&bytes)?;
+    if let Some(dir) = tables {
+        let evidence = layout::from_tables(dir)?.verify_cartridge(&bytes, report.fastrom)?;
+        notes.retain(|note| !note.starts_with("weight column bank boundaries"));
+        notes.push(evidence);
+    }
     if board.is_some() {
         notes.push("Midnight Signal board matches the selected profile with 32 KiB battery SRAM".into());
     }
@@ -550,7 +562,7 @@ VERBS:
   build     --target midnight [--language en|ja] [--model-on [--fastrom]] [--out <file.sfc>] [--force] [--dry-run]
   build     --target blank [--out <file.sfc>] [--force] [--dry-run] [--json]
             Assemble the blank SlowROM LoROM and patch its checksum.
-  rom-check <file.sfc> [--midnight-live | --midnight-fast | --midnight-tape] [--json]
+  rom-check <file.sfc> [--packed-tables <dir>] [--midnight-live | --midnight-fast | --midnight-tape] [--json]
             Check LoROM geometry, header, checksum, and the SEI/CLC/XCE reset.
             The fourth byte must be CLD.
             The stock map byte is $20 or $30. A low nibble of 0 is not enough.
