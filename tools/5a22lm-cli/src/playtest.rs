@@ -240,8 +240,9 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
         built.push(b);
     }
     let sums: String = built.iter().map(|b| format!("{}  {}\n", b.sha256, b.cart.file)).collect();
-    fs::write(dir.join("SHA256SUMS"), sums).map_err(|e| e.to_string())?;
-    fs::write(dir.join("MANIFEST.md"), manifest(&built, &skipped)).map_err(|e| e.to_string())?;
+    // Rename into place so a planted symlink is replaced, never followed.
+    crate::rombuild::publish_file(&dir.join("SHA256SUMS"), sums.as_bytes(), true)?;
+    crate::rombuild::publish_file(&dir.join("MANIFEST.md"), manifest(&built, &skipped).as_bytes(), true)?;
     let mut summary = format!(
         "playtest kit: {} cartridges built and checked in {}",
         built.len(),

@@ -6856,7 +6856,9 @@ fn ext_of(path: &Path) -> String {
 /// or a non-UTF-8 byte, and that quoted text is not the file, so a weight or
 /// a policy hit inside it would be skipped. `-z` keeps one record per name.
 pub(crate) fn git_visible(repo: &Path) -> Result<Vec<String>, String> {
+    // A checkout's own config must not run a command while it is listed.
     let out = Command::new("git")
+        .args(["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"])
         .arg("-C")
         .arg(repo)
         .args([

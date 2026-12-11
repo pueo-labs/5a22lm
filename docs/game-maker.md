@@ -18,6 +18,8 @@ cmp edited-replay/notice.sfc repeat-replay/notice.sfc
 cmp edited-replay/receipt.txt repeat-replay/receipt.txt
 ```
 
+Before it assembles anything, `verify` admits the project. Its `cfg/lorom32.cfg` must match the starter's copy byte for byte, because a linker config can name any output file. Every `.include` and `.incbin` must name a relative path inside the project, and the tree may not contain a symlink. A project shared by someone else is data and cannot write or read outside its own folder.
+
 Each run rebuilds from the named assembly, plays the route with a controller and checks the rendered captions, room pixels and clue state. A deliberately invalid posting must leave the ending locked. The verifier also drives 31 mixed-controller checkpoints with seed 5A22, including all twelve buttons, held presses and conflicting actions. One continuous replay visits completed fields 16, 24 and every eighth field through 256. At each checkpoint it compares the three HUD rows and the authored clue and ending state. Snes9x and Mesen-S each matched their previous cold-boot replay at all 31 checkpoints, including the entire visible framebuffer and both game-state bytes. The mixed-controller route took 256 emulated fields in one boot, down from 4,216 fields across 31 boots. These counts measure verifier work on the same cartridge.
 
 Twelve more controller routes exercise reading each of the three postings with zero clues, either clue alone and both clues. They check the resulting evidence bits, ending and three visible rows. The scaffold regression check plants reversed A+B priority and a return that requires only the lamp clue. Both altered cartridges must fail.
