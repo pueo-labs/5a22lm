@@ -123,6 +123,7 @@ fn dispatch() -> Result<(), String> {
         "picture-study" => finish("picture-study",json,picture::evaluate(&args)),
         "console-bench" => finish("console-bench", json, console_bench::run(&repo, &args)),
         "student-refine" => finish("student-refine", json, student::refine(&repo, &args)),
+        "student-train" => finish("student-train", json, ref_model::student_gradient::train::run(&repo, &args)),
         "student-gradient" => finish("student-gradient", json, ref_model::student_gradient::check(&repo)),
         "student-warmup" => finish("student-warmup", json, student::prepare(&repo, &args)),
         "radio-study" => finish("radio-study", json, radio::study(&repo, &args)),
@@ -699,6 +700,7 @@ VERBS:
   picture-study   [--prints <training.txt> --held-out <evaluation.txt>] [--ordered-features] Compare held-out original prints against retrieval and paper controls.
   console-bench --suite dialogue|inference|picture|comet|measure|turtle|stage|stage-policies|mac-nmi|radio-stack|radio-phases|radio-prefix|voice|actions|controller|saves|audio [--core <libretro.so>] [--json]
   student-refine [--per-channel | --fact-contrast | --answer-rows] [--pause-after <1..23> | --keep-trial] [--resume <state>] --out <candidate.bin> [--model <parent> --model-sha256 <hash>]
+  student-train (--eight-rows | --warmup <file> --sha256 <digest>) --out <trial.bin|pause.t4state> [--updates <1..1000>] [--pause-after <step>] [--resume <state.t4state>]
   student-gradient [--json]  Check the stock training loss and tied vocabulary gradient.
   student-warmup --input <shard> --revision <dataset-commit> --sha256 <shard-hash> --out <path> [--json]
       Prepare complete TinyStories training records for a 64-token stock student.

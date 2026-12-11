@@ -3,6 +3,13 @@ use super::{FloatTransformer, convert};
 use crate::sfc;
 use std::{fmt::Write, path::Path};
 
+#[path = "student_gradient/backward.rs"]
+mod backward;
+#[path = "student_gradient/tape.rs"]
+mod tape;
+#[path = "student_gradient/train.rs"]
+pub(crate) mod train;
+
 const IDS: [usize; 7] = [1, 410, 447, 343, 269, 410, 447];
 const START: usize = 2;
 const EMBED: usize = 410 * 64 + 15;
@@ -107,5 +114,43 @@ pub(crate) fn check(repo: &Path) -> Result<String, String> {
     if (measured[0] + measured[1] - measured[2]).abs() > 0.002 {
         return Err("tied vocabulary gradient lost a contribution".into());
     }
+    let back = backward::batch(&model, &IDS, START + 1)?;
+    if (back.loss - 0.8875533788458981).abs() > 1e-10 {
+        return Err(format!("full causal loss differs: {}", back.loss));
+    }
+    let oracle = [
+        (25.804437935683357, 6.9231040255729415),
+        (0.7809644827673994, -0.02038347728697297),
+        (10.587889020263425, -1.3574000174958671),
+        (61.71155393496805, -2.3196350691590384),
+        (265.04158074800455, 26.081785472725656),
+        (95.65268646977839, -8.268856646744801),
+        (4.119361077760979, -2.7705560536170433),
+        (110.79039601130606, -2.579483471565725),
+        (89.96187584401187, -9.368985184293756),
+        (104.68409371701593, -22.036471331078886),
+        (0.24872807424155732, 0.26709473535897654),
+    ];
+    for (range, (norm, projection)) in back.families.iter().zip(oracle) {
+        let row = &back.gradient[range.clone()];
+        let energy = row.iter().map(|v| v * v).sum::<f64>();
+        let signed_sum = row
+            .iter()
+            .enumerate()
+            .map(|(i, v)| {
+                if ((i * 48271 + 97) % 65521) % 2 == 1 {
+                    *v
+                } else {
+                    -*v
+                }
+            })
+            .sum::<f64>();
+        if (energy - norm).abs() > 1e-8 || (signed_sum - projection).abs() > 1e-8 {
+            return Err(format!(
+                "gradient family {range:?} differs: {energy}, {signed_sum}"
+            ));
+        }
+    }
+    write!(report, "\nFull Rust reverse pass: {} tied gradients, all eleven tensor families agree with the independent energy and signed projection.", back.gradient.len()).unwrap();
     Ok(report)
 }

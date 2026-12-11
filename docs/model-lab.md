@@ -352,3 +352,28 @@ The independent reference used CPU float64 PyTorch autograd, full-sequence causa
 | First layer FFN down projection, row 36 column 66 | 0.849552 | 0.849055 |
 
 The test allows 0.002 absolute gradient error and 0.00003 nats per token. The fixture deliberately uses token 410 twice as input and once as a scored target. Its input and output derivatives have opposite signs, so losing either path is observable. These selected coordinates have measurable gradients on this fixture. Passing the check qualifies this loss and these derivative controls; a full optimizer and training-quality evaluation remain separate. [Rust gradient checks](../tools/5a22lm-cli/src/student_gradient.rs)
+
+## Train all five stock layers on a local CPU
+
+The Rust trainer differentiates all 260,032 trainable scalars in the stock checkpoint. The input embedding and output classifier share one parameter array. All five layers receive gradients through causal grouped-query attention, RoPE, residuals, RMSNorm and SwiGLU. On the gradient fixture above, the squared gradient norm and one deterministic signed sum for each of the eleven tensor families agree with a separate float64 full-sequence PyTorch backward pass to 0.00000001 absolute. The cartridge format and native integer forward pass stay the same.
+
+Use `student-gradient` first. Then use either eight deliberately small wiring examples or the prepared TinyStories training split. No runtime downloads or host ML libraries are needed.
+
+```sh
+cli=tools/5a22lm-cli/target/release/5a22lm-cli
+"$cli" student-train --eight-rows --updates 100 --out build/wiring.bin
+prepared=$(sha256sum build/warmup.tsv | cut -d' ' -f1)
+"$cli" student-train --warmup build/warmup.tsv --sha256 "$prepared" --updates 100 --pause-after 37 --out build/step37.t4state
+"$cli" student-train --warmup build/warmup.tsv --sha256 "$prepared" --updates 100 --resume build/step37.t4state --out build/local-student.bin
+trial=$(sha256sum build/local-student.bin | cut -d' ' -f1)
+"$cli" console-bench --suite dialogue --model build/local-student.bin --model-sha256 "$trial"
+"$cli" console-bench --suite inference --mapping fast --emu --prompt Yes --count 6 --model build/local-student.bin --model-sha256 "$trial"
+```
+
+Each update takes one window in file order, averages the shifted target losses, clips the full gradient to L2 norm one, applies SGD at 0.01 and stores float32 parameters. Window boundaries preserve the previous token and never cross between stories. The eight-row fixture scores only the last token. A pause file binds the parent, tokenizer, corpus, schedule, next update and complete parameters. It is published atomically. Cyclic order and a fixed step size require no random-generator state, momentum or scheduler accumulator. Fresh filenames prevent accidentally overwriting a previous experiment.
+
+On the eight wiring examples, mean completion loss fell from 6.934832 to 0.226282 nats in 100 updates. Resuming at update 37 reproduced the uninterrupted 1,056,540-byte checkpoint exactly (`8b4790ee04a35bd5e97f9da0347dd5a6aaa93d2cd025e2af90bed1c20e11e129`). Exact next-token accuracy rose from 2/8 to 8/8. A separate CPU PyTorch implementation produced all 260,032 final float32 weights byte for byte. This is a memorization test.
+
+Using the [prepared 81-story training shard](#prepare-tinystories-warmup-data) with digest `f8e70ac00f71fb7e8022933b6feef745255b297b7993ce66f8264a21063cf054`, the first 100 updates scored 5,821 targets. After a one-update warmup in a separate process, the single-threaded Rust command on an AMD Ryzen 7 7840U took 12.26 seconds (475 scored targets/s) and used 23,092 KiB peak resident memory. The output digest was `358f6ed2e92cae08e969a5f77dba0acf82d67b1456cd7e2035cec88ea1d0daa2`. These are host training measurements with the gradient controls above.
+
+The new weights ran through the normal converter and the stock 512 KiB FastROM. On the prompt `Yes`, both Mesen-S and Snes9x reproduced IDs 432, 383 and 286, all 2,040 retained KV bytes, the layer receipts and all 512 final logits (T1/T2, CRC CE1B). This trial preferred the changed fact in both directions on zero of four dialogue pairs. Keep the shipped parent for gameplay.

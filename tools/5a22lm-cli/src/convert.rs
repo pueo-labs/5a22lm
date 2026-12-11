@@ -595,6 +595,31 @@ fn read_capped(path: &Path, cap: usize) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(test)]
+pub(crate) fn synthetic_model() -> Vec<u8> {
+    let mut raw = Vec::new();
+    for v in [
+        DIM as i32,
+        HIDDEN as i32,
+        N_LAYERS as i32,
+        N_HEADS as i32,
+        N_KV_HEADS as i32,
+        VOCAB as i32,
+        SEQ_LEN as i32,
+    ] {
+        raw.extend_from_slice(&v.to_le_bytes());
+    }
+    let n = 260_032 + SEQ_LEN * ROPE_PAIRS * 2;
+    let mut state = 1_u32;
+    for _ in 0..n {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let unit = ((state >> 8) as f32) / 16_777_216.0;
+        let value = unit * 0.2 - 0.1;
+        raw.extend_from_slice(&value.to_le_bytes());
+    }
+    raw
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::rombuild::repo_root_from_manifest;
@@ -714,30 +739,6 @@ mod tests {
         assert!(summary.frob_max < 0.008, "frob max {}", summary.frob_max);
         let weights = fs::read(dir.join("weights.i8")).unwrap();
         assert!(weights.iter().all(|&b| b != 0x80));
-    }
-
-    fn synthetic_model() -> Vec<u8> {
-        let mut raw = Vec::new();
-        for v in [
-            DIM as i32,
-            HIDDEN as i32,
-            N_LAYERS as i32,
-            N_HEADS as i32,
-            N_KV_HEADS as i32,
-            VOCAB as i32,
-            SEQ_LEN as i32,
-        ] {
-            raw.extend_from_slice(&v.to_le_bytes());
-        }
-        let n = 260_032 + SEQ_LEN * ROPE_PAIRS * 2;
-        let mut state = 1_u32;
-        for _ in 0..n {
-            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            let unit = ((state >> 8) as f32) / 16_777_216.0;
-            let value = unit * 0.2 - 0.1;
-            raw.extend_from_slice(&value.to_le_bytes());
-        }
-        raw
     }
 
     fn synthetic_tok() -> Vec<u8> {

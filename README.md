@@ -10,7 +10,7 @@ The live game fits the published TinyStories `stories260K` checkpoint, quantized
 
 Native 256 by 224 frames captured after controller input in Mesen-S. [Capture recipes](docs/verification.md#playable-scene-captures) · [Japanese cartridge and capture](docs/verification.md#japanese-midnight-signal)
 
-Compare dialogue, legal actions, inference, saves, controller behavior and audio in the [console bench and model lab](docs/model-lab.md). The lab includes an offline TinyStories corpus preparer and a repeatable stock-fit model experiment.
+Compare dialogue, legal actions, inference, saves, controller behavior and audio in the [console bench and model lab](docs/model-lab.md). You can prepare a local TinyStories shard, train all five stock layers in Rust and run the resulting checkpoint through the same cartridge and game evaluations. [Train and verify your own stock-fit model](docs/model-lab.md#train-all-five-stock-layers-on-a-local-cpu)
 
 **Picture Letters** is a second, experimental cartridge. Give it a short prompt and its own image model draws a four-ink print on the console. Try `a sailboat and a pine tree at dusk`, then reverse the two subjects to swap the panels. End a prompt with “at dawn” or “at dusk” to change the paper and inks while keeping the drawing in place. Press Start to edit the prompt, X to save a postcard and Y to browse the last three prints after a restart. [Build a picture cartridge](docs/model-lab.md#picture-letters) · [See an unseen roof and doorway drawn on the console](docs/model-lab.md#an-unseen-roof-and-door-on-one-print)
 
