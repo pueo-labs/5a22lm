@@ -18,7 +18,11 @@ cmp edited-replay/notice.sfc repeat-replay/notice.sfc
 cmp edited-replay/receipt.txt repeat-replay/receipt.txt
 ```
 
-Each run rebuilds from the named assembly, plays the route with a controller and checks the rendered captions, room pixels and clue state. A deliberately invalid posting must leave the ending locked. The verifier also drives 31 mixed-controller checkpoints with seed 5A22, including all twelve buttons, held presses and conflicting actions. At every checkpoint it compares the three HUD rows and the authored clue and ending state. The scaffold regression check plants reversed A+B priority and requires this route to reject the changed cartridge. The receipt identifies the ROM, emulator core, buttons, frame numbers and capture. Open `notice.ppm` to see the edited line at frame 48. The frame numbers describe this replay on an emulator. A player can read at their own pace.
+Each run rebuilds from the named assembly, plays the route with a controller and checks the rendered captions, room pixels and clue state. A deliberately invalid posting must leave the ending locked. The verifier also drives 31 mixed-controller checkpoints with seed 5A22, including all twelve buttons, held presses and conflicting actions. At every checkpoint it compares the three HUD rows and the authored clue and ending state.
+
+Twelve more controller routes exercise reading each of the three postings with zero clues, either clue alone and both clues. They check the resulting evidence bits, ending and three visible rows. The scaffold regression check plants reversed A+B priority and a return that requires only the lamp clue. Both altered cartridges must fail.
+
+The receipt identifies the ROM, emulator core, buttons and frame numbers. Open `arrival.png` for the initial room at frame 7, `notice.ppm` for the edited line at frame 48, `returned.png` for the payoff at frame 80 and `folded.png` for the board after pressing B at frame 100. The receipt lists each file digest. Folding dismisses the open posting and keeps the earned ending. The frame numbers describe this replay on an emulator. A player can read at their own pace.
 
 A caption mismatch after a source edit gives the first differing pixel. Check the expected caption against the intended story beat. If assembly fails, check that both ca65 and ld65 are installed; a linker segment overflow means code and assets exceeded the bank map. Each receipt directory must be fresh so earlier captures remain available. For a second emulator, repeat the command with its core and a new receipt directory.
 

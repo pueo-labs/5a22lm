@@ -3,6 +3,12 @@ use crate::{emu, rombuild, scene_tiles, sfc};
 use std::{collections::BTreeMap, path::Path};
 
 const MARKER: &[u8] = b"TOKENS4SNES-NOTICES\0";
+const POSTINGS: [&str; 3] = [
+    "POSTING   LOST KETTLE",
+    "POSTING   EVENING LAMP",
+    "POSTING   RETURN TO MIRA",
+];
+const OWNER_REPLY: &str = "MIRA WAITS BY THE DOOR";
 const COLORS: [[u16; 3]; 16] = [
     [4, 4, 6],
     [31, 28, 21],
@@ -193,7 +199,8 @@ fn buttons(f: u32) -> u16 {
 }
 pub(crate) fn verify(repo: &Path, core: &Path, capture: Option<&Path>) -> Result<String, String> {
     let rom = image(repo, false)?;
-    let receipt = verify_image(repo, core, capture, &rom)?;
+    let captures: Vec<_> = capture.map(|path| (48, path)).into_iter().collect();
+    let receipt = verify_image(repo, core, &captures, &rom)?;
     let banked = board_image(repo, &["BANKED_POST"])?;
     let moved = emu::drive(core, &banked, None, 48, false, Some(buttons))?;
     if moved.wram[0x1780] != 255 || moved.wram[0x11780] != 1 || moved.wram[0x1214] != 0x7f {
@@ -206,6 +213,15 @@ pub(crate) fn verify(repo: &Path, core: &Path, capture: Option<&Path>) -> Result
         return Err("banked prompt did not reproduce the verified posting".into());
     }
     Ok(receipt)
+}
+
+fn replay_press(presses: &[u16], frame: u32) -> u16 {
+    let Some(tick) = frame.checked_sub(10) else { return 0 };
+    if tick % 8 < 4 {
+        presses.get((tick / 8) as usize).copied().unwrap_or(0)
+    } else {
+        0
+    }
 }
 
 // The reference observes released-to-held edges in libretro button order.
@@ -230,8 +246,7 @@ fn verify_pad_mix(core: &Path, rom: &[u8], captions: &[&str]) -> Result<(), Stri
         presses.push(mask);
     }
 
-    let postings = ["POSTING   LOST KETTLE", "POSTING   EVENING LAMP", "POSTING   RETURN TO MIRA"];
-    let replies = [captions[1], captions[2], "MIRA WAITS BY THE DOOR"];
+    let replies = [captions[1], captions[2], OWNER_REPLY];
     let mut focus = 0;
     let mut seen = 0;
     let mut filed = false;
@@ -251,18 +266,57 @@ fn verify_pad_mix(core: &Path, rom: &[u8], captions: &[&str]) -> Result<(), Stri
             }
         }
         let frame = 10 + index as u32 * 8 + 6;
-        let run = emu::drive_pad(core, rom, None, frame, |f| {
-            let Some(tick) = f.checked_sub(10) else { return 0 };
-            if tick % 8 < 4 { presses.get((tick / 8) as usize).copied().unwrap_or(0) } else { 0 }
-        })?;
+        let run = emu::drive_pad(core, rom, None, frame, |f| replay_press(&presses, f))?;
         let image = emu::crop_black(run.frame.as_ref().ok_or("missing mixed pad screen")?);
         let context = |why: String| format!("notice pad seed {SEED:04X}, frame {frame}, mask {mask:03X}: {why}");
         if run.wram[0x1242] != seen || run.wram[0x1248] != u8::from(filed) {
             return Err(context("wrong evidence or ending".into()));
         }
-        for (row, text) in [(19, postings[focus]), (21, if open { replies[focus] } else { captions[4] }),
+        for (row, text) in [(19, POSTINGS[focus]), (21, if open { replies[focus] } else { captions[4] }),
                             (23, if filed { captions[3] } else { "" })] {
             crate::scene_tiles::verify_caption(&image, row, text).map_err(context)?;
+        }
+    }
+    Ok(())
+}
+
+// Walk every read edge in the evidence graph from a cold boot. Each prefix
+// collects exactly the requested clues via ordinary button presses.
+fn verify_posting_graph(core: &Path, rom: &[u8], captions: &[&str]) -> Result<(), String> {
+    const LEFT: u16 = 1 << 6;
+    const RIGHT: u16 = 1 << 7;
+    const READ: u16 = 1 << 8;
+    let replies = [captions[1], captions[2], OWNER_REPLY];
+    for evidence in 0u8..4 {
+        for posting in 0usize..3 {
+            let mut route = Vec::new();
+            if evidence & 1 != 0 {
+                route.push(READ);
+            }
+            let at_lamp = evidence & 2 != 0;
+            if at_lamp {
+                route.extend([RIGHT, READ]);
+            }
+            let distance = (posting + 3 - usize::from(at_lamp)) % 3;
+            match distance {
+                1 => route.push(RIGHT),
+                2 => route.push(LEFT),
+                _ => (),
+            }
+            route.push(READ);
+            let frame = 16 + 8 * (route.len() as u32 - 1);
+            let run = emu::drive_pad(core, rom, None, frame, |f| replay_press(&route, f))?;
+            let filed = posting == 2 && evidence == 3;
+            let seen = evidence | [1, 2, 0][posting];
+            let context = |why: String| format!("notice graph: evidence {evidence}, posting {posting}, frame {frame}: {why}");
+            if run.wram[0x1242] != seen || run.wram[0x1248] != u8::from(filed) {
+                return Err(context("wrong clue bits or ending".into()));
+            }
+            let image = emu::crop_black(run.frame.as_ref().ok_or("missing notice graph screen")?);
+            for (row, text) in [(19, POSTINGS[posting]), (21, replies[posting]),
+                                (23, if filed { captions[3] } else { "" })] {
+                scene_tiles::verify_caption(&image, row, text).map_err(context)?;
+            }
         }
     }
     Ok(())
@@ -271,7 +325,7 @@ fn verify_pad_mix(core: &Path, rom: &[u8], captions: &[&str]) -> Result<(), Stri
 pub(crate) fn verify_image(
     repo: &Path,
     core: &Path,
-    capture: Option<&Path>,
+    captures: &[(u32, &Path)],
     rom: &[u8],
 ) -> Result<String, String> {
     let bytes = sfc::read_capped(&repo.join("test/notice/captions.txt"), 256)?;
@@ -292,9 +346,7 @@ pub(crate) fn verify_image(
     }
     let room = Room::paint();
     let prompt = captions[4];
-    let missing = "POSTING   LOST KETTLE";
-    let lamp = "POSTING   EVENING LAMP";
-    let door = "POSTING   RETURN TO MIRA";
+    let [missing, lamp, door] = POSTINGS;
     let mut previous = [missing, prompt, ""];
     let mut peak = 0;
     let mut samples = Vec::new();
@@ -304,7 +356,7 @@ pub(crate) fn verify_image(
         (35, 1, 0, [lamp, prompt, ""]),
         (48, 3, 0, [lamp, captions[2], ""]),
         (65, 3, 0, [door, prompt, ""]),
-        (80, 3, 1, [door, "MIRA WAITS BY THE DOOR", captions[3]]),
+        (80, 3, 1, [door, OWNER_REPLY, captions[3]]),
         (100, 3, 1, [door, prompt, captions[3]]),
     ] {
         let run = emu::drive(core, rom, None, f, false, Some(buttons))?;
@@ -358,12 +410,11 @@ pub(crate) fn verify_image(
                 return Err(format!("notice room pixel {i} differs"));
             }
         }
-        if f == 48
-            && let Some(path) = capture
-        {
+        for (_, path) in captures.iter().filter(|(requested, _)| *requested == f) {
             crate::scene_tiles::publish_capture(&frame, path)?;
         }
     }
+    verify_posting_graph(core, rom, &captions)?;
     verify_pad_mix(core, rom, &captions)?;
     let bad = image(repo, true)?;
     for (f, row, text) in [(48, 21, "NO SUCH POSTING"), (80, 23, "")] {
@@ -378,7 +429,7 @@ pub(crate) fn verify_image(
         )?;
     }
     Ok(format!(
-        "Notice Board {}: three postings, two evidence IDs, returned kettle, closed fragment, bogus source and 31 mixed pad checkpoints (seed 5A22) checked, peak active HUD DMA {peak} bytes. Frame=bytes and latched V,H: {}",
+        "Notice Board {}: three postings, two evidence IDs, returned kettle, closed fragment, bogus source, 12 evidence/posting graph edges and 31 mixed pad checkpoints (seed 5A22) checked, peak active HUD DMA {peak} bytes. Frame=bytes and latched V,H: {}",
         sfc::sha256_hex(rom),
         samples.join(" / ")
     ))

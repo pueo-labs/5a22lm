@@ -51,17 +51,30 @@ pub(crate) fn run(args: &[String]) -> Result<String, String> {
             let core = flag_path(args, "--core").ok_or("expected --core <libretro library>")?;
             let rom = notice::image(&project, false)?;
             let scratch = crate::scratch::Scratch::new("maker-frame")?;
-            let capture = scratch.path().join("notice.ppm");
-            let result = notice::verify_image(&project, &core, Some(&capture), &rom)?;
-            let frame = sfc::read_capped(&capture, 1024 * 1024)?;
+            let scenes = [
+                (7, "arrival.png"),
+                (48, "notice.ppm"),
+                (80, "returned.png"),
+                (100, "folded.png"),
+            ];
+            let paths = scenes.map(|(frame, name)| (frame, scratch.path().join(name)));
+            let captures = paths.each_ref().map(|(frame, path)| (*frame, path.as_path()));
+            let result = notice::verify_image(&project, &core, &captures, &rom)?;
             let core_hash = sfc::sha256_hex(&sfc::read_capped(&core, 128 * 1024 * 1024)?);
-            let receipt = format!(
-                "{result}\nCore SHA256 {core_hash}\nCapture at frame 48 SHA256 {}\nPad A 10-14, Right 25-29, A 40-44, Right 55-59, A 70-74, B 85-89. All other frames released.\nAuthoritative clue bits 0,1,3. Ending filed at frame 80. Folded at frame 100. Foreign posting denied.\n",
-                sfc::sha256_hex(&frame)
+            let mut receipt = format!(
+                "{result}\nCore SHA256 {core_hash}\nPad A 10-14, Right 25-29, A 40-44, Right 55-59, A 70-74, B 85-89. All other frames released.\nAuthoritative clue bits 0,1,3. Ending filed at frame 80. Folded at frame 100. Foreign posting denied.\n",
             );
+            let mut images = Vec::new();
+            for ((frame, name), (_, path)) in scenes.iter().zip(&paths) {
+                let bytes = sfc::read_capped(path, 1024 * 1024)?;
+                receipt.push_str(&format!("Frame {frame} {name} SHA256 {}\n", sfc::sha256_hex(&bytes)));
+                images.push((name, bytes));
+            }
             new_directory(&out)?;
             rombuild::publish_file(&out.join("notice.sfc"), &rom, false)?;
-            rombuild::publish_file(&out.join("notice.ppm"), &frame, false)?;
+            for (name, bytes) in images {
+                rombuild::publish_file(&out.join(name), &bytes, false)?;
+            }
             rombuild::publish_file(&out.join("receipt.txt"), receipt.as_bytes(), false)?;
             Ok(receipt)
         }
@@ -128,12 +141,22 @@ pub(crate) fn check(repo: &Path, core: &Path) -> Result<String, String> {
     }
     rombuild::publish_file(&source, changed.as_bytes(), true)?;
     let planted = notice::image(&project, false)?;
-    match notice::verify_image(&project, core, None, &planted) {
+    match notice::verify_image(&project, core, &[], &planted) {
         Err(e) if e.contains("mask 101") && e.contains("differs") => (),
         other => return Err(format!("mixed pad replay missed the A+B priority plant: {other:?}")),
     }
+    let changed = original.replace("lda z:SEEN\n    cmp #3\n    bne @paint", "lda z:SEEN\n    and #2\n    beq @paint");
+    if original == changed {
+        return Err("could not plant the one-clue return regression".into());
+    }
+    rombuild::publish_file(&source, changed.as_bytes(), true)?;
+    let planted = notice::image(&project, false)?;
+    match notice::verify_image(&project, core, &[], &planted) {
+        Err(e) if e.contains("notice graph: evidence 2, posting 2") && e.contains("wrong clue bits or ending") => (),
+        other => return Err(format!("notice graph missed the one-clue return: {other:?}")),
+    }
     Ok(format!(
-        "Fresh scaffold, stale caption and pad priority rejection, and two edited replays passed. {}",
+        "Fresh scaffold, stale caption, pad priority and one-clue return rejection, and two edited replays passed. {}",
         receipts[0]
     ))
 }
