@@ -79,6 +79,10 @@ For a different transmission, choose **Count the service pulses**, then press **
 | `"$cli" build --target signal-voice` | Open `build/signal-voice.sfc`. A and X play two syllable orders and B interrupts. The portrait follows the audio processor. [Speaking portrait and recording recipe](docs/voice-and-portrait.md#two-orders-from-three-shared-sound-units) |
 | `"$cli" build --target station-sound` | Open the sound diagnostic, press A and X for two pitches and B to mute. A native SPC700 program owns the sound. [Stereo checks](docs/verification.md#native-stereo-controller-diagnostic) |
 
+## Playtest every cartridge on a console
+
+`"$cli" playtest-kit` builds all 37 playable images into `build/playtest/`, runs the preflight and board checks on each, and writes a manifest with ROM speed, battery size and SHA-256. Without the pinned model it builds the 21 authored cartridges. The [hardware playtest guide](docs/playtest.md) has controls, a short script for each game and a feedback form.
+
 ## Verify or contribute
 
 ```sh
