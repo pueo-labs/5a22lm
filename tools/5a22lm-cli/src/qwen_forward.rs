@@ -1,5 +1,5 @@
 //! Incremental float32 inference for the single pinned tinyqwen2m configuration.
-use super::{Linear, Model};
+use super::{Linear, Model, tokenizer::Tokenizer};
 use std::path::Path;
 
 const ORACLE: &str = include_str!("../../../test/qwen2/once-logits.tsv");
@@ -173,13 +173,64 @@ pub(crate) fn validate(dir: &Path) -> Result<String, String> {
         peak = peak.max(max);
         squared += error;
     }
-    if ids != [1000, 430, 446, 258, 395] {
+    let mut encoded = vec![1000];
+    encoded.extend(
+        Tokenizer::load(dir)?
+            .encode("Once upon a time")?
+            .into_iter()
+            .map(usize::from),
+    );
+    if ids != encoded || ids != [1000, 430, 446, 258, 395] {
         return Err("missing or reordered Qwen2 reference prefix".into());
     }
     let total = 1024 * ids.len();
     Ok(format!(
         "Pinned tinyqwen2m CPU float32, incremental KV vs upstream full prefix. Input {ids:?}, top IDs {tops:?}, {total} logits, maximum absolute error {peak:.8}, RMS {:.8}, absolute tolerance {LOGIT_TOLERANCE}.",
         (squared / total as f64).sqrt()
+    ))
+}
+
+pub(super) fn corpus_quality(
+    dir: &Path,
+    tok: &Tokenizer,
+    records: &[&str],
+) -> Result<String, String> {
+    let model = Model::load(dir)?;
+    let mut bits = 0.;
+    let mut count = 0;
+    let mut correct = 0;
+    let mut bytes = 0;
+    for &text in records {
+        let mut session = Session::new(&model);
+        let mut prev = 1000;
+        for id in tok.encode(text)? {
+            let target = usize::from(id);
+            let logits = session.step(prev)?;
+            let max = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            let denominator = logits
+                .iter()
+                .map(|&v| (f64::from(v) - f64::from(max)).exp())
+                .sum::<f64>();
+            bits += (denominator.ln() + f64::from(max) - f64::from(logits[target]))
+                / std::f64::consts::LN_2;
+            correct += usize::from(logits.iter().position(|&v| v == max) == Some(target));
+            count += 1;
+            prev = target;
+        }
+        bytes += text.len();
+    }
+    if (records.len(), count, bytes, correct) != (300, 45172, 141668, 31780)
+        || !bits.is_finite()
+        || (bits - 76829.32334651297).abs() > 0.1
+    {
+        return Err(format!(
+            "Qwen2 corpus upstream receipt differs: {count} targets, {bytes} bytes, {correct} top-one, {bits:.8} bits"
+        ));
+    }
+    Ok(format!(
+        "300 validation excerpts, float32, BOS and no EOS: {count} targets, {bytes} bytes, {correct} top-one, {:.8} bits/byte; upstream full-prefix {:.8}.",
+        bits / bytes as f64,
+        76829.32334651297 / 141668.
     ))
 }
 

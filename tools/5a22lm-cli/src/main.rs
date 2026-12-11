@@ -125,6 +125,7 @@ fn dispatch() -> Result<(), String> {
         "phrase-check" => finish("phrase-check", json, phrase::check(&repo, flag_path(&args, "--core").as_deref())),
         "phrase-study" => finish("phrase-study", json, phrase::run(&repo, &args)),
         "mass-study" => finish("mass-study", json, attention_mass::run(&repo, &args)),
+        "qwen-tokenizer" => finish("qwen-tokenizer", json, flag_path(&args, "--input").ok_or_else(|| "missing --input directory".to_string()).and_then(|dir| qwen_fit::token_study(&dir, &args))),
         "qwen-forward" => finish("qwen-forward", json, flag_path(&args, "--input").ok_or_else(|| "missing --input directory".to_string()).and_then(|dir| qwen_fit::validate(&dir))),
         "qwen-fit" => finish("qwen-fit", json, flag_path(&args, "--input").ok_or_else(|| "missing --input directory".to_string()).and_then(|dir| qwen_fit::study(&dir))),
         "rope-study" => finish("rope-study", json, mathbench::rope_study()),
@@ -679,6 +680,8 @@ VERBS:
             Score the 300 frozen validation excerpts with float and integer arithmetic.
   mass-study [--prompt <text> | --corpus <validation-file> | --facts] [--model <path>] [--tokenizer <path>] [--json]
             Measure attention mass and compare two host arithmetic controls on pinned inputs.
+  qwen-tokenizer --input <directory> [--text <text>] [--corpus <validation-file>] [--json]
+            Check the pinned BPE and a 300-excerpt float evaluation against upstream.
   qwen-forward --input <directory-with-pinned-hf-files> [--json]
             Compare the incremental host forward pass with independent full-prefix logits.
   qwen-fit --input <directory-with-pinned-hf-files> [--json]

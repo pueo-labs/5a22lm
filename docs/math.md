@@ -794,7 +794,7 @@ The aggregate 112 KiB allowance would hold 210 positions. Keeping each
 complete layer in one WRAM bank and reserving the low 16 KiB gives a
 maximum of **192 positions**, three layers in bank $7E and five in $7F.
 That is a capacity bound before any additional candidate-specific scratch.
-The [Qwen2 host forward check](qwen-study.md) validates float32 logits on a five-token prefix. Rust tokenizer parity, a stock integer forward pass and a linked candidate cartridge remain open. The playable stock model remains stories260K.
+The [Qwen2 host study](qwen-study.md) checks Rust tokenization on an explicit Unicode repertoire, all logits on a five-token prefix and float32 loss across 300 validation excerpts. A stock integer forward pass and a linked candidate cartridge remain open. The playable stock model remains stories260K.
 
 ### Raw-story weight-only control
 

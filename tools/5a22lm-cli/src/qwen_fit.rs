@@ -189,7 +189,10 @@ struct Model {
 
 #[path = "qwen_forward.rs"]
 mod forward;
+#[path = "qwen_tokenizer.rs"]
+mod tokenizer;
 pub(crate) use forward::validate;
+pub(crate) use tokenizer::study as token_study;
 
 impl Model {
     fn load(dir: &Path) -> Result<Self, String> {
