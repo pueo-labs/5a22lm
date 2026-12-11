@@ -55,13 +55,18 @@ fn fit_lighting() -> [i8; 64] {
     row
 }
 
-fn fit() -> Result<Vec<i8>, String> {
+fn fit(augment: bool) -> Result<Vec<i8>, String> {
     let mut samples = Vec::new();
     for print in PRINTS.trim().split("\n\n") {
         let (captions, raster) = print.split_once('\n').ok_or("missing raster")?;
         let cells = parse_grid(raster)?;
         for prompt in captions.split('|') {
             samples.push((features(prompt), cells.clone()));
+            if augment {
+                for light in ["at dawn", "at dusk", "in sunlight", "in moonlight"] {
+                    samples.push((features(&format!("{prompt} {light}")), cells.clone()));
+                }
+            }
         }
     }
     let mut weights = vec![0i8; CELLS * 2 * 64];
@@ -154,7 +159,7 @@ fn image(repo: &Path, prompt: &str, weights: &[i8]) -> Result<Vec<u8>, String> {
 
 pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, String> {
     let prompt = flag_value(args, "--prompt").unwrap_or_else(|| "a little sailboat".into());
-    let weights = fit()?;
+    let weights = fit(false)?;
     let rom = image(repo, &prompt, &weights)?;
     if !bench {
         let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/picture.sfc"));
@@ -281,7 +286,7 @@ fn parse_grid(text: &str) -> Result<Vec<u8>, String> {
 
 pub(crate) fn study() -> Result<String, String> {
     use std::fmt::Write;
-    let trained = fit()?;
+    let trained = fit(false)?;
     let mut library = Vec::new();
     for record in PRINTS.trim().split("\n\n") {
         let (captions, grid) = record.split_once('\n').ok_or("missing scene")?;
@@ -317,6 +322,7 @@ pub(crate) fn study() -> Result<String, String> {
         let (caption, grid) = record.split_once('\n').ok_or("missing unseen scene")?;
         cases.push(("unseen", caption, parse_grid(grid)?));
     }
+    let augmented = fit(true)?;
     for (group, caption, target) in cases {
         // Strong cheap control: retrieve an original print by cosine similarity
         // of the same hashed text features. Earlier training examples break ties.
@@ -345,13 +351,33 @@ pub(crate) fn study() -> Result<String, String> {
         let generated = decode(&trained, caption);
         writeln!(
             report,
-            "{group} {caption:?}: learned {:.3}, nearest {:.3}, paper {:.3}, output {}",
+            "{group} {caption:?}: learned {:.3}, nearest {:.3}, paper {:.3}, lighting-augmented {:.3}, output {}",
             ink_recall(&target, &generated),
             ink_recall(&target, nearest),
             ink_recall(&target, &[0; CELLS]),
+            ink_recall(&target, &decode(&augmented, caption)),
             sfc::sha256_hex(&generated)
         )
         .unwrap();
+    }
+    // Light-only edits have identical target geometry. Score the visible
+    // foreground separately so that preserving blank paper cannot mask drift.
+    for (label, weights) in [("published", &trained), ("augmented", &augmented)] {
+        let mut exact = 0;
+        let mut intersection = 0;
+        let mut union = 0;
+        for subject in ["a bell", "my sailboat", "the moth"] {
+            for (from, to) in [("at dawn", "at dusk"), ("in sunlight", "in moonlight")] {
+                let a = decode(weights, &format!("{subject} {from}"));
+                let b = decode(weights, &format!("{subject} {to}"));
+                for (&left, right) in a.iter().zip(b) {
+                    exact += usize::from(left == right);
+                    intersection += usize::from(left != 0 && right != 0);
+                    union += usize::from(left != 0 || right != 0);
+                }
+            }
+        }
+        writeln!(report, "lighting edits {label}: {exact}/1152 unchanged ink indices, foreground intersection/union {intersection}/{union}").unwrap();
     }
     Ok(report)
 }
@@ -377,7 +403,7 @@ mod tests {
 
     #[test]
     fn fits_original_prints_and_uses_prompt_content() {
-        let weights = fit().unwrap();
+        let weights = fit(false).unwrap();
         let mut correct = 0;
         let mut total = 0;
         for print in PRINTS.trim().split("\n\n") {

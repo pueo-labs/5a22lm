@@ -82,6 +82,8 @@ The final two subjects have no training drawing. The learned model beat the blan
 
 Picture Letters also learns a lighting choice directly from text. A separate 64-byte classifier selects one of two original four-color CGRAM palettes. It trains on 24 captions pairing four subjects with six lighting phrases. Change only the light in `a bell at dawn` and `a bell at dusk` to try it. The host test holds out the subjects bell, sailboat and moth and checks both members of six such pairs. This tests reuse of familiar lighting phrases with new subjects. Recognizing the subject itself and placing local colors within a scene are separate challenges.
 
+The same study measures how much the shape changes when only the caption's light changes. It compares six paired prompts, 1152 cell pairs in total. The published model preserved 1001 ink indices. Its foreground intersection covered 402 of the 478 cells marked in either version. Training with the same drawings under four additional lighting phrases preserved 1051 indices and increased foreground overlap to 328/374. That candidate also lost detail on two familiar subjects: per-ink recall fell from 0.824 to 0.388 for the fir and from 0.842 to 0.402 for the whale. The cartridge keeps the original shape weights. The candidate and all six comparisons are reproducible with `picture-study`.
+
 ## The Vanishing Act
 
 ```sh
