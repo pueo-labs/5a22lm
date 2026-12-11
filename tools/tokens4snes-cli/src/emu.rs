@@ -18,6 +18,8 @@
 //! are a different harness and are not corrected.
 //! Scalar kernel ROMs are compared on the host result window only.
 
+#[allow(unused_imports)]
+use crate::sfc::PlainCanonical;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -28,9 +30,6 @@ use crate::cpu::{Cpu, RunOptions};
 use crate::macbench;
 use crate::rombuild;
 
-const RTLD_NOW: i32 = 2;
-// glibc: a libretro worker may still be returning after retro_deinit.
-const RTLD_NODELETE: i32 = 0x1000;
 const SYSTEM_RAM: u32 = 2;
 const DEVICE_JOYPAD: u32 = 1;
 
@@ -124,12 +123,90 @@ struct RetroLogCallback {
     log: Option<unsafe extern "C" fn(u32, *const c_char)>,
 }
 
-#[link(name = "dl")]
-unsafe extern "C" {
-    fn dlopen(filename: *const c_char, flags: i32) -> *mut c_void;
-    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
-    fn dlclose(handle: *mut c_void) -> i32;
-    fn dlerror() -> *mut c_char;
+/// The host's dynamic loader. Unix uses dlopen with RTLD_NODELETE. Windows
+/// uses LoadLibraryW and never unloads a core, which keeps the same contract:
+/// a worker thread may still be returning after retro_deinit.
+#[cfg(unix)]
+mod loader {
+    use std::ffi::{CStr, CString, c_char, c_void};
+    use std::path::Path;
+
+    const RTLD_NOW: i32 = 2;
+    // glibc: a libretro worker may still be returning after retro_deinit.
+    const RTLD_NODELETE: i32 = 0x1000;
+
+    #[link(name = "dl")]
+    unsafe extern "C" {
+        fn dlopen(filename: *const c_char, flags: i32) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+        fn dlclose(handle: *mut c_void) -> i32;
+        fn dlerror() -> *mut c_char;
+    }
+
+    pub(super) fn open(path: &Path) -> Result<*mut c_void, String> {
+        let c_path = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|_| "core path")?;
+        let handle = unsafe { dlopen(c_path.as_ptr(), RTLD_NOW | RTLD_NODELETE) };
+        if handle.is_null() {
+            return Err(format!("dlopen {}: {}", path.display(), last_error()));
+        }
+        Ok(handle)
+    }
+
+    pub(super) fn symbol(handle: *mut c_void, name: &CStr) -> Result<*mut c_void, String> {
+        let ptr = unsafe { dlsym(handle, name.as_ptr()) };
+        if ptr.is_null() {
+            return Err(last_error());
+        }
+        Ok(ptr)
+    }
+
+    pub(super) fn close(handle: *mut c_void) {
+        unsafe { dlclose(handle) };
+    }
+
+    fn last_error() -> String {
+        let msg = unsafe { dlerror() };
+        if msg.is_null() {
+            return "unknown dlerror".to_string();
+        }
+        unsafe { CStr::from_ptr(msg) }.to_string_lossy().into_owned()
+    }
+}
+
+#[cfg(windows)]
+mod loader {
+    use std::ffi::{CStr, c_char, c_void};
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+
+    unsafe extern "system" {
+        fn LoadLibraryW(name: *const u16) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
+        fn GetLastError() -> u32;
+    }
+
+    pub(super) fn open(path: &Path) -> Result<*mut c_void, String> {
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        if wide[..wide.len() - 1].contains(&0) {
+            return Err("core path".to_string());
+        }
+        let handle = unsafe { LoadLibraryW(wide.as_ptr()) };
+        if handle.is_null() {
+            return Err(format!("LoadLibraryW {}: error {}", path.display(), unsafe { GetLastError() }));
+        }
+        Ok(handle)
+    }
+
+    pub(super) fn symbol(handle: *mut c_void, name: &CStr) -> Result<*mut c_void, String> {
+        let ptr = unsafe { GetProcAddress(handle, name.as_ptr()) };
+        if ptr.is_null() {
+            return Err(format!("error {}", unsafe { GetLastError() }));
+        }
+        Ok(ptr)
+    }
+
+    /// Never unload: the Windows counterpart of RTLD_NODELETE.
+    pub(super) fn close(_handle: *mut c_void) {}
 }
 
 type RetroInit = unsafe extern "C" fn();
@@ -2318,7 +2395,7 @@ fn drive_with_budget(
     let pad = pad_replay.as_ref().map(|f| f as &dyn Fn(u32) -> u16);
     let outcome = unsafe { execute(&loaded, &rom_path, rom, done, budget, clear_wram, pad) };
     unsafe { (loaded.fns.deinit)() };
-    unsafe { dlclose(loaded.handle) };
+    loader::close(loaded.handle);
     outcome
 }
 
@@ -2341,7 +2418,7 @@ impl CoreSnapshot {
         let directory = crate::scratch::Scratch::new("core")?;
         let copy = directory.path().join(name);
         fs::write(&copy, &bytes).map_err(|e| format!("snapshot {}: {e}", selected.display()))?;
-        let path = copy.canonicalize().map_err(|e| format!("resolve core snapshot: {e}"))?;
+        let path = copy.plain_canonicalize().map_err(|e| format!("resolve core snapshot: {e}"))?;
         Ok(Self { _directory: directory, path, sha256: crate::sfc::sha256_hex(&bytes) })
     }
 }
@@ -2349,13 +2426,9 @@ impl CoreSnapshot {
 fn load_core(path: &Path) -> Result<Loaded, String> {
     // dlopen treats a bare filename as a library search. Every CLI core
     // argument names a local file, including a name relative to the cwd.
-    let path = path.canonicalize().map_err(|e| format!("resolve core {}: {e}", path.display()))?;
-    let c_path = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|_| "core path")?;
+    let path = path.plain_canonicalize().map_err(|e| format!("resolve core {}: {e}", path.display()))?;
     // The core stays mapped until execute returns. Symbols are used only inside that window.
-    let handle = unsafe { dlopen(c_path.as_ptr(), RTLD_NOW | RTLD_NODELETE) };
-    if handle.is_null() {
-        return Err(format!("dlopen {}: {}", path.display(), last_dlerror()));
-    }
+    let handle = loader::open(&path)?;
     let fns = unsafe {
         CoreFns {
             init: sym(handle, "retro_init")?,
@@ -2379,7 +2452,7 @@ fn load_core(path: &Path) -> Result<Loaded, String> {
     let version: RetroApiVersion = unsafe { sym(handle, "retro_api_version")? };
     let api = unsafe { version() };
     if api != 1 {
-        unsafe { dlclose(handle) };
+        loader::close(handle);
         return Err(format!("libretro api {api} from {}", path.display()));
     }
     Ok(Loaded { handle, fns })
@@ -2387,19 +2460,8 @@ fn load_core(path: &Path) -> Result<Loaded, String> {
 
 unsafe fn sym<T>(handle: *mut c_void, name: &str) -> Result<T, String> {
     let c_name = CString::new(name).map_err(|_| "symbol")?;
-    let ptr = unsafe { dlsym(handle, c_name.as_ptr()) };
-    if ptr.is_null() {
-        return Err(format!("missing {name}: {}", last_dlerror()));
-    }
+    let ptr = loader::symbol(handle, &c_name).map_err(|e| format!("missing {name}: {e}"))?;
     Ok(unsafe { std::mem::transmute_copy(&ptr) })
-}
-
-fn last_dlerror() -> String {
-    let msg = unsafe { dlerror() };
-    if msg.is_null() {
-        return "unknown dlerror".to_string();
-    }
-    unsafe { CStr::from_ptr(msg) }.to_string_lossy().into_owned()
 }
 
 unsafe fn execute(
@@ -3141,7 +3203,7 @@ mod tests {
         fs::write(&replacement, b"second core").unwrap();
         fs::rename(replacement, &selected).unwrap();
         assert!(captured.path.is_absolute());
-        assert_ne!(selected.canonicalize().unwrap(), captured.path);
+        assert_ne!(selected.plain_canonicalize().unwrap(), captured.path);
         assert_eq!(fs::read(&captured.path).unwrap(), b"first core");
         assert_eq!(captured.sha256, crate::sfc::sha256_hex(b"first core"));
         assert_ne!(captured.sha256, CoreSnapshot::new(&selected).unwrap().sha256);
@@ -3394,6 +3456,7 @@ mod tests {
         .is_err());
     }
 
+    #[cfg_attr(not(unix), allow(dead_code))]
     fn sample_frame(gold: bool) -> EmuFrame {
         let mut rgb = vec![[0, 0, 0]; 12 * 8];
         for y in 1..7 {
@@ -3415,6 +3478,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // symlinks, FIFOs or raw OsStr bytes
     fn readme_frames_drop_overscan_and_roundtrip_the_png() {
         let blank = sample_frame(false);
         let pad = sample_frame(true);

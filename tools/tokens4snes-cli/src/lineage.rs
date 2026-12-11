@@ -1,4 +1,6 @@
 //! Offline design briefs for the known sibling examples.
+#[allow(unused_imports)]
+use crate::sfc::PlainCanonical;
 use crate::{rombuild, sfc};
 use std::{fs, path::Path};
 
@@ -135,7 +137,7 @@ const BRIEFS: &[Brief] = &[
 ];
 
 pub(crate) fn write(source: &Path, output: &Path) -> Result<String, String> {
-    let source = source.canonicalize().map_err(|e| e.to_string())?;
+    let source = source.plain_canonicalize().map_err(|e| e.to_string())?;
     let key = source
         .file_name()
         .and_then(|s| s.to_str())
@@ -170,7 +172,7 @@ pub(crate) fn write(source: &Path, output: &Path) -> Result<String, String> {
     for name in &local_inputs {
         let path = source.join(name);
         let resolved = path
-            .canonicalize()
+            .plain_canonicalize()
             .map_err(|e| format!("read {}: {e}", path.display()))?;
         if !resolved.starts_with(&source) {
             return Err(format!(
@@ -198,13 +200,13 @@ pub(crate) fn write(source: &Path, output: &Path) -> Result<String, String> {
 /// Record the entire staged library in one publication. The inventory
 /// is independent of the built-in briefs, so a new title cannot disappear.
 pub(crate) fn library(source: &Path, output: &Path) -> Result<String, String> {
-    let source = source.canonicalize().map_err(|e| e.to_string())?;
+    let source = source.plain_canonicalize().map_err(|e| e.to_string())?;
     let parent = output
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     if parent
-        .canonicalize()
+        .plain_canonicalize()
         .map_err(|e| e.to_string())?
         .starts_with(&source)
     {

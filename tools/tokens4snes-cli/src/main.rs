@@ -65,6 +65,8 @@ mod tokenizer_cart;
 mod tools;
 mod tile_spans;
 
+#[allow(unused_imports)]
+use crate::sfc::PlainCanonical;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -546,11 +548,11 @@ fn flag_path(args: &[String], name: &str) -> Option<PathBuf> {
 
 fn repo_flag(args: &[String]) -> Result<PathBuf, String> {
     if let Some(p) = flag_path(args, "--repo-root") {
-        return p.canonicalize().map_err(|e| format!("repo root: {e}"));
+        return p.plain_canonicalize().map_err(|e| format!("repo root: {e}"));
     }
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
-        .canonicalize()
+        .plain_canonicalize()
         .map_err(|e| format!("repo root: {e}"))
 }
 

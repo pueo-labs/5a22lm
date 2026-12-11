@@ -4,6 +4,8 @@
 //! what CI runs. The 65816 file is assembled here so it cannot rot, and a
 //! headless emulator runs that binary in a later wave (decision D14).
 
+#[allow(unused_imports)]
+use crate::sfc::PlainCanonical;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -142,6 +144,8 @@ fn scan_file(path: &Path, out: &mut Vec<Violation>) -> Result<(), String> {
         match directive_path(&code, ".incbin") {
             Some(PathArg::Quoted(inc))
                 if (inc.starts_with("tables/") || inc.contains("/tables/"))
+                    // has_root: Windows calls `/x` relative because it lacks a drive.
+                    && !Path::new(&inc).has_root()
                     && !Path::new(&inc).is_absolute()
                     && !inc.contains("..")
                     && !inc.contains('\\') => {}
@@ -3239,7 +3243,7 @@ enum Charmap {
 /// apply where ca65 inserts them.
 fn flag_coprocessor(path: &Path, text: &str, rel: &str, out: &mut Vec<Violation>) {
     let mut seen = HashSet::new();
-    if let Ok(canon) = path.canonicalize() {
+    if let Ok(canon) = path.plain_canonicalize() {
         seen.insert(canon);
     }
     let mut steps = Vec::new();
@@ -5010,7 +5014,7 @@ fn read_same_dir_include(
     if !meta.file_type().is_file() {
         return None;
     }
-    let canon = joined.canonicalize().ok()?;
+    let canon = joined.plain_canonicalize().ok()?;
     if !seen.insert(canon) {
         return None;
     }
@@ -6572,6 +6576,7 @@ fn charmap_update(
 
 /// Which lines of one snippet the coprocessor rule rejects.
 #[cfg(test)]
+#[cfg_attr(not(unix), allow(dead_code))]
 fn r4_by_line(text: &str) -> Vec<bool> {
     let steps: Vec<Step> = text
         .lines()
@@ -6755,16 +6760,18 @@ pub fn find_tool(name: &str) -> Result<PathBuf, String> {
         }
         return Err(format!("{env_key}={explicit} is not a file"));
     }
+    // Windows executables carry a suffix; on Unix EXE_SUFFIX is empty.
+    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     if let Ok(path) = std::env::var("PATH") {
         for dir in std::env::split_paths(&path) {
-            let candidate = dir.join(name);
+            let candidate = dir.join(&file);
             if candidate.is_file() {
                 return Ok(candidate);
             }
         }
     }
     if let Ok(home) = std::env::var("HOME") {
-        let candidate = PathBuf::from(home).join(".local/cc65/bin").join(name);
+        let candidate = PathBuf::from(home).join(".local/cc65/bin").join(&file);
         if candidate.is_file() {
             return Ok(candidate);
         }
@@ -7133,6 +7140,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // symlinks, FIFOs or raw OsStr bytes
     fn a_literal_name_cannot_hide_the_window() {
         let hit = |text: &str| r4_by_line(text).into_iter().any(|line| line);
         assert!(hit("base = $2fff\naddr = base+1\nlda addr"));
@@ -7782,6 +7790,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // symlinks, FIFOs or raw OsStr bytes
     fn audio_directory_accepts_only_native_source() {
         let tmp = crate::scratch::Scratch::new("audio-audit").unwrap();
         let src = tmp.path().join("src");
@@ -7819,6 +7828,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // symlinks, FIFOs or raw OsStr bytes
     fn a_symlink_is_rejected_and_not_followed() {
         let scratch_dir = crate::scratch::Scratch::new("audit-link").unwrap();
         let dir = scratch_dir.path().to_path_buf();
@@ -7835,6 +7845,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // mkfifo
     fn a_fifo_is_rejected_and_not_opened() {
         let scratch_dir = crate::scratch::Scratch::new("audit-fifo").unwrap();
         let dir = scratch_dir.path().to_path_buf();
