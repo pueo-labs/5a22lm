@@ -105,7 +105,7 @@ fn dispatch() -> Result<(), String> {
         "midnight-check" => {
             let core = flag_path(&args, "--core").unwrap_or_else(|| PathBuf::from("/usr/lib/libretro/snes9x_libretro.so"));
             if args.iter().any(|s| s == "--model-on") { return finish("midnight-check", json, projection::night_check(&repo, &args, &core)); }
-            if args.iter().any(|s| s == "--fastrom") { return Err("--fastrom needs --model-on for Midnight Signal".into()); }
+            if args.iter().any(|s| s == "--cutoffs" || s == "--fastrom") { return Err("receiver options --fastrom and --cutoffs require --model-on".into()); }
             finish("midnight-check", json, midnight::verify(&repo, &core, midnight::Language::parse(&args)?, flag_path(&args, "--capture").as_deref()))
         }
         "lifecycle" => finish("lifecycle", json, lifecycle::check(&repo,flag_path(&args,"--core").as_deref())),
@@ -565,7 +565,7 @@ VERBS:
   build     --target picture --prompt <text> [--out <file.sfc>] [--force]
   build     --target vanishing-act [--volunteer learned|attentive|distracted] [--out <file.sfc>] [--force]
   build     --target action-desk|notice-board|station-sound [--out <file.sfc>] [--force] [--dry-run]
-  build     --target midnight [--language en|ja] [--model-on [--fastrom]] [--out <file.sfc>] [--force] [--dry-run]
+  build     --target midnight [--language en|ja] [--model-on [--fastrom] [--cutoffs both|probability|gap|neither]] [--out <file.sfc>] [--force] [--dry-run]
   build     --target blank [--out <file.sfc>] [--force] [--dry-run] [--json]
             Assemble the blank SlowROM LoROM and patch its checksum.
   rom-check <file.sfc> [--packed-tables <dir>] [--midnight-live | --midnight-fast | --midnight-tape] [--json]
@@ -630,7 +630,7 @@ VERBS:
   student-warmup --input <shard> --revision <dataset-commit> --sha256 <shard-hash> --out <path> [--json]
       Prepare complete TinyStories training records for a 64-token stock student.
   radio-study [--prompt <text>] [--tokens 1..32] [--model <path>] [--tokenizer <path>] [--json]
-  midnight-check [--language en|ja] [--model-on [--fastrom]] [--core <libretro.so>] [--capture <file.png|file.ppm>] [--json]
+  midnight-check [--language en|ja] [--model-on [--fastrom] [--cutoffs both|probability|gap|neither]] [--core <libretro.so>] [--capture <file.png|file.ppm>] [--json]
   sound-check --core <libretro.so> [--capture <file.wav>]
   action-desk-check --core <libretro.so> [--capture <file.png|file.ppm>]
   phrase-replay --core <libretro.so> [--prompt <text>]

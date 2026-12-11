@@ -165,6 +165,20 @@ fn verify_replay(wram: &[u8], records: &[u8], want: &[i16]) -> Result<(), String
     Ok(())
 }
 
+pub(crate) fn cutoffs(args: &[String]) -> Result<(&'static str, &'static [&'static str]), String> {
+    let mode = match args.iter().position(|s| s == "--cutoffs") {
+        Some(i) => args.get(i + 1).ok_or("--cutoffs needs a mode")?.as_str(),
+        None => "both",
+    };
+    match mode {
+        "both" => Ok(("both", &[])),
+        "probability" => Ok(("probability", &["STUDY_GAP_SIXTEEN"])),
+        "gap" => Ok(("gap", &["STUDY_ALWAYS_DIVIDE"])),
+        "neither" => Ok(("neither", &["STUDY_GAP_SIXTEEN", "STUDY_ALWAYS_DIVIDE"])),
+        _ => Err("--cutoffs expects both, probability, gap or neither".into()),
+    }
+}
+
 pub fn checkpoint(repo: &Path, args: &[String]) -> Result<String, String> {
     let dir = crate::scratch::Scratch::new("attention-replay")?;
     let model =
@@ -176,17 +190,10 @@ pub fn checkpoint(repo: &Path, args: &[String]) -> Result<String, String> {
     let prompt = tokenizer.encode("Once upon a time", true, false);
     let mut model = crate::ref_model::IntTransformer::load(dir.path())?;
     let luts = convert::build_luts();
-    let control = args.iter().position(|arg| arg == "--cutoffs")
-        .map(|i| args.get(i + 1).map(String::as_str).ok_or("--cutoffs needs a mode"))
-        .transpose()?;
-    let defines: &[&str] = match control.unwrap_or("both") {
-        "both" => &["CACHE_REPLAY"],
-        "probability" => &["CACHE_REPLAY", "STUDY_GAP_SIXTEEN"],
-        "gap" => &["CACHE_REPLAY", "STUDY_ALWAYS_DIVIDE"],
-        "neither" => &["CACHE_REPLAY", "STUDY_GAP_SIXTEEN", "STUDY_ALWAYS_DIVIDE"],
-        _ => return Err("--cutoffs expects both, probability, gap or neither".into()),
-    };
-    let base = link_bench(repo, &luts[..2048 + 768 * 2], defines)?;
+    let (label, flags) = cutoffs(args)?;
+    let mut defines = vec!["CACHE_REPLAY"];
+    defines.extend_from_slice(flags);
+    let base = link_bench(repo, &luts[..2048 + 768 * 2], &defines)?;
     let mut token = prompt[0];
     let mut lines = Vec::new();
     for pos in 0..256 {
@@ -241,7 +248,7 @@ pub fn checkpoint(repo: &Path, args: &[String]) -> Result<String, String> {
                     }
                 }
             }
-            if let Some(label) = control {
+            if args.iter().any(|s| s == "--cutoffs") {
                 lines.push(format!(
                     "cutoffs {label}, position {pos}: {clocks} host bus-model clocks across eight matched scalar-head ROMs including setup"
                 ));

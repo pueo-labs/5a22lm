@@ -494,10 +494,11 @@ fn assemble(
     if matches!(startup, Startup::Keyboard(_)) {
         args.extend(["-D", "INSPECT_CACHE"]);
     }
-    if matches!(startup, Startup::Keyboard(_) | Startup::PadPhrases | Startup::Night(_)) {
+    if matches!(startup, Startup::Keyboard(_) | Startup::PadPhrases | Startup::Night(..)) {
         args.extend(["-D", "KEYBOARD_MODEL"]);
     }
-    if matches!(startup, Startup::Night(_)) {
+    if let Startup::Night(_, flags) = startup {
+        for &flag in flags { args.extend(["-D", flag]); }
         if layer == Some(0) { args.extend(["-D", "NIGHT_ENTRY"]); }
         if layer == Some(4) { args.extend(["-D", "NIGHT_OUTPUT"]); }
     }
@@ -545,7 +546,7 @@ fn assemble(
         args.extend(["-D", def]);
     }
     let mut bank_defs = Vec::new();
-    if let Startup::Resident(len) | Startup::Night(len) = startup && layer == Some(0) {
+    if let Startup::Resident(len) | Startup::Night(len, _) = startup && layer == Some(0) {
         bank_defs.push(format!("PREFIX_LENGTH={len}"));
     }
     let layer_key = |key: &str| key.replacen("l0_", &format!("l{}_", layer.unwrap_or(0)), 1);
@@ -713,12 +714,13 @@ enum Startup {
     Phrases,
     PadPhrases,
     Resident(usize),
-    Night(usize),
+    Night(usize, &'static [&'static str]),
     SceneCold,
 }
 
 #[derive(Clone, Copy)]
 struct RadioScript<'a> {
+    cutoffs: &'static [&'static str],
     repo: &'a Path,
     tokenizer: &'a crate::ref_model::Tokenizer,
     language: Language,
@@ -815,7 +817,7 @@ fn forward_image(
                     return Err("night watch overlaps bank 15".into());
                 }
                 slot.copy_from_slice(&game);
-                Startup::Night(prompt.len())
+                Startup::Night(prompt.len(), script.cutoffs)
             } else {
                 Startup::Resident(prompt.len())
             }
@@ -1230,7 +1232,7 @@ pub(crate) fn night_image(repo: &Path, args: &[String]) -> Result<Vec<u8>, Strin
             prompt: &prompt,
             blob: &blob,
             model_sha: sfc::EXPECTED_MODEL_SHA256,
-            night: Some(RadioScript { repo, tokenizer: &tok, language: Language::parse(args)? }),
+            night: Some(RadioScript { repo, tokenizer: &tok, language: Language::parse(args)?, cutoffs: crate::attnbench::cutoffs(args)?.1 }),
         },
     )?;
     sfc::preflight(&rom)?;
@@ -1247,7 +1249,7 @@ pub(crate) fn night_check(repo: &Path, args: &[String], core: &Path) -> Result<S
     convert::convert_stock(&model, &vocab, scratch.path(), false, false)?;
     let tok = crate::ref_model::Tokenizer::load(&scratch.path().join("tokenizer.bin"))?;
     let prompt = tok.encode(NIGHT_PROMPT, true, false);
-    let script = RadioScript { repo, tokenizer: &tok, language: Language::parse(args)? };
+    let script = RadioScript { repo, tokenizer: &tok, language: Language::parse(args)?, cutoffs: crate::attnbench::cutoffs(args)?.1 };
     crate::midnight::verify_filing_routes(repo, core, &rom, script.language)?;
     let greedy = verify_night(
         core,
@@ -1357,7 +1359,7 @@ fn verify_night(
     generated: usize,
     capture: Option<&Path>,
 ) -> Result<String, String> {
-    let RadioScript { repo, tokenizer: tok, language } = script;
+    let RadioScript { repo, tokenizer: tok, language, .. } = script;
     crate::midnight::verify_battery(core, rom, language, None)?;
     let mut ids = Vec::new();
     let mut residuals = Vec::new();
@@ -2147,7 +2149,7 @@ pub(crate) fn synthetic_prefix(repo: &Path, core: &Path) -> Result<String, Strin
         (false, sfc::MidnightBoard::Live, &silent, Language::Japanese),
         (false, sfc::MidnightBoard::Live, &silent, Language::English),
     ] {
-        let script = RadioScript { repo, tokenizer, language };
+        let script = RadioScript { repo, tokenizer, language, cutoffs: &[] };
         let night = forward_image(
             repo, scratch.path(), &pack, fast, &dispatch,
             ForwardMode::Resident {

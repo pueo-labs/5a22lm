@@ -373,9 +373,10 @@ pub(crate) fn build(repo: &Path, args: &[String]) -> Result<String, String> {
         "authored night watch"
     };
     let fast = args.iter().any(|s| s == "--fastrom");
-    if fast && !live {
-        return Err("--fastrom needs --model-on for Midnight Signal".into());
+    if (fast || args.iter().any(|s| s == "--cutoffs")) && !live {
+        return Err("receiver options --fastrom and --cutoffs require --model-on".into());
     }
+    crate::attnbench::cutoffs(args)?;
     let default = if fast {
         "build/midnight-live-fast.sfc"
     } else if live {
