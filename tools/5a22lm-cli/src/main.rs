@@ -241,8 +241,9 @@ fn cmd_rom_check(args: &[String], json: bool) -> Result<(), String> {
                     return Err("choose one canonical table directory".into());
                 }
             }
-            "--midnight-live" | "--midnight-tape" | "--midnight-fast" | "--picture-letters" | "--vanishing-act" => {
+            "--midnight-live" | "--midnight-tape" | "--midnight-fast" | "--picture-letters" | "--vanishing-act" | "--museum" => {
                 let profile = match arg.as_str() {
+                    "--museum" => sfc::BoardProfile::Museum,
                     "--picture-letters" => sfc::BoardProfile::PictureLetters,
                     "--vanishing-act" => sfc::BoardProfile::VanishingAct,
                     "--midnight-fast" => sfc::BoardProfile::Midnight(sfc::MidnightBoard::FastLive),
@@ -575,7 +576,7 @@ VERBS:
   build     --target midnight [--language en|ja] [--model-on [--fastrom] [--cutoffs both|probability|gap|neither]] [--out <file.sfc>] [--force] [--dry-run]
   build     --target blank [--out <file.sfc>] [--force] [--dry-run] [--json]
             Assemble the blank SlowROM LoROM and patch its checksum.
-  rom-check <file.sfc> [--packed-tables <dir>] [--midnight-live | --midnight-fast | --midnight-tape | --picture-letters | --vanishing-act] [--json]
+  rom-check <file.sfc> [--packed-tables <dir>] [--midnight-live | --midnight-fast | --midnight-tape | --picture-letters | --vanishing-act | --museum] [--json]
             Check LoROM geometry, header, checksum, and the SEI/CLC/XCE reset.
             The fourth byte must be CLD.
             The stock map byte is $20 or $30. A low nibble of 0 is not enough.

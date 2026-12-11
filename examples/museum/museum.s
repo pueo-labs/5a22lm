@@ -152,7 +152,7 @@ READY = $0010
     dec a
 @pick:
     sta a:PICK
-    bra @hall
+    jmp @hall
 @inspect_key:
     bit #$0080
     beq @claim
@@ -164,7 +164,7 @@ READY = $0010
     lda #1
     sta a:VIEW
     stz a:NOTE
-    bra @paint
+    jmp @paint
 @claim:
     bit #$4000
     beq @curator

@@ -67,6 +67,7 @@ jobs:
           export PATH="$prefix/bin:$PATH"
           core="$prefix/mesen-s_libretro.so"
           cli=tools/5a22lm-cli/target/release/5a22lm-cli
+          "$cli" museum-check --core "$core"
           "$cli" notice-check --core "$core" --capture "$RUNNER_TEMP/notices.png"
           "$cli" midnight-check --core "$core" --capture "$RUNNER_TEMP/cape-orion.png"
           "$cli" midnight-check --language ja --core "$core" --capture "$RUNNER_TEMP/cape-orion-ja.png"

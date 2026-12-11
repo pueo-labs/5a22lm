@@ -311,7 +311,7 @@ For a proposed row schedule, use `tile-spans --setup 48 --cell 16 --dirty 1,2,6,
 
 The Vanishing Act also keeps the stage map resident. Replaying the same wing uploads zero bytes, moving the hand uploads ten, and changing the message alone uploads 64. In the three-act emulator replay the gaze and message together used 1344 bytes. The largest act transition used 1728 bytes, down from the previous full 2048-byte map. All eight sampled transfers started on NTSC scanline 225 and the largest finished on scanline 236 on both Mesen-S and Snes9x. The stage suite also checks the volunteer, sound and interrupted saves.
 
-### Picture Letters and Vanishing Act battery profiles
+### Picture Letters, Vanishing Act and Museum battery profiles
 
 Use the profile for the cartridge being checked. Each builder runs the same check before writing its image.
 
@@ -320,9 +320,13 @@ Use the profile for the cartridge being checked. Each builder runs the same chec
 "$cli" rom-check build/postcard.sfc --picture-letters
 "$cli" build --target vanishing-act --volunteer learned --out build/stage.sfc
 "$cli" rom-check build/stage.sfc --vanishing-act
+"$cli" build --target museum --out build/ferry-chest.sfc
+"$cli" rom-check build/ferry-chest.sfc --museum
 ```
 
-Both profiles require the game's exact title, 32 KiB SlowROM, ROM plus battery RAM, North American destination and zero maker and release bytes. Picture Letters declares 2 KiB of SRAM. Its two 1024-byte pages occupy the entire window at `$70:0000..07FF`. Each page uses 781 bytes for the commit marker, body and CRC. The stage declares 8 KiB of SRAM. Each volunteer reserves two 8-byte slots and uses six bytes in each. The learned, attentive and distracted builds reserve `$70:0000..000F`, `$70:0010..001F` and `$70:0020..002F` respectively.
+All three profiles require the game's exact title, 32 KiB SlowROM, ROM plus battery RAM, North American destination and zero maker and release bytes. Picture Letters declares 2 KiB of SRAM. Its two 1024-byte pages occupy the entire window at `$70:0000..07FF`. Each page uses 781 bytes for the commit marker, body and CRC. The stage declares 8 KiB of SRAM. Each volunteer reserves two 8-byte slots and uses six bytes in each. The learned, attentive and distracted builds reserve `$70:0000..000F`, `$70:0010..001F` and `$70:0020..002F` respectively.
+
+The Ferry Chest reserves two 8-byte case files at `$70:0000..000F` on its 2 KiB battery board. Each slot holds a commit marker, a format version, generation, evidence and note bytes, and the three complements.
 
 The linker places a 14-byte versioned layout declaration at `$00:FF90`. It identifies the game, SRAM base, slot stride, used bytes per slot and slot count. The verifier checks record overlap, the end of the entire reservation and the selected game's expected allocation. The declaration shares its address and size constants with the native save routines. The gallery and stage controller replays separately exercise writes, interrupted saves and cold boot recovery. Ordinary `rom-check` still accepts legacy images that pass its checks. An explicit game profile reports a missing or unsupported declaration. Regression tests rebuild valid checksums after changing header or layout fields.
 

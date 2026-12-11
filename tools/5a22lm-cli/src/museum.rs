@@ -4,18 +4,24 @@ use std::path::Path;
 
 #[path = "museum_art.rs"]
 mod art;
+#[path = "museum_file.rs"]
+mod file;
 const MARKER: &[u8] = b"TOKENS4SNES-MUSEUM\0";
 const NAMES: [&str; 3] = ["TIDE LANTERN", "GATE BELL", "WINCH KEY"];
 const STAMP: [&str; 3] = ["MAKER MARK  GULL", "MAKER MARK  WAVE", "MAKER MARK  GULL"];
 const CUTS: [&str; 3] = ["TIDE CUTS   ONE", "TIDE CUTS   TWO", "TIDE CUTS   TWO"];
 
-fn image(repo: &Path) -> Result<Vec<u8>, String> {
+fn image(repo: &Path, cut: bool) -> Result<Vec<u8>, String> {
     let (assets, tiles) = art::pack();
     if tiles > 16384 {
         return Err("museum patterns exceed the BG allocation".into());
     }
     let size = format!("MUSEUM_TILE_BYTES={tiles}");
-    let mut rom = rombuild::diagnostic(repo, "examples/museum/museum.s", &[&size], MARKER)?;
+    let mut defs = vec![size.as_str()];
+    if cut {
+        defs.push("CUT_CASE=1");
+    }
+    let mut rom = rombuild::diagnostic(repo, "examples/museum/museum.s", &defs, MARKER)?;
     let program = rom
         .get_mut(..sfc::LOROM_HEADER)
         .ok_or("truncated museum ROM")?;
@@ -31,6 +37,7 @@ fn image(repo: &Path) -> Result<Vec<u8>, String> {
         .copy_from_slice(&assets);
     sfc::fix_lorom_checksum(&mut rom)?;
     sfc::preflight(&rom)?;
+    sfc::BoardProfile::Museum.verify(&rom)?;
     Ok(rom)
 }
 
@@ -42,7 +49,7 @@ pub(crate) fn build(repo: &Path, args: &[String]) -> Result<String, String> {
     if args.iter().any(|s| s == "--model-on") {
         return Err("the ferry chest uses the authored curator".into());
     }
-    let rom = image(repo)?;
+    let rom = image(repo, false)?;
     if !args.iter().any(|s| s == "--dry-run") {
         rombuild::publish_file(&out, &rom, args.iter().any(|s| s == "--force"))?;
     }
@@ -63,13 +70,17 @@ const X: u16 = 1 << 9;
 
 fn replay(core: &Path, rom: &[u8], keys: &[u16]) -> Result<emu::EmuRun, String> {
     emu::drive_pad(core, rom, None, 24 + keys.len() as u32 * 9, |frame| {
-        frame
-            .checked_sub(16)
-            .filter(|i| i % 9 < 3)
-            .and_then(|i| keys.get(i as usize / 9))
-            .copied()
-            .unwrap_or(0)
+        buttons(keys, frame)
     })
+}
+
+fn buttons(keys: &[u16], frame: u32) -> u16 {
+    frame
+        .checked_sub(16)
+        .filter(|i| i % 9 < 3)
+        .and_then(|i| keys.get(i as usize / 9))
+        .copied()
+        .unwrap_or(0)
 }
 
 // Check every pixel of the selected exhibit or hall separately from HUD text.
@@ -91,7 +102,11 @@ fn verify(
     if (frame.width, frame.height) != (256, 224) {
         return Err("wrong museum framebuffer dimensions".into());
     }
-    let plate = art::Plate::make(if view == 0 || view == 4 { pick } else { pick + 3 });
+    let plate = art::Plate::make(if view == 0 || view == 4 {
+        pick
+    } else {
+        pick + 3
+    });
     for (pixel, index) in frame.rgb.iter().zip(plate.0) {
         for (&actual, level) in pixel.iter().zip(art::COLORS[usize::from(index)]) {
             if actual.abs_diff((level * 255 / 31) as u8) > 8 {
@@ -128,7 +143,7 @@ fn verify(
                     "BELL AND KEY SHARE TWIN CUTS",
                 ][usize::from(note)],
             ),
-            (24, "X CURATOR     Y FILE CLAIM"),
+            (24, "X AUTHORED NOTE  Y FILE CLAIM"),
             (26, "B RETURN TO HALL"),
         ],
         2 => vec![
@@ -159,7 +174,7 @@ fn verify(
 
 pub(crate) fn check(repo: &Path, args: &[String]) -> Result<String, String> {
     let core = flag_path(args, "--core").ok_or("museum-check needs --core")?;
-    let rom = image(repo)?;
+    let rom = image(repo, false)?;
     let play = |keys: &[u16], pick, seen, view, note| {
         verify(&replay(&core, &rom, keys)?, pick, seen, view, note)
     };
@@ -180,11 +195,12 @@ pub(crate) fn check(repo: &Path, args: &[String]) -> Result<String, String> {
     play(&[RIGHT, A, Y, B, RIGHT, A, X], 2, 6, 1, 3)?;
     play(&[RIGHT, A, Y, B, RIGHT, A, X, B], 2, 6, 0, 0)?;
     play(&[LEFT, A, Y, START], 0, 0, 0, 0)?;
+    file::check(repo, &core, &rom)?;
     if let Some(out) = flag_path(args, "--capture") {
         scene_tiles::publish_capture(&hall, &out)?;
     }
     Ok(format!(
-        "The Ferry Chest: three exhibit plates and clues, both rejected claims, unique winning claim, inspected-pair curator and reset passed. Stock ROM {}",
+        "The Ferry Chest: three exhibit plates and clues, both rejected claims, unique winning claim, inspected-pair curator, reset and case-file recovery after every native byte store passed. Stock ROM {}",
         sfc::sha256_hex(&rom)
     ))
 }

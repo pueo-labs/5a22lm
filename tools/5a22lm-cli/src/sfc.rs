@@ -271,6 +271,7 @@ pub enum BoardProfile {
     Midnight(MidnightBoard),
     PictureLetters,
     VanishingAct,
+    Museum,
 }
 
 const SAVE_LAYOUT: usize = 0x7f90;
@@ -282,6 +283,7 @@ impl BoardProfile {
                 midnight_board(rom, board)?;
                 return Ok("Midnight Signal board matches the selected profile with 32 KiB battery SRAM".into());
             }
+            Self::Museum => ("The Ferry Chest", b"THE FERRY CHEST      ", 3, 1, 8, 8, &[0][..]),
             Self::PictureLetters => ("Picture Letters", b"PICTURE LETTERS      ", 1, 1, 1024, 781, &[0][..]),
             Self::VanishingAct => ("The Vanishing Act", b"THE VANISHING ACT    ", 2, 3, 8, 6, &[0, 16, 32][..]),
         };
@@ -867,6 +869,7 @@ mod tests {
     #[test]
     fn game_boards_check_rechecksummed_substitutions_and_legacy_images() {
         for (profile, title, kind, ram_size, stride, used, starts) in [
+            (BoardProfile::Museum, b"THE FERRY CHEST      ", 3, 1, 8u16, 8u16, &[0u16][..]),
             (BoardProfile::PictureLetters, b"PICTURE LETTERS      ", 1, 1, 1024u16, 781u16, &[0u16][..]),
             (BoardProfile::VanishingAct, b"THE VANISHING ACT    ", 2, 3, 8, 6, &[0, 16, 32][..]),
         ] {
