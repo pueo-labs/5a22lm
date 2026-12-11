@@ -1,6 +1,6 @@
 //! Offline design briefs for the known sibling examples.
 use crate::{rombuild, sfc};
-use std::path::Path;
+use std::{fs, path::Path};
 
 struct Brief {
     game: &'static str,
@@ -11,6 +11,36 @@ struct Brief {
 }
 
 const BRIEFS: &[Brief] = &[
+    Brief {
+        game: "game_image", wrapper: "rom.s",
+        interaction: "Take the field glass to the alley and the twilight sky, then develop both prints for the field book.",
+        scene: "Redraw the brass sight in 4bpp around a separate picture tilemap. Keep the last developed print visible until the new tiles and palette are ready for VBlank.",
+        replay: "Develop the alley, start the sky, cancel, then finish it. Check the first print survives cancellation and the survey count advances exactly once for each site.",
+    },
+    Brief {
+        game: "game_speech", wrapper: "rom.s",
+        interaction: "Send a fishing boat's call and see the pier keeper light the beacon when the call finishes.",
+        scene: "Draw a dusk pier behind the boat in Mode 1. Send bounded phoneme cues to original SPC700 code and animate the beacon from the acknowledged completion.",
+        replay: "Switch calls, cut one with B, then transmit the complete second call. Compare spoken cue order, captured PCM and the first visible beacon against the cancelled route.",
+    },
+    Brief {
+        game: "imagine", wrapper: "rom.s",
+        interaction: "Type a short picture idea, develop it, then remix or repeat the same seed.",
+        scene: "Redraw a print workshop with a 4bpp paper surface, a legible keyboard and separate SNES ink ramps. Let the drawing model fill a bounded tile buffer.",
+        replay: "Type one familiar and one held-out subject. Compare repeat-seed pixels, remix, cancel mid-draw and restore the draft. Keep recognizability a separate player judgement.",
+    },
+    Brief {
+        game: "tin_roof", wrapper: "rom.s",
+        interaction: "Read the wind, cover a rooftop lane with a doubles partner and return the shuttle in a race to five.",
+        scene: "Redraw the sunset roofs in Mode 1, with a legible foreground wind pennant and contrasting OBJ silhouettes for the shuttle and both partners.",
+        replay: "Play the same launch and wind with the learned partner and the rules partner. Check the receiving lane, block, score and restart while ordinary movement and shot timing stay responsive.",
+    },
+    Brief {
+        game: "voice_booth", wrapper: "rom.s",
+        interaction: "Type a line for Pip, hear its local electronic voice and watch the radio portrait speak.",
+        scene: "Redraw the desk radio in 4bpp and drive a small set of mouth poses from the speech cues actually acknowledged by the SPC700.",
+        replay: "Speak a familiar and an unfamiliar word, compare displayed mouth events with phone order and captured PCM, then stop and start a different line.",
+    },
     Brief {
         game: "notice_board",
         wrapper: "rom_notice_sxrom.s",
@@ -110,23 +140,24 @@ pub(crate) fn write(source: &Path, output: &Path) -> Result<String, String> {
         .file_name()
         .and_then(|s| s.to_str())
         .ok_or("expected sibling example directory")?;
-    let brief = BRIEFS
-        .iter()
-        .find(|b| b.game == key)
-        .ok_or("unrecognized sibling example; expected a named game under examples")?;
-    // Second Shift shares Pulse Deck's transport. Its local wrapper and
-    // producer modules identify the variant without following assembler includes.
-    let mut local_inputs = if key == "second_shift" {
-        vec![
-            brief.wrapper.to_owned(),
-            "producer.inc".into(),
-            "producer_head.inc".into(),
-            "floor_chr.inc".into(),
-        ]
-    } else {
-        vec![format!("{key}.inc")]
+    let brief = BRIEFS.iter().find(|b| b.game == key).ok_or_else(|| {
+        format!("unrecognized sibling example {key:?}; expected a named game under examples")
+    })?;
+    let includes: &[&str] = match key {
+        "game_image" => &["field_notes.inc", "notebook_art.inc"],
+        "game_speech" => &["caller.inc", "harbor.inc"],
+        "imagine" => &["decoder.inc"],
+        "second_shift" => &["producer.inc", "producer_head.inc", "floor_chr.inc"],
+        "tin_roof" => &["rally.inc", "actors.inc", "skyline.inc"],
+        "voice_booth" => &["voice.inc", "art.inc", "sounds.inc"],
+        _ => &[],
     };
-    if key != "second_shift" {
+    let mut local_inputs = Vec::new();
+    if !includes.is_empty() {
+        local_inputs.push(brief.wrapper.to_owned());
+        local_inputs.extend(includes.iter().map(|name| (*name).to_owned()));
+    } else {
+        local_inputs.push(format!("{key}.inc"));
         // Older single-include exports remain usable. A present but unreadable
         // or dangling wrapper must still fail rather than silently disappear.
         match source.join(brief.wrapper).symlink_metadata() {
@@ -160,6 +191,66 @@ pub(crate) fn write(source: &Path, output: &Path) -> Result<String, String> {
     rombuild::publish_file(output, plan.as_bytes(), false)?;
     Ok(format!(
         "Wrote the {key} design brief to {}",
+        output.display()
+    ))
+}
+
+/// Record the entire staged library in one publication. The inventory
+/// is independent of the built-in briefs, so a new title cannot disappear.
+pub(crate) fn library(source: &Path, output: &Path) -> Result<String, String> {
+    let source = source.canonicalize().map_err(|e| e.to_string())?;
+    let parent = output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    if parent
+        .canonicalize()
+        .map_err(|e| e.to_string())?
+        .starts_with(&source)
+    {
+        return Err("put the generated plan library outside the sibling examples directory".into());
+    }
+    let mut games = Vec::new();
+    for entry in fs::read_dir(&source).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let ty = entry.file_type().map_err(|e| e.to_string())?;
+        if ty.is_symlink() {
+            return Err(format!(
+                "symlink in sibling inventory: {}",
+                entry.path().display()
+            ));
+        }
+        if ty.is_dir() {
+            games.push(entry.path());
+        }
+    }
+    if games.is_empty() {
+        return Err("no game directories in the sibling library".into());
+    }
+    games.sort();
+    crate::maker::publish_receipt(output, |staged| {
+        let mut index = String::from(
+            "# SNES follow-on plans\n\n| Staged NES game | Plan SHA-256 |\n| --- | --- |\n",
+        );
+        for game in &games {
+            let name = game
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or("non-UTF-8 game directory")?;
+            let file = format!("{name}.md");
+            let plan = staged.join(&file);
+            write(game, &plan)?;
+            let bytes = sfc::read_capped(&plan, 64 * 1024)?;
+            index.push_str(&format!(
+                "| [{name}]({file}) | `{}` |\n",
+                sfc::sha256_hex(&bytes)
+            ));
+        }
+        rombuild::publish_file(&staged.join("index.md"), index.as_bytes(), false)
+    })?;
+    Ok(format!(
+        "Published {} SNES follow-on plans to {}",
+        games.len(),
         output.display()
     ))
 }
@@ -207,6 +298,48 @@ mod tests {
         let updated = fs::read_to_string(next).unwrap();
         assert!(updated.contains(&sfc::sha256_hex(b"edited hook")));
         assert!(!updated.contains(&sfc::sha256_hex(b"producer.inc")));
+    }
+
+    #[test]
+    fn complete_library_includes_new_titles_and_refuses_partial_publication() {
+        let scratch = Scratch::new("lineage-library").unwrap();
+        let examples = scratch.path().join("examples");
+        for (game, files) in [
+            ("museum", &["museum.inc"][..]),
+            ("game_speech", &["rom.s", "caller.inc", "harbor.inc"][..]),
+        ] {
+            let folder = examples.join(game);
+            fs::create_dir_all(&folder).unwrap();
+            for file in files {
+                fs::write(folder.join(file), format!("{game} {file}")).unwrap();
+            }
+        }
+        let output = scratch.path().join("first");
+        library(&examples, &output).unwrap();
+        let index = fs::read_to_string(output.join("index.md")).unwrap();
+        let plans: Vec<_> = index
+            .lines()
+            .filter(|line| line.starts_with("| ["))
+            .collect();
+        assert_eq!(plans.len(), 2);
+        for (row, game) in plans.iter().zip(["game_speech", "museum"]) {
+            let plan = fs::read(output.join(format!("{game}.md"))).unwrap();
+            assert!(
+                row.contains(&format!("[{game}]({game}.md)"))
+                    && row.contains(&sfc::sha256_hex(&plan))
+            );
+        }
+        let existing = output.join("museum.md");
+        let original = fs::read(&existing).unwrap();
+        assert!(library(&examples, &output).is_err());
+        assert_eq!(fs::read(existing).unwrap(), original);
+        fs::create_dir(examples.join("new_untested_cart")).unwrap();
+        let next = scratch.path().join("second");
+        assert!(library(&examples, &next)
+            .unwrap_err()
+            .contains("new_untested_cart"));
+        assert!(!next.exists());
+        assert!(library(&examples, &examples.join("out")).is_err());
     }
 
     #[cfg(unix)]

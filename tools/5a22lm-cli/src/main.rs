@@ -730,6 +730,7 @@ VERBS:
   phrase-check [--core <libretro.so>]
   phrase-study [--core <libretro.so>] [--model <path>] [--tokenizer <path>]
   tile-spans --setup <clocks> --cell <clocks> --dirty <sorted cells in one row>
+  game-maker lineage --library <sibling examples directory> --out <new plan directory>
   game-maker lineage --source <sibling game directory> --out <new plan file>
   game-maker scaffold --project <new-directory>
   game-maker self-test --core <libretro.so>

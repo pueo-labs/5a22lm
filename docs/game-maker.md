@@ -49,9 +49,14 @@ Point the CLI at a named game directory in a staged Tokens4NES checkout. Each br
 
 ```sh
 "$CLI" game-maker lineage --source ../Tokens4NES/examples/comet_dispatch --out comet-plan.md
+"$CLI" game-maker lineage --library ../Tokens4NES/examples --out current-plans
 ```
 
-The thirteen supported examples are Comet Dispatch, Intermission Club, Low Water, Museum, Notice Board, Nowhere AM, PI Harness, Prompt Painter, Pulse Deck, Second Shift, Signal Chat, Signal Voice and TURTLE. The older ricohlm checkout contains the same examples except Second Shift.
+The historical ricohlm checkout at `226f112` supplied 12 games: Comet Dispatch, Intermission Club, Low Water, Museum, Notice Board, Nowhere AM, PI Harness, Prompt Painter, Pulse Deck, Signal Chat, Signal Voice and TURTLE. The current Tokens4NES checkout at `ba0c70f` also supplied Second Shift, Dusk Field Notes (`game_image`), Harbor Signal (`game_speech`), Imagine, Tin Roof Rally and Voice Booth. Each of these six has a distinct source inventory and controller regression. For example, Harbor Signal's plan tests whether stopping a call keeps the beacon dark. The Tin Roof plan keeps shot timing and scoring under game control when switching between a learned and rules-based partner.
+
+The library command enumerates the staged directories and publishes one plan per game beside a sorted `index.md` containing each plan's digest. A new unrecognized directory, a missing required source or a symlink in the inventory stops publication. Put the plan directory outside the sibling examples so a second run sees the original source tree. Each plan uses the common stock hardware contract and a title-specific redraw and regression. Compare complete libraries with `diff -r first-plans repeat-plans`.
+
+On Linux, a replay under `unshare -Urn` with no external network interface or routes produced all 18 current and all 12 historical plans. A second current run reproduced every file. Their index SHA-256 values were `bcb2e81e4caad925d68523b4fc3e89104cd3309e06b5b47592e7509c74451033` and `305224140e4aa55ccc338d1f42c34932ae39e9c5fb01674483c480d9518d4dab`. In the same namespace the ordinary scaffold, an edited authored lamp passage and two Snes9x verifications ran offline. The complete receipts matched byte for byte, including the edited 32 KiB ROM `02d2da0d5488e0ce11c13edbce310b305eb7debd0a75aa572127ad94a4a5331f`. Namespaces are a way to test network isolation on Linux. Running the maker normally needs only the staged tools.
 
 The planner reads each named gameplay include and the SXROM wrapper when present. Second Shift shares Pulse Deck's transport. Its plan fingerprints the local wrapper, producer, producer head and floor artwork. The list identifies the edition's local inputs. It does not fingerprint the whole sibling repository. The plan is a curated starting point. Review the listed interaction if you have edited the NES game. No assembler includes are evaluated and no ROM, save file or mapper code is imported. Each run publishes a fresh Markdown file. To preserve an earlier plan, change the output name.
 

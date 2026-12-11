@@ -139,10 +139,12 @@ fn verify_mode7_schedule(project: &Path, scratch: &Path, core: &Path) -> Result<
 
 pub(crate) fn run(args: &[String]) -> Result<String, String> {
     if args.get(1).is_some_and(|s| s == "lineage") {
-        let source =
-            flag_path(args, "--source").ok_or("expected --source <sibling game directory>")?;
-        let out = flag_path(args, "--out").ok_or("expected --out <new plan file>")?;
-        return crate::lineage::write(&source, &out);
+        let out = flag_path(args, "--out").ok_or("expected --out <new plan file or directory>")?;
+        return match (flag_path(args,"--source"),flag_path(args,"--library")) {
+            (Some(source),None) => crate::lineage::write(&source,&out),
+            (None,Some(library)) => crate::lineage::library(&library,&out),
+            _ => Err("choose exactly one of --source <game> or --library <examples>".into()),
+        };
     }
     if args.get(1).is_some_and(|s| s == "self-test") {
         let core = flag_path(args, "--core").ok_or("expected --core <libretro library>")?;
