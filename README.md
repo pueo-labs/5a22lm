@@ -23,6 +23,8 @@ cli=tools/5a22lm-cli/target/release/5a22lm-cli
 
 Open `build/midnight.sfc` in a SNES emulator. **A** takes the watch. Choose the voice stamp or the service pulses with the D-pad, then press **A** to inspect it. **X** plays the archived message. File a correction or keep the original entry. **Select** at the title reads the last four filings. On a live cartridge, filing a completed radio reply also saves its token IDs. Open Past Nights after a reboot to read the line again. Add `--language ja` to build `build/midnight-ja.sfc`.
 
+On a later night, press **X** before choosing a clue. The day watch calls back about what you filed. [Four possible callbacks](docs/verification.md#returning-the-day-watchs-call)
+
 ### Put the live receiver on the same cartridge
 
 Place `stories260K.bin` and `tok512.bin` in `models/`. The builder verifies both inputs against their pinned SHA-256 digests. [Upstream model and tokenizer](https://huggingface.co/karpathy/tinyllamas/tree/main/stories260K)

@@ -466,3 +466,9 @@ The host integer study holds the checkpoint, temperature, top two candidates, 24
 | The bell rang | 8 | 55 | 3 | 0 |
 
 The most frequent continuations of the two alternative prompts were `DRAWINGS. SHE` and `DOWN THE FLOOR`. They illustrate why counting distinct replies alone is a poor selection rule for the lighthouse scene. The playable cartridge retains the eight-token budget and its original prompt. The longer budgets and other prompts are host experiments.
+
+### Returning the day watch's call
+
+On a later night, press X at the clue selection screen to answer the day watch. Which call arrives depends on the clue and ending of the newest valid filing. A corrected voice stamp moves the date on the chart. Keeping the same voice raw gives Mira a chance to identify the watchkeeper. The pulse endings return different reports about the cleared channel and the breath on the tape. B leaves the call, and either investigation remains available.
+
+The English and Japanese Snes9x controller replays filed each of the four endings, cold-booted the same battery, checked the two rendered lines and backed out. They compared all 32768 battery bytes before and after the call. The standalone tape, the live build and its switchable archive route use the same journal fields as earlier cartridges. A separate replay corrupted the newest slot and got the preceding call, then corrupted both and found no call. Run `midnight-check --model-on --fastrom --core <libretro.so>` or add `--language ja`. English FastROM SHA-256 is `022e5967b66ff7d72f8ade85a08de9af0b999427df73ae5bb1ef1692641815bc`. Japanese FastROM is `946f8835a9c381d3f17ed5be3fcb8c2502c1a7161c4835074ac89dc377df70d6`.

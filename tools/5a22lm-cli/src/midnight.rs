@@ -484,6 +484,35 @@ pub(crate) fn verify(repo: &Path, core: &Path, language: Language, capture: Opti
     ))
 }
 
+// Reading the day crew's reply is optional and must leave the entire save intact.
+fn verify_callback(core: &Path, rom: &[u8], language: Language, saved: &[u8], entry: Option<u8>, tape_mode: bool) -> Result<(), String> {
+    const CALLS: [[&str; 2]; 4] = [
+        ["WE MOVED THE DATE ON THE CHART", "THAT VOICE IS FROM LAST WINTER"],
+        ["WE MARKED THE CHANNEL AS TAPE", "THE NIGHT BOAT CAN USE IT NOW"],
+        ["WE PLAYED THE VOICE FOR MIRA", "SHE KNEW WHO WAS ON WATCH"],
+        ["WE RAN YOUR TAPE AT HALF SPEED", "A BREATH AFTER THE THIRD PULSE"],
+    ];
+    let hint = if entry.is_some() { "X  ANSWER THE DAY WATCH" } else { "" };
+    let answer = entry.map_or(["", ""], |code| CALLS[usize::from(code)]);
+    for (at, [top, bottom]) in [(20, ["", hint]), (40, answer), (70, ["", hint])] {
+        let mut battery = saved.to_vec();
+        let run = crate::emu::drive_battery(core, rom, at, |f| match f {
+            3..=7 if tape_mode => 1 << 1,
+            10..=14 | 58..=62 => 1 << 8,
+            26..=38 => 1 << 9,
+            48..=52 => 1,
+            _ => 0,
+        }, &mut battery)?;
+        if battery != saved || run.wram[0x1540..0x1546] != [1, 0, 0, 0, 0, 0] {
+            return Err(format!("day-watch callback changed the filing or current investigation at frame {at}"));
+        }
+        let screen = crate::emu::crop_black(run.frame.as_ref().ok_or("missing next-night watch")?);
+        language.check(&screen, 19, top)?;
+        language.check(&screen, 20, bottom)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn verify_battery(
     core: &Path,
     rom: &[u8],
@@ -505,6 +534,7 @@ pub(crate) fn verify_battery(
         })
         .transpose()?;
     let mut save = vec![0xff; 32768];
+    verify_callback(core, rom, language, &save, None, false)?;
     let read = |snapshot: &[u8], rows: &[&str]| -> Result<(), String> {
         let mut battery = snapshot.to_vec();
         let run = crate::emu::drive_battery(
@@ -534,6 +564,12 @@ pub(crate) fn verify_battery(
     save.copy_from_slice(&before);
     crate::emu::drive_battery(core, rom, 145, replay, &mut save)?;
     read(&save, &[second, first])?;
+    verify_callback(core, rom, language, &save, Some(2), false)?;
+    let mut damaged = save.clone();
+    damaged[16] ^= 1;
+    verify_callback(core, rom, language, &damaged, Some(1), false)?;
+    damaged[0] ^= 1;
+    verify_callback(core, rom, language, &damaged, None, false)?;
     if save[32..] != before[32..] || save[..16] != once[..16] {
         return Err("filing touched bytes outside the destination slot".into());
     }
@@ -797,6 +833,7 @@ pub(crate) fn verify_filing_routes(repo: &Path, core: &Path, live: &[u8], langua
             if !live_mode && std::ptr::eq(rom, live) && filed.wram[0x33c0] != 0 {
                 return Err("archive mode started the live receiver".into());
             }
+            verify_callback(core, rom, language, &battery, Some(clue | pick << 1), !live_mode && std::ptr::eq(rom, live))?;
             if let Some(expected) = &saved {
                 if expected != &battery {
                     return Err("filed battery image differs between editions or receiver modes".into());

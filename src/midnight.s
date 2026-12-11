@@ -196,6 +196,17 @@ input_loop:
     bit #$0040
     beq @ordinary
     ldx a:PAGE
+    cpx #1
+    bne :+
+    jsr load_log
+    lda a:LOG_COUNT
+    beq @callback_idle
+    lda #1
+    sta a:ARCHIVE
+    jmp @paint
+@callback_idle:
+    jmp @idle
+:
     cpx #2
     bne @ordinary
 .ifdef LIVE_NIGHT
@@ -350,6 +361,23 @@ poll_watch = reset::input_loop
     ldy #pulse
     bra @line
 @upload:
+    lda a:PAGE
+    cmp #1
+    bne @other_page
+    jsr load_log
+    lda a:LOG_COUNT
+    beq @other_page
+    ldy #callback_hint
+    lda a:ARCHIVE
+    beq @show_call
+    lda a:LOG_ENTRIES
+    and #3
+    asl a
+    tax
+    ldy callbacks,x
+@show_call:
+    jmp @line
+@other_page:
 .ifdef LIVE_NIGHT
     lda a:PAGE
     bne @entry_audio
@@ -439,6 +467,26 @@ watch:
     line 24,4,"COUNT THE SERVICE PULSES"
     line 26,2,"PAD  TUNE    A  LOG    B  BACK"
     .word 0
+callback_hint:
+    line 20,2,"X  ANSWER THE DAY WATCH"
+    .word $fffe
+callbacks: .word date_changed, channel_clear, voice_named, tape_slowed
+date_changed:
+    line 19,2,"WE MOVED THE DATE ON THE CHART"
+    line 20,2,"THAT VOICE IS FROM LAST WINTER"
+    .word $fffe
+channel_clear:
+    line 19,2,"WE MARKED THE CHANNEL AS TAPE"
+    line 20,2,"THE NIGHT BOAT CAN USE IT NOW"
+    .word $fffe
+voice_named:
+    line 19,2,"WE PLAYED THE VOICE FOR MIRA"
+    line 20,2,"SHE KNEW WHO WAS ON WATCH"
+    .word $fffe
+tape_slowed:
+    line 19,2,"WE RAN YOUR TAPE AT HALF SPEED"
+    line 20,2,"A BREATH AFTER THE THIRD PULSE"
+    .word $fffe
 entry:
     line 16,2,"WATCH LOG"
     line 22,4,"FILE A CORRECTION"
