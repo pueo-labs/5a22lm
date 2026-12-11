@@ -170,28 +170,28 @@ TEXT = $0800                  ; BG3 rows 20 to 27
 OAMSH = $0a00
 BG1SH = $1000
 BG2SH = $1800
-SOLVE = $2000                 ; solver scratch
-TIE = $2000                   ; 160 words
-INREG = $2140
-ATTEMPTS = $21e0
-COUNTS = $2280
-DBUILT = $2320
-HIST = $23c0                  ; 40 bytes
-REGION = $2400                ; 160 bytes
-REGLEN = $24a0
-CHOSEN = $24b0                ; bucket indices
-NCHOSEN = $24ce
-PEERS = $24d0
-STATE = $3000
-G0 = $3000
-G1 = $3140
-OBJS = $3280
-DETS = $3300
-NOBJ = $3340
-NDET = $3341
-BLOCKOUT = $3342
-MATS = $3400
-SURF = $3e00
+SOLVE = $c000                 ; solver scratch
+TIE = $c000                   ; 160 words
+INREG = $c140
+ATTEMPTS = $c1e0
+COUNTS = $c280
+DBUILT = $c320
+HIST = $c3c0                  ; 40 bytes
+REGION = $c400                ; 160 bytes
+REGLEN = $c4a0
+CHOSEN = $c4b0                ; bucket indices
+NCHOSEN = $c4ce
+PEERS = $c4d0
+STATE = $d000
+G0 = $d000
+G1 = $d140
+OBJS = $d280
+DETS = $d300
+NOBJ = $d340
+NDET = $d341
+BLOCKOUT = $d342
+MATS = $d400
+SURF = $de00
 STATE_LEN = $0ec0
 HASH_LEN = $0344
 SAVEA = $4000
@@ -785,7 +785,7 @@ nmi_dma:
 
 .segment "HEADER"
 .byte "SCENE COMPOSER       "
-.byte $20,0,ROM_SIZE_BYTE,0,1,0,0
+.byte $20,0,8,0,1,0,0             ; 256 KiB, checked by the CLI
 .word 0,0
 .segment "VECTORS"
 .word 0,0,rti_stub,rti_stub,rti_stub,nmi,0,rti_stub

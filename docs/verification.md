@@ -753,7 +753,7 @@ The screen shows the current step on a caption line, a timer in seconds and tent
 
 Run `composer-check --core <libretro.so>`. For each caption the check presses Down and A on the menu, waits for the done flag and compares the cartridge with the integer reference in `composer_ref.rs`. It compares the sixteen-byte log of every step, including its state hash, the final 3776-byte state, the BG1, BG2 and BG3 maps and CGRAM read back from the PPU, and OAM. Add `--frames <dir>` for the final frames and `--sequence <dir>` for a frame every half second of one build.
 
-Both cores matched the reference byte for byte on all eight captions with ROM SHA-256 `4498a6df308edfd5772b648ea11d413a5e0c2852efa73e4992f0ee93873c967d`. Snes9x and Mesen-S needed the same number of fields. The final frames are identical at 5-bit color depth.
+Both cores matched the reference byte for byte on all eight captions with ROM SHA-256 `f6914ea864d06dcc7c5f66213af25466695bd79719a7c3a13fecf1cf315bdddb`. Snes9x and Mesen-S needed the same number of fields. The final frames are identical at 5-bit color depth.
 
 | Caption | Score | Steps | Fields from A to the final panel | Seconds at 60.0988 Hz |
 | --- | ---: | ---: | ---: | ---: |

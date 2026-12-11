@@ -859,7 +859,7 @@ The Scene Composer cartridge has no language model. Its ROM tables are written b
 - **Critic.** Penalties are bytes capped at 255. The score is `max(0, 100 - sum / 4)`. BALANCE sums opaque pixel counts divided by four in 16-bit words that are allowed to wrap. The ratio is `|l - r| * 100 / max(l + r, 1)` in 32 bits. At most ten revise passes run.
 - **Timer.** Each field adds 10905 to a 16-bit accumulator, and each carry adds one tenth to four BCD tile digits. At 60.0988 fields per second that is 10.0003 tenths per second, an error of 0.003 percent. The display counts emulator fields, not hardware time.
 - **Sky.** Each time of day has a 192-byte palette block. The HDMA sky table follows the 128 colour bytes as five-byte entries `(count, 0, 0, lo, hi)` for channel 7, mode 3, writing `$2121`. Counts stay below 128, and the table is zero-terminated within its 64-byte slot.
-- **Memory.** The working state is 3776 bytes at `$7E:3000`, with two 3776-byte save slots for the critic. The hashed prefix is 836 bytes. Solver scratch and candidate lists live between `$7E:2000` and `$7E:9FFF`. The PPU readback uses `$7E:A000` to `$7E:BC1F`.
+- **Memory.** The working state is 3776 bytes at `$7E:D000`, with two 3776-byte save slots at `$7E:4000` and `$7E:5000` for the critic. The hashed prefix is 836 bytes. Domains and candidate lists use `$7E:6000` to `$7E:9FFF` and solver scratch starts at `$7E:C000`. The PPU readback uses `$7E:A000` to `$7E:BC1F`. No buffer sits at an address that a SA-1 or Super FX register uses in bank zero.
 
 ## Native picture decoder
 
