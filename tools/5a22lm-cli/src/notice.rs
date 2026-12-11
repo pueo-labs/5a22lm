@@ -203,7 +203,8 @@ pub(crate) fn verify(repo: &Path, core: &Path, capture: Option<&Path>) -> Result
     let receipt = verify_image(repo, core, &captures, &rom)?;
     let banked = board_image(repo, &["BANKED_POST"])?;
     let moved = emu::drive(core, &banked, None, 48, false, Some(buttons))?;
-    if moved.wram[0x1780] != 255 || moved.wram[0x11780] != 1 || moved.wram[0x1214] != 0x7f {
+    let wram = moved.wram_prefix(0x11781)?;
+    if wram[0x1780] != 255 || wram[0x11780] != 1 || wram[0x1214] != 0x7f {
         return Err("banked notice source was not relocated".into());
     }
     let picture = emu::crop_black(moved.frame.as_ref().ok_or("missing banked posting")?);
@@ -269,7 +270,8 @@ fn verify_pad_mix(core: &Path, rom: &[u8], captions: &[&str]) -> Result<(), Stri
         let run = emu::drive_pad(core, rom, None, frame, |f| replay_press(&presses, f))?;
         let image = emu::crop_black(run.frame.as_ref().ok_or("missing mixed pad screen")?);
         let context = |why: String| format!("notice pad seed {SEED:04X}, frame {frame}, mask {mask:03X}: {why}");
-        if run.wram[0x1242] != seen || run.wram[0x1248] != u8::from(filed) {
+        let wram = run.wram_prefix(0x1249)?;
+        if wram[0x1242] != seen || wram[0x1248] != u8::from(filed) {
             return Err(context("wrong evidence or ending".into()));
         }
         for (row, text) in [(19, POSTINGS[focus]), (21, if open { replies[focus] } else { captions[4] }),
@@ -309,7 +311,8 @@ fn verify_posting_graph(core: &Path, rom: &[u8], captions: &[&str]) -> Result<()
             let filed = posting == 2 && evidence == 3;
             let seen = evidence | [1, 2, 0][posting];
             let context = |why: String| format!("notice graph: evidence {evidence}, posting {posting}, frame {frame}: {why}");
-            if run.wram[0x1242] != seen || run.wram[0x1248] != u8::from(filed) {
+            let wram = run.wram_prefix(0x1249)?;
+            if wram[0x1242] != seen || wram[0x1248] != u8::from(filed) {
                 return Err(context("wrong clue bits or ending".into()));
             }
             let image = emu::crop_black(run.frame.as_ref().ok_or("missing notice graph screen")?);
@@ -360,7 +363,8 @@ pub(crate) fn verify_image(
         (100, 3, 1, [door, prompt, captions[3]]),
     ] {
         let run = emu::drive(core, rom, None, f, false, Some(buttons))?;
-        if run.wram.get(0x1242) != Some(&seen) || run.wram.get(0x1248) != Some(&filed) {
+        let wram = run.wram_prefix(if f == 7 { 0x1250 } else { 0x1380 })?;
+        if wram[0x1242] != seen || wram[0x1248] != filed {
             return Err(format!("notice route mismatch at frame {f}"));
         }
         let frame = emu::crop_black(run.frame.as_ref().ok_or("missing notice screen")?);
@@ -377,15 +381,15 @@ pub(crate) fn verify_image(
             }
         }
         peak = peak.max(bytes);
-        if run.wram[0x124c..0x124e] != bytes.to_le_bytes()
-            || run.wram[0x124e..0x1250] != peak.to_le_bytes()
+        if wram[0x124c..0x124e] != bytes.to_le_bytes()
+            || wram[0x124e..0x1250] != peak.to_le_bytes()
         {
             return Err(format!(
                 "notice frame {f} expected {bytes} DMA bytes, peak {peak}"
             ));
         }
         if f != 7 {
-            let word = |a: usize| u16::from_le_bytes([run.wram[a], run.wram[a + 1]]);
+            let word = |a: usize| u16::from_le_bytes([wram[a], wram[a + 1]]);
             let (h0, v0, h1, v1) = (word(0x1378), word(0x137a), word(0x137c), word(0x137e));
             if !(225..=260).contains(&v0)
                 || !(v0..=260).contains(&v1)

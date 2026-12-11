@@ -1,0 +1,76 @@
+name: Mesen-S cartridge verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Cold title, T0 kernels and live controller
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: stable
+      CC65_COMMIT: 555282497c3ecf8b313d87d5973093af19c35bd5
+      MESEN_COMMIT: 9e4fdeb9b336470bc96beb8765b2e79c86a2da1e
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Restore pinned assembler and emulator binaries
+        id: tools
+        uses: actions/cache@v6
+        with:
+          path: ~/.local/tokens4snes-verification
+          key: mesen-s-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.CC65_COMMIT }}-${{ env.MESEN_COMMIT }}
+
+      - name: Build assembler and emulator from their source commits
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          fetch_commit() {
+            git init -q "$3"
+            git -C "$3" fetch --depth 1 "$1" "$2"
+            git -C "$3" checkout --detach FETCH_HEAD
+            test "$(git -C "$3" rev-parse HEAD)" = "$2"
+          }
+          fetch_commit https://github.com/cc65/cc65.git "$CC65_COMMIT" "$RUNNER_TEMP/cc65"
+          fetch_commit https://github.com/libretro/Mesen-S.git "$MESEN_COMMIT" "$RUNNER_TEMP/mesen-s"
+          make -C "$RUNNER_TEMP/cc65" -j"$(nproc)" ca65 ld65
+          make -C "$RUNNER_TEMP/mesen-s/Libretro" -j"$(nproc)"
+          prefix="$HOME/.local/tokens4snes-verification"
+          install -d "$prefix/bin"
+          install -m755 "$RUNNER_TEMP/cc65/bin/"{ca65,ld65} "$prefix/bin/"
+          install -m755 "$RUNNER_TEMP/mesen-s/Libretro/mesen-s_libretro.so" "$prefix/"
+
+      - name: Compare Mesen-S cartridge output with the Rust reference
+        run: |
+          prefix="$HOME/.local/tokens4snes-verification"
+          export PATH="$prefix/bin:$PATH"
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustc --version --verbose
+          cargo --version
+          ca65 --version
+          ld65 --version
+          echo "cc65 $CC65_COMMIT, Mesen-S $MESEN_COMMIT"
+          sha256sum "$prefix/bin/"{ca65,ld65} "$prefix/mesen-s_libretro.so"
+          cargo run --locked --release --manifest-path tools/5a22lm-cli/Cargo.toml -- mesen-s-check --core "$prefix/mesen-s_libretro.so"
+
+      - name: Replay published Mesen-S screens
+        run: |
+          prefix="$HOME/.local/tokens4snes-verification"
+          export PATH="$prefix/bin:$PATH"
+          core="$prefix/mesen-s_libretro.so"
+          cli=tools/5a22lm-cli/target/release/5a22lm-cli
+          "$cli" notice-check --core "$core" --capture "$RUNNER_TEMP/notices.png"
+          "$cli" midnight-check --core "$core" --capture "$RUNNER_TEMP/cape-orion.png"
+          "$cli" midnight-check --language ja --core "$core" --capture "$RUNNER_TEMP/cape-orion-ja.png"
+          "$cli" voice-compose --core "$core" --screenshot "$RUNNER_TEMP/voice-portrait.png"
+          for name in notices cape-orion cape-orion-ja voice-portrait; do
+            cmp "$RUNNER_TEMP/$name.png" "docs/screens/$name.png"
+          done

@@ -2,6 +2,9 @@
 //! the same BRR directory entries in either order from its own timer.
 use super::{Path, block, emu, flag_path, rombuild, sfc, sound};
 
+#[path = "voice_portrait.rs"]
+mod portrait;
+
 const START: usize = 0x0200;
 const DIRECTORY: usize = 0x0300 - START;
 const LISTS: usize = DIRECTORY + 3 * 4;
@@ -26,6 +29,9 @@ fn sine(phase: usize) -> i32 {
 
 fn bank() -> Result<Vec<u8>, String> {
     let mut data = sound::assemble(include_str!("../../../src/audio/voice_units.spcasm"))?;
+    if data.len() > DIRECTORY {
+        return Err("voice program overlaps the sample directory".into());
+    }
     data.resize(LISTS, 0);
     data.extend(ORDERS);
 
@@ -101,20 +107,105 @@ fn unit(audio: &emu::AudioTrace, from: usize, to: usize, expected: usize) -> Res
     Ok(())
 }
 
+// Compare the first whole video frame showing the target pose with
+// the first mixed PCM frame crossing the same silence floor as verify_windows.
+fn transition(audio: &emu::AudioTrace, from: u32, to: u32, pose: u8) -> Result<(u32, u32), String> {
+    let display = audio
+        .views
+        .iter()
+        .find(|(frame, view)| (from..=to).contains(frame) && portrait::verify(view, pose).is_ok())
+        .map(|(frame, _)| *frame)
+        .ok_or("missing visible speech transition")?;
+    let audible = (from..=to)
+        .find(|&frame| {
+            let start = audio.ends[frame as usize - 2];
+            let end = audio.ends[frame as usize - 1];
+            let pcm = &audio.samples[start..end];
+            !pcm.is_empty()
+                && (0..2).all(|ch| {
+                    let active = pcm.iter().any(|pair| pair[ch].unsigned_abs() > 32);
+                    active == (pose != 3)
+                })
+        })
+        .ok_or("missing audible speech transition")?;
+    if display.abs_diff(audible) > 2 {
+        return Err(format!(
+            "speech transition exceeded two frames: video {display}, PCM {audible}"
+        ));
+    }
+    Ok((display, audible))
+}
+
+// Both diagnostic payloads live entirely in the program area of bank zero.
+fn fill_slot(rom: &mut [u8], marker: &[u8], data: &[u8]) -> Result<(), String> {
+    let program = rom
+        .get_mut(..sfc::LOROM_HEADER)
+        .ok_or("truncated voice cartridge")?;
+    let mut hits = program
+        .windows(marker.len())
+        .enumerate()
+        .filter(|(_, w)| *w == marker);
+    let (offset, _) = hits.next().ok_or("missing voice cartridge slot")?;
+    if hits.next().is_some() {
+        return Err("duplicate voice cartridge slot".into());
+    }
+    let slot = program
+        .get_mut(offset + marker.len()..)
+        .and_then(|rest| rest.get_mut(..data.len()))
+        .ok_or("voice cartridge slot crosses the header")?;
+    slot.copy_from_slice(data);
+    Ok(())
+}
+
 pub(crate) fn compose(repo: &Path, args: &[String]) -> Result<String, String> {
     let core = flag_path(args, "--core").ok_or("voice-compose needs --core")?;
     let data = bank()?;
     let define = format!("APU_IMAGE_BYTES={}", data.len());
-    let mut rom = rombuild::diagnostic(repo, "bench_sound.s", &[&define], MARKER)?;
-    let start = rom
-        .windows(MARKER.len())
-        .position(|w| w == MARKER)
-        .ok_or("missing voice upload slot")?
-        + MARKER.len();
-    rom[start..start + data.len()].copy_from_slice(&data);
+    let (art, tile_bytes) = portrait::art();
+    let tiles = format!("PORTRAIT_BYTES={tile_bytes}");
+    let mut rom = rombuild::diagnostic(
+        repo,
+        "bench_sound.s",
+        &[&define, &tiles, "VOICE_PORTRAIT=1"],
+        MARKER,
+    )?;
+    fill_slot(&mut rom, portrait::MARKER, &art)?;
+    fill_slot(&mut rom, MARKER, &data)?;
     sfc::fix_lorom_checksum(&mut rom)?;
     sfc::preflight(&rom)?;
-    let (run, audio) = emu::drive_audio(&core, &rom, 300, buttons)?;
+    let poses = [
+        (49, 3),
+        (66, 0),
+        (78, 1),
+        (93, 0),
+        (105, 2),
+        (124, 3),
+        (146, 0),
+        (158, 2),
+        (173, 0),
+        (185, 1),
+        (204, 3),
+        (235, 1),
+        (245, 3),
+    ];
+    let mut frames = poses.map(|(frame, _)| frame).to_vec();
+    frames.extend(60..=65);
+    frames.extend(237..=244);
+    frames.sort_unstable();
+    let (run, audio) = emu::drive_audio_views(&core, &rom, 300, buttons, &frames)?;
+    if !audio.views.iter().map(|(actual, _)| actual).eq(&frames) {
+        return Err("incomplete portrait trace".into());
+    }
+    let mut screenshot = None;
+    for &(frame, pose) in &poses {
+        let view = &audio.views[frames.binary_search(&frame).expect("requested video frame")].1;
+        let view = portrait::verify(view, pose).map_err(|e| format!("frame {frame}: {e}"))?;
+        if frame == 78 {
+            screenshot = Some(view);
+        }
+    }
+    let (on_screen, on_audio) = transition(&audio, 60, 65, 0)?;
+    let (off_screen, off_audio) = transition(&audio, 237, 244, 3)?;
     let epoch = (data.len() as u8).wrapping_add(1).wrapping_add(4);
     if run.wram.get(0x14..0x18) != Some(&[0xa5, epoch, epoch, 0]) {
         return Err("voice driver did not acknowledge both orders, replay and mute".into());
@@ -130,6 +221,9 @@ pub(crate) fn compose(repo: &Path, args: &[String]) -> Result<String, String> {
         &audio,
         &[(40, 56, 0), (119, 135, 0), (199, 215, 0), (242, 295, 0)],
     )?;
+    if let (Some(view), Some(path)) = (screenshot, flag_path(args, "--screenshot")) {
+        crate::scene_tiles::publish_capture(&view, &path)?;
+    }
     if let Some(path) = flag_path(args, "--capture") {
         sound::publish_wav(&audio, &path)?;
     }
@@ -137,7 +231,7 @@ pub(crate) fn compose(repo: &Path, args: &[String]) -> Result<String, String> {
         rombuild::publish_file(&path, &rom, false)?;
     }
     Ok(format!(
-        "Three shared BRR units (108 bytes), {} bytes uploaded. Both stereo orders M-AH M-OO and M-OO M-AH, automatic key-off and interrupted replay passed. ROM {}",
+        "Three shared BRR units (108 bytes), {} bytes uploaded. Both stereo orders M-AH M-OO and M-OO M-AH, automatic key-off, interrupted replay and 13 portrait checkpoints passed. Visible/PCM onset frames {on_screen}/{on_audio}, interrupted close/silence frames {off_screen}/{off_audio}. ROM {}",
         data.len(),
         sfc::sha256_hex(&rom)
     ))
@@ -148,11 +242,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn marker_slots_cannot_cross_header_or_choose_duplicate_markers() {
+        let mut rom = vec![0; 32768];
+        rom[sfc::LOROM_HEADER - 3..sfc::LOROM_HEADER - 1].copy_from_slice(b"XY");
+        assert!(fill_slot(&mut rom, b"XY", &[1, 2]).is_err());
+        assert_eq!(rom[sfc::LOROM_HEADER - 1], 0);
+        assert!(fill_slot(&mut rom, b"XY", &[1]).is_ok());
+        rom[..2].copy_from_slice(b"XY");
+        assert!(fill_slot(&mut rom, b"XY", &[2]).is_err());
+        assert!(fill_slot(&mut rom[..64], b"XY", &[3]).is_err());
+    }
+
+    #[test]
+    fn bank_directory_addresses_cover_three_complete_brr_loops() {
+        let data = bank().unwrap();
+        assert_eq!(START + DIRECTORY, 0x0300);
+        assert_eq!(START + LISTS, 0x030c);
+        assert_eq!(&data[LISTS..LISTS + ORDERS.len()], &ORDERS);
+        for (unit, entry) in data[DIRECTORY..LISTS].as_chunks::<4>().0.iter().enumerate() {
+            let start = usize::from(u16::from_le_bytes([entry[0], entry[1]])) - START;
+            assert_eq!(start, LISTS + ORDERS.len() + unit * 36);
+            assert_eq!(entry[..2], entry[2..]);
+            let flags: Vec<_> = data[start..start + 36]
+                .as_chunks::<9>()
+                .0
+                .iter()
+                .map(|b| b[0] & 3)
+                .collect();
+            assert_eq!(flags, [0, 0, 0, 3]);
+        }
+    }
+
+    #[test]
     fn unit_check_rejects_the_wrong_vowel_and_a_muted_channel() {
         let mut audio = emu::AudioTrace {
             sample_rate: 8000.,
             samples: (0..640).map(|i| [((sine(i * 6) * 30) as i16); 2]).collect(),
             ends: vec![0, 640],
+            ..Default::default()
         };
         assert!(unit(&audio, 1, 2, 1).is_ok());
         assert!(unit(&audio, 1, 2, 2).is_err());

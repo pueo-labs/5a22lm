@@ -217,8 +217,14 @@ store:
     argmax_case v_one, 1
     argmax_case v_all, 3
 
+    ; Independent emulator controls leave the vector directory intact.
+.ifdef T0_WRONG_CRC
+    inc a:$0400
+.endif
+.ifndef T0_MISSING_DONE
     lda #$01
     sta a:$0010
+.endif
 forever:
     bra forever
 .endproc

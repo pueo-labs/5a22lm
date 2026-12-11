@@ -91,6 +91,7 @@ fn dispatch() -> Result<(), String> {
         "pad-live" => finish("pad-live", json, emu::pad_live(&repo)),
         "tokenize" => finish("tokenize", json, tokenizer_cart::check(&repo, &args)),
         "snes9x-check" => finish("snes9x-check", json, emu::snes9x_check(&repo, &flag_path(&args, "--core").ok_or("missing --core path")?)),
+        "mesen-s-check" => finish("mesen-s-check", json, emu::mesen_s_check(&repo, &flag_path(&args, "--core").ok_or("missing --core path")?)),
         "notice-check" => {
             let core = flag_path(&args, "--core").ok_or("notice-check needs --core")?;
             finish("notice-check",json,notice::verify(&repo,&core,flag_path(&args,"--capture").as_deref()))
@@ -615,15 +616,16 @@ VERBS:
             Generate greedy tokens and compare the resident cache. --live-pad verifies two
             real controller sequences with the on-cartridge tokenizer (6 to 256 positions).
   snes9x-check --core <libretro.so> [--json]
+  mesen-s-check --core <libretro.so> [--json]
             Cold boot the title, reject a swapped title and verify scalar kernel outputs.
   picture-codebook [--shape-palettes] [--out <preview.sfc>] [--core <libretro.so>] [--capture <preview.png>] [--force]   Fit native 4bpp patches and measure held-out reconstruction.
-  voice-compose   --core <libretro.so> [--out <new.sfc>] [--capture <new.wav>]
+  voice-compose   --core <libretro.so> [--out <new.sfc>] [--capture <new.wav>] [--screenshot <new.png>]
   voice-duration  --labels <JSUT BASIC5000 lab directory> [--core <libretro.so>]
   voice-study     --pcm <mono.s16le> --rate <8000|12000|16000> [--core <libretro.so> [--capture <new.wav>]]
                   Measure a speech clip in native filter-zero BRR blocks.
   picture-study   Compare held-out original prints against retrieval and paper controls.
   console-bench --suite dialogue|inference|picture|stage|stage-policies|voice|actions|controller|saves|audio [--core <libretro.so>] [--json]
-  student-refine --out <candidate.bin> [--model <parent> --model-sha256 <hash>]
+  student-refine [--per-channel [--keep-trial]] --out <candidate.bin> [--model <parent> --model-sha256 <hash>]
   student-warmup --input <shard> --revision <dataset-commit> --sha256 <shard-hash> --out <path> [--json]
       Prepare complete TinyStories training records for a 64-token stock student.
   radio-study [--prompt <text>] [--tokens 1..32] [--model <path>] [--tokenizer <path>] [--json]

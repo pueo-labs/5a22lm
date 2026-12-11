@@ -73,6 +73,15 @@ cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- snes9x-check 
 
 The Rust frontend gives each boot an isolated directory and uses the core defaults. On frame eight it checks every active pixel against the six intended glyphs, their shadows and the field. A second valid-checksum ROM swaps the first two glyphs. It must reach the pixel mismatch. These two boots preserve ordinary power-on WRAM. The seven kernel images use explicitly cleared WRAM so the unwritten tail guards have defined values. Receipts include core and ROM SHA-256, frames, WRAM offsets and the exact bytes matched against the Rust runner. This job uses model-free vectors. The packed-model sequence receipts and D14 emulator pair have separate evidence.
 
+A second GitHub-hosted job builds the Mesen-S libretro port at commit `9e4fdeb9b336470bc96beb8765b2e79c86a2da1e` and runs the same title, seven kernel images and live controller checks. Both jobs reject an incorrect CRC in the first result word and a ROM that finishes its arithmetic but never signals completion. The Mesen-S title uses its ordinary random power-on RAM option. The scalar and controller cases select `All 0s` at boot so the unwritten result guards have defined bytes. The command checks the loaded library identity and requires exported WRAM for every kernel. Each run logs the actual built library's SHA-256. The Mesen-S job also compares the Notice Board, both Cape Orion gallery captures and the speaking portrait byte for byte. The assembly language auditor still assembles with the Rust scanner enforcing its rules. Executing an equivalent 65816 auditor remains open in #17. [Mesen-S build instructions](https://github.com/libretro/Mesen-S/blob/9e4fdeb9b336470bc96beb8765b2e79c86a2da1e/COMPILING.md) and [pinned workflow](../.github/workflows/mesen-s.yml).
+
+```sh
+git clone https://github.com/libretro/Mesen-S.git /tmp/tokens4snes-mesen-s
+git -C /tmp/tokens4snes-mesen-s checkout --detach 9e4fdeb9b336470bc96beb8765b2e79c86a2da1e
+make -C /tmp/tokens4snes-mesen-s/Libretro -j2
+"$cli" mesen-s-check --core /tmp/tokens4snes-mesen-s/Libretro/mesen-s_libretro.so
+```
+
 The controller case starts from the scripted keyboard, then polls 16 consecutive JOY1 values and reuses the 65816 keyboard composer for fresh button edges. Right, left, down and A enter `AS` from this replay. The early-read control must return stale input, even though the busy-edge witnesses were recorded. Rust independently derives the expected events from the injected controller sequence, verifies the prompt bytes, CRC and complete nametable, then checks every active framebuffer pixel including the new cursor. Both local cores finish polling at frame 20 and display the checked picture at frame 64. This is a keyboard receipt. The packed integration below uses the same composer.
 
 ## Controller to packed inference

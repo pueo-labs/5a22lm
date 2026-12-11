@@ -68,6 +68,7 @@ const MAC_RESULTS_END: usize = 0x0450;
 const RECORD_AT: [usize; 10] = [0, 8, 16, 24, 32, 40, 48, 56, 64, 72];
 
 struct HostState {
+    cold_title: bool,
     system_dir: CString,
     save_dir: CString,
     pixels: Vec<u8>,
@@ -175,6 +176,15 @@ pub struct EmuRun {
     pub frames: u32,
     pub wram: Vec<u8>,
     pub frame: Option<EmuFrame>,
+}
+
+impl EmuRun {
+    pub(crate) fn wram_prefix(&self, bytes: usize) -> Result<&[u8], String> {
+        self.wram.get(..bytes).ok_or_else(|| format!(
+            "emulator frame {} exposed {} WRAM bytes; this replay needs {bytes}",
+            self.frames, self.wram.len()
+        ))
+    }
 }
 
 /// H and V from one PPU latch. Bit 8 of each counter is the low bit of the high
@@ -1014,16 +1024,18 @@ fn exact_title(frame: &EmuFrame) -> Result<(), String> {
     Ok(())
 }
 
-/// CI uses the pinned Snes9x release with ordinary boot RAM for the title
-/// and explicitly cleared WRAM for scalar output windows and their guards.
-pub fn snes9x_check(repo: &Path, core: &Path) -> Result<String, String> {
+/// Compare the same seven model-free ROMs and live controller replay on
+/// each independent core. Title boots retain ordinary power-on memory.
+fn platform_check(repo: &Path, core: &Path, name: &'static str) -> Result<Vec<String>, String> {
     let temp = crate::scratch::Scratch::new("cold-title")?;
     let path = temp.path().join("title.sfc");
     rombuild::build_blank(repo, &path, false, false)?;
     let rom = fs::read(path).map_err(|e| e.to_string())?;
     let core_bytes = fs::read(core).map_err(|e| e.to_string())?;
     let cold = |image: &[u8]| {
-        let run = run_frames(core, image, 8, false)?;
+        let run = drive_with_budget(
+            core, image, None, Budget::ColdTitle(name), false, None::<fn(u32) -> u16>,
+        )?;
         exact_title(&run.frame.ok_or("cold boot missing frame")?)
     };
     cold(&rom)?;
@@ -1045,18 +1057,46 @@ pub fn snes9x_check(repo: &Path, core: &Path) -> Result<String, String> {
         Err(reason) if reason.starts_with("title pixel differs") => {}
         other => return Err(format!("wrong-title control: {other:?}")),
     }
+    let clear = name == "snes9x";
+    let ram = if clear { "host-cleared WRAM" } else { "mesen-s_ramstate=All 0s" };
     let mut lines = vec![format!(
-        "Snes9x core {}, default options, cold boot, ordinary WRAM, frame 8, title 5A22LM matched. ROM {}, swapped title {} rejected. Kernel cases use cleared WRAM.",
+        "{name} core {}, cold boot, ordinary WRAM, frame 8, title 5A22LM matched. ROM {}, swapped title {} rejected. Kernel cases use {ram}.",
         crate::sfc::sha256_hex(&core_bytes),
         crate::sfc::sha256_hex(&rom),
         crate::sfc::sha256_hex(&wrong)
     )];
     lines.extend(cross_kernels(
         repo,
-        &[("snes9x", core.to_str().ok_or("invalid core path")?)],
+        &[(name, core.to_str().ok_or("invalid core path")?)],
         1,
     )?);
-    lines.push(controller_check(repo, core, true)?);
+    let planted = |flag| rombuild::diagnostic(repo, "bench_t0.s", &[flag], b"5A22LM-T0KERNEL\0");
+    let wrong_crc = planted("T0_WRONG_CRC")?;
+    let corrupt = run_core(core, &wrong_crc, 0x10, 1, 8, clear)?;
+    match crate::t0::prove(&wrong_crc, &corrupt.wram) {
+        Err(reason) if reason == "t0 result 0: core $FF00, reference $FFFF" => {}
+        other => return Err(format!("wrong CRC control: {other:?}")),
+    }
+    let missing = planted("T0_MISSING_DONE")?;
+    match run_core(core, &missing, 0x10, 1, 8, clear) {
+        Err(reason) if reason.starts_with("done flag was not set after 8 frames") => {}
+        Err(reason) => return Err(format!("missing completion control: {reason}")),
+        Ok(_) => return Err("accepted T0 image without completion".into()),
+    }
+    lines.push(format!(
+        "Rejected planted CRC FF00 at $0400 in ROM {} and missing completion in ROM {}.",
+        crate::sfc::sha256_hex(&wrong_crc), crate::sfc::sha256_hex(&missing),
+    ));
+    lines.push(controller_check(repo, core, clear)?);
+    Ok(lines)
+}
+
+pub fn mesen_s_check(repo: &Path, core: &Path) -> Result<String, String> {
+    Ok(platform_check(repo, core, "mesen-s")?.join("\n"))
+}
+
+pub fn snes9x_check(repo: &Path, core: &Path) -> Result<String, String> {
+    let mut lines = platform_check(repo, core, "snes9x")?;
     lines.push(crate::projection::synthetic_terminal(repo, core)?);
     lines.push(crate::projection::synthetic_prefix(repo, core)?);
     lines.push(crate::sound::check(repo, core)?);
@@ -2090,6 +2130,7 @@ pub(crate) struct AudioTrace {
     pub sample_rate: f64,
     pub samples: Vec<[i16; 2]>,
     pub ends: Vec<usize>,
+    pub views: Vec<(u32, EmuFrame)>,
 }
 static RECORD_AUDIO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PCM: Mutex<Vec<[i16; 2]>> = Mutex::new(Vec::new());
@@ -2100,6 +2141,19 @@ pub(crate) fn drive_audio(
     frames: u32,
     buttons: fn(u32) -> u16,
 ) -> Result<(EmuRun, AudioTrace), String> {
+    drive_audio_views(core, rom, frames, buttons, &[])
+}
+
+pub(crate) fn drive_audio_views(
+    core: &Path,
+    rom: &[u8],
+    frames: u32,
+    buttons: fn(u32) -> u16,
+    checkpoints: &[u32],
+) -> Result<(EmuRun, AudioTrace), String> {
+    if checkpoints.len() > 32 || checkpoints.iter().any(|&frame| frame == 0 || frame > frames) {
+        return Err("invalid audio/video capture checkpoints".into());
+    }
     if frames > 600 {
         return Err("audio capture exceeds 600 frames".into());
     }
@@ -2108,7 +2162,7 @@ pub(crate) fn drive_audio(
         core,
         rom,
         None,
-        Budget::Audio(frames, &mut trace),
+        Budget::Audio(frames, &mut trace, checkpoints),
         false,
         Some(buttons),
     );
@@ -2116,8 +2170,9 @@ pub(crate) fn drive_audio(
 }
 
 enum Budget<'a> {
+    ColdTitle(&'static str),
     Terminal(u16, &'a mut Vec<EmuRun>),
-    Audio(u32, &'a mut AudioTrace),
+    Audio(u32, &'a mut AudioTrace, &'a [u32]),
     Battery(u32, &'a mut [u8]),
     Frames(u32),
     Sequence(u16),
@@ -2153,6 +2208,7 @@ fn drive_with_budget(
     {
         let mut host = HOST.lock().map_err(|_| "emu lock")?;
         *host = Some(HostState {
+            cold_title: matches!(budget, Budget::ColdTitle(_)),
             system_dir: system,
             save_dir: save,
             pixels: Vec::new(),
@@ -2257,6 +2313,15 @@ unsafe fn execute(
         block_extract: false,
     };
     unsafe { (loaded.fns.get_system_info)(&mut info) };
+    if let Budget::ColdTitle(expected) = budget {
+        if info.library_name.is_null() {
+            return Err("core omitted its library name".into());
+        }
+        let actual = unsafe { CStr::from_ptr(info.library_name) };
+        if !actual.to_bytes().eq_ignore_ascii_case(expected.as_bytes()) {
+            return Err(format!("expected {expected} for cold title, loaded {actual:?}"));
+        }
+    }
     let path = CString::new(rom_path.to_str().ok_or("rom path")?).map_err(|_| "rom path")?;
     let game = RetroGameInfo {
         path: path.as_ptr(),
@@ -2308,7 +2373,8 @@ fn run_loaded(
         unsafe { ptr::copy_nonoverlapping(save.as_ptr(), ptr, save.len()) };
     }
     let max_frames = match budget {
-        Budget::Battery(frames, _) | Budget::Audio(frames, _) => frames,
+        Budget::Battery(frames, _) | Budget::Audio(frames, ..) => frames,
+        Budget::ColdTitle(_) => 8,
         Budget::Frames(n) => n,
         Budget::Sequence(n) => u32::from(n) * 6 * STAGE_FRAMES,
         Budget::Terminal(n, _) => u32::from(n) * 6 * STAGE_FRAMES + 56,
@@ -2338,7 +2404,11 @@ fn run_loaded(
             }
             continue;
         }
-        if let Budget::Audio(_, trace) = &mut budget {
+        if let Budget::Audio(_, trace, checkpoints) = &mut budget {
+            if checkpoints.contains(&frames) {
+                let frame = finish(frames, Vec::new()).frame.ok_or("missing audio/video frame")?;
+                trace.views.push((frames, frame));
+            }
             trace.ends.push(PCM.lock().map_err(|_| "audio lock")?.len());
         }
         if matches!(budget, Budget::Sequence(_) | Budget::Terminal(..)) && frames.is_multiple_of(32) {
@@ -2379,7 +2449,7 @@ fn run_loaded(
             tail_log()
         ));
     }
-    if let Budget::Audio(_, trace) = &mut budget {
+    if let Budget::Audio(_, trace, _) = &mut budget {
         let mut info = RetroAvInfo::default();
         unsafe { (loaded.fns.get_av_info)(&mut info) };
         if !(8000.0..=192000.0).contains(&info.sample_rate) {
@@ -2428,7 +2498,13 @@ fn variable(data: *mut c_void) -> bool {
     }
     let key = unsafe { CStr::from_ptr(var.key) };
     let value: &'static [u8] = match key.to_bytes() {
-        b"mesen-s_ramstate" => b"All 0s\0",
+        b"mesen-s_ramstate" => {
+            if HOST.lock().ok().is_some_and(|host| host.as_ref().is_some_and(|h| h.cold_title)) {
+                b"Random Values (Default)\0"
+            } else {
+                b"All 0s\0"
+            }
+        }
         b"bsnes_entropy" => b"None\0",
         b"snes9x_randomize_memory" => b"disabled\0",
         _ => return false,
@@ -2897,6 +2973,18 @@ pub(crate) fn index_read(repo: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replay_requires_all_wram_bytes_it_reads() {
+        for needed in [0x6c, 0x1380, 0x1405, 0x11781] {
+            let mut run = EmuRun { frames: 8, wram: Vec::new(), frame: None };
+            assert!(run.wram_prefix(needed).is_err());
+            run.wram.resize(needed - 1, 0);
+            assert!(run.wram_prefix(needed).is_err());
+            run.wram.push(0x5a);
+            assert_eq!(run.wram_prefix(needed).unwrap().last(), Some(&0x5a));
+        }
+    }
 
     #[test]
     fn pad_samples_bind_each_button_to_its_completed_frame() {

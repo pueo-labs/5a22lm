@@ -21,6 +21,9 @@
     lda #$80
     sta INIDISP
     stz NMITIMEN
+.ifdef VOICE_PORTRAIT
+    jsr portrait_init
+.endif
     stz a:$12
     stz a:$13
     stz a:$14
@@ -48,6 +51,9 @@
     lda a:$4212
     and #1
     bne @pad
+.ifdef VOICE_PORTRAIT
+    jsr portrait_poll
+.endif
     lda a:$2140
     cmp a:$16
     bne @active
@@ -90,8 +96,15 @@
 .endproc
 rti_stub: rti
 .include "station_audio.inc"
+.ifdef VOICE_PORTRAIT
+.include "voice_portrait.inc"
+.endif
 .segment "HEADER"
+.ifdef VOICE_PORTRAIT
+.byte "CAPE ORION VOICE     "
+.else
 .byte "STATION SOUND CHECK  "
+.endif
 .byte $20,0,5,0,1,0,0
 .word 0,0
 .segment "VECTORS"

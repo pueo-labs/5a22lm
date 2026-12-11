@@ -22,7 +22,7 @@ Compare dialogue, legal actions, inference, saves, controller behavior and audio
 
 Both frames come from stock 32 KiB cartridges. CI replays them in Snes9x and compares the screenshots byte for byte. [Capture recipes and ROM hashes](docs/verification.md#playable-scene-captures)
 
-The [speaking portrait research](docs/voice-and-portrait.md) measures recorded speech through the stock audio path and fits a 128-byte Japanese phoneme-duration model. Both emulators reproduced the learned timings. A second cartridge plays two syllable orders from three shared sound units and lets the player interrupt with B. Pronunciation and mouth animation are the next experiments. The current game plays a tuning cue.
+The [speaking portrait research](docs/voice-and-portrait.md) measures recorded speech through the stock audio path and fits a 128-byte Japanese phoneme-duration model. Both emulators reproduced the learned timings. A separate 32 KiB cartridge plays two syllable orders from three shared sound units. Its original portrait moves its mouth when the audio processor starts each unit and closes it when you interrupt with B. Free-text pronunciation remains open. The current game plays a tuning cue.
 
 ## Build your first cartridge
 
@@ -72,7 +72,7 @@ cargo test --manifest-path tools/5a22lm-cli/Cargo.toml
 "$cli" all
 ```
 
-Public CI runs model-free checks and Snes9x controller replays with synthetic weights. Local checkpoint replays compare the real logits, tokens and cache against Rust. To repeat a Japanese game replay, run `"$cli" midnight-check --language ja --model-on --fastrom --core /path/to/libretro.so`. The verification guide includes commands for the tokenizer, kernels, full sequence, audio and game captures. [Verification guide](docs/verification.md) · [Current CI](https://github.com/pueo-labs/tokens4snes/actions/workflows/ci.yml)
+Public CI checks the cold title, seven model-free kernel cartridges and controller replay in both Snes9x and Mesen-S. The Snes9x job also runs a controller-to-text path with synthetic weights. Local checkpoint replays compare the real logits, tokens and cache against Rust. To repeat a Japanese game replay, run `"$cli" midnight-check --language ja --model-on --fastrom --core /path/to/libretro.so`. The verification guide includes commands for the tokenizer, kernels, full sequence, audio and game captures. [Verification guide](docs/verification.md) · [Current CI](https://github.com/pueo-labs/tokens4snes/actions/workflows/ci.yml)
 
 | If you want to... | Start here |
 | --- | --- |

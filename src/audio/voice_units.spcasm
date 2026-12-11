@@ -34,6 +34,7 @@ mov $f1,#$01
 mov a,$f4
 mov $00,a
 mov $f4,a
+mov $f6,#$ff
 mov $f7,#$a5
 idle:
 mov a,$f4
@@ -50,6 +51,7 @@ stop:
 mov $01,#$00
 mov $f2,#$5c
 mov $f3,#$01
+mov $f6,#$ff
 bra idle
 forward:
 mov $03,#$00
@@ -89,4 +91,5 @@ mov $f2,#$5c
 mov $f3,#$00
 mov $f2,#$4c
 mov $f3,#$01
+mov $f6,a
 bra idle

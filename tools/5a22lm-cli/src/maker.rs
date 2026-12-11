@@ -50,11 +50,12 @@ fn verify_mode7_schedule(project: &Path, scratch: &Path, core: &Path) -> Result<
     )?;
     let replay = |held_b: bool| -> Result<([u8; 2], i16), String> {
         let run = crate::emu::drive_pad(core, &rom, None, 8, |_| u16::from(held_b))?;
-        if run.wram[0x1404] != 0x5a {
+        let wram = run.wram_prefix(0x1405)?;
+        if wram[0x1404] != 0x5a {
             return Err("Mode 7 schedule fixture did not finish".into());
         }
-        let frames = [run.wram[0x1400], run.wram[0x1401]];
-        let product = i16::from_le_bytes([run.wram[0x1402], run.wram[0x1403]]);
+        let frames = [wram[0x1400], wram[0x1401]];
+        let product = i16::from_le_bytes([wram[0x1402], wram[0x1403]]);
         Ok((frames, product))
     };
     let verify_owners = |frames: &[u8]| match frames.iter().position(|owners| owners & 3 == 3) {

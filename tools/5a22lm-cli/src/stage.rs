@@ -281,11 +281,12 @@ pub(crate) fn compare_volunteers(repo: &Path, core: &Path) -> Result<String, Str
                     0
                 }
             })?;
+            let wram = run.wram_prefix(0x4d)?;
             let observed = (
-                run.wram[0x40],
-                run.wram[0x44],
-                run.wram[0x4a],
-                run.wram[0x4c],
+                wram[0x40],
+                wram[0x44],
+                wram[0x4a],
+                wram[0x4c],
             );
             let expected = if reveal { (1, 1, 3, 0) } else { (0, 0, 2, 1) };
             if observed != expected {
@@ -369,13 +370,14 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
         (162, 3, 3, 1, 0, 1728, 1728),
     ] {
         let run = emu::drive_pad(&core, &rom, None, frame, play)?;
-        if run.wram[0x40] != act || run.wram[0x4a] != msg || run.wram[0x4c] != misses {
+        let wram = run.wram_prefix(0x6c)?;
+        if wram[0x40] != act || wram[0x4a] != msg || wram[0x4c] != misses {
             return Err(format!(
                 "stage frame {frame}: act {}, message {}, misses {}",
-                run.wram[0x40], run.wram[0x4a], run.wram[0x4c]
+                wram[0x40], wram[0x4a], wram[0x4c]
             ));
         }
-        let word = |at: usize| u16::from_le_bytes([run.wram[at], run.wram[at + 1]]);
+        let word = |at: usize| u16::from_le_bytes([wram[at], wram[at + 1]]);
         if (word(0x5e), word(0x60), word(0x62)) != (begin, bytes, peak) {
             return Err(format!(
                 "stage frame {frame} map start, bytes, peak: {}, {}, {}",
@@ -395,7 +397,7 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
         }
         dma.push(format!("{frame}={bytes}B {v0},{h0}..{v1},{h1}"));
         let picture = emu::crop_black(run.frame.as_ref().ok_or("missing stage frame")?);
-        let hand = match (act, run.wram[0x42]) {
+        let hand = match (act, wram[0x42]) {
             (3, _) => "BEST SHOW   RECOVERED",
             (_, 0) => "YOUR HAND   LEFT",
             _ => "YOUR HAND   RIGHT",
@@ -412,7 +414,7 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
         }
         for y in 0..128 {
             for x in 0..256 {
-                let ink = COLORS[pixel(x, y, act as usize, run.wram[0x44] as usize) as usize];
+                let ink = COLORS[pixel(x, y, act as usize, wram[0x44] as usize) as usize];
                 for (plane, channel) in picture.rgb[y * 256 + x].into_iter().enumerate() {
                     let expected = (((ink >> (plane * 5)) & 31) * 255 / 31) as u8;
                     if expected.abs_diff(channel) > 8 {
@@ -435,7 +437,7 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
     let idle = emu::drive_pad(&core, &rom, None, 22, |frame| {
         if (12..16).contains(&frame) { 1 << 6 } else { 0 }
     })?;
-    if idle.wram[0x60..0x64] != [0; 4] {
+    if idle.wram_prefix(0x64)?[0x60..0x64] != [0; 4] {
         return Err("selecting the current wing scheduled DMA".into());
     }
     // Keep the audience's best performance across an encore and a cold boot.
@@ -479,7 +481,8 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
     for cut in 0..=writes.len() {
         let before = interrupted.clone();
         let boot = emu::drive_battery(&core, &rom, 10, |_| 0, &mut interrupted)?;
-        let best = u16::from_le_bytes([boot.wram[0x52], boot.wram[0x53]]);
+        let wram = boot.wram_prefix(0x54)?;
+        let best = u16::from_le_bytes([wram[0x52], wram[0x53]]);
         if best != u16::from(cut < writes.len()) || interrupted != before {
             return Err(format!(
                 "best show recovery failed after {cut} written bytes"
@@ -499,7 +502,8 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
     };
     for (frame, act, gaze) in [(20, 0, 0), (36, 0, 1), (52, 1, 1), (68, 0, 0)] {
         let run = emu::drive_pad(&core, &rom, None, frame, repeated)?;
-        if (run.wram[0x40], run.wram[0x44]) != (act, gaze) {
+        let wram = run.wram_prefix(0x45)?;
+        if (wram[0x40], wram[0x44]) != (act, gaze) {
             return Err(format!("repeated silk or encore differs at frame {frame}"));
         }
     }
