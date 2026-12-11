@@ -1,6 +1,6 @@
 # Tokens4SNES
 
-Original Super Nintendo games whose voices, pictures and decisions come from neural networks running on the console itself. Nothing is streamed and no chip is added. Each model executes on the stock Ricoh 5A22 CPU of a plain LoROM cartridge, in hand-written 65816 assembly, with native SPC700 sound. Rust tools rebuild every image from source and check it against an integer reference.
+Original Super Nintendo games whose voices, pictures and decisions come from neural networks running on the console itself. Nothing is streamed and no chip is added. Each model executes on the stock Ricoh 5A22 CPU of a plain LoROM cartridge, in 65816 assembly, with native SPC700 sound. Rust tools rebuild every image from source and check it against an integer reference.
 
 **Models that run on the cartridge**
 
