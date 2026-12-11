@@ -1,22 +1,28 @@
 # Tokens4SNES
 
-Original Super Nintendo games whose voices, pictures and decisions come from neural networks running on the console itself. Nothing is streamed and no chip is added. Each model executes on the stock Ricoh 5A22 CPU of a plain LoROM cartridge, in 65816 assembly, with native SPC700 sound. Rust tools rebuild every image from source and check it against an integer reference.
+A reference for running machine-learning models on a stock Super Nintendo: language, text to graphics, decisions and speech, made to fit the console and integrated into its games. Every model executes on the stock Ricoh 5A22 CPU of a plain LoROM cartridge in 65816 assembly, with native SPC700 sound. Nothing is streamed and no chip is added.
+
+The project's first priority is the reusable part: Rust tools that train and fit custom models, evals that measure them, a reference integer path that checks every native result, and documented patterns for wiring a model into gameplay. Original games come second, but they are not demos. Each one explores a pattern and aims to be worth playing.
+
+**Tools, evals and approaches**
+
+- **Model maker.** Rust tools make models for this console: prepare data, train on a CPU, fit each model to the cartridge's ROM, work RAM and cycle budget, quantize it to the console's integer formats, pack it into the image and check every native result against the integer reference. Text, picture, decision and speech timing models all come out of the same toolchain. [Model maker issue](https://github.com/pueo-labs/tokens4snes/issues/39)
+- **Evals.** Held-out bits per byte, context and sampler sweeps, picture recall on withheld drawings, speech timing error, and game-level evaluations that compare a model with its authored control. [Model lab](docs/model-lab.md)
+- **Verification.** A Rust integer reference, an auditor that runs on the 65816, a ROM preflight, and replays in two independent emulators that must agree byte for byte. [Verification](docs/verification.md)
+- **Integration patterns.** Inference between frames while the controller, music and display stay live; legal-action scoring so a model can only propose moves the game allows; battery saves that store token IDs; authored fallbacks when a model is absent. [Architecture](docs/architecture.md)
+- **Game kit, maker and playtest kit.** Start a new game from the 65816 kit and scaffold, and build every cartridge image with one command for a hardware playtest. [Playtest guide](docs/playtest.md)
 
 **Models that run on the cartridge**
 
-- **Text.** The published TinyStories `stories260K` checkpoint, quantized to int8, runs all five layers with up to 256 positions of key-value cache in work RAM. Snes9x and Mesen-S match the Rust integer reference token for token, cache byte for cache byte, on SlowROM and FastROM boards. The Rust model lab also trains our own students of the same shape on a CPU. They already replay on both emulators, and the published checkpoint stays the default until one of them plays better.
+- **Text.** The published TinyStories `stories260K` checkpoint, quantized to int8, runs all five layers with up to 256 positions of key-value cache in work RAM. Snes9x and Mesen-S match the Rust integer reference token for token, cache byte for cache byte, on SlowROM and FastROM boards. The model maker also trains our own students of the same shape. They already replay on both emulators, and the published checkpoint stays the default until one of them plays better.
 - **Text to graphics.** Picture Letters is our own image model. It turns a typed caption into a four-ink print on the console and keeps your postcards in battery memory. You can retrain it from your own captioned drawings.
 - **Decisions.** A learned 32-byte policy plays the volunteer you must fool in The Vanishing Act. In Station Shift the text model scores five legal actions on the console and proposes one, and the player can overrule it.
 - **Text to speech.** Voice Workshop turns a typed phrase into speech on the console from an original sound set, and a learned 128-byte model times Japanese speech on the SPC700. Pronouncing any English word is the next step.
 - **Music.** A learned bass line answers your guitar in A Good Measure, beside grooveboxes that run entirely on the SPC700.
 
-**Games and tools around them**
+**Games that explore the patterns.** A night-watch mystery, a museum case, a comedy club, an orbital dispatch desk, a pond walk, a harbor ferry, a stage magic act and more. The game owns the rules, the controls and the saves. The models supply voices, words, pictures and choices. Most story games also have an authored edition that plays with no model at all.
 
-- **Games.** A night-watch mystery, a museum case, a comedy club, an orbital dispatch desk, a pond walk, a harbor ferry, a stage magic act and more. The game owns the rules, the controls and the saves. The models supply voices, words, pictures and choices. Most story games also have an authored edition that plays with no model at all.
-- **Model maker.** Rust tools make models for this console: prepare data, train on a CPU, fit each model to the cartridge's ROM, work RAM and cycle budget, quantize it to the console's integer formats, pack it into the image and check every native result against the integer reference. Text, picture, decision and speech timing models all come out of the same toolchain. [Model maker issue](https://github.com/pueo-labs/tokens4snes/issues/39)
-- **Game maker and playtest kit.** Start a new game from the 65816 kit and scaffold, and build all 37 cartridge images with one command for a playtest.
-
-Start with **Super Midnight Signal**. You take the night watch at Cape Orion, investigate a transmission and decide what goes in the logbook. The lighthouse sweeps and the controller stays active while the console writes the radio reply. The live edition fits the model, its tokenizer and the game in a 512 KiB cartridge with 32 KiB of battery SRAM. A physical-console receipt is still pending. [Architecture](docs/architecture.md) · [Verification](docs/verification.md)
+Start with **Super Midnight Signal**. You take the night watch at Cape Orion, investigate a transmission and decide what goes in the logbook. The lighthouse sweeps and the controller stays active while the console writes the radio reply. The live edition fits the model, its tokenizer and the game in a 512 KiB cartridge with 32 KiB of battery SRAM. A physical-console receipt is still pending.
 
 | Cape Orion, English | Cape Orion, Japanese | Village Notice Board |
 | --- | --- | --- |

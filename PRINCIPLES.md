@@ -1,5 +1,11 @@
 # Principles
 
+## Purpose
+
+Tokens4SNES is a reference for running and integrating machine-learning models on a stock Super Nintendo. The first priority is the reusable part: the tools that train and fit custom models to the console, the evals that measure them, the integer reference that checks every native result, and the patterns for wiring a model into play. Original games come second and are held to a high bar. Each one explores a pattern and should be worth playing on its own.
+
+The published `stories260K` checkpoint is the verified baseline for the text path. Custom models made by the project's own tools replace a baseline only after they fit the board and beat it on the documented evals.
+
 ## Goals
 
 1. **Run a published open checkpoint with zero training.** `stories260K` exactly as released, quantized by a rule written down in [docs/math.md](docs/math.md). If the rule changes, the receipts change with it.
