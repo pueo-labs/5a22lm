@@ -660,7 +660,7 @@ impl FloatTransformer {
     }
 
     /// Symmetric int8 weights dequantized per row, retaining float activations.
-    pub(crate) fn weight_only_control(&self) -> Self {
+    pub(crate) fn weight_only_control(&self, quantize_input_embeddings: bool) -> Self {
         let mut result = self.clone();
         let dim = self.shape.dim;
         fn round_rows(matrix: &mut [f32], width: usize) {
@@ -673,8 +673,14 @@ impl FloatTransformer {
                 }
             }
         }
+        if quantize_input_embeddings {
+            round_rows(&mut result.emb, dim);
+        } else if result.classifier.is_none() {
+            // The released stock head is tied. The study rounds its output
+            // rows while retaining the original float rows for token lookup.
+            result.classifier = Some(result.emb.clone());
+        }
         for matrix in [
-            &mut result.emb,
             &mut result.wq,
             &mut result.wk,
             &mut result.wv,
@@ -2085,13 +2091,22 @@ mod tests {
         values[classifier + 34] = 3.0;
         raw.extend(values.into_iter().flat_map(f32::to_le_bytes));
         let mut net = FloatTransformer::decode(&raw, header).unwrap();
-        let mut control = net.weight_only_control();
+        let mut control = net.weight_only_control(true);
         for pos in 0..2 {
             let logits = net.forward(1, pos);
             assert!(logits[17] > 4.24 && logits[17] < 4.25);
             assert_eq!(logits[1], 0.0);
             assert_eq!(control.forward(1,pos), logits);
         }
+        // For a tied checkpoint the two study controls must use the same
+        // rounded classifier while reading different input embedding rows.
+        net.classifier = None;
+        net.emb[3] = 0.123;
+        let all_weights = net.weight_only_control(true);
+        let float_lookup = net.weight_only_control(false);
+        assert_ne!(all_weights.emb[3], net.emb[3]);
+        assert_eq!(float_lookup.emb, net.emb);
+        assert_eq!(float_lookup.classifier.as_ref(), Some(&all_weights.emb));
         raw.pop();
         assert!(FloatTransformer::decode(&raw,header).is_err());
     }

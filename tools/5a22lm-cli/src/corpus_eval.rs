@@ -4,6 +4,7 @@ use std::{fmt::Write, path::Path};
 
 const SOURCE: &str = "94e431816c4cce81ff71e4408ff8d3bda9a42e8d2663986697c3954288cb38b4";
 const FIXTURE: &str = "8be04e94de0435810c751e86ab8fe9e1566144da600446a3383316bfb57796ab";
+const RICOHLM_EVAL1: &str = "9153df6219061d114ed7be2c5263ede76b63465a58bfac44897de7993054db68";
 
 pub(crate) fn stories(bytes: &[u8]) -> Result<Vec<&str>, String> {
     let digest = crate::sfc::sha256_hex(bytes);
@@ -133,67 +134,67 @@ fn raw_weight_study(
     stock: FloatTransformer,
     candidate: FloatTransformer,
 ) -> Result<String, String> {
-    let mut models = [
-        stock.weight_only_control(),
-        stock,
-        candidate.weight_only_control(),
-        candidate,
-    ];
-    let mut bits = [0.0_f64; 4];
-    let mut agreements = [0usize; 2];
+    let mut models = [stock, candidate].map(|float| {
+        let issue_control = float.weight_only_control(false);
+        let all_matrices = float.weight_only_control(true);
+        [float, issue_control, all_matrices]
+    });
+    let mut bits = [[0.0_f64; 3]; 2];
+    let mut agreements = [[0usize; 3]; 2];
     let mut positions = 0;
     let mut bytes = 0;
+    let mut vocabulary_bytes = 0;
     for record in text.split("<|endoftext|>").take(300) {
         let ids = tok.encode(record.trim(), true, false);
-        for net in &mut models {
+        for net in models.iter_mut().flatten() {
             net.reset_cache();
         }
         for (pos, pair) in ids.windows(2).take(255).enumerate() {
             positions += 1;
             bytes += tok.decode_bytes(pair[0], pair[1]).len();
-            let mut best = [0; 4];
-            for (index, model) in models.iter_mut().enumerate() {
-                let scores = model.forward(pair[0], pos);
-                best[index] = scores
-                    .iter()
-                    .enumerate()
-                    .max_by(|(a, x), (b, y)| x.total_cmp(y).then(b.cmp(a)))
-                    .unwrap()
-                    .0;
-                let scores: Vec<_> = scores.into_iter().map(f64::from).collect();
-                bits[index] -= softmax_f64(&scores)[pair[1]].log2();
+            vocabulary_bytes += tok.vocab[pair[1]].len();
+            for (checkpoint, controls) in models.iter_mut().enumerate() {
+                let mut best = [0; 3];
+                for (index, net) in controls.iter_mut().enumerate() {
+                    let scores = net.forward(pair[0], pos);
+                    best[index] = scores
+                        .iter()
+                        .enumerate()
+                        .max_by(|(a, x), (b, y)| x.total_cmp(y).then(b.cmp(a)))
+                        .unwrap()
+                        .0;
+                    let scores: Vec<_> = scores.into_iter().map(f64::from).collect();
+                    bits[checkpoint][index] -= softmax_f64(&scores)[pair[1]].log2();
+                    agreements[checkpoint][index] += usize::from(best[index] == best[0]);
+                }
             }
-            agreements[0] += usize::from(best[0] == best[1]);
-            agreements[1] += usize::from(best[2] == best[3]);
         }
     }
     let mut report = format!(
-        "300 raw stories, at most 255 predictions each, {positions} positions, {bytes} decoded target bytes."
+        "300 raw stories, at most 255 predictions each, {positions} positions, {bytes} decoded target bytes, {vocabulary_bytes} bytes in stored vocabulary spellings."
     );
-    for (index, label) in [
-        "stock int8 weights",
-        "stock float",
-        "tiny1m int8 weights",
-        "tiny1m float",
-    ]
-    .iter()
-    .enumerate()
-    {
-        let loss = bits[index] * std::f64::consts::LN_2 / positions as f64;
-        write!(
-            report,
-            "\n{label}: {loss:.6} nats, {:.6} PPL, {:.6} BPB",
-            loss.exp(),
-            bits[index] / bytes as f64
-        )
-        .unwrap();
-        if index % 2 == 0 {
+    for (checkpoint, name) in ["stock", "tiny1m"].iter().enumerate() {
+        for (index, label) in ["float", "int8 projections and classifier", "int8 weights"]
+            .iter()
+            .enumerate()
+        {
+            let score = bits[checkpoint][index];
+            let loss = score * std::f64::consts::LN_2 / positions as f64;
             write!(
                 report,
-                ", {:.4}% float top-one agreement",
-                agreements[index / 2] as f64 * 100.0 / positions as f64
+                "\n{name} {label}: {loss:.6} nats, {:.6} PPL, {:.6} BPB, {:.6} bits per vocabulary-spelling byte",
+                loss.exp(), score / bytes as f64, score / vocabulary_bytes as f64
             )
             .unwrap();
+            if index > 0 {
+                let hits = agreements[checkpoint][index];
+                write!(
+                    report,
+                    ", {hits}/{positions} ({:.4}%) float top-one agreement",
+                    hits as f64 * 100.0 / positions as f64
+                )
+                .unwrap();
+            }
         }
     }
     Ok(report)
@@ -216,7 +217,16 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
         _ => return Err("--sinks expects 0 or 4 with a finite window".into()),
     };
     let bytes = crate::sfc::read_capped(&corpus, 20_000_000)?;
-    let records = stories(&bytes)?;
+    let source_hash = crate::sfc::sha256_hex(&bytes);
+    let lineage = source_hash == RICOHLM_EVAL1;
+    let records = if lineage {
+        std::str::from_utf8(&bytes)
+            .map_err(|e| e.to_string())?
+            .lines()
+            .collect()
+    } else {
+        stories(&bytes)?
+    };
     let model =
         crate::flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
     let tok =
@@ -243,7 +253,7 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
         let mut stock = FloatTransformer::load(&model)?;
         let mut candidate = FloatTransformer::load_tiny1m(&candidate)?;
         if args.iter().any(|a| a == "--raw-stories") {
-            if crate::sfc::sha256_hex(&bytes) != SOURCE {
+            if source_hash != SOURCE {
                 return Err("--raw-stories requires the full pinned validation source".into());
             }
             return raw_weight_study(
@@ -279,17 +289,14 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     } else {
         "stock-fit candidate"
     };
+    let fixture = if lineage { RICOHLM_EVAL1 } else { FIXTURE };
     let identity = format!(
-        "{label} model {} tokenizer {} fixture {FIXTURE}",
+        "{label} model {} tokenizer {} fixture {fixture}",
         meta.model_sha256, meta.tok_sha256
     );
     let tokenizer = Tokenizer::load(&tables.path().join("tokenizer.bin"))?;
     if args.iter().any(|a| a == "--samplers") {
-        if crate::sfc::sha256_hex(&bytes) != SOURCE
-            || recent != usize::MAX
-            || sinks != 0
-            || stock_context
-        {
+        if source_hash != SOURCE || recent != usize::MAX || sinks != 0 || stock_context {
             return Err(
                 "--samplers requires the full pinned validation source and full context".into(),
             );
@@ -310,6 +317,7 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     let mut sat = 0;
     let mut byte_count = 0;
     let mut included = 0;
+    let stories_total = records.len();
     for record in records {
         let ids = tokenizer.encode(record, true, false);
         if stock_context && ids.len() > 257 {
@@ -336,7 +344,9 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
         }
         sat += i.residual_sat;
     }
-    let geometry = if stock_context {
+    let geometry = if lineage {
+        (8, 814, 394)
+    } else if stock_context {
         (296, 139756, 65241)
     } else {
         (300, 141668, 66296)
@@ -352,7 +362,7 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
         recent.to_string()
     };
     let mut result = format!(
-        "{identity}\nhost validation, {included}/300 stories, {byte_count} bytes, {} positions, recent {w}, sinks {sinks}\nfloat BPB {:.6}, int BPB {:.6}, token PPL {:.6}/{:.6}, top1 {:.4}%, top5 {:.4}%, KL {:.6} nats, residual saturations {sat}",
+        "{identity}\nhost validation, {included}/{stories_total} stories, {byte_count} bytes, {} positions, recent {w}, sinks {sinks}\nfloat BPB {:.6}, int BPB {:.6}, token PPL {:.6}/{:.6}, top1 {:.4}%, top5 {:.4}%, KL {:.6} nats, residual saturations {sat}",
         metrics.positions,
         metrics.float_bits / b,
         metrics.integer_bits / b,
@@ -374,4 +384,44 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
         .unwrap();
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lineage_eval_matches_the_eight_passage_receipt() {
+        let repo = crate::rombuild::repo_root_from_manifest();
+        let corpus = repo.join("test/corpus/ricohlm-eval1.txt");
+        let fixture = std::fs::read(&corpus).unwrap();
+        assert_eq!(crate::sfc::sha256_hex(&fixture), RICOHLM_EVAL1);
+        if !repo.join("models/stories260K.bin").is_file()
+            || !repo.join("models/tok512.bin").is_file()
+        {
+            return;
+        }
+        let report = run(&repo, &["--corpus".into(), corpus.display().to_string()]).unwrap();
+        assert!(
+            report.contains("8/8 stories, 814 bytes, 394 positions"),
+            "{report}"
+        );
+        // ricohlm's recorded float and integer perplexities, to four decimals.
+        let pair = report
+            .split_once("token PPL ")
+            .unwrap()
+            .1
+            .split(',')
+            .next()
+            .unwrap();
+        let (float, integer) = pair.split_once('/').unwrap();
+        assert!(
+            (float.parse::<f64>().unwrap() - 5.7208).abs() < 0.00005,
+            "{report}"
+        );
+        assert!(
+            (integer.parse::<f64>().unwrap() - 5.7066).abs() < 0.00005,
+            "{report}"
+        );
+    }
 }

@@ -798,16 +798,20 @@ The [Qwen2 host study](qwen-study.md) checks Rust tokenization on an explicit Un
 
 ### Raw-story weight-only control
 
-Add `--raw-stories` to the tiny1m comparison and pass the complete pinned `TinyStories-valid.txt`. This uses the first 300 stories, BOS, up to 255 next-token predictions each, and the exact byte length of each scored target piece. It scored 75,056 positions and 160,113 decoded bytes. For the weight-only control Rust rounds each matrix row to signed int8 using its maximum absolute weight divided by 127 and round-to-nearest-even. It dequantizes these weights before the float forward pass. Embeddings and an untied classifier participate. Gains, activations and KV remain float.
+Run `eval --tiny1m <model.bin> --raw-stories --corpus <TinyStories-valid.txt>` with the pinned checkpoints and full validation source. The first 300 stories supply 75,056 teacher-forced predictions, up to 255 per story, with BOS and no EOS. The input embedding stays float in the control that reproduces issue #21. Rust rounds each attention, feed-forward and classifier row to signed int8 with scale `max(abs(row)) / 127` and round-to-nearest-even. The float forward pass uses the dequantized rows. For the tied stock model, only the classifier copy of the embedding receives rounding. Gains, activations and KV stay float.
 
-| Model and arithmetic | Nats per token | Perplexity | Bits per scored byte | Top-one agreement with own float |
-| --- | ---: | ---: | ---: | ---: |
-| Stock float | 1.223331 | 3.398490 | 0.827327 | |
-| Stock int8 weights | 1.224030 | 3.400865 | 0.827800 | 98.8609% |
-| tiny1m float | 1.089387 | 2.972450 | 0.736742 | |
-| tiny1m int8 weights | 1.089842 | 2.973805 | 0.737050 | 98.8982% |
+| Model and arithmetic | Nats per token | Perplexity | Bits per decoded byte | Bits per vocabulary-spelling byte | Top-one agreement with own float |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Stock float | 1.223331 | 3.398490 | 0.827327 | 0.8089 | |
+| Stock int8 projections and classifier | 1.224085 | 3.401053 | 0.827837 | 0.8094 | 74,214 / 75,056 (98.88%) |
+| tiny1m float | 1.089387 | 2.972450 | 0.736742 | 0.7204 | |
+| tiny1m int8 projections and classifier | 1.089544 | 2.972918 | 0.736848 | 0.7205 | 74,314 / 75,056 (99.01%) |
 
-The float loss and position count reproduce issue #21 to its displayed precision. The ticket reports 0.8089 and 0.7204 float bits per byte. Holding these measured losses and token count fixed would require roughly 163,800 bytes for those values. The checked denominator is 160,113. The ticket's weight-only agreements also differ. The raw-story table therefore stays partially reproduced. Stock cartridge integer parity has its own T1/T2 and T3 receipts.
+All four rows reproduce issue #21 to its displayed precision when loss in bits is divided by 163,753 bytes of stored vocabulary spellings. The corresponding source text contains 160,113 bytes. Each of the 668 byte-fallback targets spells one byte with six ASCII characters, and each of the 300 stories contributes one artificial leading space after BOS. These account for all 3,640 extra bytes. [Issue #21](https://github.com/pueo-labs/tokens4snes/issues/21).
+
+The command also reports the earlier control that rounds the input embedding along with the other matrices. It gives 1.224030 nats/token and 98.8609% agreement for stock, and 1.089842 nats/token and 98.8982% for tiny1m.
+
+The original ricohlm Eval 1 uses eight short passages. Run `eval --corpus test/corpus/ricohlm-eval1.txt` with the pinned stock inputs. On its 394 predictions and 814 source bytes the SNES host reference reproduced float/integer perplexity 5.720836/5.706606, top-one agreement 94.9239%, top-five agreement 100% and mean KL 0.008199 nats. Adding `--tiny1m <model.bin>` scored the same eight passages at 1.217928 BPB for stock float and 1.074676 for tiny1m float. The candidate had lower loss on all eight. [Upstream passages and scoring loop](https://github.com/pueo-labs/Tokens4NES/blob/226f112c595388775720f1a1ff604cc18ac45b4d/tools/ricohlm-cli/src/evals.rs#L24-L57), [upstream receipt](https://github.com/pueo-labs/Tokens4NES/blob/226f112c595388775720f1a1ff604cc18ac45b4d/docs/eval-receipts.json).
 
 ### Two-token sampling on the live receiver
 
