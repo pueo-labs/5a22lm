@@ -1,6 +1,7 @@
 # Build output
 /build/
 /tools/tokens4snes-cli/target/
+/tools/tokens4snes-train/target/
 *.o
 *.lst
 *.map
