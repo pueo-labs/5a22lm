@@ -265,3 +265,13 @@ Image 37. A native SPC700 stereo check. The screen lists the three controls and 
 **Controls:** A plays a low tone, X a higher tone and B mutes.
 
 **Battery** none. **Waits** none.
+
+## Scene Composer
+
+Image 38. A menu of eight captions. The cartridge parses the chosen caption with a keyword planner, blocks out zones, fills the far and near layers tile by tile, places the subjects, scatters details, then lets a critic try up to ten fixes. A painter sprite walks along the edit while the caption line names each step and a timer counts seconds and tenths. The final panel shows the step count, the fixes kept, the TOTAL time and the score.
+
+**Controls:** Up and Down choose a caption and A or Start builds it. After the final panel, B or Start returns to the menu.
+
+**What to check:** each caption gives the same picture, score and step count every time. The timer stops at TOTAL.
+
+**Battery** none. **Waits** about half a minute per caption.

@@ -744,3 +744,26 @@ Start replaces the terminal's starter, space and decoding hints with B STOPS AND
 The desk editor shows STATION ACTION DESK and ORDER  TWO OR THREE LETTERS. Start on a shorter draft shows ORDER NEEDS TWO LETTERS and stays in the editor. The proposal names its route CLEAR CHOICE for an accepted first token or CLOSE CALL for full phrase scoring. Replies read REPLY  ON. X replaces both hints with SCORING     B  EDIT until the next proposal. The synthetic CI desk checks the title, goal, refusal, labels and the follow-up wait at field 3090. `action-desk-check` checks the labels and the wait 30 fields after each X on the stock model.
 
 On the stock model, `action-desk-check` saw AS offer SEE at field 2066 on both cores and AQ offer HOLD at field 14943 on Snes9x and 14944 on Mesen-S. Both cores matched every desk screen and token score. The ROM was `5fc45085120cb3bd2c035478b14ff11ef9c583b67e7ed97ff8654cc59bec6048`.
+
+### Scene Composer on the cartridge
+
+Build with `build --target scene-composer`. The 256 KiB LoROM cartridge composes one of eight captions with no language model. A keyword planner turns the caption into a kit, subjects, relations and a time of day. The 65816 then blocks out zones, fills BG2 (far) and BG1 (near) with a seeded metatile solver that undoes at most two neighbors per contradiction, places the subjects, scatters details and runs a critic for up to ten revisions. Every step stops on a work count, never on a frame count. The kits, palettes and the HDMA sky are ROM tables written by Rust. [Tables and bounds](math.md#scene-composer-tables-and-bounds)
+
+The screen shows the current step on a caption line, a timer in seconds and tenths and a painter sprite. The timer and the sprite are driven only by the NMI handler, which uploads the text, both map shadows and OAM from WRAM. It never touches the PPU multiplier, and `sfc::preflight` checks it. The timer adds 10905/65536 of a tenth per field, so it counts emulator fields, not wall time.
+
+Run `composer-check --core <libretro.so>`. For each caption the check presses Down and A on the menu, waits for the done flag and compares the cartridge with the integer reference in `composer_ref.rs`. It compares the sixteen-byte log of every step, including its state hash, the final 3776-byte state, the BG1, BG2 and BG3 maps and CGRAM read back from the PPU, and OAM. Add `--frames <dir>` for the final frames and `--sequence <dir>` for a frame every half second of one build.
+
+Both cores matched the reference byte for byte on all eight captions with ROM SHA-256 `4498a6df308edfd5772b648ea11d413a5e0c2852efa73e4992f0ee93873c967d`. Snes9x and Mesen-S needed the same number of fields. The final frames are identical at 5-bit color depth.
+
+| Caption | Score | Steps | Fields from A to the final panel | Seconds at 60.0988 Hz |
+| --- | ---: | ---: | ---: | ---: |
+| A LIGHTHOUSE AT DUSK | 85 | 13 | 1,999 | 33.26 |
+| A FERRY BY THE PIER AT NIGHT | 93 | 12 | 1,856 | 30.88 |
+| A TURTLE ON A LOG IN THE MORNING | 77 | 11 | 949 | 15.79 |
+| TWO BOATS AND A PINE ON THE COAST | 84 | 14 | 1,961 | 32.63 |
+| A KETTLE AND LAMP ON A TABLE | 86 | 11 | 700 | 11.65 |
+| A BELL IN A MUSEUM CASE | 81 | 10 | 608 | 10.12 |
+| A SAILBOAT UNDER THE MOON | 89 | 12 | 1,866 | 31.05 |
+| A FOX BY THE POND AT DUSK | 77 | 11 | 947 | 15.76 |
+
+Parity tier: emulator. These times are emulator field counts on Snes9x and Mesen-S, not hardware measurements. No real-hardware run has been recorded.

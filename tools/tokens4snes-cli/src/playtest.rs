@@ -95,6 +95,7 @@ const CARTS: &[Cart] = &[
     build("35-signal-voice.sfc", "Signal Voice", "speaking portrait", &["signal-voice"], false, None, "signal-voice"),
     Cart { file: "36-kana-listening.sfc", game: "Kana listening", edition: "two timing policies", verb: Verb::KanaListening, model: false, profile: None, guide: "kana-listening" },
     build("37-station-sound.sfc", "Station sound", "stereo diagnostic", &["station-sound"], false, None, "station-sound-diagnostic"),
+    build("38-scene-composer.sfc", "Scene Composer", "eight captions", &["scene-composer"], false, None, "scene-composer"),
 ];
 
 struct Built {
