@@ -116,6 +116,10 @@ fn image(repo: &Path, prompt: &str, weights: &[i8]) -> Result<Vec<u8>, String> {
     {
         *to = (i16::from(from) + 128) as u8;
     }
+    let font_offset = at + 65 + slots.len() + rows.len() * 64;
+    for (index, glyph) in scene_tiles::lettering().iter().enumerate() {
+        rom[font_offset + index * 16..font_offset + (index + 1) * 16].copy_from_slice(glyph);
+    }
     sfc::fix_lorom_checksum(&mut rom)?;
     sfc::preflight(&rom)?;
     Ok(rom)
@@ -142,6 +146,23 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
     let core = flag_path(args, "--core").ok_or("picture suite requires --core")?;
     let result = emu::drive(&core, &rom, None, 90, false, None)?;
     let cells = decode(&weights, &prompt);
+    let buttons = |f| match f {
+        16..=20 | 78..=83 => 1 << 3, // Start opens the editor and later prints.
+        28..=32 => 1 << 2,           // Select clears the supplied prompt.
+        40..=44 => 1 << 7,           // Right chooses B.
+        50..=54 | 68..=72 => 1 << 8, // Two separate presses; erase the first.
+        60..=64 => 1,
+        _ => 0,
+    };
+    let edited = emu::drive_pad(&core, &rom, None, 96, buttons)?;
+    if edited.wram.get(0x700..0x702) != Some(b"B\0")
+        || edited.wram.get(0x500..0x500 + CELLS) != Some(&decode(&weights, "B"))
+    {
+        return Err(format!(
+            "pad-edited print differs, draft {:?}",
+            edited.wram.get(0x700..0x704)
+        ));
+    }
     if result.wram.get(0x10) != Some(&1) || result.wram.get(0x500..0x500 + CELLS) != Some(&cells) {
         return Err("native picture cells differ from integer model".into());
     }
@@ -152,26 +173,32 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
             frame.width, frame.height
         ));
     }
-    // Independent of the core's RGB expansion: each SNES palette index must
-    // select one flat ink everywhere, and different indices must stay distinct.
-    let mut inks = [None; 4];
+    let font = scene_tiles::lettering();
+    let hint = b"START EDIT";
+    let colors = [0x571cu16, 0x3e5b, 0x35ac, 0x18c7];
     for y in 0..224 {
         for x in 0..256 {
             let ink = if (16..208).contains(&y) {
                 cells[(y - 16) / 16 * 16 + x / 16]
+            } else if y / 8 == 26 && (11..21).contains(&(x / 8)) {
+                let ch = hint[x / 8 - 11];
+                u8::from(
+                    ch != b' '
+                        && font[(ch - b'A' + 1) as usize][(y % 8) * 2] & (128 >> (x % 8)) != 0,
+                ) * 3
             } else {
                 0
             };
-            let color = frame.rgb[y * 256 + x];
-            if inks[ink as usize].is_some_and(|c| c != color)
-                || inks
-                    .iter()
-                    .enumerate()
-                    .any(|(i, c)| i != ink as usize && *c == Some(color))
-            {
-                return Err(format!("picture pixel mismatch at {x},{y}"));
+            let color = colors[ink as usize];
+            let pixel = frame.rgb[y * 256 + x];
+            for (i, channel) in pixel.into_iter().enumerate() {
+                let expected = (((color >> (i * 5)) & 31) * 255 / 31) as u8;
+                if expected.abs_diff(channel) > 8 {
+                    return Err(format!(
+                        "picture color mismatch at {x},{y}: expected ink {ink}, got {pixel:?}"
+                    ));
+                }
             }
-            inks[ink as usize] = Some(color);
         }
     }
     if let Some(path) = flag_path(args, "--capture") {

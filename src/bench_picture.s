@@ -1,4 +1,4 @@
-; A prompt in ROM is the input to this first picture-model cartridge.
+; The supplied first print and the live pad editor share the byte encoder.
 ; Shared signed rows decide the two palette bits of each picture cell.
 .p816
 .smart
@@ -11,6 +11,10 @@ SUM = $26
 ZERO_POINT = $28
 CUSTOM_TILE = $2a
 DEST = $2c
+LAST_PAD = $30
+CURSOR = $32
+LENGTH = $34
+DRAFT = $0700
 FEATURES = $0400
 CELLS = $0500
 MAP = $0800
@@ -36,11 +40,25 @@ MAP = $0800
     stz NMITIMEN
     stz HDMAEN
     stz a:$0010
+    ldx #0
+    stx a:LAST_PAD
+    stx a:CURSOR
+@copy_prompt:
+    lda prompt,x
+    sta a:DRAFT,x
+    beq @copied
+    inx
+    bra @copy_prompt
+@copied:
+    stx a:LENGTH
+@render:
+    lda #$8f
+    sta INIDISP
     stz a:PREV
     ldx #0
     stz a:FEATURES
 @encode:
-    lda prompt,x
+    lda a:DRAFT,x
     beq @ready
     cmp #'A'
     bcc @byte
@@ -142,6 +160,16 @@ MAP = $0800
 @next:
     cpx #192
     bne @place
+    ldy #26*64+22
+    ldx #0
+@hint:
+    lda edit_hint,x
+    and #255
+    beq @hint_done
+    jsr put_letter
+    inx
+    bra @hint
+@hint_done:
     sep #$20
     .a8
     stz BGMODE
@@ -181,24 +209,253 @@ MAP = $0800
     inx
     cpx #64
     bne @tiles
+    ; Original capitals follow the four color tiles.
     ldx #0
-    stx VMADD
-@map:
-    lda a:MAP,x
+@font:
+    lda font,x
     sta VMDATAL
-    inx
-    lda a:MAP,x
     sta a:$2119
     inx
-    cpx #2048
-    bne @map
-    lda #$0f
-    sta INIDISP
+    inx
+    cpx #432
+    bne @font
+    jsr upload_map
     lda #1
     sta a:$0010
-@done:
-    bra @done
+    sta NMITIMEN
+@view:
+    jsr pad_edge
+    .a16
+    bit #$1000
+    beq @view
+    jsr paint_editor
+@edit:
+    jsr pad_edge
+    .a16
+    bit #$1000
+    beq @move
+    ldx a:LENGTH
+    beq @edit
+    sep #$20
+    .a8
+    jmp @render
+@move:
+    .a16
+    bit #$2000
+    beq @erase
+    ldx #0
+    stx a:LENGTH
+    stz a:DRAFT
+    bra @refresh
+@erase:
+    bit #$8000
+    beq @append
+    ldx a:LENGTH
+    beq @edit
+    dex
+    stx a:LENGTH
+    sep #$20
+    .a8
+    stz a:DRAFT,x
+    rep #$20
+    .a16
+    bra @refresh
+@append:
+    bit #$0080
+    beq @side
+    ldx a:LENGTH
+    cpx #64
+    bcs @edit
+    ldy a:CURSOR
+    sep #$20
+    .a8
+    lda alphabet,y
+    sta a:DRAFT,x
+    inx
+    stz a:DRAFT,x
+    rep #$20
+    .a16
+    stx a:LENGTH
+    bra @refresh
+@side:
+    ldx a:CURSOR
+    bit #$0100
+    beq @left
+    inx
+    cpx #27
+    bcc @cursor
+    ldx #0
+    bra @cursor
+@left:
+    bit #$0200
+    beq @edit
+    dex
+    bpl @cursor
+    ldx #26
+@cursor:
+    stx a:CURSOR
+@refresh:
+    jsr paint_editor
+    jmp @edit
 .endproc
+
+; Return fresh hardware button edges after auto-read.
+.proc pad_edge
+    sep #$20
+    .a8
+@visible:
+    lda a:$4212
+    bmi @visible
+@vblank:
+    lda a:$4212
+    bpl @vblank
+@start:
+    lda a:$4212
+    bpl @visible
+    and #1
+    beq @start
+@finish:
+    lda a:$4212
+    and #1
+    bne @finish
+    rep #$20
+    .a16
+    lda a:LAST_PAD
+    eor #$ffff
+    and a:$4218
+    ldx a:$4218
+    stx a:LAST_PAD
+    rts
+.endproc
+
+.proc paint_editor
+    .a16
+    .i16
+    ldx #0
+@clear:
+    stz a:MAP,x
+    inx
+    inx
+    cpx #2048
+    bne @clear
+    ldx #0
+@labels:
+    lda labels,x
+    tay
+    beq @draft
+    inx
+    inx
+@letter:
+    lda labels,x
+    inx
+    and #255
+    beq @labels
+    jsr put_letter
+    bra @letter
+@draft:
+    ldx #0
+    ldy #10*64
+@text:
+    cpx a:LENGTH
+    bcs @cursor
+    lda a:DRAFT,x
+    and #255
+    jsr put_letter
+    inx
+    bra @text
+@cursor:
+    ldx a:CURSOR
+    ldy #15*64+20
+    lda alphabet,x
+    and #255
+    cmp #32
+    bne @selected
+    ldx #0
+@space:
+    lda space_name,x
+    and #255
+    beq @present
+    jsr put_letter
+    inx
+    bra @space
+@selected:
+    jsr put_letter
+@present:
+    sep #$20
+    .a8
+    jsr upload_map
+    rep #$20
+    .a16
+    rts
+.endproc
+
+.proc put_letter
+    .a16
+    ora #$20
+    cmp #'a'
+    bcc @blank
+    cmp #'z'+1
+    bcs @blank
+    sec
+    sbc #'a'-5
+    bra @write
+@blank:
+    lda #4
+@write:
+    sta a:MAP,y
+    iny
+    iny
+    rts
+.endproc
+
+.proc upload_map
+    .a8
+    lda #$80
+    sta VMAIN
+    ldx #0
+    stx VMADD
+    lda #1
+    sta a:$4300
+    lda #$18
+    sta a:$4301
+    ldx #MAP
+    stx a:$4302
+    stz a:$4304
+    ldx #2048
+    stx a:$4305
+    ; Editing can finish outside VBlank. Wait for a fresh full interval.
+    lda a:$0010
+    beq @transfer
+@visible:
+    lda a:$4212
+    bmi @visible
+@blank:
+    lda a:$4212
+    bpl @blank
+@transfer:
+    lda #1
+    sta a:$420b
+    lda #$0f
+    sta INIDISP
+    rts
+.endproc
+edit_hint: .asciiz "START EDIT"
+alphabet: .byte "ABCDEFGHIJKLMNOPQRSTUVWXYZ "
+space_name: .asciiz "SPACE"
+labels:
+    .word 4*64+4
+    .asciiz "PICTURE LETTERS"
+    .word 8*64+4
+    .asciiz "YOUR PROMPT"
+    .word 15*64+4
+    .asciiz "LETTER"
+    .word 18*64+4
+    .asciiz "LEFT RIGHT   CHOOSE LETTER"
+    .word 20*64+4
+    .asciiz "A WRITE   B ERASE"
+    .word 22*64+4
+    .asciiz "SELECT CLEAR   START PRINT"
+    .word 0
 .proc dot
     .a16
     .i16
@@ -238,6 +495,7 @@ patterns:
 prompt: .res 65
 slots: .res 384
 weights: .res PICTURE_ROWS*64
+font: .res 432
 .byte 0
 .segment "HEADER"
 .byte "PICTURE LETTERS      "

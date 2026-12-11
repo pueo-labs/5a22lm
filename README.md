@@ -12,7 +12,7 @@ Native 256 by 224 frames captured after controller input in Mesen-S. [Capture re
 
 Compare dialogue, legal actions, inference, saves, controller behavior and audio in the [console bench and model lab](docs/model-lab.md). The lab includes an offline TinyStories corpus preparer and a repeatable stock-fit model experiment.
 
-**Picture Letters** is a second, experimental cartridge. Give it a short prompt at build time and its own image model draws a four-ink print on the console. [Build a picture cartridge](docs/model-lab.md#picture-letters)
+**Picture Letters** is a second, experimental cartridge. Give it a short opening prompt and its own image model draws a four-ink print on the console. Press Start to write another prompt with the controller. [Build a picture cartridge](docs/model-lab.md#picture-letters)
 
 ## Build your first cartridge
 
