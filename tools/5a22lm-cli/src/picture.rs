@@ -671,7 +671,7 @@ mod tests {
         let ordered = fit_encoding(train, false, true).unwrap();
         assert_eq!(held.len(), 8);
         let mut improved = 0;
-        for quartet in held.chunks_exact(4) {
+        for quartet in held.as_chunks::<4>().0 {
             for (first, second) in [(0, 2), (1, 3)] {
                 let (a, ref target_a) = quartet[first];
                 let (b, ref target_b) = quartet[second];
