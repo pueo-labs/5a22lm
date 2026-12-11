@@ -196,11 +196,11 @@ Images 27 to 29. Type a short prompt and the console continues it with the stock
 
 | Screen | Buttons |
 | --- | --- |
-| Editor | D-pad moves on the keyboard. A types, Select inserts a space, B erases. L and R browse FOG, OWL and KEY, and Y copies one. X cycles GREEDY and TOP TWO at temperatures HALF, ONE and TWO. Start runs. |
-| Writing | B stops and returns to the draft with the decoding choice. |
-| Transcript | B returns to the editor. Y opens the cache inspector, and B returns. |
+| Editor | D-pad moves on the keyboard. A gold arrow marks the selected key. A types, Select inserts a space, B erases. L and R browse FOG, OWL and KEY, and Y copies one. X cycles GREEDY and TOP TWO at temperatures HALF, ONE and TWO. Start runs. |
+| Writing | The footer reads B STOPS AND KEEPS THE DRAFT. One arrow appears on the row below it as each prompt position is read, before the first piece. B stops and returns to the draft with the decoding choice and the note STOPPED  DRAFT KEPT. |
+| Transcript | Commas, periods and apostrophes print as themselves. Other symbols print as a question mark. FULL appears beside the context gauge when every position of the cartridge is used: eleven on images 27 and 28, 256 on image 29. B returns to the editor. Y opens the cache inspector, and B returns. |
 
-**Try this:** copy FOG and run it greedy. Open the inspector. Choose TEMP TWO, press B partway, then run it again to the end. Type your own eight cells.
+**Try this:** copy FOG and run it greedy. Watch the arrows while the prompt is read. Open the inspector. Choose TEMP TWO, press B partway, then run it again to the end. Type your own eight cells.
 
 **Battery** none. **Waits** about 89 s (FastROM) to 107 s (SlowROM) before the first piece of a ten-ID prompt. Image 29 holds 256 positions. Filling the whole context takes over an hour.
 
@@ -208,9 +208,9 @@ Images 27 to 29. Type a short prompt and the console continues it with the stock
 
 Images 30 and 31. Type a two- or three-letter order and the model proposes one of five legal actions.
 
-**Controls:** the editor works as on the terminal, with three letters. Start runs and B returns to the draft. On the proposal, A accepts and X asks for one follow-up. Image 31: D-pad Left and Right overrule the action and A files it.
+**Controls:** the editor works as on the terminal, with three letters. Start runs an order of two or three letters. A shorter draft shows ORDER NEEDS TWO LETTERS and stays in the editor. While the model scores, an arrow sweeps across the row under the goal. B returns to the draft. On the proposal, CLEAR CHOICE means the first word decided it and CLOSE CALL means every phrase was scored. A accepts and shows the station's REPLY. X asks for one follow-up and the screen shows SCORING until the next proposal. Image 31: the editor names the open order, D-pad Left and Right overrule the action and A files it. After a filing, or for a draft that is not the open order, the panel names the reason instead of a proposal.
 
-**Try this:** run AS, accept, then ask for the follow-up. Run AQ and cancel it once. Image 31: overrule a wrong proposal, file both orders, and finish the shift.
+**Try this:** press Start on an empty draft. Run AS, accept, then ask for the follow-up. Run AQ and cancel it once. Image 31: overrule a wrong proposal, file both orders, and finish the shift. Then press B and Start once more.
 
 **Battery** none. **Waits** about 33 s for AS and about 4 minutes for AQ.
 

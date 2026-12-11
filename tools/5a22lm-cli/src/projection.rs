@@ -869,6 +869,8 @@ fn forward_image(
         }
         let wide = matches!(mode, ForwardMode::Keyboard { .. }) && positions >= WIDE_DRAFT_POSITIONS;
         if wide { defines.push("WIDE_DRAFT"); }
+        let capacity = format!("TERMINAL_CAPACITY={positions}");
+        defines.push(&capacity);
         let mut pad = crate::padbench::link_screen(repo, &defines)?;
         crate::padbench::install_display_pieces(&mut pad, tok)?;
         if matches!(mode, ForwardMode::ActionDesk { .. }) {
@@ -1591,6 +1593,12 @@ fn verify_night(
     ))
 }
 
+/// The follow-up wait keeps the accepted reply and replaces both hints.
+fn follow_up_scoring(frame: &emu::EmuFrame) -> Result<(), String> {
+    emu::terminal_text_row(frame, 15, "SCORING     B  EDIT")?;
+    emu::terminal_text_row(frame, 17, "")
+}
+
 fn accept_as(frame: u32) -> u16 {
     if (3000..=3015).contains(&frame) {
         1 << 8
@@ -1645,7 +1653,7 @@ pub(crate) fn action_desk(repo: &Path, args: &[String], check: bool) -> Result<S
                 accept_as as fn(u32) -> u16,
                 3000,
                 "AS",
-                "FIRST TOKEN",
+                "CLEAR CHOICE",
                 "SEE",
                 0,
                 "ON",
@@ -1655,7 +1663,7 @@ pub(crate) fn action_desk(repo: &Path, args: &[String], check: bool) -> Result<S
                 accept_aq,
                 16500,
                 "AQ",
-                "FULL PHRASE",
+                "CLOSE CALL",
                 "HOLD",
                 2,
                 "SET",
@@ -1686,7 +1694,7 @@ pub(crate) fn action_desk(repo: &Path, args: &[String], check: bool) -> Result<S
                 .frame
                 .as_ref()
                 .ok_or("missing accepted action screen")?;
-            emu::terminal_text_row(frame, 13, observation)?;
+            emu::terminal_text_row(frame, 13, &format!("REPLY  {observation}"))?;
             emu::terminal_text_row(frame, 15, "ACCEPTED    B  EDIT")?;
             if prompt == "AQ"
                 && let Some(path) = flag_path(args, "--capture")
@@ -1701,10 +1709,13 @@ pub(crate) fn action_desk(repo: &Path, args: &[String], check: bool) -> Result<S
         let actions = crate::tools::phrase_ids(&tok);
         let dispatch = crate::tools::dispatch_rows(&tok)?;
         let observations = crate::tools::observation_ids(&tok);
-        for (buttons, draft, index, label) in [
-            (follow_as as fn(u32) -> u16, "AS", 0, "ON"),
-            (follow_aq, "AQ", 2, "SET"),
+        for (buttons, draft, index, label, x_field) in [
+            (follow_as as fn(u32) -> u16, "AS", 0, "ON", 3060),
+            (follow_aq, "AQ", 2, "SET", 16560),
         ] {
+            // X retires its own hint and says the model is scoring again.
+            let scoring = emu::drive(&core, &rom, None, x_field + 30, false, Some(buttons))?;
+            follow_up_scoring(scoring.frame.as_ref().ok_or("missing follow-up wait")?)?;
             let follow = emu::drive(&core, &rom, Some((0x38b0, 3)), 60_000, false, Some(buttons))?;
             let mut history = tok.encode(draft, true, false);
             history.extend(&observations[index]);
@@ -1712,7 +1723,7 @@ pub(crate) fn action_desk(repo: &Path, args: &[String], check: bool) -> Result<S
                 return Err("follow-up lost the first observation or committed without A".into());
             }
             let panel = follow.frame.as_ref().ok_or("missing follow-up panel")?;
-            emu::terminal_text_row(panel, 5, label)?;
+            emu::terminal_text_row(panel, 5, &format!("REPLY  {label}"))?;
             receipts.push(verify_action_round(temp.path(), &history, &actions, &dispatch, &rom, &follow)?);
         }
         return Ok(format!(
@@ -2073,6 +2084,7 @@ fn sequence_case(
                         text,
                         &first_text,
                         prompt.len(),
+                        usize::from(count),
                     )?;
                     lines.push(format!("{mode} {name}: T1/T2 matched, first decoded piece {first_text:?} visible by emulator frame {}, Start supplied at zero-based frame {submit_frame}", partial.frames));
                     let mut decoded = String::new();
@@ -2087,6 +2099,7 @@ fn sequence_case(
                         run.frame.as_ref().ok_or("missing terminal frame")?,
                         text,
                         &decoded,
+                        usize::from(count),
                         usize::from(count),
                     )?;
                     lines.push(format!("{mode} {name}: keyboard {text}, decoded {decoded:?} framebuffer matched, cartridge prefix {prompt:?}, continuation {:?}, ROM {}", &ids[prompt.len()-1..], sfc::sha256_hex(&rom)));
@@ -2346,8 +2359,11 @@ pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, Str
     terminal_starters::check_phrase(core, &rom, None)?;
     let accepted=emu::drive(core,&desk,None,3040,false,Some(accept_as))?;
     let frame=accepted.frame.as_ref().ok_or("missing synthetic action receipt")?;
-    for (row,line) in [(4,"AS"),(7,"FIRST TOKEN"),(10,"SEE"),(13,"ON"),(15,"ACCEPTED    B  EDIT")] { emu::terminal_text_row(frame,row,line)?; }
+    for (row,line) in [(4,"AS"),(7,"CLEAR CHOICE"),(10,"SEE"),(13,"REPLY  ON"),(15,"ACCEPTED    B  EDIT"),(17,"X  FOLLOW UP")] { emu::terminal_text_row(frame,row,line)?; }
     if accepted.wram[0x38b0..0x38b4]!=[2,0,1,0] {return Err("synthetic action was not confirmed".into());}
+    let scoring=emu::drive(core,&desk,None,3090,false,Some(follow_as))?;
+    if scoring.wram.get(0x38b0)!=Some(&0) {return Err("synthetic follow-up finished before its wait was checked".into());}
+    follow_up_scoring(scoring.frame.as_ref().ok_or("missing synthetic follow-up wait")?)?;
     let follow = emu::drive(core, &desk, Some((0x38b0,3)), 60_000, false, Some(follow_as))?;
     let mut history = prompt.clone();
     history.extend(&crate::tools::observation_ids(&tok)[0]);
@@ -2367,11 +2383,21 @@ pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, Str
     }
     // The first Start has been accepted. B interrupts the actual model before
     // its first classifier. Holding B through the return must keep both letters.
-    for (frames, hint) in [(118, "WRITING  B EDIT"), (180, "A TYPE  B ERASE  START RUN")] {
+    for (frames, hint, note) in [
+        (118, "WRITING  B EDIT", ""),
+        (180, "A TYPE  B ERASE  START RUN", emu::TERMINAL_STOPPED),
+    ] {
         let state = emu::drive(core, &rom, None, frames, false, Some(cancel_buttons))?;
         let picture = state.frame.as_ref().ok_or("missing cancel replay frame")?;
         emu::terminal_text_row(picture, 1, hint)?;
         emu::terminal_text_row(picture, 3, "AS")?;
+        emu::terminal_text_row(picture, 4, note)?;
+        if frames == 118 {
+            // The writing footer replaces the starter and decoding hints.
+            for (row, line) in [(13, ""), (15, emu::TERMINAL_WRITING_FOOTER), (19, "")] {
+                emu::terminal_text_row(picture, row, line)?;
+            }
+        }
     }
     let run = emu::inspected_turn(core, &rom, POSITIONS as u16, "AS", editor_buttons)?;
     verify_sequence(&run.wram, &ids, &model.pack_prefix_kv(POSITIONS)?, &logits, prompt.len()-1, 0)?;
@@ -2398,16 +2424,17 @@ pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, Str
         "AS",
         &tok.decode(0, output[0]),
         prompt.len(),
+        POSITIONS,
     )?;
     let frame = run
         .frame
         .as_ref()
         .ok_or("missing synthetic terminal framebuffer")?;
-    emu::terminal_picture(frame, "AS", &text, POSITIONS)?;
-    if emu::terminal_picture(frame, "AS", &text, POSITIONS - 1).is_ok() {
+    emu::terminal_picture(frame, "AS", &text, POSITIONS, POSITIONS)?;
+    if emu::terminal_picture(frame, "AS", &text, POSITIONS - 1, POSITIONS).is_ok() {
         return Err("synthetic terminal accepted a stale context gauge".into());
     }
-    if emu::terminal_picture(frame, "QQ", &text, POSITIONS).is_ok() {
+    if emu::terminal_picture(frame, "QQ", &text, POSITIONS, POSITIONS).is_ok() {
         return Err("synthetic terminal accepted a stale prompt".into());
     }
     Ok(format!(

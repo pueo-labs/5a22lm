@@ -237,6 +237,10 @@ CLASS_WINNER = $1c00
 .ifdef SCORE_PHRASES
     jsr score_action
     bcc @phrase_finished
+.ifdef ACTION_UI
+    ; Each scored phrase position marks the desk's progress row.
+    jsl f:$0e8006
+.endif
     sep #$20
     .a8
     jml f:$808000
@@ -339,12 +343,22 @@ terminal_record_decision:
 .ifdef TERMINAL_OUTPUT
     lda a:SEQ_POS
     cmp a:SEQ_PREFIX_LEN
-    bcc @next_position
+    bcs @show_piece
+    ; A prompt position has no text yet. Mark it on the writing footer.
+    jsl f:$0e8009
+    bra @next_position
+@show_piece:
     jsl f:$0e8003
+@next_position:
     rep #$30
     .a16
     .i16
-@next_position:
+.elseif .defined(ACTION_UI)
+    ; Mark each prompt position on the desk while the order is read.
+    jsl f:$0e8006
+    rep #$30
+    .a16
+    .i16
 .endif
     lda a:SEQ_POS
     cmp #SEQ_COUNT

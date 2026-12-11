@@ -103,7 +103,7 @@ Both Mesen-S and Snes9x matched all five layer residuals, the resident KV record
 
 ### Visible generated text
 
-After each generated piece, the 65816 looks up each generated ID in a display table derived from the pinned tokenizer. It writes the prompt and result into a 2 KiB WRAM tilemap at `$7E2800`. At the next VBlank, DMA channel 0 transfers the complete map to BG1. The diagnostic uses 30 columns and up to 16 output rows, uppercase A through Z, space and a question-mark glyph for other characters. The first piece is visible while later model positions are still running. The scroll and context gauge have separate full-turn receipts below.
+After each generated piece, the 65816 looks up each generated ID in a display table derived from the pinned tokenizer. It writes the prompt and result into a 2 KiB WRAM tilemap at `$7E2800`. At the next VBlank, DMA channel 0 transfers the complete map to BG1. The diagnostic uses 30 columns and up to 16 output rows, uppercase A through Z, space, comma, period and apostrophe, and a question-mark glyph for other characters. The first piece is visible while later model positions are still running. The scroll and context gauge have separate full-turn receipts below.
 
 The AS replay displays `ARAH` and the QQ replay displays `UACK`. The decoded strings from the reference are `arah` and `uack`. Every active pixel matched the reference on Mesen-S and Snes9x in both mappings. The first six-position display experiment used `dc5c4926a048ad919ec1b3b369156f8c2d7b777fb031e3276b3682c1bff5f962` (SlowROM) and `6d1a0b662554e3130d230b829c8d076b7473106b8c04e562c7c641097a50de41` (FastROM). The short fragments test the data path. A useful writing experience needs longer, player-paced turns.
 
@@ -136,7 +136,9 @@ line in WRAM. The next VBlank uploads 1,024 bytes for the scrolled pane.
 An ordinary append sends only its changed span. A separate 60-byte
 tilemap span updates the context gauge even when the generated piece is
 empty. Its sixteen cells represent sixteen positions apiece, with two
-independent ink rows per pixel column. The Snes9x fixture compares every
+independent ink rows per pixel column. FULL appears beside the gauge once
+the used count reaches the cartridge's compiled position count, eleven on
+the default build and 256 on the long build. The Snes9x fixture compares every
 pixel at four and seventeen used positions. The first draw uploads the
 whole tilemap. See [VRAM access](https://snes.nesdev.org/wiki/Reading_and_writing_PPU_memory)
 and [tilemap entry size](https://wiki.superfamicom.org/backgrounds).
@@ -189,8 +191,11 @@ then disables NMI, discards the work stack and reopens the saved draft. Starting
 the sequence position and cache write cursor. The new turn only reads slots
 it has populated. B also reopens the draft after the final result.
 
-The independent Snes9x fixture checks WRITING and the original draft at
-frame 118, then the restored editor and both letters at frame 180. On the
+The independent Snes9x fixture checks WRITING, the writing footer and the
+original draft at frame 118, then the restored editor, both letters and
+the note STOPPED  DRAFT KEPT under the draft at frame 180. Reset clears
+the cancel flag, so a cold boot and a return after a finished turn show no
+note. The next edit removes it. On the
 real checkpoint FastROM, Mesen-S and Snes9x both encoded AQ as
 `[1, 410, 447, 473]`, generated `[425, 412, 340]` and displayed
 `uack`. All five layers and the final cache and logits matched a clean
@@ -385,13 +390,13 @@ for frame in "$shots"/*.png; do cmp "$frame" "docs/screens/${frame##*/}" || exit
 
 The four boot and pad diagnostics are generated with `A22LM_SHOT_DIR="$shots" "$cli" emu`. Their checked-in PNGs are compressed differently and match the new captures pixel for pixel. The [terminal inspector](#terminal-cache-inspector) uses the real model and a separate cancel-and-edit replay.
 
-The full FastROM two-prompt controller replay (`sequence --live-pad --count 256 --mapping fast`) completed on both cores with one ROM, SHA256 `dca4fecc994dc1743694ade73979437804b1da78069874720e40ca5cf79a364d`. AS encoded as 1,410,447,437 and first displayed “ar” by frame 2075 after Start at 110. QQ encoded as 1,410,473,473 and first displayed “u” by frame 2049 after Start at 80. Both cores matched the full scrolled framebuffer, 253 generated IDs and all 87040 final KV bytes for each prompt. The cancel-and-replace AQ route above has its own cartridge digest.
+The full FastROM two-prompt controller replay (`sequence --live-pad --count 256 --mapping fast`) completed on both cores with one ROM, SHA256 `c21c3824d663c2c34517609f44f912b75b576ba972d829be3b2eeeaa932d9aba`, the same image as playtest-kit image 29. AS encoded as 1,410,447,437 and first displayed “ar” by frame 2070 after Start at 110. QQ encoded as 1,410,473,473 and first displayed “u” by frame 2045 after Start at 80. Both cores matched the full scrolled framebuffer, 253 generated IDs and all 87040 final KV bytes for each prompt. The cancel-and-replace AQ route above has its own cartridge digest.
 
 ### Station action desk
 
 Build with `build --target action-desk`. Run `action-desk-check --core <library>` with the pinned inputs to check the two controller routes. The first single-turn 512 KiB FastROM SHA256 was `513c34b3220760e72aae7f596f045a5fe62514cfb7fe03f7a386b6074c9f7deb`. The native keyboard, tokenizer, five transformer layers, constrained scorer and confirmation screen all execute on the cartridge. The options and observations come from an authored five-entry table. Accepting a proposal writes a bounded session value in WRAM. The next draft clears it.
 
-AS accepts Start at frame 110 and offers SEE at frame 2069. On the second route B interrupts AS, restores the draft and lets the player replace S with Q. Start submits AQ at frame 250. HOLD appears at frame 14993. The 14743-frame interval includes tokenizer, inference, the close-call branches and rendering. The check compares the actual framebuffer before commitment, then holds A and verifies only the expected confirmation and observation. A at frame 3000 accepts ON for SEE; A at frame 16500 accepts SET for HOLD. A framebuffer capture of the accepted HOLD is available with `--capture <new.png>`. CI uses synthetic weights to exercise the real keyboard-to-confirmation path with Snes9x.
+AS accepts Start at frame 110 and offers SEE at frame 2066. On the second route B interrupts AS, restores the draft and lets the player replace S with Q. Start submits AQ at frame 250. HOLD appears at frame 14943 on Snes9x and 14944 on Mesen-S. The interval of about 14693 frames includes tokenizer, inference, the close-call branches and rendering. The check compares the actual framebuffer before commitment, then holds A and verifies only the expected confirmation and observation. A at frame 3000 accepts ON for SEE; A at frame 16500 accepts SET for HOLD. A framebuffer capture of the accepted HOLD is available with `--capture <new.png>`. CI uses synthetic weights to exercise the real keyboard-to-confirmation path with Snes9x.
 
 The first two-turn FastROM was `4237750b3871df53fedc9950185f79f6cbe9f5d8a96b9b5787c337cef0d516e6`. Once the player accepts a nonfinal action, X appends its authored observation IDs to the original keyboard prefix and submits one follow-up. The source table carries at most six IDs per observation. A five-ID draft and six-ID observation leave five positions for the close-call scorer in the 16-slot budget. B returns to the original editable draft. A final WANT action ends the exchange. On AS the accepted ON produced the seven-ID prefix `1 410 447 437 410 321 426`. Its 2,380 KV bytes and the next SEE proposal matched the Rust oracle. The first acceptance and the follow-up each require a separate controller edge. The current cartridge reuses the resident prompt. AQ followed by SET offers SEE with a margin of 343, and all 2720 retained KV bytes match a cold Rust forward pass. [Cold and resident replay measurements](math.md#reusing-the-action-desks-accepted-prefix).
 
@@ -435,19 +440,19 @@ Build the opt-in two-order cartridge with `build --target action-desk --station-
 
 ![Station Shift offering SEE for the call-sign order with a score of zero](screens/station-shift.png)
 
-Snes9x captured the indexed cartridge at field 2450, after SEE appeared at field 2141 and before the player tried to file it. ROM SHA-256 is `37d183eb12939a8f9d319866a9b74d1aa7719f5fabf3c61bb61e0f06da2aa68f`. The stock Snes9x replay compares this published frame pixel for pixel.
+Snes9x captured the indexed cartridge at field 2450, after SEE appeared at field 2144 and before the player tried to file it. ROM SHA-256 is `90f687b5f58357cd5821c3074fbad8d51e3929024e196132b71a27ece059dfaf`. The stock Snes9x replay compares this published frame pixel for pixel.
 
-Type **AS** and press Start to answer the call-sign order. Left and Right move through legal actions, A files the selected action, and B returns to the draft or interrupts inference. The first order requires SAY. Filing it awards one point and takes SAY off duty. Type **AQ** for the dial order and file HOLD to finish with two points. The panel shows its initial proposal separately from the player's selection. An incorrect legal choice displays “CHECK THE ORDER” and leaves the ledger alone. A direction pressed with A only moves the cursor. After the shift the board answers WAIT and permits no more filings.
+Type **AS** and press Start to answer the call-sign order. Left and Right move through legal actions, A files the selected action, and B returns to the draft or interrupts inference. The first order requires SAY. Filing it awards one point and takes SAY off duty. Type **AQ** for the dial order and file HOLD to finish with two points. The editor names the open order without its action, for example TYPE AS  FOR THE CALL SIGN. The panel shows its initial proposal separately from the player's selection. An incorrect legal choice displays “CHECK THE ORDER” and leaves the ledger alone. A direction pressed with A only moves the cursor. A filing clears the proposal and selection and shows FILED. A draft that is not the open order shows NOT THE OPEN ORDER in their place. After the shift the classifier still answers WAIT, which ends the replay, and the board shows ALL ORDERS FILED and permits no more filings.
 
 | Policy | AS proposal | AQ proposal after SAY leaves service | AS / AQ fields from Start to visible proposal | Correct proposals | Player score |
 | --- | --- | --- | ---: | ---: | ---: |
-| Full model head | SEE | HOLD | 1953 / 1955 | 1/2 | 2/2 |
-| Indexed model head | SEE | HOLD | 1911 / 1913 | 1/2 | 2/2 |
+| Full model head | SEE | HOLD | 1955 / 1958 | 1/2 | 2/2 |
+| Indexed model head | SEE | HOLD | 1914 / 1916 | 1/2 | 2/2 |
 | Authored guide | SAY | HOLD | 3 / 3 | 2/2 | 2/2 |
 
-Run `action-desk-check --station-policy indexed --core <libretro.so>` and repeat with `full` and `authored`. Add `--capture build/shift-proposal.png` to save the first verified proposal. Mesen-S and Snes9x each matched the two proposal screens, both filed actions, the score and final abstention. The controller first cancels AS and resubmits at field 230. It tries to file SEE, selects SAY with a simultaneous direction and A, confirms with a fresh A and holds it. On AQ, submitted at 2780, the cursor and classifier both exclude SAY. A fresh A files HOLD. The guide executes neither tokenizer nor inference on this route.
+Run `action-desk-check --station-policy indexed --core <libretro.so>` and repeat with `full` and `authored`. Add `--capture build/shift-proposal.png` to save the first verified proposal. Mesen-S and Snes9x each matched the two proposal screens, the cleared screen after the first filing, both filed actions, the score, final abstention and the ALL ORDERS FILED screen. The controller first cancels AS and resubmits at field 230. It tries to file SEE, selects SAY with a simultaneous direction and A, confirms with a fresh A and holds it. On AQ, submitted at 2780, the cursor and classifier both exclude SAY. A fresh A files HOLD. The guide executes neither tokenizer nor inference on this route.
 
-For each completed model decision, both cores matched the Rust integer reference at T1 on all 1,280 layer residual words, all 1,360 KV bytes, every authorized Q9 logit and the resulting action ID. The indexed AS and AQ proposals each appeared 42 emulator fields before their full-head counterparts, about 0.7 seconds at 60 fields per second. The first model proposal still required player correction. These two authored orders demonstrate score parity and an actual controller-visible timing difference. The broader [held-out station evaluation](#held-out-station-orders-on-the-host) remains the usefulness test.
+For each completed model decision, both cores matched the Rust integer reference at T1 on all 1,280 layer residual words, all 1,360 KV bytes, every authorized Q9 logit and the resulting action ID. The indexed AS and AQ proposals appeared 41 and 42 emulator fields before their full-head counterparts, about 0.7 seconds at 60 fields per second. The first model proposal still required player correction. These two authored orders demonstrate score parity and an actual controller-visible timing difference. The broader [held-out station evaluation](#held-out-station-orders-on-the-host) remains the usefulness test.
 
 ### Native stereo controller diagnostic
 
@@ -557,7 +562,7 @@ Run `sequence --live-pad --count 6 --mapping fast` with the pinned model and bot
 
 ![Terminal cache inspector showing six positions in each of five layers](screens/terminal-inspector.png)
 
-This Mesen-S capture follows cancellation, replacement of AS with AQ, a completed six-position FastROM turn and one Y press. Both Mesen-S and Snes9x matched the integer reference and the returned draft for ROM `6f46748bfe40fc51a653169d74ce8810f426805847f00069d834b57aeeac567d`. To reproduce the image, set `A22LM_SHOT_DIR` to a fresh directory and run `sequence --cancel-pad --count 6 --mapping fast`. The replay saves the native 256 by 224 frame after checking the navigation.
+This Mesen-S capture follows cancellation, replacement of AS with AQ, a completed six-position FastROM turn and one Y press. Both Mesen-S and Snes9x matched the integer reference and the returned draft for ROM `68e9a913896efe77eecffd6ca9033f9c1869bf5534540282d5cd3d671600df41`, and both displayed the first piece "u" at field 2208 after Start at 250. To reproduce the image, set `A22LM_SHOT_DIR` to a fresh directory and run `sequence --cancel-pad --count 6 --mapping fast`. The replay saves the native 256 by 224 frame after checking the navigation.
 
 ### Terminal starter prompts
 
@@ -567,7 +572,7 @@ The terminal opens with an empty draft and FOG selected. L and R cycle through F
 
 Run `sequence --starter-pad --mapping fast` with the pinned checkpoint. The controller replay submits each seed, checks its token IDs and compares all five layers, the cache, 512 logits, first decoded piece and completed transcript with the host integer reference. Separate frame checks hold each shoulder, wrap in both directions, browse OWL while retaining FOG, and edit KEY to KEQ with B and A. The image shows frame 40 of that browsing script on Mesen-S. To reproduce it, point `A22LM_SHOT_DIR` at a fresh directory before running the command.
 
-On the six-position stock FastROM, Start was supplied on zero-based input frame 65. Both emulator lineages matched T1/T2. FOG first showed "l" on field 2544, OWL showed "ily" on field 2017 and KEY showed "e" on field 2544. The same replay with `--mapping slow` matched T1/T2 on both cores and showed the first pieces on fields 3038, 2405 and 3037, respectively. Both mappings completed the short continuations "lu", "ily and B" and "ear".
+On the six-position stock FastROM, Start was supplied on zero-based input frame 65. Both emulator lineages matched T1/T2. FOG first showed "l" on field 2547, OWL showed "ily" on field 2020 and KEY showed "e" on field 2546. The same replay with `--mapping slow` matched T1/T2 on both cores and showed the first pieces on fields 3039, 2405 and 3038, respectively. These fields include one progress mark per prompt position. Both mappings completed the short continuations "lu", "ily and B" and "ear".
 
 ### Eight-cell terminal editor
 
@@ -577,7 +582,7 @@ The default terminal build has eleven positions. Builds with 11 to 256 positions
 
 The live editor uses eight glyph bytes at $0440. Submission writes the length at $1F70 and at most eight ASCII bytes at $1F72-$1F79. The native tokenizer can produce up to ten input IDs, including BOS and its synthetic leading space. Its twenty-byte ID slot at $7E3240-$7E3253 lies above the inspector counters. Keeping the IDs outside low WRAM preserves the raw draft across inference, the short generated-ID history below $1F70 and the embedding vector at $1F80. Eleven positions guarantee at least two classifier predictions even for the longest unmerged prompt. The compact editor keeps its original five-ID slot at $1F76.
 
-Run `sequence --phrase-pad --mapping fast` or select `slow`. The controller copies FOG, types a space and WALL, tries an extra space and an extra letter, submits, cancels during prefill, erases and replaces the final L, then resubmits. Mesen-S and Snes9x matched T1/T2 in both mappings. Both read the ten prompt IDs `1 410 453 441 463 410 448 447 438 438` and generated `310 269`, displayed as "ily and". The second Start was supplied on zero-based input frame 492. The first piece "ily" appeared on field 5842 on Mesen-S and 5841 on Snes9x in FastROM, and on field 6915 on both in SlowROM. The inspector showed eleven cached positions per layer and the editor reopened with the complete draft.
+Run `sequence --phrase-pad --mapping fast` or select `slow`. The controller copies FOG, types a space and WALL, tries an extra space and an extra letter, submits, cancels during prefill, erases and replaces the final L, then resubmits. Mesen-S and Snes9x matched T1/T2 in both mappings. Both read the ten prompt IDs `1 410 453 441 463 410 448 447 438 438` and generated `310 269`, displayed as "ily and". The second Start was supplied on zero-based input frame 492. The first piece "ily" appeared on field 5846 in FastROM and on field 6918 in SlowROM on both cores. These fields include the writing footer's progress marks, which wait for one VBlank at each prompt position. The inspector showed eleven cached positions per layer and the editor reopened with the complete draft. The editor at field 338, after the cancel, shows STOPPED  DRAFT KEPT under the draft. The next edit at field 348 removes the note.
 
 The earlier eleven-position ROMs, before the decoding control, had digests `5340eef686763762f9b9c506a0e60a816023c0b86ed95e007f9792544000a7eb` (FastROM) and `9f39832fb62649c2354d5744629811cea8e08924a2a0ee53d97a5e958ac02e39` (SlowROM). Set `A22LM_SHOT_DIR` to a fresh directory during the FastROM replay to reproduce the Mesen-S field 338 image above.
 
@@ -726,6 +731,16 @@ The Snes9x FastROM image is field 59 of the editor replay, after Y copies FOG an
 | Top two, temperature 1 | 420, 412, 264, 423, 412, 269, 410 | `randma and ` (trailing space) |
 | Top two, temperature 2 | 420, 412, 264, 423, 412, 269, 311 | `randma and her` |
 
-T1/T2 covers all eleven input positions, 3,740 KV bytes across the five layers, all 512 final Q9 logits, the generated IDs, final sampler and rendered transcript. Seven draws leave the LFSR at $ED89. Greedy consumes zero draws. With temperature two selected, B pressed during generation at field 2,571 on FastROM restored the draft and selection at field 2,576. On SlowROM the corresponding fields were 3,065 and 3,070. Both cores then resubmitted the same FOG draft, reproduced all seven IDs and matched the entire displayed answer.
+T1/T2 covers all eleven input positions, 3,740 KV bytes across the five layers, all 512 final Q9 logits, the generated IDs, final sampler and rendered transcript. Seven draws leave the LFSR at $ED89. Greedy consumes zero draws. With temperature two selected, B pressed during generation at field 2,574 on FastROM restored the draft and selection at field 2,579. On SlowROM the corresponding fields were 3,066 and 3,071. The restored editor matches the editor before the first submission pixel for pixel except row 4, which reads STOPPED  DRAFT KEPT. Both cores then resubmitted the same FOG draft, reproduced all seven IDs and matched the entire displayed answer.
 
-The default eleven-position ROMs are 524,288 bytes: FastROM `070f73b68d3e488222e8b7d1cbe8762fcb8507f06274c58636e2507d77ca5591` and SlowROM `fa5fa438517cd3953945c71a807e9c7db38d53324e15e28aa768f9b51d86313c`. The FastROM build with `--count 256` passes stock preflight at 524,288 bytes, SHA-256 `d8662d9d387ce08973245cb778f84a7cc462242f1329597479b5be0e44769d33`. Its 256-position limit remains a separate run from the eleven-position interactive proof. Arbitrary top-k, an independent player-controlled repetition multiplier, and the 512-position SRAM board remain open.
+The default eleven-position ROMs are 524,288 bytes: FastROM `8d07b1a785b0cfa1b09306f4a2d210d633b6b64a2fcf2d40d32cc37ef2ec023a` and SlowROM `21ca6b476479ae3596c2bceb991fce64013a86c882c64cd412b74c0e5fb141e0`. The FastROM build with `--count 256` passes stock preflight at 524,288 bytes, SHA-256 `c21c3824d663c2c34517609f44f912b75b576ba972d829be3b2eeeaa932d9aba`. Its 256-position limit remains a separate run from the eleven-position interactive proof. Arbitrary top-k, an independent player-controlled repetition multiplier, and the 512-position SRAM board remain open.
+
+### Terminal and desk legibility
+
+The terminal and Action Desk share one editor font and keyboard. Most letters stay three by five pixels. M and W are five pixels wide and N is four, so START RUN, Y USE and the keyboard no longer show W, M and N as H, or U as V. A gold arrow in the cell left of the selected key marks the cursor as well as its gold color. `all` checks the font, the mark and its cell in the scripted pad screen, and the pad, cursor and Station Shift screenshots above use them.
+
+Start replaces the terminal's starter, space and decoding hints with B STOPS AND KEEPS THE DRAFT for the whole wait. Before the first piece, the last layer calls a fixed bank-14 entry after each prompt position. That foreground routine waits for the next VBlank, with NMI still enabled, and writes one tile on row 17. The kernels and the NMI handler are unchanged. The Action Desk calls a matching entry after each prompt position and each scored phrase position. Its mark sweeps 28 cells and then erases them, so a four-minute close call keeps changing. Each mark costs at most one field, which is included in the fields reported in this guide. Commas, periods and apostrophes in generated text have their own tiles, 55 to 57, uploaded with the editor in forced blank. FULL appears at the compiled position count. A B during inference returns to the draft with STOPPED  DRAFT KEPT on row 4. Reset clears the cancel flag first, so a cold boot shows no note.
+
+The desk editor shows STATION ACTION DESK and ORDER  TWO OR THREE LETTERS. Start on a shorter draft shows ORDER NEEDS TWO LETTERS and stays in the editor. The proposal names its route CLEAR CHOICE for an accepted first token or CLOSE CALL for full phrase scoring. Replies read REPLY  ON. X replaces both hints with SCORING     B  EDIT until the next proposal. The synthetic CI desk checks the title, goal, refusal, labels and the follow-up wait at field 3090. `action-desk-check` checks the labels and the wait 30 fields after each X on the stock model.
+
+On the stock model, `action-desk-check` saw AS offer SEE at field 2066 on both cores and AQ offer HOLD at field 14943 on Snes9x and 14944 on Mesen-S. Both cores matched every desk screen and token score. The ROM was `66d58d2a5e76ca727364ed8b58bd431ef2463db272bb47f8aa3e1a950a97a611`.

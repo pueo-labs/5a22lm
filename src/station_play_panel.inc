@@ -81,8 +81,8 @@
     .i8
     rts
 jobs: .word first,second,end_job
-first: .asciiz "AS   SAY THE CALL SIGN"
-second: .asciiz "AQ   HOLD THE DIAL"
+first: .asciiz "TYPE AS  FOR THE CALL SIGN"
+second: .asciiz "TYPE AQ  FOR THE DIAL"
 end_job: .asciiz "SHIFT COMPLETE"
 .endproc
 
@@ -137,6 +137,24 @@ end_job: .asciiz "SHIFT COMPLETE"
     ldy #method
     ldx #6*64+2
     jsr action_line
+    ; A filing or a draft that is not the open order has nothing to choose.
+    ; Name the reason in place of a stale proposal and selection.
+    lda f:SHIFT_MESSAGE
+    cmp #2
+    beq @no_choice
+    jsr station_order
+    bne @choice
+    ldy #not_order
+    lda f:SHIFT_STAGE
+    cmp #2
+    bcc :+
+    ldy #all_filed
+:
+    ldx #18*64+2
+    jsr action_line
+@no_choice:
+    jmp @edit
+@choice:
     ldy #proposed
     ldx #8*64+2
     jsr action_line
@@ -157,12 +175,10 @@ end_job: .asciiz "SHIFT COMPLETE"
     tay
     ldx #12*64+2
     jsr action_line
-    jsr station_order
-    beq :+
     ldy #controls
     ldx #15*64+2
     jsr action_line
-:
+@edit:
     ldy #edit
     ldx #16*64+2
     jsr action_line
@@ -317,4 +333,6 @@ messages: .word empty,wrong,filed
 empty: .asciiz ""
 wrong: .asciiz "CHECK THE ORDER"
 filed: .asciiz "FILED"
+not_order: .asciiz "NOT THE OPEN ORDER"
+all_filed: .asciiz "ALL ORDERS FILED"
 .endproc

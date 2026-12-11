@@ -73,8 +73,11 @@
     asl a
     tax
     lda a:replies,x
-    tay
+    pha
+    ldy #reply
     ldx #5*64+2
+    jsr action_line
+    ply
     jsr action_line
 @method_line:
     lda f:$7e3822
@@ -164,8 +167,11 @@
     asl a
     tax
     lda a:replies,x
-    tay
+    pha
+    ldy #reply
     ldx #13*64+2
+    jsr action_line
+    ply
     jsr action_line
     ldy #again
     ldx #15*64+2
@@ -228,6 +234,23 @@
     lda #0
     sta f:$7e38b0
     sta f:$7e38b2
+    sta f:PROGRESS_COUNT
+    ; The follow-up runs the model again. Say so before the long wait and
+    ; retire the X hint, which does nothing until the next proposal.
+    ldx #2*29
+@retire:
+    sta f:$7e2800+15*64+2,x
+    sta f:$7e2800+17*64+2,x
+    dex
+    dex
+    bpl @retire
+    ldy #scoring
+    ldx #15*64+2
+    jsr action_line
+    jsr upload
+    rep #$30
+    .a16
+    .i16
     jml f:$008006
 @stay:
     jmp @poll
@@ -267,11 +290,13 @@ upload:
     bpl @field
     rts
 desk: .asciiz "STATION ACTION DESK"
-single: .asciiz "FIRST TOKEN"
-phrase: .asciiz "FULL PHRASE"
+single: .asciiz "CLEAR CHOICE"
+phrase: .asciiz "CLOSE CALL"
 confirm: .asciiz "A  ACCEPT   B  EDIT"
 again: .asciiz "ACCEPTED    B  EDIT"
 follow: .asciiz "X  FOLLOW UP"
+reply: .asciiz "REPLY  "
+scoring: .asciiz "SCORING     B  EDIT"
 observations: .word obs,obs+14,obs+28,obs+42,obs+56
 .byte "STATION-OBSERVATIONS",0
 obs: .res 70

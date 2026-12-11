@@ -116,6 +116,7 @@ fn check_turn(
     prompt: &[usize],
     expected: &Expected,
     mode: usize,
+    capacity: usize,
 ) -> Result<(), String> {
     verify_sequence(
         &run.wram,
@@ -139,6 +140,7 @@ fn check_turn(
         "FOG",
         &expected.text,
         expected.ids.len(),
+        capacity,
     )
 }
 pub(super) fn fixture(
@@ -158,7 +160,7 @@ pub(super) fn fixture(
         SYNTHETIC_POSITIONS,
     )?;
     let run = emu::drive_pad(core, rom, Some((0x10, 1)), 22000, |f| pad(f, 3))?;
-    check_turn(&run, &prompt, &expected, 3)
+    check_turn(&run, &prompt, &expected, 3, SYNTHETIC_POSITIONS)
 }
 
 pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
@@ -207,7 +209,7 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     for (mode, label) in LABELS.iter().enumerate() {
         let expected = reference(&mut model, &tok, &prompt, mode, dry, COUNT)?;
         let run = emu::drive_pad(&core, &rom, Some((0x10, 1)), 12000, |f| pad(f, mode))?;
-        check_turn(&run, &prompt, &expected, mode)?;
+        check_turn(&run, &prompt, &expected, mode, COUNT)?;
         writeln!(
             report,
             "{label}: {:?}, {:?}, state {:04X}, done field {}",
@@ -233,12 +235,12 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
             return Err("cancel control did not begin with one completed draw".into());
         }
         let before = emu::drive_pad(&core, &rom, None, 72, |f| pad(f, mode))?;
-        let original = emu::crop_black(
-            before
-                .frame
-                .as_ref()
-                .ok_or("missing editor before submission")?,
-        );
+        let editor = before
+            .frame
+            .as_ref()
+            .ok_or("missing editor before submission")?;
+        emu::terminal_text_row(editor, 4, "")?;
+        let original = emu::crop_black(editor);
         let cancel = first.frames + 14;
         let retry = cancel + 36;
         let keys = |f| {
@@ -256,8 +258,16 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
             let view = snapshot.frame.as_ref().ok_or("missing cancel frame")?;
             if emu::terminal_text_row(view, 1, "A TYPE  B ERASE  START RUN").is_ok() {
                 emu::terminal_text_row(view, 3, "FOG")?;
+                emu::terminal_text_row(view, 4, emu::TERMINAL_STOPPED)?;
                 emu::terminal_text_row(view, 19, LABELS[3])?;
-                if emu::crop_black(view).rgb == original.rgb {
+                // Only the stopped note on row 4 differs from the editor
+                // before the first submission.
+                let image = emu::crop_black(view);
+                let (above, below) = (4 * 8 * 256, 5 * 8 * 256);
+                if image.rgb.len() == original.rgb.len()
+                    && image.rgb[..above] == original.rgb[..above]
+                    && image.rgb[below..] == original.rgb[below..]
+                {
                     restored.get_or_insert(snapshot.frames);
                 }
             }
@@ -265,7 +275,7 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
         })?;
         let restored = restored.ok_or_else(|| format!("B at {cancel} failed to restore FOG within ten fields, first cursor at {}, {report}", first.frames))?;
         let repeated = emu::drive_pad(&core, &rom, Some((0x10, 1)), 22000, keys)?;
-        check_turn(&repeated, &prompt, &expected, mode)?;
+        check_turn(&repeated, &prompt, &expected, mode, COUNT)?;
         writeln!(report,"B during generation at {cancel}, editor with FOG and same setting at {restored}, retry at {retry}, identical reply at {}",repeated.frames).unwrap();
     }
     if replies[1] == replies[3] {

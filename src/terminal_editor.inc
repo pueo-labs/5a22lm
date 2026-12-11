@@ -48,8 +48,18 @@
     bne @label
     jsr draw_prompt
     jsr draw_keys
+    ; The NMI raised the cancel flag when B interrupted the last turn. Reset
+    ; clears it, and every submission clears it again before inference.
+    lda f:CANCEL_FLAG
+    beq :+
+    ldy #stopped_note-status_lines
+    ldx #stopped_note_end-stopped_note
+    jsr draw_status
+:
 .ifdef STATION_PLAY
     jsr station_editor_hint
+.elseif .defined(ACTION_PANEL)
+    jsr draw_desk_goal
 .endif
 .ifndef ACTION_PANEL
     jsr draw_starter_panel
@@ -218,6 +228,13 @@
 @paint:
     rep #$20
     .a16
+    ; Any edit retires the status note under the draft.
+    ldx #2*29
+@clear_status:
+    stz a:MAP+STATUS_ROW*64+2,x
+    dex
+    dex
+    bpl @clear_status
 .ifdef WIDE_DRAFT
     ldx #2*(DRAFT_CAP-1)
 @clear_draft:
@@ -236,6 +253,7 @@
     jsr draw_starter_name
 .endif
     ; The composer has finished. Transfer its stable 2 KiB map at VBlank.
+@upload:
     sep #$30
     .a8
     .i8
@@ -272,6 +290,17 @@
 @submit:
     sep #$20
     .a8
+.ifdef ACTION_PANEL
+    ; An order has two or three letters. Refuse a shorter draft in place.
+    lda a:PLEN
+    cmp #2
+    bcs @order
+    ldy #short_note-status_lines
+    ldx #short_note_end-short_note
+    jsr draw_status
+    jmp @upload
+@order:
+.endif
     stz NMITIMEN
     ; Auto-read just completed inside VBlank. Replace the editor hint
     ; before starting the tokenizer so the button has visible feedback.
@@ -289,8 +318,169 @@
     inx
     cpx #32
     bne @status
+.ifndef ACTION_PANEL
+    ; Replace the starter, space and decoding hints with the writing footer.
+    ; Those keys do nothing until the turn ends.
+    rep #$20
+    .a16
+    lda #13*32
+    sta VMADD
+    lda #writing_footer
+    sta a:$4302
+    lda #writing_footer_end-writing_footer
+    sta a:$4305
+    sep #$20
+    .a8
+    phk
+    pla
+    sta a:$4304
+    lda #1
+    sta a:$4300
+    lda #$18
+    sta a:$4301
+    lda #1
+    sta a:$420b
+.endif
+    rep #$20
+    .a16
+    lda #0
+    sta f:PROGRESS_COUNT
+    sep #$20
+    .a8
     rts
 .endproc
+
+; Row 4 under the draft carries one short note. X = length, Y = offset.
+STATUS_ROW = 4
+.proc draw_status
+    sep #$30
+    .a8
+    .i8
+    lda #STATUS_ROW
+    sta a:ROW
+    lda #1
+    sta a:COL
+@letter:
+    phx
+    phy
+    lda status_lines,y
+    jsr put_tile
+    ply
+    plx
+    iny
+    dex
+    bne @letter
+    rts
+.endproc
+
+; Foreground progress between model positions. Layer code calls this bank
+; with JSL while NMI stays enabled. Each call waits for the next VBlank and
+; writes one word on row 17: a mark on the first pass across 28 cells, a
+; blank on the next, so the row keeps changing during a long wait.
+PROGRESS_COUNT = $7e3206
+.proc show_progress
+    phb
+    phd
+    php
+    phk
+    plb
+    rep #$30
+    .a16
+    .i16
+    lda #0
+    tcd
+    lda f:PROGRESS_COUNT
+    inc a
+    sta f:PROGRESS_COUNT
+    dec a
+    ldy #KEY_MARK
+@pass:
+    cmp #28
+    bcc @cell
+    sbc #28
+    pha
+    tya
+    eor #KEY_MARK
+    tay
+    pla
+    bra @pass
+@cell:
+    clc
+    adc #17*32+1
+    tax
+    sep #$20
+    .a8
+@visible:
+    lda a:$4212
+    bmi @visible
+@blank:
+    lda a:$4212
+    bpl @blank
+    lda #$80
+    sta VMAIN
+    stx VMADD
+    tya
+    sta VMDATAL
+    stz VMDATAL+1
+    plp
+    pld
+    plb
+    rtl
+.endproc
+
+CANCEL_FLAG = $7e3205
+status_lines:
+stopped_note: .byte 19,20,15,16,16,5,4,0,0,4,18,1,6,20,0,11,5,16,20
+stopped_note_end:
+short_note: .byte 15,18,4,5,18,0,14,5,5,4,19,0,20,23,15,0,12,5,20,20,5,18,19
+short_note_end:
+.ifndef ACTION_PANEL
+; Rows 13 to 19 while the model writes. Row 15 says how to stop.
+writing_footer:
+    .res 2*32*2,0
+    .word 0,2,0,19,20,15,16,19,0,1,14,4,0,11,5,5,16,19,0,20,8,5,0,4,18,1,6,20
+    .res 2*(32-28),0
+    .res 2*32*4,0
+writing_footer_end:
+.endif
+.if .defined(ACTION_PANEL) .and (.not .defined(STATION_PLAY))
+desk_title: .byte 19,20,1,20,9,15,14,0,1,3,20,9,15,14,0,4,5,19,11
+desk_title_end:
+desk_goal: .byte 15,18,4,5,18,0,0,20,23,15,0,15,18,0,20,8,18,5,5,0,12,5,20,20,5,18,19
+desk_goal_end:
+.proc draw_desk_goal
+    sep #$30
+    .a8
+    .i8
+    lda #13
+    sta a:ROW
+    lda #1
+    sta a:COL
+    ldy #0
+@title:
+    phy
+    lda desk_title,y
+    jsr put_tile
+    ply
+    iny
+    cpy #desk_title_end-desk_title
+    bne @title
+    lda #15
+    sta a:ROW
+    lda #1
+    sta a:COL
+    ldy #0
+@goal:
+    phy
+    lda desk_goal,y
+    jsr put_tile
+    ply
+    iny
+    cpy #desk_goal_end-desk_goal
+    bne @goal
+    rts
+.endproc
+.endif
 
 ; A TYPE   B ERASE   START RUN
 edit_hint: .byte 1,0,20,25,16,5,0,0,2,0,5,18,1,19,5,0,0,19,20,1,18,20,0,18,21,14
