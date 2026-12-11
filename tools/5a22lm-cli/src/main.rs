@@ -20,7 +20,9 @@ mod hygiene;
 mod mac;
 mod macbench;
 mod midnight;
+mod comet;
 mod museum;
+mod museum_hdma;
 mod night_ja;
 mod notice;
 mod maker;
@@ -201,6 +203,7 @@ fn check_hash(
 fn cmd_build(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
     let target = flag_value(args, "--target").unwrap_or_else(|| "blank".to_string());
     if target == "signal-voice" { return finish("build", json, voice::build(repo, args)); }
+    if target == "comet-dispatch" { return finish("build", json, comet::run(repo, args, false)); }
     if target == "museum" { return finish("build", json, museum::build(repo, args)); }
     if target == "vanishing-act" { return finish("build",json,stage::run(repo,args,false)); }
     if target == "picture" { return finish("build",json,picture::run(repo,args,false)); }
@@ -211,7 +214,7 @@ fn cmd_build(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
     if target == "terminal" { return finish("build", json, projection::build_terminal(repo, args)); }
     if target != "blank" {
         return Err(format!(
-            "unknown build target '{target}', expected blank, terminal, midnight, action-desk, museum, notice-board, picture, signal-voice, station-sound or vanishing-act"
+            "unknown build target '{target}', expected blank, terminal, midnight, action-desk, comet-dispatch, museum, notice-board, picture, signal-voice, station-sound or vanishing-act"
         ));
     }
     let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/blank.sfc"));
@@ -230,6 +233,7 @@ fn cmd_rom_check(args: &[String], json: bool) -> Result<(), String> {
     let mut path = None;
     let mut board = None;
     let mut tables = None;
+    let mut museum_hdma = false;
     let mut options = args.iter().skip(1);
     while let Some(arg) = options.next() {
         match arg.as_str() {
@@ -243,9 +247,10 @@ fn cmd_rom_check(args: &[String], json: bool) -> Result<(), String> {
                     return Err("choose one canonical table directory".into());
                 }
             }
-            "--midnight-live" | "--midnight-tape" | "--midnight-fast" | "--picture-letters" | "--vanishing-act" | "--museum" => {
+            "--midnight-live" | "--midnight-tape" | "--midnight-fast" | "--picture-letters" | "--vanishing-act" | "--museum" | "--museum-hdma" => {
+                museum_hdma = arg == "--museum-hdma";
                 let profile = match arg.as_str() {
-                    "--museum" => sfc::BoardProfile::Museum,
+                    "--museum" | "--museum-hdma" => sfc::BoardProfile::Museum,
                     "--picture-letters" => sfc::BoardProfile::PictureLetters,
                     "--vanishing-act" => sfc::BoardProfile::VanishingAct,
                     "--midnight-fast" => sfc::BoardProfile::Midnight(sfc::MidnightBoard::FastLive),
@@ -279,6 +284,9 @@ fn cmd_rom_check(args: &[String], json: bool) -> Result<(), String> {
             notes.retain(|note| !note.starts_with("game save allocation"));
         }
         notes.push(evidence);
+    }
+    if museum_hdma {
+        notes.push(museum_hdma::verify(&bytes)?);
     }
     let mut detail = format_report(&report, path);
     for note in notes {
@@ -574,11 +582,11 @@ VERBS:
   build     --target terminal [--count 6..256] [--fastrom] [--dry] [--out <file.sfc>] [--force] [--dry-run]
   build     --target picture --prompt <text> [--out <file.sfc>] [--force]
   build     --target vanishing-act [--volunteer learned|attentive|distracted] [--out <file.sfc>] [--force]
-  build     --target action-desk|museum|notice-board|signal-voice|station-sound [--out <file.sfc>] [--force] [--dry-run]
+  build     --target action-desk|comet-dispatch|museum|notice-board|signal-voice|station-sound [--out <file.sfc>] [--force] [--dry-run]
   build     --target midnight [--language en|ja] [--model-on [--fastrom] [--cutoffs both|probability|gap|neither]] [--out <file.sfc>] [--force] [--dry-run]
   build     --target blank [--out <file.sfc>] [--force] [--dry-run] [--json]
             Assemble the blank SlowROM LoROM and patch its checksum.
-  rom-check <file.sfc> [--packed-tables <dir>] [--midnight-live | --midnight-fast | --midnight-tape | --picture-letters | --vanishing-act | --museum] [--json]
+  rom-check <file.sfc> [--packed-tables <dir>] [--midnight-live | --midnight-fast | --midnight-tape | --picture-letters | --vanishing-act | --museum | --museum-hdma] [--json]
             Check LoROM geometry, header, checksum, and the SEI/CLC/XCE reset.
             The fourth byte must be CLD.
             The stock map byte is $20 or $30. A low nibble of 0 is not enough.
@@ -637,7 +645,7 @@ VERBS:
   voice-study     --pcm <mono.s16le> --rate <8000|12000|16000> [--core <libretro.so> [--capture <new.wav>]]
                   Measure a speech clip in native filter-zero BRR blocks.
   picture-study   Compare held-out original prints against retrieval and paper controls.
-  console-bench --suite dialogue|inference|picture|stage|stage-policies|mac-nmi|radio-stack|radio-phases|voice|actions|controller|saves|audio [--core <libretro.so>] [--json]
+  console-bench --suite dialogue|inference|picture|comet|stage|stage-policies|mac-nmi|radio-stack|radio-phases|voice|actions|controller|saves|audio [--core <libretro.so>] [--json]
   student-refine [--per-channel | --fact-contrast] [--pause-after <1..23> | --keep-trial] [--resume <state>] --out <candidate.bin> [--model <parent> --model-sha256 <hash>]
   student-warmup --input <shard> --revision <dataset-commit> --sha256 <shard-hash> --out <path> [--json]
       Prepare complete TinyStories training records for a 64-token stock student.
