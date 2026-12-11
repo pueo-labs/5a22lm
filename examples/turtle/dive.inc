@@ -19,7 +19,7 @@ DIVE_LAST=FLIP_PENDING
 .proc prepare_dive
     .a16
     lda a:EXPANDED
-    cmp #16384
+    cmp #DIVE_BYTES
     bcs @done
     tay
     lsr
@@ -33,17 +33,17 @@ DIVE_LAST=FLIP_PENDING
     ; Sixty-four packed ROM bytes per walking frame. The east end is at
     ; least 176 walking frames from spawn, longer than the 128 batches.
 @unpack:
-    lda f:dive_packed,x
+    lda f:dive_packed+(DIVE_ROM_BANK << 16),x
     pha
     and #15
-    sta a:$2000,y
+    sta a:DIVE_RAM,y
     iny
     pla
     lsr
     lsr
     lsr
     lsr
-    sta a:$2000,y
+    sta a:DIVE_RAM,y
     iny
     inx
     txa
@@ -95,11 +95,11 @@ DIVE_LAST=FLIP_PENDING
     stz a:$4300
     lda #$19
     sta a:$4301
-    ldx #$2000
+    ldx #DIVE_RAM
     stx a:$4302
     lda #$7e
     sta a:$4304
-    ldx #16384
+    ldx #DIVE_BYTES
     stx a:$4305
     lda #1
     sta a:$420b
@@ -302,6 +302,11 @@ surface: .asciiz "A LISTEN ABOVE   B SURFACE"
     jsr guarded_math
 .endif
     jsr observe
+.ifdef TURTLE_GAME
+    ; Restore video and expose a full Mode 1 field before a first real MAC.
+    lda #1
+    sta f:PENDING_THOUGHT
+.endif
     jsr ui
     rts
 .endproc

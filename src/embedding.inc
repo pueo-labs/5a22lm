@@ -12,6 +12,24 @@ EMB_SAT   = $0a80
     pha
     plb
     lda ES_ADDR,y
+.ifdef TURTLE_LIVE
+    ; The very first real model operand is about to enter the PPU. Record
+    ; its mode and owner directly at the write boundary, preserving A/Y.
+    pha
+    lda f:$7e3688
+    bne @checked
+    lda f:$7e35c4              ; saved VIDEO_MODE at $3580+($74-$30)
+    sta f:$7e3688
+    cmp #1
+    bne @conflict
+    lda f:$7e35c2              ; saved DIVE
+    sta f:$7e3689
+    beq @checked
+@conflict:
+    jml f:$8f8006
+@checked:
+    pla
+.endif
     sta MAC_A
     stz MAC_A
     lda ES_ADDR+512,y

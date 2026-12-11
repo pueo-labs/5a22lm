@@ -259,17 +259,23 @@ fn image_with_flags(repo: &Path, volunteer: Volunteer, flags: &[&str]) -> Result
     Ok(rom)
 }
 
-pub(crate) fn compare_volunteers(repo: &Path, core: &Path) -> Result<String, String> {
+pub(crate) fn compare_volunteers(
+    repo: &Path,
+    core: &Path,
+    playset: Option<&Path>,
+) -> Result<String, String> {
     let mut report = String::new();
+    let mut verified = Vec::new();
     // Every replay starts at the left table with the volunteer looking left.
     // Each outcome is specified independently of the ROM policy compiler.
     for (volunteer, reveals) in [
-        (Volunteer::Learned, [true, true, true]),
-        (Volunteer::Attentive, [false, true, true]),
-        (Volunteer::Distracted, [false, false, true]),
+        (Volunteer::Learned, [false, true, true, true]),
+        (Volunteer::Attentive, [false, false, true, true]),
+        (Volunteer::Distracted, [false, false, false, true]),
     ] {
         let rom = image(repo, volunteer)?;
         for ((cue, buttons), reveal) in [
+            ("single left silk", [0, 1 << 8, 0, 1]),
             ("repeated left silk", [1 << 8, 1 << 8, 0, 1]),
             ("right silk", [1 << 7, 1 << 8, 1 << 6, 1]),
             ("right bell", [1 << 7, 1 << 1, 1 << 6, 1]),
@@ -309,6 +315,45 @@ pub(crate) fn compare_volunteers(repo: &Path, core: &Path) -> Result<String, Str
             )
             .unwrap();
         }
+        verified.push((volunteer, rom));
+    }
+    if let Some(out) = playset {
+        crate::maker::publish_receipt(out, |dir| {
+            let mut key = String::from("cart\tvolunteer\trom_sha256\n");
+            for (label, index) in [("A", 1), ("B", 2), ("C", 0)] {
+                let (volunteer, rom) = &verified[index];
+                let file = format!("show-{label}.sfc");
+                std::fs::write(dir.join(&file), rom).map_err(|e| e.to_string())?;
+                writeln!(
+                    key,
+                    "{file}\t{}\t{}",
+                    volunteer.name(),
+                    sfc::sha256_hex(rom)
+                )
+                .unwrap();
+            }
+            std::fs::write(dir.join("reveal-after-play.tsv"), key).map_err(|e| e.to_string())?;
+            let mut sheet = String::from(
+                "player\tcart\tpredicted_gaze_before_swap\texplained_catch\trecovered\twould_replay\tcomments\n",
+            );
+            // Six orders balance which volunteer goes first and carryover between shows.
+            for (player, order) in ["ABC", "BCA", "CAB", "ACB", "CBA", "BAC"]
+                .iter()
+                .enumerate()
+            {
+                for cart in order.chars() {
+                    writeln!(sheet, "{}\t{cart}\t\t\t\t\t", player + 1).unwrap();
+                }
+            }
+            std::fs::write(dir.join("responses.tsv"), sheet).map_err(|e| e.to_string())?;
+            std::fs::write(dir.join("play.txt"), "Play the three cartridges in the order for your player number on responses.tsv. Start each with fresh save memory. Leave the reveal file closed until everyone has played.\n\nFor each show try one left silk and a swap. Select starts a new rehearsal. Try two left silks with a release between presses, then swap. Before each swap, say where the volunteer is looking. Now try to finish the show your own way. Record what gave the gaze away, how you recovered from a catch, and whether you want an encore.\n").map_err(|e| e.to_string())
+        })?;
+        writeln!(
+            report,
+            "Three verified playable cartridges and blank response sheets: {}",
+            out.display()
+        )
+        .unwrap();
     }
     Ok(report)
 }

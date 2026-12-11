@@ -58,8 +58,11 @@ makes its next observation after restoring Mode 1. In a separate diagnostic
 cartridge, two attempted arithmetic calls during dives stop before the
 first multiplier write. Requesting a thought with A on the second visit
 surfaces first, then the same guarded routine multiplies 7 by 3 and reads
-21 from the PPU. That diagnostic checks register ownership. A trained
-narrator and a controller replay during real inference remain open.
+21 from the PPU. On the live cartridge, the bench compares all 40,960
+underwater pixels to the source before pressing A. The game records the
+mode written to BGMODE and the dive flag immediately before the model
+writes its first multiplier operand. Both the underwater and surface
+requests reach that write in Mode 1 with the dive flag clear.
 [Shared-latch rules](optimization.md) |
 [Source artwork and transform checks](../tools/5a22lm-cli/src/turtle_dive.rs)
 
@@ -70,8 +73,7 @@ of the NES sibling. This cartridge has original native-size pond and turtle
 art, two joined shorelines, a scrolling layer of water beneath the reeds
 and lilies, and a two-pitch SPC700 call that falls or rises with the route.
 The 65816 handles the direction pad and the journal. The SPC700 plays
-through the console DSP while walking continues. Observations and callbacks
-are authored. The live narrator and its cancellation remain open. [NES sibling](https://github.com/pueo-labs/ricohlm/tree/main/examples/turtle)
+through the console DSP while walking continues. The default cartridge uses authored observations and callbacks. The optional live cartridge adds a short model reflection on two actual visits. [NES sibling](https://github.com/pueo-labs/ricohlm/tree/main/examples/turtle)
 | [Super TURTLE issue](https://github.com/pueo-labs/tokens4snes/issues/12)
 
 ```sh
@@ -92,6 +94,68 @@ Opening the journal and booting the cartridge are read-only.
 [Journal writer and reader](../examples/turtle/journal.inc) |
 [Artwork](../tools/5a22lm-cli/src/turtle_art.rs)
 
+
+## A thought at the willow
+
+Keep a note from the east log, sleep, and return to the log by the other
+bank. Listen with A and press Y for a thought. If you are already under
+the willow, press A to surface and listen. A matching pair of visits
+starts the thought on the next surface frame. You can walk while waiting.
+Press B to let it go, Select to open your journal, or Start to keep the
+current note. Walking away from the log releases the thought, even if a
+first word is ready. Returning requires a fresh observation.
+
+| First the reeds, then the clover | First the clover, then the reeds |
+| --- | --- |
+| ![A turtle rests near the willow. The thought reads WE PLAY WHERE TWO PATHS MEET above FIRST REEDS NOW CLOVER](screens/turtle-thought.png) | ![The turtle returns above the reeds. Its thought reads WE WANT TO COME HERE AGAIN](screens/turtle-return-thought.png) |
+
+The 512 KiB FastROM uses the same two-slot battery journal as the 32 KiB
+edition. Only witnessed locations and routes go into SRAM. The 65816
+runs the five-layer pinned stock checkpoint. The previous kept fact and
+the current pencil note determine the input order. The model selects a
+pronoun and a verb from two candidates each. The cartridge completes
+the sentence and shows the verified visit order on a separate line.
+
+| Previous and current observation | Model token IDs | Raw pronoun scores (I, we) | Raw verb scores (play, want) | Displayed line |
+| --- | --- | --- | --- | --- |
+| reeds then clover | 382, 337 | 1792, 2460 | 2389, 2337 | WE PLAY WHERE TWO PATHS MEET |
+| clover then reeds | 382, 391 | 1242, 3240 | 2573, 2740 | WE WANT TO COME HERE AGAIN |
+
+These two scenes were used to calibrate the vocabulary. Their different
+verbs demonstrate a reproducible response to the visit order. They do
+not measure general writing quality. Each real input has 11 tokenizer
+IDs including BOS. The replay checks all 512 final logits, both selected
+IDs, all four candidate scores and 4,080 visited KV bytes per scene
+against the host integer reference.
+
+During inference the NMI reads one controller sample per VBlank into a
+15-sample FIFO. The foreground services that queue at kernel boundaries
+and hands the next sprite position to the interrupt through two display
+slots. Both Snes9x and Mesen-S observed one native pad sample per
+complete inference field, a peak queue depth of one, and 60 direction
+presses with 60 position changes in each route. A separate controller
+replay matches the visible turtle at two positions and measures the
+clover call and silence in both stereo channels during compute.
+The bench checks queue overflow, full drain, early and late B,
+departure after the first word, departure after display, and denial for
+same-bank or stale observations. The post-thought save replay cuts power
+after each of its 13 SRAM stores and boots the ordinary cartridge with
+each intermediate image. The live dive stages its 12,352 bytes of tile
+pixels in a 12,800-byte area at $7E:C800, beyond the model cache.
+
+```sh
+"$CLI" build --target turtle --model-on --out build/turtle-model-on.sfc
+"$CLI" console-bench --suite turtle --model-on --core "$CORE" \
+  --capture build/turtle-thought.png --return-capture build/turtle-return-thought.png
+"$CLI" console-bench --suite turtle --fixture-model --core "$CORE"
+```
+
+The fixture substitutes synthetic model parameters and shorter inputs so
+the same control, math and journal checks can run without a checkpoint.
+The authentic ROM SHA-256 is
+`f20a671231f11ea903a6f13ca143a686e43ac37e5b3ca64fab56360a569fa87c`.
+[Native thought and site validation](../examples/turtle/thought.inc) |
+[Cartridge and host comparison](../tools/5a22lm-cli/src/turtle_live.rs)
 
 ## Replay evidence
 

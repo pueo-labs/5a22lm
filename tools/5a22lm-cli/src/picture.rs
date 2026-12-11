@@ -77,14 +77,35 @@ fn fit_lighting() -> [i8; 64] {
     row
 }
 
-fn fit(prints: &str, augment: bool) -> Result<Vec<i8>, String> {
+#[derive(Debug, PartialEq)]
+struct ShapeModel {
+    rows: Vec<i8>,
+    ordered: bool,
+}
+
+fn shape_features(prompt: &str, ordered: bool) -> Vec<usize> {
+    let mut ids = features(prompt);
+    if ordered {
+        // Keep the intercept and first half. Fold the second half into a
+        // different set of bins using the same 64 signed weights per row.
+        let second = 1 + prompt.len().div_ceil(2);
+        for id in &mut ids[second..] { *id ^= 32; }
+    }
+    ids
+}
+
+fn fit(prints: &str, augment: bool) -> Result<ShapeModel, String> {
+    fit_encoding(prints, augment, false)
+}
+
+fn fit_encoding(prints: &str, augment: bool, ordered: bool) -> Result<ShapeModel, String> {
     let mut samples = Vec::new();
     let normalized = prints.replace("\r\n", "\n");
     for (prompt, cells) in print_examples(&normalized)? {
-        samples.push((features(prompt), cells.clone()));
+        samples.push((shape_features(prompt, ordered), cells.clone()));
         if augment {
             for light in ["at dawn", "at dusk", "in sunlight", "in moonlight"] {
-                samples.push((features(&format!("{prompt} {light}")), cells.clone()));
+                samples.push((shape_features(&format!("{prompt} {light}"), ordered), cells.clone()));
             }
         }
     }
@@ -107,12 +128,12 @@ fn fit(prints: &str, augment: bool) -> Result<Vec<i8>, String> {
             break;
         }
     }
-    Ok(weights)
+    Ok(ShapeModel { rows: weights, ordered })
 }
 
-fn decode(weights: &[i8], prompt: &str) -> Vec<u8> {
-    let input = features(prompt);
-    weights
+fn decode(weights: &ShapeModel, prompt: &str) -> Vec<u8> {
+    let input = shape_features(prompt, weights.ordered);
+    weights.rows
         .as_chunks::<128>()
         .0
         .iter()
@@ -124,7 +145,7 @@ fn decode(weights: &[i8], prompt: &str) -> Vec<u8> {
 }
 
 // The cartridge takes the first interior ASCII conjunction after removing lighting.
-fn postcard(weights: &[i8], prompt: &str) -> Vec<u8> {
+fn postcard(weights: &ShapeModel, prompt: &str) -> Vec<u8> {
     let subject = subject_text(prompt);
     let split =
         subject.as_bytes().windows(5).enumerate().find(|(i, word)| {
@@ -165,11 +186,11 @@ fn pack_rows(weights: &[i8]) -> Result<(Vec<[i8; 64]>, Vec<u8>), String> {
     Ok((rows, slots))
 }
 
-fn image(repo: &Path, prompt: &str, weights: &[i8]) -> Result<Vec<u8>, String> {
+fn image(repo: &Path, prompt: &str, weights: &ShapeModel) -> Result<Vec<u8>, String> {
     if prompt.trim().is_empty() || prompt.len() > 64 || prompt.contains('\0') {
         return Err("picture needs a nonempty prompt up to 64 UTF-8 bytes".into());
     }
-    let (rows, slots) = pack_rows(weights)?;
+    let (rows, slots) = pack_rows(&weights.rows)?;
     let mut size = format!(
         "PICTURE_ROWS = {}\n.macro emit_light_suffixes\n",
         rows.len()
@@ -181,7 +202,7 @@ fn image(repo: &Path, prompt: &str, weights: &[i8]) -> Result<Vec<u8>, String> {
     let mut rom = rombuild::diagnostic_with_include(
         repo,
         "bench_picture.s",
-        &[],
+        if weights.ordered { &["ORDERED_SHAPE=1"] } else { &[] },
         MARKER,
         Some(("picture_size.inc", &size)),
     )?;
@@ -223,7 +244,7 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
         None
     };
     let prints = custom.as_deref().unwrap_or(PRINTS);
-    let weights = fit(prints, false)?;
+    let weights = fit_encoding(prints, false, args.iter().any(|a| a == "--ordered-features"))?;
     let rom = image(repo, &prompt, &weights)?;
     let training = sfc::sha256_hex(prints.as_bytes());
     if !bench {
@@ -371,12 +392,12 @@ fn parse_grid(text: &str) -> Result<Vec<u8>, String> {
         .collect()
 }
 
-fn retrieve<'a>(library: &'a [(&str, Vec<u8>)], caption: &str) -> &'a [u8] {
+fn retrieve<'a>(library: &'a [(&str, Vec<u8>)], caption: &str, ordered: bool) -> &'a [u8] {
     // Strong cheap control: retrieve an original print by cosine similarity
     // of the same hashed text features. Earlier training examples break ties.
     let counts = |sentence: &str| {
         let mut bins = [0.0f64; 64];
-        for i in features(sentence) {
+        for i in shape_features(sentence, ordered) {
             bins[i] += 1.0;
         }
         let norm = bins.iter().map(|v| v * v).sum::<f64>().sqrt();
@@ -425,7 +446,7 @@ fn print_examples(text: &str) -> Result<Vec<(&str, Vec<u8>)>, String> {
     Ok(examples)
 }
 
-fn compare_custom(train: &str, held: &str) -> Result<String, String> {
+fn compare_custom(train: &str, held: &str, ordered: bool) -> Result<String, String> {
     use std::collections::BTreeSet;
     use std::fmt::Write;
     let train_lf = train.replace("\r\n", "\n");
@@ -436,10 +457,11 @@ fn compare_custom(train: &str, held: &str) -> Result<String, String> {
         .iter()
         .map(|(text, _)| text.to_ascii_lowercase())
         .collect();
-    let weights = fit(train, false)?;
-    let (rows, _) = pack_rows(&weights)?;
+    let weights = fit_encoding(train, false, ordered)?;
+    let (rows, _) = pack_rows(&weights.rows)?;
     let mut report = format!(
-        "Custom picture comparison, host integer; {} stock rows ({} weight bytes), training SHA-256 {}, evaluation SHA-256 {}.\n",
+        "Custom picture comparison, host integer, {} features; {} stock rows ({} weight bytes), training SHA-256 {}, evaluation SHA-256 {}.\n",
+        if ordered { "two-half" } else { "bag" },
         rows.len(),
         rows.len() * 64,
         sfc::sha256_hex(train.as_bytes()),
@@ -453,7 +475,7 @@ fn compare_custom(train: &str, held: &str) -> Result<String, String> {
         }
         let known = library.iter().any(|(_, grid)| *grid == target);
         let print = postcard(&weights, caption);
-        let nearest = retrieve(&library, caption);
+        let nearest = retrieve(&library, caption, ordered);
         let best_existing = library.iter()
             .map(|(_, grid)| ink_recall(&target, grid))
             .fold(0.0, f64::max);
@@ -477,11 +499,14 @@ pub(crate) fn evaluate(args: &[String]) -> Result<String, String> {
         .iter()
         .any(|arg| matches!(arg.as_str(), "--prints" | "--held-out"))
     {
+        if args.iter().any(|a| a == "--ordered-features") {
+            return Err("ordered picture study requires training and held-out prints".into());
+        }
         return study();
     }
     let train = flag_path(args, "--prints").ok_or("custom study needs --prints")?;
     let held = flag_path(args, "--held-out").ok_or("custom study needs --held-out")?;
-    compare_custom(&read_prints(&train)?, &read_prints(&held)?)
+    compare_custom(&read_prints(&train)?, &read_prints(&held)?, args.iter().any(|a| a == "--ordered-features"))
 }
 
 pub(crate) fn study() -> Result<String, String> {
@@ -532,7 +557,7 @@ pub(crate) fn study() -> Result<String, String> {
     }
     let augmented = fit(PRINTS, true)?;
     for (group, caption, target) in cases {
-        let nearest = retrieve(&library, caption);
+        let nearest = retrieve(&library, caption, false);
         let generated = decode(&trained, caption);
         writeln!(
             report,
@@ -625,17 +650,42 @@ mod tests {
     fn custom_study_separates_repeated_captions_from_familiar_drawings() {
         let train = include_str!("../../../test/painter/wharf.txt");
         let held = include_str!("../../../test/painter/wharf-eval.txt");
-        let report = compare_custom(train, held).unwrap();
+        let report = compare_custom(train, held, false).unwrap();
         assert_eq!(report.matches("training-image target").count(), 2);
         assert_eq!(report.matches("new-image target").count(), 1);
         assert!(
             compare_custom(
                 train,
-                &held.replace("a lantern on the quay", "A HARBOR LANTERN")
+                &held.replace("a lantern on the quay", "A HARBOR LANTERN"), false
             )
             .is_err()
         );
-        assert!(compare_custom(train, &format!("{held}\n{held}")).is_err());
+        assert!(compare_custom(train, &format!("{held}\n{held}"), false).is_err());
+    }
+
+    #[test]
+    fn flag_order_changes_the_native_shape_features() {
+        let train = include_str!("../../../test/painter/signal-flags.txt");
+        let held = print_examples(include_str!("../../../test/painter/signal-flags-eval.txt")).unwrap();
+        let ordinary = fit(train, false).unwrap();
+        let ordered = fit_encoding(train, false, true).unwrap();
+        assert_eq!(held.len(), 8);
+        let mut improved = 0;
+        for quartet in held.chunks_exact(4) {
+            for (first, second) in [(0, 2), (1, 3)] {
+                let (a, ref target_a) = quartet[first];
+                let (b, ref target_b) = quartet[second];
+                assert_ne!(target_a, target_b);
+                assert_eq!(decode(&ordinary, a), decode(&ordinary, b));
+                assert_ne!(decode(&ordered, a), decode(&ordered, b));
+                for (caption, target) in [(a, target_a), (b, target_b)] {
+                    if ink_recall(target, &decode(&ordered, caption)) > ink_recall(target, &decode(&ordinary, caption)) {
+                        improved += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(improved, 8);
     }
 
     #[test]

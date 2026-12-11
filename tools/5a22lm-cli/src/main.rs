@@ -136,6 +136,7 @@ fn dispatch() -> Result<(), String> {
         "voice-study" => finish("voice-study",json,voice::study(&repo, &args)),
         "voice-duration" => finish("voice-duration",json,voice_duration::study(&repo, &args)),
         "sound-check" => finish("sound-check",json,sound::check_capture(&repo,&flag_path(&args,"--core").ok_or("sound-check needs --core")?,flag_path(&args,"--capture").as_deref())),
+        "station-head-check" => finish("station-head-check", json, projection::station_head::run(&repo, &args)),
         "action-desk-check" => finish("action-desk-check",json,projection::action_desk(&repo,&args,true)),
         "phrase-replay" => finish("phrase-replay", json, projection::phrase_replay(&repo,&args)),
         "phrase-check" => finish("phrase-check", json, phrase::check(&repo, flag_path(&args, "--core").as_deref())),
@@ -606,14 +607,15 @@ VERBS:
             past 2 MiB is rejected. A text symlink is rejected and not followed.
             A text fifo is rejected and not opened.
   build     --target terminal [--count 6..256] [--fastrom] [--dry] [--out <file.sfc>] [--force] [--dry-run]
-  build     --target picture --prompt <text> [--prints <training.txt>] [--out <file.sfc>] [--force]
+  build     --target picture --prompt <text> [--prints <training.txt>] [--ordered-features] [--out <file.sfc>] [--force]
   build     --target vanishing-act [--volunteer learned|attentive|distracted] [--out <file.sfc>] [--force]
-  build     --target action-desk|good-measure|museum|notice-board|turtle|signal-voice|station-sound|voice-workshop [--out <file.sfc>] [--force] [--dry-run]
+  build     --target action-desk|good-measure|museum|notice-board|signal-voice|station-sound|voice-workshop [--out <file.sfc>] [--force] [--dry-run]
   build     --target good-measure [--composition] [--out <file.sfc>] [--force]
   build     --target comet-dispatch [--model-on] [--out <file.sfc>] [--force] [--dry-run]
   build     --target midnight [--language en|ja] [--model-on [--fastrom] [--cutoffs both|probability|gap|neither]] [--out <file.sfc>] [--force] [--dry-run]
   build     --target blank [--out <file.sfc>] [--force] [--dry-run] [--json]
             Assemble the blank SlowROM LoROM and patch its checksum.
+  build     --target turtle [--model-on | --fixture-model] [--out <file.sfc>]
   rom-check <file.sfc> [--packed-tables <dir>] [--midnight-live | --midnight-fast | --midnight-tape | --picture-letters | --vanishing-act | --museum | --museum-hdma | --turtle] [--json]
             Check LoROM geometry, header, checksum, and the SEI/CLC/XCE reset.
             The fourth byte must be CLD.
@@ -678,12 +680,14 @@ VERBS:
   voice-duration  --labels <JSUT BASIC5000 lab directory> [--core <libretro.so>]
   voice-study     --pcm <mono.s16le> --rate <8000|12000|16000> [--core <libretro.so> [--capture <new.wav>]]
                   Measure a speech clip in native filter-zero BRR blocks.
-  picture-study   [--prints <training.txt> --held-out <evaluation.txt>] Compare held-out original prints against retrieval and paper controls.
+  picture-study   [--prints <training.txt> --held-out <evaluation.txt>] [--ordered-features] Compare held-out original prints against retrieval and paper controls.
   console-bench --suite dialogue|inference|picture|comet|measure|turtle|stage|stage-policies|mac-nmi|radio-stack|radio-phases|radio-prefix|voice|actions|controller|saves|audio [--core <libretro.so>] [--json]
   student-refine [--per-channel | --fact-contrast | --answer-rows] [--pause-after <1..23> | --keep-trial] [--resume <state>] --out <candidate.bin> [--model <parent> --model-sha256 <hash>]
   student-warmup --input <shard> --revision <dataset-commit> --sha256 <shard-hash> --out <path> [--json]
       Prepare complete TinyStories training records for a 64-token stock student.
   radio-study [--prompt <text>] [--tokens 1..32] [--model <path>] [--tokenizer <path>] [--json]
+  console-bench --suite stage-policies --core <libretro.so> [--playset <fresh-directory>]
+  console-bench --suite turtle --model-on|--fixture-model --core <libretro.so>
   console-bench --suite turtle --core <libretro.so> [--capture <spring.png>] [--return-capture <autumn.png>] [--dive-capture <wide.png>] [--close-capture <near.png>] [--wav <walk.wav>]
   console-bench --suite measure --composition --core <libretro.so> [--capture <frame.png>] [--wav <answer.wav>] [--space-wav <space.wav>]
   console-bench --suite measure --core <libretro.so> [--capture <studio.png>] [--yard-capture <yard.png>] [--rest-capture <rest.png>] [--wav <session.wav>]
@@ -691,6 +695,8 @@ VERBS:
   museum-check --core <libretro.so> [--model-on] [--capture <new.png>] [--turn-capture <new.png>]
   midnight-check [--language en|ja] [--model-on [--fastrom] [--cutoffs both|probability|gap|neither]] [--core <libretro.so>] [--capture <file.png|file.ppm>] [--json]
   sound-check --core <libretro.so> [--capture <file.wav>]
+  station-head-check --core <libretro.so>
+            Compare closed station rows with the full classifier on stock FastROM.
   action-desk-check --core <libretro.so> [--capture <file.png|file.ppm>]
   phrase-replay --core <libretro.so> [--prompt <text>]
   phrase-check [--core <libretro.so>]

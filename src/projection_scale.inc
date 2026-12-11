@@ -48,6 +48,13 @@ RS_SAT   = $0092
 .proc scale_round
     .a16
     .i16
+.ifdef TURTLE_LIVE
+    ; Fixed-point normalization and activation passes may run many lanes
+    ; between matrix rows. Poll at their common scalar rounding boundary.
+    check_edit
+    rep #$20
+    .a16
+.endif
     lda a:RS_PROD
     ora a:RS_TOP
     bne @nonzero
@@ -112,6 +119,10 @@ RS_SAT   = $0092
 .endproc
 
 .macro scale_rows raw, output, scales, scale_bank, xm, xe, out_q, rows, attention_input
+    scale_selected_rows raw, output, scales, scale_bank, xm, xe, out_q, rows, attention_input, 0
+.endmacro
+
+.macro scale_selected_rows raw, output, scales, scale_bank, xm, xe, out_q, rows, attention_input, indexed
 .local row, unsigned, signlow, signhigh, magnitude
     .a8
     .i16
@@ -124,6 +135,13 @@ RS_SAT   = $0092
     stz a:RS_RAW
 row:
     ldx a:RS_ROW
+.if indexed
+    txa
+    asl a
+    tax
+    lda f:STATION_ROW_IDS,x
+    tax
+.endif
     sep #$20
     .a8
     ; M7B is signed. For m_w >= 128 add m_x * 256 to its product.
@@ -157,7 +175,11 @@ unsigned:
     sta a:RS_MUL
     sep #$20
     .a8
+.if indexed
+    lda scales+512,x
+.else
     lda scales+rows,x
+.endif
     rep #$20
     .a16
     and #255

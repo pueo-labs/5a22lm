@@ -404,6 +404,9 @@ MAP = $0800
     .a16
     .i16
     jsr set_terms
+.ifdef ORDERED_SHAPE
+    jsr toggle_second_half
+.endif
     lda #weights
     sta a:P
     stz a:DEST
@@ -446,9 +449,38 @@ MAP = $0800
     inx
     cpx #384
     bne @cell
+.ifdef ORDERED_SHAPE
+    ; Restore the original encoded bytes for the second panel and lighting.
+    jmp toggle_second_half
+.else
     rts
+.endif
 .endproc
 
+.ifdef ORDERED_SHAPE
+.proc toggle_second_half
+    .a16
+    .i16
+    lda a:N
+    lsr a
+    inc a
+    tax
+    sep #$20
+    .a8
+@term:
+    cpx a:N
+    bcs @done
+    lda a:FEATURES,x
+    eor #32
+    sta a:FEATURES,x
+    inx
+    bra @term
+@done:
+    rep #$20
+    .a16
+    rts
+.endproc
+.endif
 .include "picture_pair.inc"
 .include "pad_map.inc"
 .include "picture_gallery.inc"

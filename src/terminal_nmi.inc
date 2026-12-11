@@ -23,6 +23,73 @@
     lda f:$004212
     and #1
     bne @auto_read
+.ifdef TURTLE_LIVE
+    ; Single producer for the foreground game service. Each controller
+    ; sample is committed after its two bytes. No kernel register or shared
+    ; Mode 7 latch is borrowed. The foreground publishes complete OAM words.
+    rep #$30
+    .a16
+    .i16
+    phx
+    lda f:$7e3670
+    inc a
+    sta f:$7e3670
+    lda f:$7e3690
+    tax
+    inc a
+    inc a
+    and #30
+    cmp f:$7e3692
+    beq @overflow
+    pha
+    lda f:$004218
+    sta f:$7e3700,x
+    pla
+    sta f:$7e3690
+    sec
+    sbc f:$7e3692
+    and #30
+    cmp f:$7e3694
+    bcc @pose
+    sta f:$7e3694
+    bra @pose
+@overflow:
+    lda #1
+    sta f:$7e3696
+    sep #$20
+    .a8
+    sta f:$7e3205
+    rep #$20
+    .a16
+@pose:
+    lda f:$7e3698
+    tax
+    sep #$20
+    .a8
+    lda #0
+    sta f:$002102
+    sta f:$002103
+    lda f:$7e36a0,x
+    sta f:$002104
+    lda f:$7e36a1,x
+    sta f:$002104
+    lda f:$7e36a2,x
+    sta f:$002104
+    lda f:$7e36a3,x
+    sta f:$002104
+    lda #0
+    sta f:$002102
+    lda #1
+    sta f:$002103
+    lda #10
+    sta f:$002104
+    lda #0
+    sta f:$002104
+    sta f:$002102
+    sta f:$002103
+    plx
+    bra @return
+.endif
 .ifdef NIGHT_ENTRY
     rep #$20
     .a16

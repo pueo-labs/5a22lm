@@ -12,13 +12,16 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     let suite = flag_value(args, "--suite").ok_or(
         "choose --suite dialogue, inference, picture, comet, measure, turtle, stage, stage-policies, mac-nmi, radio-stack, radio-phases, radio-prefix, actions, controller, saves, voice or audio",
     )?;
+    if suite == "turtle" {
+        return crate::turtle::run(repo, args, true);
+    }
     if !matches!(suite.as_str(), "inference" | "dialogue")
         && args
             .iter()
             .any(|a| matches!(a.as_str(), "--model" | "--model-sha256" | "--tokenizer"))
     {
         return Err(format!(
-            "{suite} uses its own cartridge fixture; model selection is available in dialogue and inference"
+            "{suite} does not accept these model options for the selected cartridge"
         ));
     }
     if suite == "dialogue" && args.iter().any(|a| a == "--core" || a == "--tokenizer") {
@@ -29,9 +32,6 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     }
     if suite == "comet" {
         return crate::comet::run(repo, args, true);
-    }
-    if suite == "turtle" {
-        return crate::turtle::run(repo, args, true);
     }
     if suite == "stage" {
         return crate::stage::run(repo, args, true);
@@ -51,7 +51,9 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     let core = flag_path(args, "--core").ok_or("emulator suites require --core <libretro.so>")?;
     let detail = match suite.as_str() {
         "voice" => crate::voice::native_control(repo, args)?,
-        "stage-policies" => crate::stage::compare_volunteers(repo, &core)?,
+        "stage-policies" => {
+            crate::stage::compare_volunteers(repo, &core, flag_path(args, "--playset").as_deref())?
+        }
         "mac-nmi" => crate::macbench::vblank_interrupt(repo, &core)?,
         "radio-stack" | "radio-phases" | "radio-prefix" => crate::projection::radio_stack(repo, args, &core)?,
         "actions" => crate::projection::action_desk(repo, args, true)?,

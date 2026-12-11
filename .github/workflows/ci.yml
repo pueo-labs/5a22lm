@@ -110,6 +110,9 @@ jobs:
           cmp "$RUNNER_TEMP/picture-pair.png" docs/screens/picture-pair.png
           "$cli" console-bench --suite picture --prints test/painter/wharf.txt --prompt "lamp at the wharf" --core "$core" --capture "$RUNNER_TEMP/wharf-lantern.png"
           cmp "$RUNNER_TEMP/wharf-lantern.png" docs/screens/wharf-lantern.png
+          "$cli" console-bench --suite picture --ordered-features --prints test/painter/signal-flags.txt --prompt "the diamond flag over the bars flag" --core "$core" --capture "$RUNNER_TEMP/signal-flags.png"
+          cmp "$RUNNER_TEMP/signal-flags.png" docs/screens/signal-flags.png
+          "$cli" console-bench --suite turtle --fixture-model --core "$core"
           "$cli" console-bench --suite turtle --core "$core" --capture "$RUNNER_TEMP/turtle-spring.png" --return-capture "$RUNNER_TEMP/turtle-autumn.png" --dive-capture "$RUNNER_TEMP/turtle-dive.png" --close-capture "$RUNNER_TEMP/turtle-dive-close.png" --wav "$RUNNER_TEMP/turtle-walk.wav"
           cmp "$RUNNER_TEMP/turtle-spring.png" docs/screens/turtle-spring.png
           cmp "$RUNNER_TEMP/turtle-autumn.png" docs/screens/turtle-autumn.png
@@ -143,7 +146,8 @@ jobs:
           cmp "$RUNNER_TEMP/ferry-turntable.png" docs/screens/ferry-turntable.png
           cmp "$RUNNER_TEMP/picture-letters.png" docs/screens/picture-letters.png
           cmp "$RUNNER_TEMP/vanishing-act.png" docs/screens/vanishing-act.png
-          "$cli" console-bench --suite stage-policies --core "$core"
+          "$cli" console-bench --suite stage-policies --core "$core" --playset "$RUNNER_TEMP/rehearsal"
+          for show in "$RUNNER_TEMP"/rehearsal/show-{A,B,C}.sfc; do "$cli" rom-check "$show" --vanishing-act; done
 
       - name: Check native playback of a quantized four-part audio envelope
         run: tools/5a22lm-cli/target/release/5a22lm-cli console-bench --suite voice --core "$HOME/.local/libretro/snes9x_libretro.so"

@@ -30,9 +30,21 @@ const SHELL_PALETTE: [[u16; 3]; 16] = [
     [0, 0, 0],
 ];
 #[path = "turtle_dive.rs"]
-mod dive;
-fn image(repo: &Path, opts: &[&str]) -> Result<Vec<u8>, String> {
-    let mut rom = rombuild::diagnostic(repo, "examples/turtle/turtle.s", opts, MARKER)?;
+pub(crate) mod dive;
+pub(crate) fn image(repo: &Path, opts: &[&str]) -> Result<Vec<u8>, String> {
+    let mut defines = opts.to_vec();
+    let (dive_ram, staging_bytes, asset_bank) = if opts.contains(&"TURTLE_GAME=1") {
+        (0xc800, 12800, 0x8f)
+    } else {
+        (0x2000, 16384, 0)
+    };
+    let staging = [
+        format!("DIVE_RAM={dive_ram}"),
+        format!("DIVE_BYTES={staging_bytes}"),
+        format!("DIVE_ROM_BANK={asset_bank}"),
+    ];
+    defines.extend(staging.iter().map(String::as_str));
+    let mut rom = rombuild::diagnostic(repo, "examples/turtle/turtle.s", &defines, MARKER)?;
     sound::install(repo, &mut rom)?;
     let apu = rom
         .windows(18)
@@ -124,7 +136,7 @@ fn image(repo: &Path, opts: &[&str]) -> Result<Vec<u8>, String> {
         ));
     }
     rom[at..at + chr.len()].copy_from_slice(&chr);
-    dive::install(&mut rom)?;
+    dive::install(&mut rom, staging_bytes)?;
     sfc::fix_lorom_checksum(&mut rom)?;
     sfc::BoardProfile::Turtle.verify(&rom)?;
     sfc::preflight(&rom)?;
@@ -158,6 +170,12 @@ fn sprite_present(picture: &emu::RgbImage, shape: [&[u8; 16]; 16], x: usize, top
             })
         })
     })
+}
+pub(crate) fn right_facing_turtle(picture: &emu::RgbImage, pos: usize, route: usize) -> bool {
+    (8..=248).contains(&pos)
+        && [art::SHELL, art::step()]
+            .into_iter()
+            .any(|pose| sprite_present(picture, pose, pos - 8, art::shore(pos, route) - 12))
 }
 fn verify_pixels(
     picture: &emu::RgbImage,
@@ -205,6 +223,19 @@ fn verify_pixels(
     Ok(())
 }
 pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, String> {
+    let stock = args.iter().any(|a| a == "--model-on");
+    let fixture = args.iter().any(|a| a == "--fixture-model");
+    if stock && fixture {
+        return Err("choose one TURTLE model source".into());
+    }
+    if args.iter().any(|a| {
+        a == "--model-sha256" || (!stock && matches!(a.as_str(), "--model" | "--tokenizer"))
+    }) {
+        return Err("TURTLE accepts pinned model and tokenizer paths with --model-on".into());
+    }
+    if stock || fixture {
+        return crate::projection::turtle_live::run(repo, args, bench);
+    }
     let rom = image(repo, &[])?;
     let hash = sfc::sha256_hex(&rom);
     if !bench {
@@ -303,14 +334,14 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
     if let Some(path) = flag_path(args, "--wav") {
         sound::publish_wav(&audio, &path)?;
     }
-    battery(repo, &core, &rom)?;
+    let trace = image(repo, &["TRACE_STORES=1"])?;
+    battery(&core, &rom, &trace)?;
     dive::check(repo, &core, &rom, args)?;
     Ok(format!(
         "Super TURTLE {hash}. Both paths reached the same log, discarded observation stayed out of the journal, four-page journal recovered at each store. Willow dive, drift, both returns and Mode 1 arithmetic probe passed. Two-note calls: {evidence}"
     ))
 }
-fn battery(repo: &Path, core: &Path, rom: &[u8]) -> Result<(), String> {
-    let trace = image(repo, &["TRACE_STORES=1"])?;
+pub(crate) fn battery(core: &Path, rom: &[u8], trace: &[u8]) -> Result<(), String> {
     let mut save = vec![255; 2048];
     let mut prior = [0u8; 4];
     for (day, note) in [(1u8, 1u8), (2, 3), (3, 2), (4, 1), (5, 3)] {
@@ -331,7 +362,7 @@ fn battery(repo: &Path, core: &Path, rom: &[u8]) -> Result<(), String> {
         }
         if day <= 3 {
             let mut observed = before.clone();
-            let log = emu::drive_battery(core, &trace, 115, walk, &mut observed)?;
+            let log = emu::drive_battery(core, trace, 115, walk, &mut observed)?;
             let w = log.wram_prefix(0x71a)?;
             if save != observed || w[0x64] != 26 {
                 return Err("journal trace differs from ordinary stores".into());

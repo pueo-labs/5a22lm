@@ -2183,7 +2183,18 @@ pub(crate) fn drive_observed(
     buttons: impl Fn(u32) -> u16,
     observe: FrameObserver<'_>,
 ) -> Result<EmuRun, String> {
-    drive_with_budget(core, rom, Some((0x10, 1)), Budget::Observed(12000, observe), false, Some(buttons))
+    drive_observed_until(core, rom, (0x10, 1), 12000, buttons, observe)
+}
+
+pub(crate) fn drive_observed_until(
+    core: &Path,
+    rom: &[u8],
+    done: (usize, u8),
+    max_fields: u32,
+    buttons: impl Fn(u32) -> u16,
+    observe: FrameObserver<'_>,
+) -> Result<EmuRun, String> {
+    drive_with_budget(core, rom, Some(done), Budget::Observed(max_fields, observe), false, Some(buttons))
 }
 
 /// Observe completed fields in order during one uninterrupted controller replay.

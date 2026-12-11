@@ -7,7 +7,7 @@
 .ifdef WIDE_DRAFT
 .include "terminal_layout.inc"
 .endif
-.if .defined(MUSEUM_LIVE) .or .defined(COMET_LIVE) .or .defined(NOTICE_LIVE)
+.if .defined(MUSEUM_LIVE) .or .defined(COMET_LIVE) .or .defined(NOTICE_LIVE) .or .defined(TURTLE_LIVE)
 SCENE_LIVE = 1
 .endif
 .ifdef NIGHT_ENTRY
@@ -38,6 +38,13 @@ SCENE_LIVE = 1
 .ifdef KEYBOARD_MODEL
     sep #$20
     .a8
+.ifdef TURTLE_LIVE
+    lda f:$7e3690
+    cmp f:$7e3692
+    beq :+
+    jsl f:$8f800c
+:
+.endif
     lda f:$7e3205
     beq :+
     jml f:$008003
@@ -45,6 +52,9 @@ SCENE_LIVE = 1
 .endif
 .endmacro
 
+; Indexed station diagnostics store at most six 16-bit vocabulary IDs.
+STATION_ROW_IDS = $7e3700
+STATION_ROW_CURSOR = $0094
 ; Word-format diagnostics expand the 172-byte input to 344 bytes.
 MATRIX_INPUT = $0700
 .assert MATRIX_INPUT >= $0200 && MATRIX_INPUT+344 <= $0900, error, "matrix input crosses stack or scaled output"
@@ -163,6 +173,10 @@ Q_E = N_E
 .endif
 
 .macro projection weights, vector, width, result, data_bank, rows
+    projection_rows weights, vector, width, result, data_bank, rows, 0
+.endmacro
+
+.macro projection_rows weights, vector, width, result, data_bank, rows, indexed
 .local copy, row, term, positive, sign, keep, negative, correction
     .a8
     .i16
@@ -216,7 +230,27 @@ correction:
     ldx #0
     stz RESULT_INDEX_LOW
     stz RESULT_INDEX_HIGH
+.if indexed
+    stz a:STATION_ROW_CURSOR
+    stz a:STATION_ROW_CURSOR+1
+.endif
 row:
+.if indexed
+    ; Original immutable 64-byte embedding row in its packed ROM bank.
+    .assert width = 64, error, "indexed head requires 64-byte rows"
+    rep #$20
+    .a16
+    ldx a:STATION_ROW_CURSOR
+    lda f:STATION_ROW_IDS,x
+    .repeat 6
+        asl a
+    .endrepeat
+    tax
+    inc a:STATION_ROW_CURSOR
+    inc a:STATION_ROW_CURSOR
+    sep #$20
+    .a8
+.endif
     check_edit
 .ifdef CHAIN
     lda a:MATRIX_INPUT + width - 1
@@ -914,7 +948,9 @@ x2: .res 172, 0
 .endif
 
 .segment "HEADER"
-.ifdef MUSEUM_LIVE
+.ifdef TURTLE_LIVE
+.byte "SUPER TURTLE         "
+.elseif .defined(MUSEUM_LIVE)
 .byte "THE FERRY CHEST      "
 .elseif .defined(NOTICE_LIVE)
 .byte "VILLAGE NOTICE BOARD "
@@ -934,7 +970,7 @@ x2: .res 172, 0
 .else
 .byte $20
 .endif
-.if .defined(NIGHT_ENTRY) .or .defined(MUSEUM_LIVE)
+.if .defined(NIGHT_ENTRY) .or .defined(MUSEUM_LIVE) .or .defined(TURTLE_LIVE)
 .byte $02
 .else
 .byte $00
@@ -944,7 +980,7 @@ x2: .res 172, 0
 .else
 .byte $05
 .endif
-.ifdef MUSEUM_LIVE
+.if .defined(MUSEUM_LIVE) .or .defined(TURTLE_LIVE)
 .byte $01
 .elseif .defined(NIGHT_ENTRY)
 .byte $05

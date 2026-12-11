@@ -411,6 +411,20 @@ The closed classifier reads rows 394, 336, 381, 337 and 391 when their actions a
 
 Times are the median of three release runs on a Ryzen 7 7840U, using the Rust integer reference and identical decisions. The timer includes cold prompt forwarding, scorer and host state checks. Tokenization and model loading precede it. The indexed comparison verifies its logits as part of the receipt. These host samples give no console speed result. Retain authored controls for the game. A scored controller replay comparing both routing modes on the same native challenges remains open.
 
+### Indexed station classifier on the 65816
+
+Run `station-head-check --core /usr/lib/libretro/snes9x_libretro.so` and repeat with `mesen-s_libretro.so`. Both FastROM diagnostics execute the same five layers on the actual AS and AQ Action Desk prefixes. After final RMSNorm, one ROM scores all 512 vocabulary rows and applies the inventory mask. The other addresses the authorized 64-byte rows and their two scale bytes directly in the original packed banks. Both consume the same short ROM inventory, pick the first tied maximum with abstention first, and publish only a proposal.
+
+The six-row indexed AS ROM SHA-256 was `9ac5d163cf152e7025521c189960c9aae98bd2c08fc4d765c70f6fd317f4d1b0`. Both cores passed T1 for all 1,280 layer residual words and all 1,360 KV bytes per prompt. All 512 dense logits, every indexed Q9 value and the closed-choice result matched the integer reference in each fixture. The timer includes copying the IDs, projection, rescaling, masking or indexing, and selecting the winner. It begins after final RMSNorm. Each frame number comes from sampling WRAM once per emulated video field.
+
+| Draft and authorized actions | Closed winner | Full / indexed head, observed field boundaries | Full / indexed completion field from reset |
+| --- | --- | ---: | ---: |
+| AS, all five actions plus abstain | SEE (394) | 42 / 1 | 1924 / 1883 |
+| AQ, SAY unavailable, four actions plus abstain | HOLD (381) | 42 / 1 | 1926 / 1885 |
+| AS, no authorized action | Abstain (2) | 42 / 0 | 1924 / 1882 |
+
+The single-row head started and completed between the same two samples. A zero boundary count still includes 64 weight products and final rescaling. With all six rows, the indexed head covers 384 products versus 32,768 for the full head. Most of the four-position wait precedes the classifier. These are fixed-prompt station diagnostics. The player-confirmed Action Desk and its full-phrase fallback use their existing classifiers; there is no measured gameplay speed change. The model-free unit test also exercises nonadjacent IDs including vocabulary rows zero and 511.
+
 ### Native stereo controller diagnostic
 
 Run `sound-check --core <libretro.so>`. Add `--capture build/station-cues.wav` to hear the checked stereo samples at the rate reported by the core. The 65816 uploads 281 bytes starting at audio RAM $0200, including a four-byte sample directory entry at $0300 and a nine-byte looping BRR sample at $0310. The SPC700 consumes a sequence number and a cue identifier. Held buttons produce one event per press. Both independent cores acknowledged three events on ROM `a6503a9810efde1d4de549edf932dbb9ecc90c3becb63283b4d0fb838cafbe4e`. Over 30-frame windows both stereo channels crossed zero in the positive direction 250 times after A and 374 after X. The initial and post-B windows were silent. Peak sample magnitude differed between Snes9x (4782) and Mesen-S (5040). The check allows for this output-level difference and compares pitch, signal presence, silence and acknowledgements.

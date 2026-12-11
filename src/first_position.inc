@@ -142,6 +142,9 @@ CLASS_WINNER = $1c00
     sep #$20
     .a8
     jsr rms64
+.ifdef STATION_ROWS
+.include "station_head.inc"
+.else
 .ifdef TOOL_ONLY
     projection agent_weights, N_INPUT, 64, CLASS_RAW, TOOL_BANK, 5
     scale_rows CLASS_RAW, CLASS_LOGITS, agent_scales, TOOL_BANK, N_M, N_E, 9, 5, 1
@@ -243,6 +246,7 @@ CLASS_WINNER = $1c00
     sta a:$0010
     jmp done
 .endif
+.endif ; STATION_ROWS
     sep #$20
     .a8
 .ifdef SEQUENCE

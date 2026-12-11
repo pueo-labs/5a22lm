@@ -25,6 +25,13 @@ HISTORY_VIEW=$6a
 CALL_LEFT=$6c
 CALL_ROUTE=$6e
 ARRIVAL=$70
+.ifdef TURTLE_GAME
+    jmp reset
+    jmp thought_done
+    jmp thought_cancel
+    jmp live_choose
+    jmp thought_service
+.endif
 .proc reset
     sei
     clc
@@ -48,6 +55,9 @@ ARRIVAL=$70
     lda #24
     sta a:POS
     jsr read_journal
+.ifdef TURTLE_GAME
+    jsr thought_boot
+.endif
     sep #$20
     .a8
     lda #$8f
@@ -88,6 +98,18 @@ ARRIVAL=$70
     .a16
 :
     inc a:FRAME
+.ifdef TURTLE_GAME
+    lda f:PENDING_THOUGHT
+    beq :+
+    lda #0
+    sta f:PENDING_THOUGHT
+    lda a:HELD
+    bit #$8000
+    bne :+
+    jsr thought_request
+    jmp @loop
+:
+.endif
     lda a:DIVE
     beq @bank
     jsr dive_input
@@ -105,11 +127,19 @@ ARRIVAL=$70
     lda a:CALL_LEFT
     bne @surface
     lda a:EXPANDED
-    cmp #16384
+    cmp #DIVE_BYTES
     bne @surface
     jsr enter_dive
     jmp @loop
 @surface:
+.ifdef TURTLE_GAME
+    lda a:HELD
+    bit #$4000
+    beq :+
+    jsr thought_request
+    jmp @loop
+:
+.endif
     sep #$20
     .a8
     lda a:FRAME
@@ -158,65 +188,15 @@ ARRIVAL=$70
 @draw:
     jsr ui
 @walk:
-    lda a:POS
-    cmp #41
-    bcc @fork
-    cmp #215
-    bcc @horizontal
-@fork:
-    lda a:LAST_PAD
-    and #$0c00
-    cmp #$0800
-    beq @upper
-    cmp #$0400
-    bne @horizontal
-    lda #1
-    bra @route
-@upper:
-    lda #0
-@route:
-    sta a:ROUTE
-@horizontal:
-    lda a:COOLDOWN
-    beq @move
-    dec a:COOLDOWN
-    bra @body
-@move:
-    lda a:LAST_PAD
-    and #$0300
-    cmp #$0200
-    beq @left
-    cmp #$0100
-    bne @body
-    stz a:FACE
-    lda a:POS
-    cmp #232
-    bcs @body
-    inc a
-    inc a
-    bra @step
-@left:
-    lda #$40
-    sta a:FACE
-    lda a:POS
-    cmp #24
-    bcc @body
-    beq @body
-    dec a
-    dec a
-@step:
-    sta a:POS
-    cmp #54
-    bcc :+
-    cmp #200
-    bcs :+
-    lda a:ROUTE
-    sta a:ARRIVAL
-:
-    inc a:STEPS
-    lda #1
-    sta a:COOLDOWN
+.ifdef TURTLE_GAME
+    jsr thought_walk
+.else
+.include "step.inc"
+.endif
 @body:
+.ifdef TURTLE_GAME
+    jsr thought_departed
+.endif
     jsr sprite
     jsr prepare_dive
     jmp @loop
@@ -269,7 +249,12 @@ ARRIVAL=$70
     sta a:$4301
     ldx #blank_byte
     stx a:$4302
+.ifdef TURTLE_GAME
+    lda #$8f
+    sta a:$4304
+.else
     stz a:$4304
+.endif
     ldx #4096
     stx a:$4305
     lda #1
@@ -403,6 +388,10 @@ ARRIVAL=$70
     adc #4
 @found:
     sta a:DRAFT
+.ifdef TURTLE_GAME
+    lda f:SITE_EPOCH
+    sta f:PENCIL_EPOCH
+.endif
     lda #1
     sta a:STATUS
     sep #$20
@@ -484,7 +473,12 @@ ARRIVAL=$70
     lda #$18
     sta a:$4301
     stx a:$4302
+.ifdef TURTLE_GAME
+    lda #$8f
+    sta a:$4304
+.else
     stz a:$4304
+.endif
     sty a:$4305
     lda #1
     sta a:$420b
@@ -541,6 +535,14 @@ ARRIVAL=$70
     lda #22*32+2
     sta VMADD
     lda a:STATUS
+.ifdef TURTLE_GAME
+    cmp #4
+    bne :+
+    jsr thought_caption
+    bra @caption
+:
+    lda a:STATUS
+.endif
     beq @arrive
     cmp #3
     beq @journal
@@ -590,11 +592,43 @@ ARRIVAL=$70
     lda a:DRAFT
     beq :+
     ldx #save
+.ifdef TURTLE_GAME
+    lda a:DRAFT
+    cmp #4
+    bcc :+
+    ldx #think_hint
+:
+    lda a:STATUS
+    cmp #4
+    bne :+
+    lda f:LIVE_FINISHED
+    cmp #2
+    bne @waiting_hint
+    ldx #reed_first
+    lda f:LIVE_PAIR
+    beq :+
+    ldx #clover_first
+    bra :+
+@waiting_hint:
+    cmp #1
+    bne :+
+    ldx #thinking_hint
+.endif
 :
     jsr line
     lda #26*32+2
     sta VMADD
     ldx #directions
+.ifdef TURTLE_GAME
+    lda a:STATUS
+    cmp #4
+    bne @usual_keys
+    lda f:LIVE_FINISHED
+    cmp #2
+    bne @usual_keys
+    ldx #recall_keys
+@usual_keys:
+.endif
     lda a:STATUS
     cmp #3
     bne :+
@@ -638,6 +672,9 @@ ARRIVAL=$70
     bne @blanks
     rts
 .endproc
+.ifdef TURTLE_GAME
+.include "thought.inc"
+.endif
 .include "dive.inc"
 .include "journal.inc"
 .include "pad_map.inc"
@@ -673,7 +710,7 @@ tiles: .res 14336
 .byte "TURTLE-WILLOW-DIVE",0
 dive_colors: .res 32
 dive_map: .res 896
-dive_packed: .res 8192
+dive_packed: .res DIVE_BYTES/2
 .segment "HEADER"
 .byte "SUPER TURTLE         "
 .byte $20,2,5,1,1,0,0

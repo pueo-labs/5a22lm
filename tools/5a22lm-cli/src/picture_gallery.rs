@@ -34,7 +34,7 @@ fn play(
 
 fn check(
     run: &emu::EmuRun,
-    weights: &[i8],
+    weights: &super::ShapeModel,
     text: &str,
     position: Option<(u8, u8)>,
 ) -> Result<(), String> {
@@ -70,7 +70,7 @@ fn check(
     }
 }
 
-fn verify_record(page: &[u8], seq: u16, prompts: &[&str], weights: &[i8]) -> Result<(), String> {
+fn verify_record(page: &[u8], seq: u16, prompts: &[&str], weights: &super::ShapeModel) -> Result<(), String> {
     let crc = crate::ref_model::crc16_ccitt(&page[1..1 + BODY], 0xffff);
     if page[0] != 0xa7
         || page[1] != 1
@@ -98,7 +98,7 @@ fn verify_record(page: &[u8], seq: u16, prompts: &[&str], weights: &[i8]) -> Res
 pub(super) fn gallery_replay(
     core: &Path,
     rom: &[u8],
-    weights: &[i8],
+    weights: &super::ShapeModel,
     prompt: &str,
 ) -> Result<(), String> {
     let mut battery = vec![0xff; 2 * PAGE];

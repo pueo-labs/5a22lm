@@ -168,7 +168,7 @@ pub(super) fn art() -> Result<Art, String> {
     }
     Ok(Art { pixels, map, tiles })
 }
-pub(super) fn install(rom: &mut [u8]) -> Result<(), String> {
+pub(super) fn install(rom: &mut [u8], staging_bytes: usize) -> Result<(), String> {
     const TAG: &[u8] = b"TURTLE-WILLOW-DIVE\0";
     let mut at = rom
         .windows(TAG.len())
@@ -182,8 +182,8 @@ pub(super) fn install(rom: &mut [u8]) -> Result<(), String> {
     }
     rom[at..at + 896].copy_from_slice(&a.map);
     at += 896;
-    if a.tiles.len() > 16384 {
-        return Err("underwater tilebank exceeds the PPU limit".into());
+    if a.tiles.len() > staging_bytes {
+        return Err("underwater tilebank exceeds its WRAM staging area".into());
     }
     for (i, pixels) in a.tiles.as_chunks::<2>().0.iter().enumerate() {
         rom[at + i] = pixels[0] | (pixels[1] << 4);
@@ -239,6 +239,9 @@ fn picture(frame: &crate::emu::RgbImage, src: &Art, near: bool) -> Result<(), St
         }
     }
     Ok(())
+}
+pub(crate) fn check_wide(frame: &crate::emu::RgbImage) -> Result<(), String> {
+    picture(frame, &art()?, false)
 }
 pub(super) fn check(
     repo: &std::path::Path,

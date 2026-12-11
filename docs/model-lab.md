@@ -221,6 +221,21 @@ Enter `a sailboat and a pine tree at dusk`. The first interior “ and ” divid
 
 Both Snes9x and Mesen-S checked every display pixel, gallery recall and interrupted saves for the sailboat and pine in both orders. Reproduce the pictured print with `console-bench --suite picture --prompt "a sailboat and a pine tree at dusk" --core <core> --capture build/picture-pair.png`.
 
+### Teaching the cartridge which flag flies higher
+
+"The diamond flag over the bars flag" and "the bars flag over the diamond flag" have the same counts of adjacent byte pairs. Any linear row using those counts gives both prompts the same score, even with more training. The optional `--ordered-features` encoder tags the second half of each subject by flipping bit 5 of its six-bit feature index. Lighting uses its original features. Paired panels each begin with a fresh intercept and midpoint. The console still uses 64 signed bytes per distinct classifier row.
+
+The training sheet shows eight ordered combinations on a two-flag mast. Four combinations are reserved, each with two captions. All four reversed-caption pairs collapsed to identical cells with the original encoder. All four changed with the ordered encoder. Mean four-ink recall across the eight captions rose from 0.827 to 0.906. All eight improved, three exceeded the best entire training drawing, and one reproduced a training drawing. The fit used 28 distinct rows (1792 weight bytes), compared with 19 (1216 bytes) for the original encoder on the same data. The experiment covers vertical order in this illustrated family. The mast and flag positions come from the training sheets.
+
+![Two pennants on a mast, with a diamond design above two bars](screens/signal-flags.png)
+
+```sh
+"$cli" picture-study --prints test/painter/signal-flags.txt --held-out test/painter/signal-flags-eval.txt --ordered-features
+"$cli" build --target picture --prints test/painter/signal-flags.txt --ordered-features --prompt "the diamond flag over the bars flag" --out build/signal-flags.sfc
+```
+
+For each of the eight prompts, Snes9x and Mesen-S checked all 192 predicted cells, 57,344 displayed pixels and gallery recovery. Both also replayed a two-panel dusk prompt with the same model. The pictured cartridge has SHA-256 `d3cc1ff182feb741f95f1b9c3a6e64446e6849270b4e2313011ac7ad9f0244f9`. [Training sheet](../test/painter/signal-flags.txt) · [Held-out sheet](../test/painter/signal-flags-eval.txt)
+
 ## The Vanishing Act
 
 ```sh
@@ -240,11 +255,18 @@ Run `console-bench --suite stage-policies --core <core>`. To play an authored co
 
 | Opening trick, followed by a swap at the left table | Learned | Attentive | Distracted |
 | --- | --- | --- | --- |
+| Raise the left silk once | Caught | Caught | Caught |
 | Raise the left silk twice | Reveal | Caught | Caught |
 | Raise the right silk | Reveal | Reveal | Caught |
 | Ring the right bell | Reveal | Reveal | Reveal |
 
-Each trace begins from reset. The final checkpoint compares the act, gaze, message and miss count. Mesen-S and Snes9x reproduced all nine outcomes. The bell gives every volunteer a common successful route. These directed tests establish behavioral differences. Player preference and the difficulty of a full show still need separate evaluation.
+Each trace begins from reset. The final checkpoint compares the act, gaze, message and miss count. Mesen-S and Snes9x reproduced all twelve outcomes. The one-silk and two-silk histories finish with the same left-hand cue. Only the learned volunteer changes their gaze and the result of the swap. The bell gives every volunteer a common successful route. These directed tests establish behavioral differences. Player preference and the difficulty of a full show still need separate evaluation.
+
+For a blind rehearsal, run the following command with the path to either installed core. Give the player the three lettered cartridges, `play.txt` and `responses.tsv`. The sheet assigns all six play orders across six players. The facilitator keeps `reveal-after-play.tsv`, which records the policy and ROM digest for each letter. All three cartridges have the same on-screen title and controls. Start each show with a fresh save. The sheet asks what the player saw before swapping, whether they could explain and recover from a catch, and whether they would play another show. No player ratings have been collected.
+
+```sh
+"$cli" console-bench --suite stage-policies --core "$core" --playset build/rehearsal
+```
 
 ## Learning the picture format
 
