@@ -393,6 +393,10 @@ fn cmd_prefill(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
 fn cmd_tools(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
     let model = flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
     let tok = flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
+    if args.iter().any(|a| a == "--station-holdout") {
+        let expected = flag_value(args, "--model-sha256").unwrap_or_else(|| sfc::EXPECTED_MODEL_SHA256.into());
+        return finish("tools", json, tools::station_holdout(&model, &tok, &expected));
+    }
     let receipt = tools::measure(&model, &tok)?;
     finish("tools", json, Ok(tools::format_receipt(&receipt)))
 }
@@ -743,7 +747,9 @@ VERBS:
             original positions, and a two-slot token-id save. The save stores
             the model SHA-256 and the tokenizer SHA-256. No model file.
             This is not a console resume and not the flagship budget.
-  tools     [--model <path>] [--tokenizer <path>] [--json]
+  tools     [--station-holdout] [--model <path> --model-sha256 <sha>] [--tokenizer <path>] [--json]
+            --station-holdout freezes the lineage gap, then compares four
+            policies on 200 labeled station decisions with the pinned checkpoint.
             Lineage receipt: 200 scripted points, first-token choice against
             full-phrase scoring. Host wall time is the integer reference, not
             a console time. It is not part of all. CI has no model file. The

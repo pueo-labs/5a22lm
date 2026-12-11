@@ -201,7 +201,7 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
         let logits = serial.forward_inner(
             token,
             pos,
-            false,
+            super::Classifier::Full,
             None,
             Some(&mut residuals),
             Some(AttentionExperiment::Pair(&mut a)),
@@ -209,7 +209,7 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
         let got = paired.forward_inner(
             token,
             pos,
-            false,
+            super::Classifier::Full,
             None,
             Some(&mut other),
             Some(AttentionExperiment::Pair(&mut b)),

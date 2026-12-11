@@ -942,6 +942,12 @@ pub struct ProjectionInput {
     pub saturated: usize,
 }
 
+enum Classifier<'a> {
+    Full,
+    Skip,
+    Rows(&'a [usize]),
+}
+
 enum AttentionExperiment<'a> {
     Mass(&'a mut crate::attention_mass::Study),
     Pair(&'a mut paired_heads::Replay),
@@ -1323,15 +1329,28 @@ impl IntTransformer {
         out_q: i32,
         sat_counter: &mut usize,
     ) -> Vec<i16> {
+        self.matvec_rows(m, x_q, (m_x, e_x), out_q, sat_counter, 0..m.n_out)
+    }
+
+    fn matvec_rows(
+        &self,
+        m: &QMatrix,
+        x_q: &[i8],
+        scale: (u8, u8),
+        out_q: i32,
+        sat_counter: &mut usize,
+        rows: impl ExactSizeIterator<Item = usize>,
+    ) -> Vec<i16> {
+        let (m_x, e_x) = scale;
         let metering = self.fixup.borrow().is_some();
         if m_x == 0 {
             if metering {
-                self.record_fixup_zeros((m.n_out * m.n_in) as u64);
+                self.record_fixup_zeros((rows.len() * m.n_in) as u64);
             }
-            return vec![0; m.n_out];
+            return vec![0; rows.len()];
         }
-        let mut out = Vec::with_capacity(m.n_out);
-        for i in 0..m.n_out {
+        let mut out = Vec::with_capacity(rows.len());
+        for i in rows {
             let acc = {
                 let row = &m.w[i * m.n_in..(i + 1) * m.n_in];
                 let mut acc = 0_i64;
@@ -1456,39 +1475,47 @@ impl IntTransformer {
     }
 
     pub fn forward(&mut self, token: usize, pos: usize) -> Vec<i16> {
-        self.forward_inner(token, pos, false, None, None, None)
+        self.forward_inner(token, pos, Classifier::Full, None, None, None)
     }
 
     /// Writes this position's KV, then returns before final RMSNorm and the
     /// tied classifier. The result is empty. The last prompt token, and every
     /// generated token, use `forward`.
     pub fn forward_skip_logits(&mut self, token: usize, pos: usize) -> Vec<i16> {
-        self.forward_inner(token, pos, true, None, None, None)
+        self.forward_inner(token, pos, Classifier::Skip, None, None, None)
+    }
+
+    /// Return just the requested tied classifier rows in caller order.
+    pub(crate) fn forward_rows(&mut self, token: usize, pos: usize, rows: &[usize]) -> Result<Vec<i16>, String> {
+        if rows.is_empty() || rows.iter().any(|&id| id >= self.emb.n_out) {
+            return Err("closed classifier rows exceed the vocabulary or are empty".into());
+        }
+        Ok(self.forward_inner(token, pos, Classifier::Rows(rows), None, None, None))
     }
 
     /// Capture the two layer-zero activation vectors for the projection ROM.
     pub fn projection_inputs(&mut self, token: usize, pos:usize) -> [ProjectionInput; 2] {
         let mut inputs = Default::default();
-        self.forward_inner(token, pos, true, Some(&mut inputs), None, None);
+        self.forward_inner(token, pos, Classifier::Skip, Some(&mut inputs), None, None);
         inputs
     }
 
     /// Append the final 64 signed residual words from each transformer layer.
     pub(crate) fn forward_layers(&mut self, token: usize, pos: usize, residuals: &mut Vec<i16>) -> Vec<i16> {
-        self.forward_inner(token, pos, false, None, Some(residuals), None)
+        self.forward_inner(token, pos, Classifier::Full, None, Some(residuals), None)
     }
 
     pub(crate) fn forward_pair_placement(&mut self, token: usize, pos: usize, residuals: &mut Vec<i16>) -> (Vec<i16>, Vec<Vec<i16>>) {
         let mut serial = paired_heads::Replay::default();
-        let logits = self.forward_inner(token, pos, false, None, Some(residuals), Some(AttentionExperiment::Pair(&mut serial)));
+        let logits = self.forward_inner(token, pos, Classifier::Full, None, Some(residuals), Some(AttentionExperiment::Pair(&mut serial)));
         (logits, serial.heads.into_iter().map(|head| head.scores).collect())
     }
 
     pub(crate) fn forward_mass(&mut self, token: usize, pos: usize, study: &mut crate::attention_mass::Study) -> Vec<i16> {
-        self.forward_inner(token,pos,false,None,None,Some(AttentionExperiment::Mass(study)))
+        self.forward_inner(token,pos,Classifier::Full,None,None,Some(AttentionExperiment::Mass(study)))
     }
 
-    fn forward_inner(&mut self, token: usize, pos: usize, skip_logits: bool,
+    fn forward_inner(&mut self, token: usize, pos: usize, classifier: Classifier<'_>,
         mut inputs: Option<&mut [ProjectionInput; 2]>, mut residuals: Option<&mut Vec<i16>>, experiment: Option<AttentionExperiment<'_>>) -> Vec<i16> {
         let (mut study, mut pairing) = match experiment {
             Some(AttentionExperiment::Mass(s)) => (Some(s), None),
@@ -1712,7 +1739,7 @@ impl IntTransformer {
             }
 
         }
-        if skip_logits {
+        if matches!(classifier, Classifier::Skip) {
             self.logits_skipped += 1;
             return Vec::new();
         }
@@ -1720,7 +1747,11 @@ impl IntTransformer {
         let (xf_q, mxf, exf) = self.rmsnorm_quant(&x, &rms_final);
         let mut other_sat = self.other_sat;
         self.set_fixup_kind(FIX_CLASSIFIER);
-        let logits = self.matvec_rescale(&self.emb, &xf_q, mxf, exf, Q_QK, &mut other_sat);
+        let logits = if let Classifier::Rows(rows) = classifier {
+            self.matvec_rows(&self.emb, &xf_q, (mxf, exf), Q_QK, &mut other_sat, rows.iter().copied())
+        } else {
+            self.matvec_rescale(&self.emb, &xf_q, mxf, exf, Q_QK, &mut other_sat)
+        };
         self.other_sat = other_sat;
         logits
     }
@@ -2177,6 +2208,24 @@ mod tests {
         assert_eq!(w.keys(0).collect::<Vec<_>>(), [0]);
         assert_eq!(w.keys(4).collect::<Vec<_>>(), [0, 1, 2, 3, 4]);
         assert_eq!(w.keys(6).collect::<Vec<_>>(), [0, 1, 4, 5, 6]);
+    }
+
+    #[test]
+    fn indexed_rows_preserve_order_zero_scales_and_both_clamps() {
+        let model = empty_for_argmax();
+        let m = QMatrix {
+            n_in: 1, n_out: 4, w: vec![127, -128, -128, 127],
+            sm: vec![255, 255, 255, 0], se: vec![0; 4],
+        };
+        let mut full_clamps = 0;
+        let full = model.matvec_rescale(&m, &[127], 255, 0, Q_QK, &mut full_clamps);
+        assert_eq!(full, [i16::MAX, i16::MIN, i16::MIN, 0]);
+        assert_eq!(full_clamps, 3);
+        let mut indexed_clamps = 0;
+        let indexed = model.matvec_rows(&m, &[127], (255,0), Q_QK, &mut indexed_clamps, [3, 1, 0].into_iter());
+        assert_eq!(indexed, [full[3], full[1], full[0]]);
+        assert_eq!(indexed_clamps, 2);
+        assert_eq!(model.matvec_rows(&m, &[127], (0,0), Q_QK, &mut indexed_clamps, [0,1].into_iter()), [0,0]);
     }
 
     fn empty_for_argmax() -> IntTransformer {

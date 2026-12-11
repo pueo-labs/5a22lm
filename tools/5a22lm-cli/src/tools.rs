@@ -376,6 +376,10 @@ fn score_points(tables: &Path, tok_path: &Path) -> Result<ToolReceipt, String> {
 }
 
 pub(crate) fn prefill(model: &mut IntTransformer, ids: &[usize]) -> Result<(Vec<i16>, usize), String> {
+    prefill_with_rows(model, ids, None)
+}
+
+fn prefill_with_rows(model: &mut IntTransformer, ids: &[usize], rows: Option<&[usize]>) -> Result<(Vec<i16>, usize), String> {
     if ids.is_empty() {
         return Err("empty prefix".to_string());
     }
@@ -387,7 +391,10 @@ pub(crate) fn prefill(model: &mut IntTransformer, ids: &[usize]) -> Result<(Vec<
     let mut logits = Vec::new();
     for (pos, &id) in ids.iter().enumerate() {
         if pos == last {
-            logits = model.forward(id, pos);
+            logits = match rows {
+                Some(selected) => model.forward_rows(id, pos, selected)?,
+                None => model.forward(id, pos),
+            };
         } else {
             let _ = model.forward_skip_logits(id, pos);
         }
@@ -775,3 +782,6 @@ mod tests {
         assert!(receipt.hybrid_agree * 20 >= receipt.points * 19);
     }
 }
+
+mod station;
+pub(crate) use station::run as station_holdout;
