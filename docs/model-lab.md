@@ -44,6 +44,14 @@ Each iteration varies one scalar across the 64 existing final norm gains, conver
 
 Starting from stock, nine successive candidates reduced development loss from 6.883347 to 4.652398 nats per target. The tenth search retained its parent. All nine still scored **0/4** fact pairs. Flattening an overconfident distribution can improve loss without teaching a single new fact. Leave the stock model in the game. Candidate one's native six-position FastROM test matched three generated IDs and 2040 KV bytes in both Mesen-S and Snes9x, CRC 24C2. The next training experiment needs distinct scenario families, supervised completion targets and a sealed blind set.
 
+### Fit 64 independent gains on paired scenes
+
+`student-refine --per-channel --out build/gain-fit.bin` fits the existing 64 final normalization gains with 24 full-batch gradient updates of size 0.15. Its four original training families each have two versions with opposite answers. The two development families stay together and never enter the gradient. Only reply tokens and EOS contribute to training loss. A central-difference test checks the analytic gradient. The cartridge format, classifier, KV budget and assembly path stay the same. [Paired scenes and split](../test/dialogue/gain-families.tsv)
+
+Starting from stock, the 40 training targets improved from 7.224989 to 5.376320 nats per target. Integer development loss improved from 7.138789 to 5.311924, yet the candidate preferred both correct answers on **zero of two** development pairs. Stock got one pair right. The trainer therefore retains the parent. The separate public dialogue bench also scored the trial at 0/4. These tiny public sets measure a failure mode, with no blind quality score.
+
+For diagnostic reproduction, add `--keep-trial` and a fresh output path. The rejected checkpoint SHA-256 was `6c361e9b8059b3b716b7d664bcf0b44483e7d850e390726270bfcfc11d0622a4`. On the six-position FastROM replay for “Red”, Snes9x and Mesen-S matched the integer reference on the three generated IDs (286, 261, 376), all 2040 KV bytes and CRC 24C2. The next training objective needs to reward distinguishing the two facts explicitly.
+
 ## Prepare TinyStories warmup data
 
 Use a permitted local UTF-8 shard of complete records from the training split, ending at a literal `<|endoftext|>`. The command accepts up to 1 MiB per shard and 16384 bytes per story. Supply the upstream dataset commit and the SHA-256 of the exact shard. Only the stock tokenizer is supported.

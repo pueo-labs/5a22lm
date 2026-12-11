@@ -1,0 +1,12 @@
+train	bell	The bell rang. Did it ring?	Yes.
+train	bell	The bell was still. Did it ring?	No.
+train	gate	The gate is shut. Can I pass?	No.
+train	gate	The gate is open. Can I pass?	Yes.
+train	lamp	The lamp is on. Is it lit?	Yes.
+train	lamp	The lamp is off. Is it lit?	No.
+train	boat	The boat left. Can I board?	No.
+train	boat	The boat is here. Can I board?	Yes.
+dev	flag	The flag is up. Is it up?	Yes.
+dev	flag	The flag is down. Is it up?	No.
+dev	seat	The seat is full. Can I sit?	No.
+dev	seat	The seat is free. Can I sit?	Yes.

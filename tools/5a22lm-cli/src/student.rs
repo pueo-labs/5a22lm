@@ -87,6 +87,14 @@ pub(crate) fn refine(repo: &Path, args: &[String]) -> Result<String, String> {
     if sfc::sha256_hex(&parent) != expected {
         return Err("parent checkpoint SHA-256 mismatch".into());
     }
+    if args.iter().any(|s| s == "--per-channel") {
+        return train_gains(
+            repo,
+            &parent,
+            &out,
+            args.iter().any(|s| s == "--keep-trial"),
+        );
+    }
     // Canonical checkpoint order puts every matrix and preceding norm before this gain.
     let offset = 28 + 4 * (WEIGHT_BYTES + NORM_BYTES / 2 - DIM);
     let scratch = crate::scratch::Scratch::new("gain-search")?;
@@ -165,9 +173,192 @@ fn reply_loss(
     Ok(loss / count as f64)
 }
 
+const FAMILIES: &str = include_str!("../../../test/dialogue/gain-families.tsv");
+
+/// Cross entropy and its derivative for a frozen classifier and independent
+/// final RMS gains. A sample is the unit-gain residual at the preceding token.
+fn gain_objective(samples: &[(Vec<f64>, usize)], head: &[f32], gains: &[f64]) -> (f64, Vec<f64>) {
+    let mut grad = vec![0.0; gains.len()];
+    let mut loss = 0.0;
+    for (hidden, target) in samples {
+        let features: Vec<_> = hidden.iter().zip(gains).map(|(h, g)| h * g).collect();
+        let logits: Vec<f64> = head
+            .chunks_exact(gains.len())
+            .map(|row| {
+                row.iter()
+                    .zip(&features)
+                    .map(|(&w, f)| f64::from(w) * f)
+                    .sum()
+            })
+            .collect();
+        let mut probs = crate::ref_model::softmax_f64(&logits);
+        loss -= probs[*target].ln();
+        probs[*target] -= 1.0;
+        for (p, row) in probs.iter().zip(head.chunks_exact(gains.len())) {
+            for ((d, h), w) in grad.iter_mut().zip(hidden).zip(row) {
+                *d += p * h * f64::from(*w);
+            }
+        }
+    }
+    let n = samples.len() as f64;
+    for d in &mut grad {
+        *d /= n;
+    }
+    (loss / n, grad)
+}
+
+fn train_gains(repo: &Path, parent: &[u8], out: &Path, keep_trial: bool) -> Result<String, String> {
+    use crate::convert::{self, DIM, NORM_BYTES, WEIGHT_BYTES};
+    use crate::ref_model::{AttentionWindow, FloatTransformer, IntTransformer};
+    use std::collections::BTreeMap;
+
+    let scratch = crate::scratch::Scratch::new("supervised-gains")?;
+    let path = scratch.path().join("model.bin");
+    std::fs::write(&path, parent).map_err(|e| e.to_string())?;
+    let tables = scratch.path().join("parent");
+    let tokenizer = repo.join("models/tok512.bin");
+    let digest = sfc::sha256_hex(parent);
+    convert::convert_candidate(&path, &tokenizer, &tables, &digest)?;
+    let tok = Tokenizer::load(&tables.join("tokenizer.bin"))?;
+    let mut float = FloatTransformer::load(&path)?;
+    let mut families = BTreeMap::new();
+    let mut samples = Vec::new();
+    let mut dev = String::new();
+    let mut dev_pairs = BTreeMap::<&str, Vec<(&str, &str)>>::new();
+    for line in FAMILIES.lines() {
+        let fields: Vec<_> = line.split('\t').collect();
+        let [split, family, question, answer] = fields.as_slice() else {
+            return Err("bad gain family".into());
+        };
+        if families
+            .insert(*family, *split)
+            .is_some_and(|old| old != *split)
+        {
+            return Err(format!("family crosses splits: {family}"));
+        }
+        if *split == "dev" {
+            dev_pairs
+                .entry(family)
+                .or_default()
+                .push((question, answer));
+            writeln!(dev, "{question}\t{answer}").unwrap();
+            continue;
+        }
+        if *split != "train" {
+            return Err("unknown gain split".into());
+        }
+        let prompt = tok.encode(question, true, false);
+        let reply = tok.encode(answer, false, true);
+        if prompt.len() > 24 || reply.len() > 12 {
+            return Err(format!("row exceeds stock budget: {family}"));
+        }
+        // The last prompt ID predicts the first reply ID. EOS is a target.
+        let first = prompt.len() - 1;
+        let ids: Vec<_> = prompt.into_iter().chain(reply).collect();
+        float.reset_cache();
+        for (pos, pair) in ids.windows(2).enumerate() {
+            let residual = float.final_residual(pair[0], pos, AttentionWindow::FULL);
+            if pos >= first {
+                let ss: f64 = residual.iter().map(|&v| f64::from(v).powi(2)).sum();
+                let rms = (ss / DIM as f64 + 1e-5).sqrt();
+                samples.push((
+                    residual.iter().map(|&v| f64::from(v) / rms).collect(),
+                    pair[1],
+                ));
+            }
+        }
+    }
+
+    let offset = 28 + 4 * (WEIGHT_BYTES + NORM_BYTES / 2 - DIM);
+    let mut candidate = parent.to_vec();
+    let bytes = &mut candidate[offset..offset + DIM * 4];
+    let mut gains: Vec<_> = bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f64::from(f32::from_le_bytes(*b)))
+        .collect();
+    let head = float.output_matrix();
+    let (start, _) = gain_objective(&samples, head, &gains);
+    for _ in 0..24 {
+        let (_, grad) = gain_objective(&samples, head, &gains);
+        for (g, d) in gains.iter_mut().zip(grad) {
+            *g -= 0.15 * d;
+        }
+    }
+    let (end, _) = gain_objective(&samples, head, &gains);
+    if !end.is_finite() || end >= start {
+        return Err("gain training failed to reduce loss".into());
+    }
+    for (b, g) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(gains) {
+        *b = (g as f32).to_le_bytes();
+    }
+    let development = |dir: &Path| -> Result<(f64, usize), String> {
+        let mut model = IntTransformer::load(dir)?;
+        let loss = reply_loss(&mut model, &tok, &dev)?;
+        let mut correct = 0;
+        for (family, pair) in &dev_pairs {
+            let &[(q1, a1), (q2, a2)] = pair.as_slice() else {
+                return Err(format!("expected two counterfactuals for {family}"));
+            };
+            let mut prefers = |q, good, wrong| -> Result<bool, String> {
+                let positive = reply_loss(&mut model, &tok, &format!("{q}\t{good}"))?;
+                let negative = reply_loss(&mut model, &tok, &format!("{q}\t{wrong}"))?;
+                Ok(positive < negative)
+            };
+            correct += usize::from(prefers(q1, a1, a2)? && prefers(q2, a2, a1)?);
+        }
+        Ok((loss, correct))
+    };
+    let (base_loss, base_pairs) = development(&tables)?;
+    std::fs::write(&path, &candidate).map_err(|e| e.to_string())?;
+    let hash = sfc::sha256_hex(&candidate);
+    let fitted = scratch.path().join("fit");
+    convert::convert_candidate(&path, &tokenizer, &fitted, &hash)?;
+    let (dev_loss, fitted_pairs) = development(&fitted)?;
+    let mut report = format!(
+        "Parent {digest}, corpus {}, {} completion targets, 24 updates. Float training {start:.6} -> {end:.6}; integer development {base_loss:.6} -> {dev_loss:.6} nats/target.",
+        sfc::sha256_hex(FAMILIES.as_bytes()),
+        samples.len()
+    );
+    write!(report, " Both fact swaps preferred on {base_pairs}/{} parent and {fitted_pairs}/{} candidate development pairs.", dev_pairs.len(), dev_pairs.len()).unwrap();
+    let accepted = dev_loss < base_loss && fitted_pairs >= base_pairs;
+    if accepted || keep_trial {
+        rombuild::publish_file(out, &candidate, false)?;
+        let label = if accepted {
+            "Candidate"
+        } else {
+            "Rejected trial"
+        };
+        write!(report, " {label} {hash} written to {}.", out.display()).unwrap();
+    }
+    if !accepted {
+        report.push_str(" Parent retained.");
+    }
+    Ok(report)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn supervised_gain_gradient_matches_central_difference() {
+        let head = [0.3, -0.8, 0.1, 0.7, -0.6, 0.2];
+        let samples = [(vec![0.3, -1.5], 1), (vec![-0.8, 1.2], 2)];
+        let gains = [1.1, -0.4];
+        let (_, grad) = gain_objective(&samples, &head, &gains);
+        for i in 0..2 {
+            let mut plus = gains;
+            let mut minus = gains;
+            plus[i] += 1e-5;
+            minus[i] -= 1e-5;
+            let numeric = (gain_objective(&samples, &head, &plus).0
+                - gain_objective(&samples, &head, &minus).0)
+                / 2e-5;
+            assert!((grad[i] - numeric).abs() < 1e-8);
+        }
+    }
 
     #[test]
     fn each_transition_occurs_once_including_boundaries() {

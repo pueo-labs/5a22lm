@@ -706,6 +706,21 @@ impl FloatTransformer {
         pos: usize,
         window: AttentionWindow,
     ) -> Vec<f32> {
+        let x = self.final_residual(token, pos, window);
+        let xf = rmsnorm_f32(&x, &self.rms_final);
+        matmul_f32(
+            self.output_matrix(),
+            &xf,
+            VOCAB,
+            self.shape.dim,
+        )
+    }
+
+    pub(crate) fn output_matrix(&self) -> &[f32] {
+        self.classifier.as_deref().unwrap_or(&self.emb)
+    }
+
+    pub(crate) fn final_residual(&mut self, token: usize, pos: usize, window: AttentionWindow) -> Vec<f32> {
         let FloatShape {
             dim,
             hidden,
@@ -803,13 +818,7 @@ impl FloatTransformer {
                 x[i] += w2o[i];
             }
         }
-        let xf = rmsnorm_f32(&x, &self.rms_final);
-        matmul_f32(
-            self.classifier.as_deref().unwrap_or(&self.emb),
-            &xf,
-            VOCAB,
-            dim,
-        )
+        x
     }
 }
 
