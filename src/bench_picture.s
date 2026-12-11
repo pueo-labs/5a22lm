@@ -561,6 +561,11 @@ weights: .res PICTURE_ROWS*64
 lighting: .res 64
 font: .res 432
 .byte 0
+.segment "SAVE_LAYOUT"
+.byte "T4SR",1,1
+.faraddr G_BASE
+.word G_PAGE_BYTES,1+G_BYTES+2
+.byte 2
 .segment "HEADER"
 .byte "PICTURE LETTERS      "
 .byte $20,2,5,1,1,0,0

@@ -5,7 +5,7 @@ use std::{fmt::Write, path::Path};
 const SOURCE: &str = "94e431816c4cce81ff71e4408ff8d3bda9a42e8d2663986697c3954288cb38b4";
 const FIXTURE: &str = "8be04e94de0435810c751e86ab8fe9e1566144da600446a3383316bfb57796ab";
 
-fn stories(bytes: &[u8]) -> Result<Vec<&str>, String> {
+pub(crate) fn stories(bytes: &[u8]) -> Result<Vec<&str>, String> {
     let digest = crate::sfc::sha256_hex(bytes);
     if digest != SOURCE && digest != FIXTURE {
         return Err(

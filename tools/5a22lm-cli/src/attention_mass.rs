@@ -96,7 +96,9 @@ impl Study {
         min: u8,
         weight: i64,
     ) {
-        if !matches!(self.mode, Mode::Nearest) { return; }
+        if !matches!(self.mode, Mode::Nearest) {
+            return;
+        }
         let class = if p == 0 {
             0
         } else if mantissa == 0 {
@@ -138,6 +140,67 @@ fn apportioned(weights: &[u32]) -> Vec<u16> {
     values
 }
 
+/// Score the same complete stories for every arithmetic mode. Resetting KV at
+/// each story preserves absolute positions and keeps unrelated contexts apart.
+fn held_out(
+    model: &Path,
+    tables: &Path,
+    tokenizer: &Tokenizer,
+    records: &[&str],
+) -> Result<String, String> {
+    let mut float = FloatTransformer::load(model)?;
+    let mut modes = Vec::new();
+    for mode in [Mode::Nearest, Mode::Apportioned, Mode::Wide] {
+        modes.push((IntTransformer::load(tables)?, Study::new(mode)));
+    }
+    let mut bits = [0.0; 3];
+    let mut agree = [0usize; 3];
+    let mut wins = [0usize; 3];
+    let (mut stories, mut bytes, mut positions) = (0, 0, 0);
+    for text in records {
+        let ids = tokenizer.encode(text, true, false);
+        if ids.len() > 257 {
+            continue;
+        }
+        stories += 1;
+        bytes += text.len();
+        float.reset_cache();
+        for (net, _) in &mut modes {
+            net.reset_cache();
+        }
+        let mut losses = [0.0; 3];
+        for (pos, pair) in ids.windows(2).enumerate() {
+            positions += 1;
+            let logits = float.forward(pair[0], pos);
+            let best = (0..logits.len())
+                .max_by(|&a, &b| logits[a].total_cmp(&logits[b]).then(b.cmp(&a)))
+                .unwrap();
+            for (idx, (net, study)) in modes.iter_mut().enumerate() {
+                let values = net.forward_mass(pair[0], pos, study);
+                let id = net.sample_next(&values, 1, 16, 0, &[], false).0;
+                agree[idx] += usize::from(id == best);
+                let scores: Vec<_> = values.iter().map(|&v| f64::from(v) / 512.0).collect();
+                losses[idx] -= crate::ref_model::softmax_f64(&scores)[pair[1]].log2();
+            }
+        }
+        for i in 0..3 {
+            bits[i] += losses[i];
+            wins[i] += usize::from(losses[i] < losses[0]);
+        }
+    }
+    if (stories, bytes, positions) != (296, 139756, 65241) || bits.iter().any(|x| !x.is_finite()) {
+        return Err("unexpected held-out attention geometry or loss".into());
+    }
+    let mut out = format!(
+        "Host integer arithmetic, {stories}/{} complete excerpts, {bytes} bytes and {positions} teacher-forced positions; BOS, no EOS.",
+        records.len()
+    );
+    for (i, (_, study)) in modes.iter().enumerate() {
+        write!(out, "\n{:?}: {:.8} bits/byte; {}/{} float top-one; {wins_count}/{stories} excerpts with strictly lower loss than nearest; peak absolute AV accumulator {}.",study.mode,bits[i] / bytes as f64,agree[i],positions,study.peak_acc,wins_count=wins[i]).unwrap();
+    }
+    Ok(out)
+}
+
 pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     let model =
         crate::flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
@@ -146,6 +209,14 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     let temp = crate::scratch::Scratch::new("mass-study")?;
     crate::convert::convert_stock(&model, &tok, temp.path(), false, false)?;
     let tokenizer = Tokenizer::load(&tok)?;
+    if let Some(corpus) = crate::flag_path(args, "--corpus") {
+        if args.iter().any(|arg| arg == "--prompt") {
+            return Err("choose either --prompt or --corpus".into());
+        }
+        let raw = crate::sfc::read_capped(&corpus, 20_000_000)?;
+        let records = crate::corpus_eval::stories(&raw)?;
+        return held_out(&model, temp.path(), &tokenizer, &records);
+    }
     let prompt = crate::flag_value(args, "--prompt").unwrap_or_else(|| "Once upon a time".into());
     let prefix = tokenizer.encode(&prompt, true, false);
     if prefix.len() > 256 {

@@ -19,6 +19,7 @@ mod hygiene;
 mod mac;
 mod macbench;
 mod midnight;
+mod museum;
 mod night_ja;
 mod notice;
 mod maker;
@@ -102,6 +103,7 @@ fn dispatch() -> Result<(), String> {
         "student-refine" => finish("student-refine", json, student::refine(&repo, &args)),
         "student-warmup" => finish("student-warmup", json, student::prepare(&repo, &args)),
         "radio-study" => finish("radio-study", json, radio::study(&repo, &args)),
+        "museum-check" => finish("museum-check", json, museum::check(&repo, &args)),
         "midnight-check" => {
             let core = flag_path(&args, "--core").unwrap_or_else(|| PathBuf::from("/usr/lib/libretro/snes9x_libretro.so"));
             if args.iter().any(|s| s == "--model-on") { return finish("midnight-check", json, projection::night_check(&repo, &args, &core)); }
@@ -196,6 +198,8 @@ fn check_hash(
 
 fn cmd_build(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
     let target = flag_value(args, "--target").unwrap_or_else(|| "blank".to_string());
+    if target == "signal-voice" { return finish("build", json, voice::build(repo, args)); }
+    if target == "museum" { return finish("build", json, museum::build(repo, args)); }
     if target == "vanishing-act" { return finish("build",json,stage::run(repo,args,false)); }
     if target == "picture" { return finish("build",json,picture::run(repo,args,false)); }
     if target == "station-sound" { return finish("build",json,sound::build(repo,args)); }
@@ -205,7 +209,7 @@ fn cmd_build(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
     if target == "terminal" { return finish("build", json, projection::build_terminal(repo, args)); }
     if target != "blank" {
         return Err(format!(
-            "unknown build target '{target}', expected blank, terminal, midnight, action-desk, notice-board, picture, station-sound or vanishing-act"
+            "unknown build target '{target}', expected blank, terminal, midnight, action-desk, museum, notice-board, picture, signal-voice, station-sound or vanishing-act"
         ));
     }
     let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/blank.sfc"));
@@ -237,14 +241,16 @@ fn cmd_rom_check(args: &[String], json: bool) -> Result<(), String> {
                     return Err("choose one canonical table directory".into());
                 }
             }
-            "--midnight-live" | "--midnight-tape" | "--midnight-fast" => {
+            "--midnight-live" | "--midnight-tape" | "--midnight-fast" | "--picture-letters" | "--vanishing-act" => {
                 let profile = match arg.as_str() {
-                    "--midnight-fast" => sfc::MidnightBoard::FastLive,
-                    "--midnight-live" => sfc::MidnightBoard::Live,
-                    _ => sfc::MidnightBoard::Tape,
+                    "--picture-letters" => sfc::BoardProfile::PictureLetters,
+                    "--vanishing-act" => sfc::BoardProfile::VanishingAct,
+                    "--midnight-fast" => sfc::BoardProfile::Midnight(sfc::MidnightBoard::FastLive),
+                    "--midnight-live" => sfc::BoardProfile::Midnight(sfc::MidnightBoard::Live),
+                    _ => sfc::BoardProfile::Midnight(sfc::MidnightBoard::Tape),
                 };
                 if board.replace(profile).is_some() {
-                    return Err("choose one Midnight Signal board profile".into());
+                    return Err("choose one cartridge board profile".into());
                 }
             }
             flag if flag.starts_with('-') => return Err(format!("unknown rom-check option {flag}")),
@@ -258,17 +264,18 @@ fn cmd_rom_check(args: &[String], json: bool) -> Result<(), String> {
     let path = path.ok_or("rom-check needs a .sfc path")?;
     let bytes = read_capped(path, sfc::MAX_ROM)?;
     let report = sfc::inspect(&bytes)?;
-    if let Some(profile) = board {
-        sfc::midnight_board(&bytes, profile)?;
-    }
+    let board_evidence = board.map(|profile| profile.verify(&bytes)).transpose()?;
     let mut notes = sfc::preflight(&bytes)?;
     if let Some(dir) = tables {
         let evidence = layout::from_tables(dir)?.verify_cartridge(&bytes, report.fastrom)?;
         notes.retain(|note| !note.starts_with("weight column bank boundaries"));
         notes.push(evidence);
     }
-    if board.is_some() {
-        notes.push("Midnight Signal board matches the selected profile with 32 KiB battery SRAM".into());
+    if let Some(evidence) = board_evidence {
+        if !matches!(board, Some(sfc::BoardProfile::Midnight(_))) {
+            notes.retain(|note| !note.starts_with("game save allocation"));
+        }
+        notes.push(evidence);
     }
     let mut detail = format_report(&report, path);
     for note in notes {
@@ -564,11 +571,11 @@ VERBS:
   build     --target terminal [--count 6..256] [--fastrom] [--dry] [--out <file.sfc>] [--force] [--dry-run]
   build     --target picture --prompt <text> [--out <file.sfc>] [--force]
   build     --target vanishing-act [--volunteer learned|attentive|distracted] [--out <file.sfc>] [--force]
-  build     --target action-desk|notice-board|station-sound [--out <file.sfc>] [--force] [--dry-run]
+  build     --target action-desk|museum|notice-board|signal-voice|station-sound [--out <file.sfc>] [--force] [--dry-run]
   build     --target midnight [--language en|ja] [--model-on [--fastrom] [--cutoffs both|probability|gap|neither]] [--out <file.sfc>] [--force] [--dry-run]
   build     --target blank [--out <file.sfc>] [--force] [--dry-run] [--json]
             Assemble the blank SlowROM LoROM and patch its checksum.
-  rom-check <file.sfc> [--packed-tables <dir>] [--midnight-live | --midnight-fast | --midnight-tape] [--json]
+  rom-check <file.sfc> [--packed-tables <dir>] [--midnight-live | --midnight-fast | --midnight-tape | --picture-letters | --vanishing-act] [--json]
             Check LoROM geometry, header, checksum, and the SEI/CLC/XCE reset.
             The fourth byte must be CLD.
             The stock map byte is $20 or $30. A low nibble of 0 is not enough.
@@ -630,6 +637,7 @@ VERBS:
   student-warmup --input <shard> --revision <dataset-commit> --sha256 <shard-hash> --out <path> [--json]
       Prepare complete TinyStories training records for a 64-token stock student.
   radio-study [--prompt <text>] [--tokens 1..32] [--model <path>] [--tokenizer <path>] [--json]
+  museum-check --core <libretro.so> [--capture <new.png>]
   midnight-check [--language en|ja] [--model-on [--fastrom] [--cutoffs both|probability|gap|neither]] [--core <libretro.so>] [--capture <file.png|file.ppm>] [--json]
   sound-check --core <libretro.so> [--capture <file.wav>]
   action-desk-check --core <libretro.so> [--capture <file.png|file.ppm>]
@@ -646,7 +654,7 @@ VERBS:
             Run the shared ABI fixture at two WRAM direct pages.
   eval --corpus <path> [--tiny1m <pinned-model.bin> [--raw-stories] | --samplers] [--window full|64|112|144|256] [--sinks 0|4] [--json]
             Score the 300 frozen validation excerpts with float and integer arithmetic.
-  mass-study [--prompt <text>] [--model <path>] [--tokenizer <path>] [--json]
+  mass-study [--prompt <text> | --corpus <validation-file>] [--model <path>] [--tokenizer <path>] [--json]
             Measure attention mass and compare two host arithmetic controls on pinned inputs.
   rope-study [--json]
             Check the exact three-product rotation on the converter Q14 tables.

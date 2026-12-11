@@ -24,6 +24,8 @@ ACTIVE_PEAK = $62
 HV_START = $64
 HV_END = $68
 SAVE = $700000
+SAVE_STRIDE = 8
+SAVE_COMPLEMENT = 4
 SAVE_MAGIC = $5631 ; version one, stage volunteer
 .ifndef SAVE_START
 SAVE_START = 0
@@ -251,7 +253,7 @@ MAP = $0800
     cmp #SAVE_MAGIC
     bne @next
     lda f:SAVE+2,x
-    eor f:SAVE+4,x
+    eor f:SAVE+SAVE_COMPLEMENT,x
     cmp #$ffff
     bne @next
     lda f:SAVE+2,x
@@ -259,12 +261,12 @@ MAP = $0800
     bcs @next
     sta a:BEST
     txa
-    eor #8
+    eor #SAVE_STRIDE
     sta a:SAVE_SLOT
 @next:
-    cpx #SAVE_START+8
+    cpx #SAVE_START+SAVE_STRIDE
     beq @done
-    ldx #SAVE_START+8
+    ldx #SAVE_START+SAVE_STRIDE
     bra @slot
 @done:
     rts
@@ -280,7 +282,7 @@ MAP = $0800
     lda a:MISSES
     sta f:SAVE+2,x
     eor #$ffff
-    sta f:SAVE+4,x
+    sta f:SAVE+SAVE_COMPLEMENT,x
     lda #SAVE_MAGIC
     sta f:SAVE,x
     jsr load_best
@@ -535,6 +537,11 @@ policy: .res 32
 palette: .res 32
 scenery: .res 8192
 tiles: .res 8192
+.segment "SAVE_LAYOUT"
+.byte "T4SR",1,2
+.faraddr SAVE+SAVE_START
+.word SAVE_STRIDE,SAVE_COMPLEMENT+2
+.byte 2
 .segment "HEADER"
 .byte "THE VANISHING ACT    "
 .byte $20,2,5,3,1,0,0

@@ -246,20 +246,73 @@ pub fn midnight_board(rom: &[u8], board: MidnightBoard) -> Result<(), String> {
     let report = inspect(rom)?;
     let rom_size = if board == MidnightBoard::Tape { 5 } else { 9 };
     let map = if board == MidnightBoard::FastLive { 0x30 } else { 0x20 };
+    board_header(&report, "Midnight Signal", map, rom_size, 5)
+}
+
+fn board_header(report: &SfcReport, game: &str, map: u8, rom_size: u8, ram_size: u8) -> Result<(), String> {
     for (address, name, actual, required) in [
         (0xffd5, "ROM speed", report.map_mode, map),
         (0xffd6, "ROM, RAM and battery", report.chipset, 2),
         (0xffd7, "ROM capacity", report.rom_size_byte, rom_size),
-        (0xffd8, "32 KiB SRAM", report.ram_size_byte, 5),
+        (0xffd8, "SRAM capacity", report.ram_size_byte, ram_size),
         (0xffd9, "North American destination", report.country, 1),
     ] {
         if actual != required {
             return Err(format!(
-                "Midnight Signal {name} at $00:{address:04X}: expected ${required:02X}, found ${actual:02X}"
+                "{game} {name} at $00:{address:04X}: expected ${required:02X}, found ${actual:02X}"
             ));
         }
     }
     Ok(())
+}
+
+#[derive(Clone, Copy)]
+pub enum BoardProfile {
+    Midnight(MidnightBoard),
+    PictureLetters,
+    VanishingAct,
+}
+
+const SAVE_LAYOUT: usize = 0x7f90;
+
+impl BoardProfile {
+    pub fn verify(self, rom: &[u8]) -> Result<String, String> {
+        let (name, title, kind, ram_size, stride, used, allowed_starts) = match self {
+            Self::Midnight(board) => {
+                midnight_board(rom, board)?;
+                return Ok("Midnight Signal board matches the selected profile with 32 KiB battery SRAM".into());
+            }
+            Self::PictureLetters => ("Picture Letters", b"PICTURE LETTERS      ", 1, 1, 1024, 781, &[0][..]),
+            Self::VanishingAct => ("The Vanishing Act", b"THE VANISHING ACT    ", 2, 3, 8, 6, &[0, 16, 32][..]),
+        };
+        let report = inspect(rom)?;
+        // The linker fixes the address. The assembly emits the base, stride
+        // and record extent from the same constants used by the save routines.
+        let layout = &rom[SAVE_LAYOUT..SAVE_LAYOUT + 14];
+        if &layout[..5] != b"T4SR\x01" {
+            return Err(format!("{name}: missing or unsupported save layout descriptor at $00:FF90"));
+        }
+        board_header(&report, name, 0x20, 5, ram_size)?;
+        if &rom[LOROM_HEADER..LOROM_HEADER + 21] != title
+            || rom[LOROM_HEADER + 0x1a..LOROM_HEADER + 0x1c] != [0, 0]
+        {
+            return Err(format!("{name}: wrong cartridge title, maker code or release version"));
+        }
+
+        let start = usize::from(u16::from_le_bytes([layout[6], layout[7]]));
+        let spacing = usize::from(u16::from_le_bytes([layout[9], layout[10]]));
+        let bytes = usize::from(u16::from_le_bytes([layout[11], layout[12]]));
+        let slots = usize::from(layout[13]);
+        let capacity = 1024usize << ram_size;
+        let end = start + slots * spacing;
+        if layout[8] != 0x70 || bytes == 0 || bytes > spacing || slots == 0 || end > capacity {
+            return Err(format!("{name}: save layout overlaps records or exceeds the {capacity}-byte SRAM window at $70:0000"));
+        }
+        if layout[5] != kind || !allowed_starts.contains(&start) || spacing != stride || bytes != used || slots != 2 {
+            return Err(format!("{name}: save layout differs from the selected board at $00:FF90"));
+        }
+        Ok(format!("{name}: {capacity} bytes of battery SRAM; {slots} records of {bytes} bytes, stride {spacing}, reserved $70:{start:04X} through $70:{:04X}", end - 1))
+    }
 }
 
 fn check_reset_cld(rom: &[u8], reset: u16) -> Result<(), String> {
@@ -809,6 +862,58 @@ mod tests {
         midnight_board(&rom, MidnightBoard::Live).unwrap();
         assert!(midnight_board(&rom, MidnightBoard::FastLive).unwrap_err().contains("$00:FFD5"));
         assert!(midnight_board(&rom, MidnightBoard::Tape).unwrap_err().contains("$00:FFD7"));
+    }
+
+    #[test]
+    fn game_boards_check_rechecksummed_substitutions_and_legacy_images() {
+        for (profile, title, kind, ram_size, stride, used, starts) in [
+            (BoardProfile::PictureLetters, b"PICTURE LETTERS      ", 1, 1, 1024u16, 781u16, &[0u16][..]),
+            (BoardProfile::VanishingAct, b"THE VANISHING ACT    ", 2, 3, 8, 6, &[0, 16, 32][..]),
+        ] {
+            let mut rom = base_rom();
+            rom[LOROM_HEADER..LOROM_HEADER + 21].copy_from_slice(title);
+            rom[LOROM_HEADER + 0x16..LOROM_HEADER + 0x1a].copy_from_slice(&[2, 5, ram_size, 1]);
+            fix_lorom_checksum(&mut rom).unwrap();
+            preflight(&rom).unwrap();
+            assert!(profile.verify(&rom).unwrap_err().contains("unsupported save layout"));
+            let d = &mut rom[SAVE_LAYOUT..SAVE_LAYOUT + 14];
+            d[..6].copy_from_slice(&[b'T', b'4', b'S', b'R', 1, kind]);
+            d[8] = 0x70;
+            d[9..11].copy_from_slice(&stride.to_le_bytes());
+            d[11..13].copy_from_slice(&used.to_le_bytes());
+            d[13] = 2;
+            for &base in starts {
+                rom[SAVE_LAYOUT + 6..SAVE_LAYOUT + 8].copy_from_slice(&base.to_le_bytes());
+                fix_lorom_checksum(&mut rom).unwrap();
+                profile.verify(&rom).unwrap();
+            }
+            for (field, value, why) in [
+                (LOROM_HEADER, b'X', "title"),
+                (LOROM_HEADER + 0x15, 0x30, "FFD5"),
+                (LOROM_HEADER + 0x16, 1, "FFD6"),
+                (LOROM_HEADER + 0x18, 2, "FFD8"),
+                (LOROM_HEADER + 0x19, 0, "FFD9"),
+                (LOROM_HEADER + 0x1a, 1, "maker"),
+                (LOROM_HEADER + 0x1b, 1, "version"),
+                (SAVE_LAYOUT + 4, 2, "unsupported"),
+                (SAVE_LAYOUT + 5, 9, "selected board"),
+                (SAVE_LAYOUT + 7, 0x7f, "exceeds"),
+                (SAVE_LAYOUT + 8, 0x71, "SRAM window"),
+                (SAVE_LAYOUT + 10, 0xff, "exceeds"),
+                (SAVE_LAYOUT + 12, 0xff, "overlaps"),
+                (SAVE_LAYOUT + 13, 0, "SRAM window"),
+                (SAVE_LAYOUT + 13, 1, "selected board"),
+            ] {
+                let mut wrong = rom.clone();
+                wrong[field] = value;
+                fix_lorom_checksum(&mut wrong).unwrap();
+                assert!(profile.verify(&wrong).unwrap_err().contains(why), "field {field:04X}");
+            }
+            rom.resize(65536, 0xff);
+            rom[LOROM_HEADER + 0x17] = 6;
+            fix_lorom_checksum(&mut rom).unwrap();
+            assert!(profile.verify(&rom).unwrap_err().contains("FFD7"));
+        }
     }
 
     #[test]

@@ -311,6 +311,21 @@ For a proposed row schedule, use `tile-spans --setup 48 --cell 16 --dirty 1,2,6,
 
 The Vanishing Act also keeps the stage map resident. Replaying the same wing uploads zero bytes, moving the hand uploads ten, and changing the message alone uploads 64. In the three-act emulator replay the gaze and message together used 1344 bytes. The largest act transition used 1728 bytes, down from the previous full 2048-byte map. All eight sampled transfers started on NTSC scanline 225 and the largest finished on scanline 236 on both Mesen-S and Snes9x. The stage suite also checks the volunteer, sound and interrupted saves.
 
+### Picture Letters and Vanishing Act battery profiles
+
+Use the profile for the cartridge being checked. Each builder runs the same check before writing its image.
+
+```sh
+"$cli" build --target picture --prompt "a little sailboat at dusk" --out build/postcard.sfc
+"$cli" rom-check build/postcard.sfc --picture-letters
+"$cli" build --target vanishing-act --volunteer learned --out build/stage.sfc
+"$cli" rom-check build/stage.sfc --vanishing-act
+```
+
+Both profiles require the game's exact title, 32 KiB SlowROM, ROM plus battery RAM, North American destination and zero maker and release bytes. Picture Letters declares 2 KiB of SRAM. Its two 1024-byte pages occupy the entire window at `$70:0000..07FF`. Each page uses 781 bytes for the commit marker, body and CRC. The stage declares 8 KiB of SRAM. Each volunteer reserves two 8-byte slots and uses six bytes in each. The learned, attentive and distracted builds reserve `$70:0000..000F`, `$70:0010..001F` and `$70:0020..002F` respectively.
+
+The linker places a 14-byte versioned layout declaration at `$00:FF90`. It identifies the game, SRAM base, slot stride, used bytes per slot and slot count. The verifier checks record overlap, the end of the entire reservation and the selected game's expected allocation. The declaration shares its address and size constants with the native save routines. The gallery and stage controller replays separately exercise writes, interrupted saves and cold boot recovery. Ordinary `rom-check` still accepts legacy images that pass its checks. An explicit game profile reports a missing or unsupported declaration. Regression tests rebuild valid checksums after changing header or layout fields.
+
 ### Playable scene captures
 
 The first README gallery shows frame 48 of each authored route on Mesen-S (core SHA256 `019a4ff2cd8d8c5284dc707934f6663d04ca674030ab0e54ae4adab8526739d7`). The second gallery shows the opening Picture Letters print and frame 162 of the stage rehearsal in Snes9x. The CLI removes overscan and writes native 256 by 224 RGB. Different cores expand the five-bit colors differently. Use the specified core for exact PNG comparison. All five captures use the project's own art and need no external model.
@@ -320,8 +335,8 @@ The first README gallery shows frame 48 of each authored route on Mesen-S (core 
 | English watch | `ba2404d9d7e5eed7bc9ddd82873316e2456018b1f0c6f2922a678b734e7308d6` |
 | Japanese watch | `12ebe64b3c10c0f2d6b643469306ce704767ebf77739cae5f1685ed84761caa8` |
 | Village notices | `cecbaa730f00da08d15baeab0be9e085ff4c6c743ec0a40ab81a5d5f49a0fe50` |
-| Sailboat at dusk | `e74466a53d4e457243f6bf762ee18bb1209cc872a018521ee61937a4ce9b8670` |
-| Curtain call | `bec3d9ee61196d49666beaba3c53eec3aff6c19dd97c30d0b934a6ed8ff33ce4` |
+| Sailboat at dusk | `836134264ac625ae0a3911d012053362ca0b544f050ba2a5d8e9955155d55cd5` |
+| Curtain call | `9055d56fe35e313465b52a7a27b3d32303c81ff80e958f44d8f53ea66ff7aaf0` |
 
 ```sh
 cli=tools/5a22lm-cli/target/release/5a22lm-cli

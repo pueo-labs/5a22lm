@@ -157,9 +157,7 @@ fn fill_slot(rom: &mut [u8], marker: &[u8], data: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn compose(repo: &Path, args: &[String]) -> Result<String, String> {
-    let core = flag_path(args, "--core").ok_or("voice-compose needs --core")?;
-    let data = bank()?;
+fn image(repo: &Path, data: &[u8]) -> Result<Vec<u8>, String> {
     let define = format!("APU_IMAGE_BYTES={}", data.len());
     let (art, tile_bytes) = portrait::art();
     let tiles = format!("PORTRAIT_BYTES={tile_bytes}");
@@ -170,9 +168,33 @@ pub(crate) fn compose(repo: &Path, args: &[String]) -> Result<String, String> {
         MARKER,
     )?;
     fill_slot(&mut rom, portrait::MARKER, &art)?;
-    fill_slot(&mut rom, MARKER, &data)?;
+    fill_slot(&mut rom, MARKER, data)?;
     sfc::fix_lorom_checksum(&mut rom)?;
     sfc::preflight(&rom)?;
+    Ok(rom)
+}
+
+pub(crate) fn build(repo: &Path, args: &[String]) -> Result<String, String> {
+    let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/signal-voice.sfc"));
+    if out.extension().and_then(|s| s.to_str()) != Some("sfc") {
+        return Err("expected .sfc output".into());
+    }
+    let rom = image(repo, &bank()?)?;
+    if !args.iter().any(|s| s == "--dry-run") {
+        rombuild::publish_file(&out, &rom, args.iter().any(|s| s == "--force"))?;
+    }
+    Ok(format!(
+        "{}: speaking portrait, {} bytes, SHA-256 {}",
+        out.display(),
+        rom.len(),
+        sfc::sha256_hex(&rom)
+    ))
+}
+
+pub(crate) fn compose(repo: &Path, args: &[String]) -> Result<String, String> {
+    let core = flag_path(args, "--core").ok_or("voice-compose needs --core")?;
+    let data = bank()?;
+    let rom = image(repo, &data)?;
     let poses = [
         (49, 3),
         (66, 0),

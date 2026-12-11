@@ -250,6 +250,7 @@ pub(crate) fn image(repo: &Path, volunteer: Volunteer) -> Result<Vec<u8>, String
     crate::sound::install(repo, &mut rom)?;
     sfc::fix_lorom_checksum(&mut rom)?;
     sfc::preflight(&rom)?;
+    sfc::BoardProfile::VanishingAct.verify(&rom)?;
     Ok(rom)
 }
 

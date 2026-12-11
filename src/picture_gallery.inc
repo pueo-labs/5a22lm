@@ -2,6 +2,7 @@
 ; format version, 16-bit generation, count, three fixed 258-byte postcards,
 ; then CRC16-CCITT over the version through the last card (initial $ffff).
 G_BASE = $700000
+G_PAGE_BYTES = 1024
 G_PAGE = $40
 G_ACTIVE = $42
 G_INDEX = $44
@@ -127,13 +128,13 @@ G_MAGIC = $a7
     inx
     cpx #G_BYTES
     bne @clear
-    ldx #1024
+    ldx #G_PAGE_BYTES
     stx a:G_ACTIVE
     jsr gallery_read
     bcc @second
     jsr gallery_accept
 @second:
-    ldx #1024
+    ldx #G_PAGE_BYTES
     stx a:G_PAGE
     jsr gallery_read
     bcc @done
@@ -172,7 +173,7 @@ G_MAGIC = $a7
     .a16
     .i16
     lda a:G_ACTIVE
-    eor #1024
+    eor #G_PAGE_BYTES
     sta a:G_PAGE
     ; Start the inactive page by making its commit marker invalid.
     ldx a:G_PAGE

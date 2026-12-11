@@ -183,6 +183,7 @@ fn image(repo: &Path, prompt: &str, weights: &[i8]) -> Result<Vec<u8>, String> {
     }
     sfc::fix_lorom_checksum(&mut rom)?;
     sfc::preflight(&rom)?;
+    sfc::BoardProfile::PictureLetters.verify(&rom)?;
     Ok(rom)
 }
 
