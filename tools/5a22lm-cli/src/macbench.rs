@@ -746,3 +746,7 @@ mod tests {
 #[path = "mac_bus_split.rs"]
 mod bus_mirrors;
 pub(crate) use bus_mirrors::{row_interval, run as bus_split};
+
+#[path="mac_row_cost.rs"]
+mod row_cost;
+pub(crate) use row_cost::run as row_costs;

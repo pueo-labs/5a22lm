@@ -2,7 +2,7 @@
 PULSE_SEED = $7e33e4
 PULSE_STATE = $7e33e6
 
-.ifdef NIGHT_OUTPUT
+.if .defined(NIGHT_OUTPUT) .or .defined(SAVED_REPLAY)
 ; Temperature 1, top two of the 512 signed Q9 logits. A tie favors the lower ID.
 ; The primary greedy scan has already populated $1c00 and its biased score $1c02.
 .proc radio_sample

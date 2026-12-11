@@ -1783,6 +1783,9 @@ pub(crate) fn build_terminal(repo: &Path, args: &[String]) -> Result<String, Str
 #[path = "packed_attention.rs"]
 mod packed_attention;
 
+#[path = "saved_replay.rs"]
+pub(crate) mod saved_replay;
+
 #[path = "station_head.rs"]
 pub(crate) mod station_head;
 #[path = "terminal_starters.rs"]

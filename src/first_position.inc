@@ -190,6 +190,9 @@ CLASS_WINNER = $1c00
 .ifdef SCENE_LIVE
     jsl f:$8f8009
 .endif
+.ifdef SAVED_REPLAY
+    jsr saved_sample
+.endif
 .ifdef NIGHT_OUTPUT
     jsr radio_sample
 .endif
@@ -299,6 +302,9 @@ terminal_record_decision:
     sta f:$7e2080,x
 .endif
     inc a:SEQ_POS
+.ifdef SAVED_REPLAY
+    jsr saved_checkpoint
+.endif
     inc a:$0004
 .ifdef SCENE_LIVE
     lda a:SEQ_POS

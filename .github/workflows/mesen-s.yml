@@ -75,6 +75,7 @@ jobs:
           "$cli" console-bench --suite picture --turntable --core "$core"
           "$cli" console-bench --suite picture --ordered-features --prints test/painter/signal-flags.txt --prompt "the diamond flag over the bars flag" --core "$core"
           "$cli" pulse-check --core "$core"
+          "$cli" console-bench --suite intermission --core "$core"
           "$cli" console-bench --suite turtle --fixture-model --core "$core"
           "$cli" console-bench --suite turtle --core "$core"
           "$cli" console-bench --suite stage --core "$core"
@@ -91,6 +92,7 @@ jobs:
           "$cli" notice-check --fixture-model --core "$core"
           "$cli" layout --sliced --fixture-model --core "$core"
           "$cli" mac-check --bus-split --fixture-model --core "$core"
+          "$cli" mac-check --row-costs --fixture-model --core "$core"
           "$cli" audit --native-names --core "$core"
           "$cli" voice-compose --core "$core" --screenshot "$RUNNER_TEMP/voice-portrait.png"
           for name in notices cape-orion cape-orion-ja voice-portrait; do

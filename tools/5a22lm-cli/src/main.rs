@@ -21,6 +21,7 @@ mod hygiene;
 mod mac;
 mod macbench;
 mod midnight;
+mod club;
 mod comet;
 mod museum;
 mod museum_hdma;
@@ -100,6 +101,7 @@ fn dispatch() -> Result<(), String> {
         "hygiene" => finish("hygiene", json, hygiene::run_hygiene(&repo)),
         "build" => cmd_build(&repo, &args, json),
         "rom-check" => cmd_rom_check(&args, json),
+        "mac-check" if args.iter().any(|a| a == "--row-costs") => finish("mac-check", json, macbench::row_costs(&repo, &args)),
         "mac-check" if args.iter().any(|a| a == "--bus-split") => finish("mac-check", json, macbench::bus_split(&repo, &args)),
         "mac-check" => finish("mac-check", json, macbench::check(&repo)),
         "tile-spans" => finish("tile-spans", json, tile_spans::run(&args)),
@@ -138,6 +140,7 @@ fn dispatch() -> Result<(), String> {
         "voice-study" => finish("voice-study",json,voice::study(&repo, &args)),
         "voice-duration" => finish("voice-duration",json,voice_duration::study(&repo, &args)),
         "sound-check" => finish("sound-check",json,sound::check_capture(&repo,&flag_path(&args,"--core").ok_or("sound-check needs --core")?,flag_path(&args,"--capture").as_deref())),
+        "saved-replay-check" => finish("saved-replay-check", json, projection::saved_replay::run(&repo, &args)),
         "station-head-check" => finish("station-head-check", json, projection::station_head::run(&repo, &args)),
         "action-desk-check" => finish("action-desk-check",json,projection::action_desk(&repo,&args,true)),
         "phrase-replay" => finish("phrase-replay", json, projection::phrase_replay(&repo,&args)),
@@ -226,6 +229,7 @@ fn check_hash(
 fn cmd_build(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
     let target = flag_value(args, "--target").unwrap_or_else(|| "blank".to_string());
     if target == "pulse-deck" { return finish("build", json, pulse::run(repo, args, false)); }
+    if target == "intermission-club" { return finish("build", json, club::run(repo, args, false)); }
     if target == "good-measure" { return finish("build", json, measure::run(repo, args, false)); }
     if target == "voice-workshop" { return finish("build", json, voice::build_text(repo, args)); }
     if target == "signal-voice" { return finish("build", json, voice::build(repo, args)); }
@@ -241,7 +245,7 @@ fn cmd_build(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
     if target == "terminal" { return finish("build", json, projection::build_terminal(repo, args)); }
     if target != "blank" {
         return Err(format!(
-            "unknown build target '{target}', expected blank, terminal, midnight, action-desk, comet-dispatch, good-measure, pulse-deck, museum, notice-board, turtle, picture, signal-voice, station-sound, voice-workshop or vanishing-act"
+            "unknown build target '{target}', expected blank, terminal, midnight, action-desk, comet-dispatch, good-measure, intermission-club, pulse-deck, museum, notice-board, turtle, picture, signal-voice, station-sound, voice-workshop or vanishing-act"
         ));
     }
     let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/blank.sfc"));
@@ -274,10 +278,11 @@ fn cmd_rom_check(args: &[String], json: bool) -> Result<(), String> {
                     return Err("choose one canonical table directory".into());
                 }
             }
-            "--midnight-live" | "--midnight-tape" | "--midnight-fast" | "--picture-letters" | "--vanishing-act" | "--museum" | "--museum-hdma" | "--turtle" => {
+            "--midnight-live" | "--midnight-tape" | "--midnight-fast" | "--picture-letters" | "--vanishing-act" | "--museum" | "--museum-hdma" | "--turtle" | "--intermission" => {
                 museum_hdma = arg == "--museum-hdma";
                 let profile = match arg.as_str() {
                     "--museum" | "--museum-hdma" => sfc::BoardProfile::Museum,
+                    "--intermission" => sfc::BoardProfile::Intermission,
                     "--turtle" => sfc::BoardProfile::Turtle,
                     "--picture-letters" => sfc::BoardProfile::PictureLetters,
                     "--vanishing-act" => sfc::BoardProfile::VanishingAct,
@@ -615,13 +620,14 @@ VERBS:
   build     --target action-desk|good-measure|museum|notice-board|signal-voice|station-sound|voice-workshop [--out <file.sfc>] [--force] [--dry-run]
   build     --target pulse-deck [--out <file.sfc>] [--force] [--dry-run]
   pulse-check --core <libretro.so> [--capture <deck.png>] [--wav <performance.wav>]
+  build     --target intermission-club [--out <file.sfc>] [--force]
   build     --target good-measure [--composition] [--out <file.sfc>] [--force]
   build     --target comet-dispatch [--model-on] [--out <file.sfc>] [--force] [--dry-run]
   build     --target midnight [--language en|ja] [--model-on [--fastrom] [--cutoffs both|probability|gap|neither]] [--out <file.sfc>] [--force] [--dry-run]
   build     --target blank [--out <file.sfc>] [--force] [--dry-run] [--json]
             Assemble the blank SlowROM LoROM and patch its checksum.
   build     --target turtle [--model-on | --fixture-model] [--out <file.sfc>]
-  rom-check <file.sfc> [--packed-tables <dir>] [--midnight-live | --midnight-fast | --midnight-tape | --picture-letters | --vanishing-act | --museum | --museum-hdma | --turtle] [--json]
+  rom-check <file.sfc> [--packed-tables <dir>] [--midnight-live | --midnight-fast | --midnight-tape | --picture-letters | --vanishing-act | --museum | --museum-hdma | --turtle | --intermission] [--json]
             Check LoROM geometry, header, checksum, and the SEI/CLC/XCE reset.
             The fourth byte must be CLD.
             The stock map byte is $20 or $30. A low nibble of 0 is not enough.
@@ -650,6 +656,7 @@ VERBS:
             The read stops at 8 MiB. A directory or fifo is rejected and not opened.
             Use --packed-tables to compare the finished model ranges.
             Dynamic HDMA and general save allocation require separate evidence.
+  mac-check --row-costs --core <libretro.so> [--fixture-model]
   mac-check --bus-split --core <libretro.so> [--fixture-model]
             Compare four code and weight bus placements on identical packed rows.
   mac-check Assemble the no-model matrix bench and run it on the Rust 65816
@@ -695,6 +702,7 @@ VERBS:
   console-bench --suite stage-policies --core <libretro.so> [--playset <fresh-directory>]
   console-bench --suite turtle --model-on|--fixture-model --core <libretro.so>
   console-bench --suite turtle --core <libretro.so> [--capture <spring.png>] [--return-capture <autumn.png>] [--dive-capture <wide.png>] [--close-capture <near.png>] [--wav <walk.wav>]
+  console-bench --suite intermission --core <libretro.so> [--capture <matinee.png>] [--late-capture <cabaret.png>] [--wav <set.wav>]
   console-bench --suite measure --composition --core <libretro.so> [--capture <frame.png>] [--wav <answer.wav>] [--space-wav <space.wav>]
   console-bench --suite measure --core <libretro.so> [--capture <studio.png>] [--yard-capture <yard.png>] [--rest-capture <rest.png>] [--wav <session.wav>]
   console-bench --suite comet --core <libretro.so> [--model-on|--fixture-model] [--capture <new.png>]
@@ -702,6 +710,7 @@ VERBS:
   midnight-check [--language en|ja] [--model-on [--fastrom] [--cutoffs both|probability|gap|neither]] [--core <libretro.so>] [--capture <file.png|file.ppm>] [--json]
   sound-check --core <libretro.so> [--capture <file.wav>]
   build --target action-desk [--station-policy indexed|full|authored]
+  saved-replay-check --core <libretro.so>
   station-head-check --core <libretro.so>
             Compare closed station rows with the full classifier on stock FastROM.
   action-desk-check [--station-policy indexed|full|authored] --core <libretro.so> [--capture <file.png|file.ppm>]
@@ -720,7 +729,7 @@ VERBS:
             Score the 300 frozen validation excerpts with float and integer arithmetic.
   mass-study [--prompt <text> | --corpus <validation-file> | --facts] [--model <path>] [--tokenizer <path>] [--json]
             Measure attention mass and compare two host arithmetic controls on pinned inputs.
-  qwen-tokenizer --input <directory> [--text <text>] [--corpus <validation-file> [--weight-only | --packed-kv]] [--json]
+  qwen-tokenizer --input <directory> [--text <text>] [--corpus <validation-file> [--weight-only | --packed-kv] | --long-context <validation-file>] [--json]
             Check the pinned BPE and a 300-excerpt float evaluation against upstream.
   qwen-forward --input <directory-with-pinned-hf-files> [--json]
             Compare the incremental host forward pass with independent full-prefix logits.

@@ -6,7 +6,7 @@ The stock cartridge runs the published `stories260K` transformer in int8 with or
 - Product: `src/` and `examples/` (ca65 65816 assembly, with SPC700 audio under `src/audio/`) and `cfg/` (ld65 linker configs). `examples/notice_board/` is the independent story-kit consumer.
 - Tooling, never linked into the ROM: `tools/5a22lm-cli/` (Rust host CLI) and `tools/audit/auditor.s` (65816 auditor source). The libretro harness lives in `tools/5a22lm-cli/src/emu.rs`.
 - Sources of truth: `README.md`, `ROADMAP.md`, `docs/math.md`, `docs/research.md`, `docs/verification.md`. Source, tests and linker configs outrank prose.
-- All maintained host utility code and tests use Rust. The repository is 65816 on cart and Rust on host, with no Python or other in-repo host fallback. This does not change the 65816 cartridge rule.
+- All maintained host utility code and tests use Rust. Use native 65816 for gameplay and inference, native SPC700 for audio, and Rust for host tools and tests.
 - Start every component from its `ricohlm` counterpart, then use the SNES hardware as fully as possible ([docs/feature-parity.md](docs/feature-parity.md)).
 
 <!-- agent-baseline v1. Shared across repositories. Edit the canonical copy, not this block. -->

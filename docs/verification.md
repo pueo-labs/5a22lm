@@ -622,3 +622,28 @@ The most frequent continuations of the two alternative prompts were `DRAWINGS. S
 On a later night, press X at the clue selection screen to answer the day watch. Which call arrives depends on the clue and ending of the newest valid filing. A corrected voice stamp moves the date on the chart. Keeping the same voice raw gives Mira a chance to identify the watchkeeper. The pulse endings return different reports about the cleared channel and the breath on the tape. B leaves the call, and either investigation remains available.
 
 The English and Japanese Snes9x controller replays filed all four clue and ending combinations, cold-booted the same battery, checked the two rendered lines and backed out. They compared all 32768 battery bytes before and after the call. The standalone tape, the live build and its switchable archive route use the same journal fields as earlier cartridges. A separate replay corrupted the newest slot and got the preceding call, then corrupted both and found no call. Run `midnight-check --model-on --fastrom --core <libretro.so>` or add `--language ja`. English FastROM SHA-256 is `14c0e59e5d4073f2b318896230c93f812a48da750cc431236f8aee4ea6bea0f4`. Japanese FastROM is `c0bdb595a720d88902a842a8c3aeda4e46679737eef74bc3d429d5a6176efce3`.
+
+### Cold continuation from cartridge SRAM
+
+Run `saved-replay-check --core <libretro.so>` with the pinned stock checkpoint and tokenizer. This opt-in 512 KiB FastROM diagnostic gives a 2 KiB battery-backed board the fixed prompt `A` (IDs 1, 410, 447). All five layers run on the 65816. The native top-two sampler uses temperature 1 and starts at $ACE1. After processing position 3, the cartridge writes one 48-byte checkpoint and the harness powers off the core at the next captured field. Only the 2 KiB SRAM image crosses into the new core instance.
+
+| SRAM byte offsets (inclusive) | Contents |
+| --- | --- |
+| 0..1 | Commit word, cleared before writing and installed last |
+| 2..33 | SHA-256 binding the model and tokenizer hashes, replay ABI, sampler configuration, prompt, split and run lengths |
+| 34..43 | Little-endian IDs 1, 410, 447, 343 (already processed) and 269 (pending) |
+| 44..45 | Sampler state $7138 after choosing the pending ID |
+| 46..47 | CRC-16/CCITT of bytes 2 through 45, initial value $FFFF |
+
+On a valid save, Start teacher-forces the saved history from position 0 and resumes random draws at position 4. B starts fresh and preserves the filing. The fresh and restored runs both produce 410 and 447 at positions 4 and 5, with sampler states $389C and $1C4E. At completion the harness compares all six input IDs, all 2,040 used KV bytes (five layers, 68 bytes each per position), all 512 final Q9 logits, and subsequent token IDs and draw states with the Rust integer reference. The untouched 2,000 battery bytes retain their erased value. T1/T2 integer parity applies to those six positions.
+
+A separate positive control changes a generated history ID and the saved state, recomputes the CRC and checks the resulting divergent KV and continuation against a new host forward pass. Negative controls cover a partially written uncommitted record, a damaged CRC-covered ID, and correctly checksummed records containing a wrong prompt, an out-of-vocabulary ID or a zero sampler state. Three separate ROM identity controls alter the model, tokenizer or ABI identifier. Each rejected record starts from BOS.
+
+| Emulator fields from boot | Snes9x | Mesen-S |
+| --- | ---: | ---: |
+| First power-off checkpoint | 2,063 | 2,063 |
+| Uninterrupted cold generation through position 5 | 3,211 | 3,211 |
+| Second boot, Start then replay and continue | 3,216 | 3,216 |
+| Second boot, B then fresh generation | 3,217 | 3,217 |
+
+The controller pulses begin at field 6. These are end-to-end diagnostic fields, including the controller wait. Both cores ran ROM SHA-256 `b088be0c9566e8c1a61e402388e6b33d9bc973c322e960eadfd2ee4651ed6a12`. This fixture covers one fixed prompt and one checkpoint. General terminal saves, replacement of an existing filing with torn-write recovery, and a same-prompt three-way timing comparison including a live WRAM hit remain open.

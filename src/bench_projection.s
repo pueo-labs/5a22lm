@@ -431,8 +431,11 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
 .assert SEQ_IDS+32 <= SEQ_EMB && SEQ_EMB+128 <= $2000, error, "short token history or embedding crosses its slot"
 .endif
 
-.ifdef NIGHT_OUTPUT
+.if .defined(NIGHT_OUTPUT) .or .defined(SAVED_REPLAY)
 .include "radio_sampler.inc"
+.endif
+.ifdef SAVED_REPLAY
+.include "saved_replay.inc"
 .endif
 .ifdef DRY_OUTPUT
 .include "dry_sampler.inc"
@@ -594,6 +597,11 @@ action_next:
     stz a:SEQ_POS
 .endif
     stz a:SEQ_HEADS_DONE
+.ifdef SAVED_REPLAY
+    .if ::FIRST_LAYER = 0
+    jsr saved_boot
+    .endif
+.endif
     .if ::FIRST_LAYER = 0
 .if .not (.defined(TERMINAL_INPUT) .or .defined(NIGHT_ENTRY))
         lda seq_prompt_len
@@ -719,6 +727,9 @@ phase:
 .endif
                 sta a:SEQ_TOKEN
 @generated:
+.ifdef SAVED_REPLAY
+                jsr saved_input
+.endif
 .endif
 .ifdef DRY_HISTORY
                 lda a:SEQ_POS

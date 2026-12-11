@@ -286,6 +286,7 @@ fn board_header(report: &SfcReport, game: &str, map: u8, rom_size: u8, ram_size:
 pub enum BoardProfile {
     Midnight(MidnightBoard),
     PictureLetters,
+    Intermission,
     VanishingAct,
     Museum,
     Turtle,
@@ -300,6 +301,7 @@ impl BoardProfile {
                 midnight_board(rom, board)?;
                 return Ok("Midnight Signal board matches the selected profile with 32 KiB battery SRAM".into());
             }
+            Self::Intermission => ("Intermission Club", b"INTERMISSION CLUB    ", 6, 1, 16, 9, &[0][..]),
             Self::Turtle => ("Super TURTLE", b"SUPER TURTLE         ", 5, 1, 16, 12, &[0][..]),
             Self::Museum => ("The Ferry Chest", b"THE FERRY CHEST      ", 3, 1, 8, 8, &[0][..]),
             Self::PictureLetters => ("Picture Letters", b"PICTURE LETTERS      ", 1, 1, 1024, 781, &[0][..]),
@@ -337,7 +339,8 @@ impl BoardProfile {
         if layout[8] != 0x70 || bytes == 0 || bytes > spacing || slots == 0 || end > capacity {
             return Err(format!("{name}: save layout overlaps records or exceeds the {capacity}-byte SRAM window at $70:0000"));
         }
-        if layout[5] != kind || !allowed_starts.contains(&start) || spacing != stride || bytes != used || slots != 2 {
+        let expected_slots = if matches!(self, Self::Intermission) { 4 } else { 2 };
+        if layout[5] != kind || !allowed_starts.contains(&start) || spacing != stride || bytes != used || slots != expected_slots {
             return Err(format!("{name}: save layout differs from the selected board at $00:FF90"));
         }
         let mut result = format!("{name}: {capacity} bytes of battery SRAM; {slots} records of {bytes} bytes, stride {spacing}, reserved $70:{start:04X} through $70:{:04X}", end - 1);
@@ -957,6 +960,7 @@ mod tests {
     #[test]
     fn game_boards_check_rechecksummed_substitutions_and_legacy_images() {
         for (profile, title, kind, ram_size, stride, used, starts) in [
+            (BoardProfile::Intermission, b"INTERMISSION CLUB    ", 6, 1, 16u16, 9u16, &[0u16][..]),
             (BoardProfile::Turtle, b"SUPER TURTLE         ", 5, 1, 16u16, 12u16, &[0u16][..]),
             (BoardProfile::Museum, b"THE FERRY CHEST      ", 3, 1, 8u16, 8u16, &[0u16][..]),
             (BoardProfile::PictureLetters, b"PICTURE LETTERS      ", 1, 1, 1024u16, 781u16, &[0u16][..]),
@@ -973,7 +977,7 @@ mod tests {
             d[8] = 0x70;
             d[9..11].copy_from_slice(&stride.to_le_bytes());
             d[11..13].copy_from_slice(&used.to_le_bytes());
-            d[13] = 2;
+            d[13] = if matches!(profile, BoardProfile::Intermission) { 4 } else { 2 };
             for &base in starts {
                 rom[SAVE_LAYOUT + 6..SAVE_LAYOUT + 8].copy_from_slice(&base.to_le_bytes());
                 fix_lorom_checksum(&mut rom).unwrap();

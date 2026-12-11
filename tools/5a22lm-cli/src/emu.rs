@@ -2131,6 +2131,10 @@ pub(crate) fn drive_battery(core: &Path, rom: &[u8], frames: u32, buttons: impl 
     drive_with_budget(core, rom, None, Budget::Battery(frames, save), false, Some(buttons))
 }
 
+pub(crate) fn drive_battery_until(core: &Path, rom: &[u8], done: (usize, u8), frames: u32, buttons: impl Fn(u32) -> u16, save: &mut [u8]) -> Result<EmuRun, String> {
+    drive_with_budget(core, rom, Some(done), Budget::Battery(frames, save), false, Some(buttons))
+}
+
 #[derive(Default)]
 pub(crate) struct AudioTrace {
     pub sample_rate: f64,
@@ -2516,6 +2520,9 @@ fn run_loaded(
                 (bytes.get(addr).copied() == Some(value)).then(|| bytes.to_vec())
             }) {
                 Ok(Some(wram)) => {
+                    if let Budget::Battery(_, save) = &mut budget {
+                        read_battery(loaded, save)?;
+                    }
                     let completed = finish(frames, wram);
                     if let Budget::Terminal(_, samples) = &mut budget {
                         samples.push(completed);
@@ -2549,8 +2556,7 @@ fn run_loaded(
         }
     }
     if let Budget::Battery(_, save) = &mut budget {
-        let ptr = battery_ptr(loaded, save.len())?;
-        unsafe { ptr::copy_nonoverlapping(ptr, save.as_mut_ptr(), save.len()) };
+        read_battery(loaded, save)?;
     }
     let wram = with_wram(loaded, |bytes| bytes.to_vec()).unwrap_or_default();
     Ok(finish(frames, wram))
@@ -2598,6 +2604,12 @@ fn variable(data: *mut c_void) -> bool {
     };
     var.value = value.as_ptr().cast();
     true
+}
+
+fn read_battery(loaded: &Loaded, save: &mut [u8]) -> Result<(), String> {
+    let ptr = battery_ptr(loaded, save.len())?;
+    unsafe { ptr::copy_nonoverlapping(ptr, save.as_mut_ptr(), save.len()) };
+    Ok(())
 }
 
 fn battery_ptr(loaded: &Loaded, expected: usize) -> Result<*mut u8, String> {

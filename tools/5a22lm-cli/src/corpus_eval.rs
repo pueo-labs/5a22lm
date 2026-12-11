@@ -2,7 +2,7 @@
 use crate::ref_model::{AttentionWindow, FloatTransformer, IntTransformer, Tokenizer, softmax_f64};
 use std::{fmt::Write, path::Path};
 
-const SOURCE: &str = "94e431816c4cce81ff71e4408ff8d3bda9a42e8d2663986697c3954288cb38b4";
+pub(crate) const SOURCE: &str = "94e431816c4cce81ff71e4408ff8d3bda9a42e8d2663986697c3954288cb38b4";
 const FIXTURE: &str = "8be04e94de0435810c751e86ab8fe9e1566144da600446a3383316bfb57796ab";
 const RICOHLM_EVAL1: &str = "9153df6219061d114ed7be2c5263ede76b63465a58bfac44897de7993054db68";
 

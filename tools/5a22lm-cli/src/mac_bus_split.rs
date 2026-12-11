@@ -289,3 +289,8 @@ pub(crate) fn row_interval(w: &[u8]) -> Result<(u32, u16, u16), String> {
     let after = *w.get(0x40).ok_or("missing row field count")?;
     Ok((elapsed(start, end, after)?, start.v, start.h))
 }
+
+pub(super) fn row_endpoint(w: &[u8]) -> Result<(u8, u16, u16), String> {
+    let end = read_mark(w, 0x38)?;
+    Ok((end.field, end.v, end.h))
+}

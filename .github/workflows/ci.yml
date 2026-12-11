@@ -117,6 +117,10 @@ jobs:
           "$cli" pulse-check --core "$core" --capture "$RUNNER_TEMP/pulse-deck.png" --wav "$RUNNER_TEMP/pulse-deck.wav"
           cmp "$RUNNER_TEMP/pulse-deck.png" docs/screens/pulse-deck.png
           cmp "$RUNNER_TEMP/pulse-deck.wav" docs/audio/pulse-deck.wav
+          "$cli" console-bench --suite intermission --core "$core" --capture "$RUNNER_TEMP/intermission-matinee.png" --late-capture "$RUNNER_TEMP/intermission-cabaret.png" --wav "$RUNNER_TEMP/intermission-matinee.wav"
+          cmp "$RUNNER_TEMP/intermission-matinee.png" docs/screens/intermission-matinee.png
+          cmp "$RUNNER_TEMP/intermission-cabaret.png" docs/screens/intermission-cabaret.png
+          cmp "$RUNNER_TEMP/intermission-matinee.wav" docs/audio/intermission-matinee.wav
           "$cli" console-bench --suite turtle --fixture-model --core "$core"
           "$cli" console-bench --suite turtle --core "$core" --capture "$RUNNER_TEMP/turtle-spring.png" --return-capture "$RUNNER_TEMP/turtle-autumn.png" --dive-capture "$RUNNER_TEMP/turtle-dive.png" --close-capture "$RUNNER_TEMP/turtle-dive-close.png" --wav "$RUNNER_TEMP/turtle-walk.wav"
           cmp "$RUNNER_TEMP/turtle-spring.png" docs/screens/turtle-spring.png
@@ -142,6 +146,7 @@ jobs:
           "$cli" notice-check --fixture-model --core "$core"
           "$cli" layout --sliced --fixture-model --core "$core"
           "$cli" mac-check --bus-split --fixture-model --core "$core"
+          "$cli" mac-check --row-costs --fixture-model --core "$core"
           "$cli" audit --native-names --core "$core"
           "$cli" voice-duration --listen --fixture --core "$core" --screenshot "$RUNNER_TEMP/kana-timing.png"
           cmp "$RUNNER_TEMP/kana-timing.png" docs/screens/kana-timing.png

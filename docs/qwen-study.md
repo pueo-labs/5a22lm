@@ -66,3 +66,17 @@ Run `qwen-tokenizer --input <directory> --corpus <TinyStories-valid.txt> --packe
 Only 15 predictions required evicting an old position on this excerpt set. This measures cache quantization much more extensively than long-context recall. The host expands one layer transiently for float attention. The 104,448 bytes account for persistent K and V only. An integer attention kernel, its working memory, integer residuals, a linked board and playable generation remain open.
 
 For the independent check, load the same checkpoint in eager PyTorch, round the same matrix rows, then round each post-RoPE key and each value along its last dimension with its own scale. Apply the full causal mask and also mask any key 192 or more positions behind the query. Teacher-force the same inputs in one pass per excerpt. This produced 0.54209605 bits/byte, 31,756 correct targets, 44,710 reference winners at top one, all 45,172 at top five, and mean KL 0.00057552. The Rust command checks the aggregate loss to one bit, the two top-one counts to ten positions and mean KL to 0.000001 nats. It checks top-five agreement, peak depth and eviction count exactly.
+
+## What happens after the cache fills
+
+Run `qwen-tokenizer --input <directory> --long-context <TinyStories-valid.txt>` with the full pinned validation source. Starting after the 300 excerpt records, take the first 24 stories containing at least 256 Qwen tokens. Start each story at BOS. Score the last 64 of its first 256 observed tokens. This yields 1,536 predictions after eviction, across new stories with their original order and absolute rotary positions. All three controls use identical rounded weights, packed K/V and float arithmetic. All 1,024 logits matched at every position before eviction.
+
+| Packed cache policy | Bits per observed tail token | Correct next token | Same winner as full cache |
+| --- | ---: | ---: | ---: |
+| All 256 positions, host control | 2.701169 | 1,029 | 1,536 |
+| Most recent 192 | 1.944639 | 984 | 1,286 |
+| First four and most recent 188 | 2.729200 | 1,007 | 1,446 |
+
+The recent window assigned more probability to the observed continuation on aggregate in every story. Keeping the opening four positions reproduced 160 more of the full-cache winners and predicted 23 more observed tokens correctly. Those are different objectives. A game using greedy decisions and one sampling story text can value them differently. These 24 long stories measure teacher-forced prediction. Interactive recall, coherent free generation and native inference still need their own checks.
+
+The experiment tests the initial-token retention idea at a fixed 104,448-byte cache cost and within this checkpoint's 256-position training limit. The independent full-sequence eager PyTorch run masked earlier keys separately for each query and returned 2.701131, 1.944847 and 2.729258 bits/token. Its exact-target counts were 1,029, 985 and 1,007. Both implementations favored the recent window on loss in all 24 stories. The command checks each loss within 0.0003 bits/token and agreement counts within one prediction. [Initial-token retention research](https://proceedings.iclr.cc/paper_files/paper/2024/hash/5e5fd18f863cbe6d8ae392a93fd271c9-Abstract-Conference.html)

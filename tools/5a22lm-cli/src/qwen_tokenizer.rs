@@ -277,6 +277,12 @@ pub(crate) fn study(dir: &Path, args: &[String]) -> Result<String, String> {
         return Err("weight and KV studies require --corpus".into());
     }
     let tok = Tokenizer::load(dir)?;
+    if let Some(file) = crate::flag_path(args, "--long-context") {
+        if crate::flag_path(args, "--corpus").is_some() || weight_only {
+            return Err("choose one Qwen corpus study per invocation".into());
+        }
+        return super::forward::window::study(dir, &tok, &file);
+    }
     let generated: Vec<_> = (0..=255u8)
         .map(|b| {
             let c = char::from(b);

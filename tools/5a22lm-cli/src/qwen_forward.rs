@@ -103,13 +103,18 @@ struct PackedPair {
 const _: () = assert!(std::mem::size_of::<PackedPair>() == 68);
 
 struct StockCache {
+    capacity: usize,
+    keep_first: usize,
     rows: std::collections::VecDeque<PackedPair>,
 }
 
 impl StockCache {
-    fn new() -> Self {
+    fn new(capacity: usize, keep_first: usize) -> Self {
+        assert!(keep_first < capacity);
         Self {
-            rows: std::collections::VecDeque::with_capacity(STOCK_POSITIONS),
+            capacity,
+            keep_first,
+            rows: std::collections::VecDeque::with_capacity(capacity),
         }
     }
     fn append(&mut self, key: &[f32; 32], value: &[f32; 32]) -> Result<(), String> {
@@ -117,8 +122,8 @@ impl StockCache {
             key: PackedRow::encode(key)?,
             value: PackedRow::encode(value)?,
         };
-        if self.rows.len() == STOCK_POSITIONS {
-            self.rows.pop_front();
+        if self.rows.len() == self.capacity {
+            self.rows.remove(self.keep_first);
         }
         self.rows.push_back(pair);
         Ok(())
@@ -149,8 +154,11 @@ impl<'a> Session<'a> {
         }
     }
     fn with_stock_cache(model: &'a Model) -> Self {
+        Self::with_cache_policy(model, STOCK_POSITIONS, 0)
+    }
+    fn with_cache_policy(model: &'a Model, capacity: usize, keep_first: usize) -> Self {
         Self {
-            stock_cache: Some(std::array::from_fn(|_| StockCache::new())),
+            stock_cache: Some(std::array::from_fn(|_| StockCache::new(capacity, keep_first))),
             ..Self::new(model)
         }
     }
@@ -308,6 +316,9 @@ impl Model {
         Ok(bytes)
     }
 }
+
+#[path = "qwen_window.rs"]
+pub(super) mod window;
 
 struct Distribution {
     top: usize,
@@ -481,7 +492,7 @@ mod tests {
 
     #[test]
     fn stock_cache_evicts_whole_pairs_and_keeps_independent_scales() {
-        let mut cache = StockCache::new();
+        let mut cache = StockCache::new(STOCK_POSITIONS, 0);
         let zeros = PackedRow::encode(&[0.; 32]).unwrap();
         assert_eq!(
             (zeros.mantissa, zeros.exponent, zeros.values()),
