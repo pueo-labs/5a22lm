@@ -463,7 +463,7 @@ fn check_nmi_latch(rom: &[u8]) -> Result<(), String> {
         if i + len > end {
             return Err(format!("NMI ${vec:04X} has a truncated instruction at {}", bus_of_file(i)));
         }
-        if let Some(err) = nmi_store(rom, i, vec) {
+        if let Some(err) = nmi_store(rom, i, vec, m16, x16) {
             return Err(err);
         }
         let mut next_m = m16;
@@ -536,36 +536,37 @@ fn nmi_transfer(rom: &[u8], i: usize, op: u8) -> NmiXfer {
     }
 }
 
-fn nmi_store(rom: &[u8], i: usize, vec: u16) -> Option<String> {
+fn nmi_store(rom: &[u8], i: usize, vec: u16, m16: bool, x16: bool) -> Option<String> {
     let op = rom[i];
-    if i + 1 < rom.len() && writes_dp(op) && latch_dp(rom[i + 1]) {
-        let off = rom[i + 1];
-        let hit = 0x2100_u16 + u16::from(off);
-        return Some(format!(
-            "NMI ${vec:04X} at $00:FFEA stores direct page ${off:02X} (D=$2100 hits ${hit:04X}) at {}",
-            bus_of_file(i)
-        ));
-    }
-    if i + 2 >= rom.len() {
+    let dp = writes_dp(op);
+    let (bank, base) = if dp {
+        (0, 0x2100 + u16::from(rom[i + 1]))
+    } else if writes_abs(op) || matches!(op, 0x8F | 0x9F) {
+        let bank = if matches!(op, 0x8F | 0x9F) { rom[i + 3] } else { 0 };
+        if bank & 0x40 != 0 {
+            return None;
+        }
+        (bank, u16::from_le_bytes([rom[i + 1], rom[i + 2]]))
+    } else {
         return None;
-    }
-    let addr = u16::from_le_bytes([rom[i + 1], rom[i + 2]]);
-    // The base address is what this scan can see. Indexed forms are
-    // included when that base is itself a latch address.
-    if writes_abs(op) && latch_addr(addr) {
-        return Some(format!(
-            "NMI ${vec:04X} at $00:FFEA stores ${addr:04X} at {}",
-            bus_of_file(i)
-        ));
-    }
-    // 8F is STA long. 9F is STA long,X. Bank zero is the register file.
-    if matches!(op, 0x8F | 0x9F) && i + 3 < rom.len() && rom[i + 3] == 0 && latch_addr(addr) {
-        return Some(format!(
-            "NMI ${vec:04X} at $00:FFEA stores ${addr:04X} at {}",
-            bus_of_file(i)
-        ));
-    }
-    None
+    };
+    // STX and STY follow X, while STA, STZ and read-modify-write follow M.
+    let wide = match op {
+        0x84 | 0x86 | 0x8C | 0x8E | 0x94 | 0x96 => x16,
+        _ => m16,
+    };
+    let hit = (0..=u16::from(wide))
+        .map(|offset| base.wrapping_add(offset))
+        .find(|&addr| latch_addr(addr))?;
+    let mode = if dp {
+        format!("direct page ${:02X} (D=$2100) ", rom[i + 1])
+    } else {
+        String::new()
+    };
+    Some(format!(
+        "NMI ${vec:04X} at $00:FFEA stores {mode}${hit:04X} via ${bank:02X}:{base:04X} at {}",
+        bus_of_file(i)
+    ))
 }
 
 /// Instruction length. Immediates use M or X. Other lengths do not.
@@ -636,10 +637,6 @@ fn writes_dp(op: u8) -> bool {
         0x04 | 0x06 | 0x14 | 0x16 | 0x26 | 0x36 | 0x46 | 0x56 | 0x64 | 0x66 | 0x74 | 0x76 | 0x84
             | 0x85 | 0x86 | 0x94 | 0x95 | 0x96 | 0xC6 | 0xD6 | 0xE6 | 0xF6
     )
-}
-
-fn latch_dp(off: u8) -> bool {
-    matches!(off, 0x0D | 0x0E | 0x1B..=0x20)
 }
 
 fn bus_of_file(off: usize) -> String {
@@ -1093,6 +1090,26 @@ mod tests {
     }
 
     #[test]
+    fn preflight_checks_both_store_bytes_and_register_mirrors() {
+        for plant in [
+            &[0xC2, 0x20, 0x8D, 0x1A, 0x21, 0x40][..], // 16-bit STA
+            &[0xC2, 0x10, 0x86, 0x1A, 0x40],           // 16-bit STX, D=$2100
+            &[0x8F, 0x1B, 0x21, 0xBF, 0x40],           // high I/O mirror
+            &[0x8F, 0x1B, 0x21, 0x3F, 0x40],           // low I/O mirror
+        ] {
+            let err = preflight(&rom_with_nmi(plant)).unwrap_err();
+            assert!(err.contains("$211B") && err.contains("$00:81"), "{err}");
+        }
+        for safe in [
+            &[0xC2, 0x10, 0x8D, 0x1A, 0x21, 0x40][..], // STA still narrow
+            &[0xC2, 0x20, 0x86, 0x1A, 0x40],           // STX still narrow
+            &[0x8F, 0x1B, 0x21, 0xC0, 0x40],           // outside I/O mirrors
+        ] {
+            preflight(&rom_with_nmi(safe)).unwrap();
+        }
+    }
+
+    #[test]
     fn preflight_rejects_an_nmi_inc_absolute_of_the_multiplier() {
         let mut rom = base_rom();
         // INC absolute of $211B, then RTI. A non-latch target still passes.
@@ -1515,7 +1532,7 @@ mod tests {
     }
 
     #[test]
-    fn preflight_ignores_a_long_store_whose_bank_is_not_zero() {
+    fn preflight_distinguishes_long_io_mirrors_from_non_io_banks() {
         let mut rom = base_rom();
         rom[0x100] = 0x8F;
         rom[0x101] = 0x1B;
@@ -1524,6 +1541,10 @@ mod tests {
         rom[0x104] = 0x40;
         rom[0x7FEA] = 0x00;
         rom[0x7FEB] = 0x81;
+        fix_lorom_checksum(&mut rom).unwrap();
+        let err = preflight(&rom).unwrap_err();
+        assert!(err.contains("$01:211B"), "{err}");
+        rom[0x103] = 0x41;
         fix_lorom_checksum(&mut rom).unwrap();
         assert!(preflight(&rom).is_ok());
     }
