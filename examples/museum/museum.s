@@ -32,6 +32,10 @@ READY = $0010
     lda #$1200
     tcd
     lda #1
+    stz a:TURN_ACTIVE
+    stz a:TURN_CONFLICT
+    stz a:TURN_PROBED
+    stz a:TURN_PRODUCT
     jsr rt_init
     jsr read_case
     stz a:LAST_PAD
@@ -51,8 +55,9 @@ READY = $0010
     stz BG1SC
     lda #1
     sta BGMODE
-    sta BG12NBA
     sta TM
+    lda #5
+    sta BG12NBA
     stz BG1HOFS
     stz BG1HOFS
     lda #$ff
@@ -68,7 +73,7 @@ READY = $0010
     bne @colors
     lda #$80
     sta VMAIN
-    ldx #$1000
+    ldx #$5000
     stx VMADD
     lda #1
     sta a:$4300
@@ -102,6 +107,10 @@ READY = $0010
     jsr pad_edge
     .a16
     ldx a:VIEW
+    cpx #6
+    bne @archive_key
+    jmp @turn_keys
+@archive_key:
     cpx #5
     bne @open_file
     bit #$8000
@@ -154,6 +163,19 @@ READY = $0010
     sta a:PICK
     jmp @hall
 @inspect_key:
+    cpx #1
+    bne @read
+    bit #$0300
+    beq @read
+    ldx #1
+    bit #$0200
+    bne :+
+    ldx #3
+:
+    stx a:TURN_ANGLE
+    jsr enter_turn
+    jmp @poll
+@read:
     bit #$0080
     beq @claim
     ldx a:PICK
@@ -203,6 +225,45 @@ READY = $0010
     jmp @paint
 @idle:
     jmp @poll
+@turn_keys:
+    bit #$8000
+    beq @turn_note
+    jsr leave_turn
+    jmp @paint
+@turn_note:
+    bit #$0040
+    beq @turn_right
+.ifndef BAD_TURN
+    jsr leave_turn
+.endif
+    jsr curator
+.ifdef BAD_TURN
+    jsr leave_turn
+.endif
+    jmp @paint
+@turn_right:
+    ldx a:TURN_ANGLE
+    bit #$0100
+    beq @turn_left
+    cpx #4
+    bcs @idle
+    inx
+    bra @angle
+@turn_left:
+    bit #$0200
+    beq @center
+    cpx #0
+    beq @idle
+    dex
+    bra @angle
+@center:
+    bit #$0080
+    beq @idle
+    ldx #2
+@angle:
+    stx a:TURN_ANGLE
+    jsr turn_matrix
+    jmp @poll
 .endproc
 
 ; Request can refer only to a currently inspected pair. Zero names no
@@ -210,6 +271,27 @@ READY = $0010
 .proc curator
     .a16
     .i16
+    lda a:TURN_ACTIVE
+    beq @available
+    inc a:TURN_CONFLICT
+    rts
+@available:
+.ifdef TURN_PROBE
+    ; Diagnostic alone exercises the first signed product a future
+    ; inference backend would issue after acquiring the PPU latch.
+    sep #$20
+    .a8
+    lda #9
+    sta M7A
+    stz M7A
+    lda #$f9
+    sta M7B
+    rep #$20
+    .a16
+    lda MPYL
+    sta a:TURN_PRODUCT
+    inc a:TURN_PROBED
+.endif
     stz a:REQUEST
     lda a:PICK
     cmp #1
@@ -400,7 +482,7 @@ READY = $0010
     jsr text
 @detail_keys:
     say 24, detail_controls
-    say 26, back
+    say 26, turn_open
     jmp @draw
 @wrong:
     say 16, rejected
@@ -444,6 +526,7 @@ READY = $0010
     rts
 .endproc
 .include "case_file.inc"
+.include "turntable.inc"
 mask: .byte 1,2,4
 stamps: .byte 1,0,1
 cuts: .byte 1,2,2
@@ -479,6 +562,7 @@ restart: .asciiz "START  REOPEN CASE"
 colors: .res 32
 maps: .res 6144
 tiles: .res MUSEUM_TILE_BYTES
+turn_maps: .res 2304
 rti_stub: rti
 .segment "SAVE_LAYOUT"
 .byte "T4SR",1,3

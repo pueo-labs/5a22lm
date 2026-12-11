@@ -192,6 +192,39 @@ impl Plate {
     }
 }
 
+// Brass index pins and a dark baize disc surround the object. Each
+// specimen keeps its original silhouette on the low-resolution cutaway.
+pub(super) fn turn_plate(id: usize) -> [u8; 32 * 24] {
+    let mut plate = [2; 32 * 24];
+    for y in 0..24i32 {
+        for x in 0..32i32 {
+            let d = (x - 16).pow(2) * 3 + (y - 8).pow(2) * 6;
+            plate[(y * 32 + x) as usize] = match d {
+                0..=345 => 3,
+                346..=415 => 6,
+                416..=465 => 8,
+                _ => 2,
+            };
+        }
+    }
+    for (x, y) in [(6, 8), (26, 8), (16, 0), (16, 16)] {
+        plate[y * 32 + x] = 9;
+    }
+    for (y, row) in OBJECTS[id].iter().enumerate() {
+        for (x, c) in row.bytes().enumerate() {
+            if c != b' ' {
+                plate[(y + 1) * 32 + x + 8] = match c {
+                    b'a' => 10,
+                    b'c' => 12,
+                    b'f' => 15,
+                    _ => c - b'0',
+                };
+            }
+        }
+    }
+    plate
+}
+
 pub(super) fn pack() -> (Vec<u8>, usize) {
     let mut ids = BTreeMap::new();
     let mut tiles = Vec::new();
@@ -217,5 +250,8 @@ pub(super) fn pack() -> (Vec<u8>, usize) {
     }
     let size = tiles.len();
     pack.extend(tiles);
+    for id in 0..3 {
+        pack.extend(turn_plate(id));
+    }
     (pack, size)
 }

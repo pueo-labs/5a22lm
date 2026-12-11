@@ -6,21 +6,21 @@ use std::path::Path;
 mod art;
 #[path = "museum_file.rs"]
 mod file;
+#[path = "museum_turn.rs"]
+mod turn;
 const MARKER: &[u8] = b"TOKENS4SNES-MUSEUM\0";
 const NAMES: [&str; 3] = ["TIDE LANTERN", "GATE BELL", "WINCH KEY"];
 const STAMP: [&str; 3] = ["MAKER MARK  GULL", "MAKER MARK  WAVE", "MAKER MARK  GULL"];
 const CUTS: [&str; 3] = ["TIDE CUTS   ONE", "TIDE CUTS   TWO", "TIDE CUTS   TWO"];
 
-fn image(repo: &Path, cut: bool) -> Result<Vec<u8>, String> {
+fn image(repo: &Path, defines: &[&str]) -> Result<Vec<u8>, String> {
     let (assets, tiles) = art::pack();
     if tiles > 16384 {
         return Err("museum patterns exceed the BG allocation".into());
     }
     let size = format!("MUSEUM_TILE_BYTES={tiles}");
     let mut defs = vec![size.as_str()];
-    if cut {
-        defs.push("CUT_CASE=1");
-    }
+    defs.extend_from_slice(defines);
     let mut rom = rombuild::diagnostic(repo, "examples/museum/museum.s", &defs, MARKER)?;
     let program = rom
         .get_mut(..sfc::LOROM_HEADER)
@@ -49,7 +49,7 @@ pub(crate) fn build(repo: &Path, args: &[String]) -> Result<String, String> {
     if args.iter().any(|s| s == "--model-on") {
         return Err("the ferry chest uses the authored curator".into());
     }
-    let rom = image(repo, false)?;
+    let rom = image(repo, &[])?;
     if !args.iter().any(|s| s == "--dry-run") {
         rombuild::publish_file(&out, &rom, args.iter().any(|s| s == "--force"))?;
     }
@@ -144,7 +144,7 @@ fn verify(
                 ][usize::from(note)],
             ),
             (24, "X AUTHORED NOTE  Y FILE CLAIM"),
-            (26, "B RETURN TO HALL"),
+            (26, "LEFT RIGHT TURN    B HALL"),
         ],
         2 => vec![
             (16, "CLAIM RETURNED"),
@@ -174,7 +174,7 @@ fn verify(
 
 pub(crate) fn check(repo: &Path, args: &[String]) -> Result<String, String> {
     let core = flag_path(args, "--core").ok_or("museum-check needs --core")?;
-    let rom = image(repo, false)?;
+    let rom = image(repo, &[])?;
     let play = |keys: &[u16], pick, seen, view, note| {
         verify(&replay(&core, &rom, keys)?, pick, seen, view, note)
     };
@@ -195,12 +195,13 @@ pub(crate) fn check(repo: &Path, args: &[String]) -> Result<String, String> {
     play(&[RIGHT, A, Y, B, RIGHT, A, X], 2, 6, 1, 3)?;
     play(&[RIGHT, A, Y, B, RIGHT, A, X, B], 2, 6, 0, 0)?;
     play(&[LEFT, A, Y, START], 0, 0, 0, 0)?;
+    turn::check(repo, &core, &rom, args)?;
     file::check(repo, &core, &rom)?;
     if let Some(out) = flag_path(args, "--capture") {
         scene_tiles::publish_capture(&hall, &out)?;
     }
     Ok(format!(
-        "The Ferry Chest: three exhibit plates and clues, both rejected claims, unique winning claim, inspected-pair curator, reset and case-file recovery after every native byte store passed. Stock ROM {}",
+        "The Ferry Chest: three exhibit plates and clues, both rejected claims, unique winning claim, Mode 7 exhibit turns and curator handoff, reset and case-file recovery after every native byte store passed. Stock ROM {}",
         sfc::sha256_hex(&rom)
     ))
 }

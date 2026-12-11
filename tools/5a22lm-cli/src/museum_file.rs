@@ -101,7 +101,7 @@ pub(super) fn check(repo: &Path, core: &Path, rom: &[u8]) -> Result<(), String> 
     wrapped[8..16].copy_from_slice(&record(0, 6, 3));
     archive(&drive(core, rom, &[SELECT], &mut wrapped)?, Some((0, 6, 3)))?;
 
-    let mut diagnostic = image(repo, true)?;
+    let mut diagnostic = image(repo, &["CUT_CASE=1"])?;
     let cut = diagnostic[..sfc::LOROM_HEADER]
         .windows(CUT_MARKER.len())
         .position(|w| w == CUT_MARKER)
