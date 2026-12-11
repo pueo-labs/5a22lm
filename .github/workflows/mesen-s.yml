@@ -71,6 +71,7 @@ jobs:
           "$cli" museum-check --core "$core"
           "$cli" console-bench --suite picture --prompt "A PINE TREE AND A SAILBOAT at dusk" --core "$core"
           "$cli" console-bench --suite picture --prints test/painter/wharf.txt --prompt "lamp at the wharf" --core "$core"
+          "$cli" console-bench --suite picture --prints test/painter/gatehouses.txt --prompt "domed roof over barred door" --core "$core"
           "$cli" console-bench --suite turtle --core "$core"
           "$cli" console-bench --suite stage --core "$core"
           "$cli" console-bench --suite comet --core "$core"
@@ -84,6 +85,7 @@ jobs:
           "$cli" console-bench --suite measure --core "$core"
           "$cli" console-bench --suite measure --composition --core "$core"
           "$cli" notice-check --fixture-model --core "$core"
+          "$cli" mac-check --bus-split --fixture-model --core "$core"
           "$cli" audit --native-names --core "$core"
           "$cli" voice-compose --core "$core" --screenshot "$RUNNER_TEMP/voice-portrait.png"
           for name in notices cape-orion cape-orion-ja voice-portrait; do

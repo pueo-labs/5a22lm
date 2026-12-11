@@ -266,6 +266,27 @@ The bench prints all four ROM hashes. Core SHA-256 values were
 `0931034edd8296bc36e1e42ddbc3d443195528e9f05dba20b70053ddf98c36d8`
 (Snes9x).
 
+### Separate opcode and weight mirror costs on the same packed rows
+
+On the stock FastROM-capable board, a packed weight byte can be fetched through either LoROM mirror independently of the bank running the kernel. This fixture holds MEMSEL at 1 and independently selects the program bank ($00 or $80) and the weight data bank ($03 or $83). The common caller and latch routine run in bank $80 throughout. All four mappings run byte-identical kernel code for a given width. They use row zero and layer-zero activations from the pinned checkpoint at BOS position zero. Width 64 reads Wq at $D600-$D63F. Width 172 reads W2 at $AB00-$ABAB. The Rust dot oracle, traced Rust CPU, Mesen-S and Snes9x agreed on the exact signed sums, -12,802 and 5,830 respectively (row arithmetic parity).
+
+The table gives master clocks between paired H/V samples on each emulator. The four columns cross the kernel and weight mirrors. Within each line, all four mapping choices started at exactly the same V,H on that core. Delay is a loop count before the first sample.
+
+| Core | Width | Delay | Start V,H | Low code / low weight | Low / high | High / low | High / high |
+| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| Mesen-S | 64 | 1 | 6,38 | 29,632 | 29,504 | 24,560 | 24,432 |
+| Mesen-S | 64 | 73 | 7,257 | 29,632 | 29,464 | 24,560 | 24,432 |
+| Snes9x | 64 | 1 | 6,87 | 29,628 | 29,504 | 24,560 | 24,432 |
+| Snes9x | 64 | 73 | 7,306 | 29,632 | 29,504 | 24,560 | 24,432 |
+| Mesen-S | 172 | 1 | 15,83 | 77,624 | 77,280 | 64,228 | 63,884 |
+| Mesen-S | 172 | 73 | 16,302 | 77,624 | 77,280 | 64,224 | 63,884 |
+| Snes9x | 172 | 1 | 15,132 | 77,624 | 77,280 | 64,268 | 63,884 |
+| Snes9x | 172 | 73 | 17,10 | 77,624 | 77,280 | 64,228 | 63,884 |
+
+With weights already using the high mirror, moving the kernel to bank $80 saved 5,032 to 5,072 master clocks for Wq and 13,396 for W2. With the kernel already in bank $80, moving just the weights saved 128 clocks for Wq and 340 to 384 for W2. These exact-dot emulator measurements favor putting this textbook loop's instructions in the high mirror first. They cover two rows and two start phases per width. They include the call and return jumps, closing bank receipts and marker overhead. Activation setup before the mark, full-matrix row switches, display service, other kernels, full-token latency and physical hardware need their own receipts.
+
+Run `mac-check --bus-split --core <libretro.so>` for each core with local pinned weights, or add `--fixture-model` for deterministic source-only inputs. The command prints the end V,H and ROM digest for every variant. The linked machine code and Rust CPU trace verify each execution of the indexed weight load at PC $8054 and every effective 24-bit weight address. The native cores record the actual PBR and DBR from inside the row, the dot and the timing marks. Libretro supplies no native bus trace for these runs. A mismatched data-bank expectation must fail even with the correct arithmetic, since the two mirrors contain identical bytes. Time decoding requires NTSC, an unchanged field bit and VBlank count, increasing clock coordinates and both samples before line 224. A planted two-frame difference with otherwise identical coordinates must fail. [Assembly fixture](../src/bench_mac_bus.s) and [replay and trace checks](../tools/5a22lm-cli/src/mac_bus_split.rs)
+
 ## 10. SA-1 track (optional, mostly unverified)
 
 From fullsnes "SNES Cart SA-1" ([source]):

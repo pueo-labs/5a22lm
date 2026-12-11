@@ -116,6 +116,8 @@ jobs:
           cmp "$RUNNER_TEMP/turtle-dive.png" docs/screens/turtle-dive.png
           cmp "$RUNNER_TEMP/turtle-dive-close.png" docs/screens/turtle-dive-close.png
           cmp "$RUNNER_TEMP/turtle-walk.wav" docs/audio/turtle-walk.wav
+          "$cli" console-bench --suite picture --prints test/painter/gatehouses.txt --prompt "domed roof over barred door" --core "$core" --capture "$RUNNER_TEMP/gatehouse.png"
+          cmp "$RUNNER_TEMP/gatehouse.png" docs/screens/gatehouse.png
           "$cli" console-bench --suite stage --core "$core" --capture "$RUNNER_TEMP/vanishing-act.png"
           "$cli" museum-check --core "$core" --capture "$RUNNER_TEMP/ferry-chest.png" --turn-capture "$RUNNER_TEMP/ferry-turntable.png"
           "$cli" console-bench --suite comet --core "$core" --capture "$RUNNER_TEMP/comet-dispatch.png"
@@ -130,6 +132,7 @@ jobs:
           cmp "$RUNNER_TEMP/measure-bass-answer.wav" docs/audio/measure-bass-answer.wav
           cmp "$RUNNER_TEMP/measure-leave-space.wav" docs/audio/measure-leave-space.wav
           "$cli" notice-check --fixture-model --core "$core"
+          "$cli" mac-check --bus-split --fixture-model --core "$core"
           "$cli" audit --native-names --core "$core"
           "$cli" voice-duration --listen --fixture --core "$core" --screenshot "$RUNNER_TEMP/kana-timing.png"
           cmp "$RUNNER_TEMP/kana-timing.png" docs/screens/kana-timing.png
@@ -146,7 +149,8 @@ jobs:
 
       - name: Replay controller text entry and native pronunciation
         run: |
-          tools/5a22lm-cli/target/release/5a22lm-cli voice-pronounce --core "$HOME/.local/libretro/snes9x_libretro.so" --screenshot "$RUNNER_TEMP/voice-workshop.png"
+          tools/5a22lm-cli/target/release/5a22lm-cli voice-pronounce --core "$HOME/.local/libretro/snes9x_libretro.so" --screenshot "$RUNNER_TEMP/voice-workshop.png" --auditions "$RUNNER_TEMP/voice-listening"
+          cmp "$RUNNER_TEMP/voice-listening/clip-2.wav" docs/audio/workshop-moo-pap.wav
           cmp "$RUNNER_TEMP/voice-workshop.png" docs/screens/voice-workshop.png
 
       - name: Replay both native syllable orders and interrupt playback

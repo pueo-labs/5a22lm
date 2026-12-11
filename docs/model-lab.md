@@ -90,6 +90,33 @@ respectively. Both recorded four residual saturations. The trial regressed
 in each of the four position buckets. Its improved dialogue development loss
 came at a measurable cost to general story prediction.
 
+### Fit the two answer rows
+
+Can the frozen stock hidden state distinguish a positive answer from a negative one if the classifier learns how to read it? This trial fits both 64-element vocabulary rows at the first token where `Yes.` and `No.` differ (IDs 452 and 458). It uses the same eight training prompts from the bell, gate, lamp and boat families, with one target per prompt. Neither row occurs in the training prefixes, so the parent supplies the exact hidden features for every update even though the input and output weights are tied. The loss includes all 512 vocabulary choices. The optimizer takes 24 full-batch steps of size 0.01.
+
+The fixed run used no development or holdout rows for fitting or step selection. Flag and seat are the earlier development families. Lift, locker, oven and ticket are four new paired game situations. Each asks the same question twice with one scene fact changed. A family counts only if the integer model prefers the correct complete reply, including EOS, in both directions. [Training and development rows](../test/dialogue/gain-families.tsv) · [Reserved prompts](../test/dialogue/answer-row-holdout.tsv)
+
+| Measure | Parent | Two fitted rows |
+| --- | ---: | ---: |
+| Float training loss, first differing token, nats | 3.624797 | 0.779970 |
+| Integer development reply loss, nats/target | 7.138789 | 6.717977 |
+| Development families with both replies correct | 1/2 | 0/2 |
+| Integer reserved reply loss, nats/target | 7.127690 | 6.720991 |
+| Reserved families with both replies correct | 0/4 | 0/4 |
+| Ordinary-story float bits/byte | 0.814906 | 0.819539 |
+| Ordinary-story integer bits/byte | 0.821187 | 0.825789 |
+
+Scoring just the first differing token also gave both models 0/2 development and 0/4 reserved families. The trial assigned more probability to answer tokens but did not learn to select an answer when the fact changed. It also regressed in all four ordinary-story position buckets on the 65,241 targets described above. The parent stays in use.
+
+Two independent invocations produced the identical 1,056,540-byte checkpoint, with 425 changed bytes confined to the two tied rows. Packing uses the existing table sizes, KV layout and 65816 inference. The six-position FastROM replay for `Yes` consumed row 452 in the prompt and row 458 during generation. Mesen-S and Snes9x matched IDs 410, 458 and 411, all 2,040 KV bytes, all 512 final logits and CRC D4E8. This establishes execution parity for that trace. The behavioral scores above come from the integer reference.
+
+```sh
+"$cli" student-refine --answer-rows --keep-trial --out build/answer-rows.bin
+trial=34a57537fcdf8790bb6c7e8227a58eea4ee5abc33904cba403dc1b2ee163a5d0
+"$cli" eval --stock-context --corpus "$fixture" --model build/answer-rows.bin --model-sha256 "$trial"
+"$cli" console-bench --suite inference --mapping fast --emu --prompt Yes --count 6 --model build/answer-rows.bin --model-sha256 "$trial"
+```
+
 ## Prepare TinyStories warmup data
 
 Use a permitted local UTF-8 shard of complete records from the training split, ending at a literal `<|endoftext|>`. The command accepts up to 1 MiB per shard and 16384 bytes per story. Supply the upstream dataset commit and the SHA-256 of the exact shard. Only the stock tokenizer is supported.
@@ -162,6 +189,27 @@ Run the same scoring rule against your own evaluation file:
 The command verifies that the learned rows fit the cartridge index and compares the cartridge prediction, the nearest training drawing and blank paper on each caption. Repeated captions across splits are rejected, including ASCII case changes. An exact match to a training *drawing* is labeled so a new caption for a familiar subject can be distinguished from a new target image. On the two wharf paraphrases, the learned model and retrieval both scored 1.000 per-ink recall. On the new bell buoy drawing, both returned the pennant and scored 0.323 against blank paper at 0.250. The wharf weights give the maker control over familiar pictures. This test found no advantage over retrieval on an unfamiliar subject. [Evaluation captions and target drawings](../test/painter/wharf-eval.txt)
 
 For the next visual corpus, vary the named shape, the object receiving a color and the relative position independently. Preserve paired captions that change only one attribute. This follows the distinction between attribute binding and object relationships in T2I-CompBench. The four-ink fixture measures target-cell agreement locally and uses original drawings. [T2I-CompBench paper](https://proceedings.nips.cc/paper_files/paper/2023/hash/f8ad010cdd9143dbb0e9308c093aff24-Abstract-Datasets_and_Benchmarks.html)
+
+### An unseen roof and door on one print
+
+![Picture Letters rendering a dome above a barred doorway on the stock cartridge](screens/gatehouse.png)
+
+The gatehouse study gives the same picture decoder six original drawings. Each has one of three roofs and one of three doors. Three pairings are held back completely, with two descriptions for every pairing. The roof and doorway occupy fixed regions by design. The prompts contain no panel conjunction or lighting suffix. All 192 cells come from the learned decoder. It uses 13 distinct signed rows (832 weight bytes) plus 384 row indices. [Training prints](../test/painter/gatehouses.txt) · [Held-out prints](../test/painter/gatehouses-eval.txt)
+
+```sh
+"$cli" picture-study --prints test/painter/gatehouses.txt --held-out test/painter/gatehouses-eval.txt
+"$cli" build --target picture --prints test/painter/gatehouses.txt --prompt "domed roof over barred door"
+```
+
+| Held-out pairing | Learned, roof named first / door first | Closest caption, roof first / door first | Best entire training drawing |
+| --- | --- | --- | --- |
+| Pointed roof, arched door | 0.929 / 0.910 | 0.930 / 0.900 | 0.930 |
+| Crenellated roof, double door | 0.962 / 0.971 | 0.887 / 0.895 | 0.921 |
+| Domed roof, barred door | 0.981 / 0.981 | 0.906 / 0.921 | 0.942 |
+
+The last column gives retrieval access to the **correct target image** to select the best possible whole training drawing. All six predictions differed from every training drawing. Four beat even that whole-drawing upper bound. The pointed arch was harder, and changing the word order affected both of its outputs. A hand-written builder could also combine these particular pieces. The experiment demonstrates learned reuse on three held-out combinations in a controlled drawing family. Unfamiliar objects, layouts and open-ended image quality still need independent evaluation.
+
+Snes9x and Mesen-S checked all six prompt builds, including all predicted cells, 57,344 displayed pixels per frame and gallery recovery. The screenshot is from Snes9x on stock LoROM `7d31bd9ac75a062cc7db5e348009bb6a1e6ca6d001a685b7dbf462f40c728219`. Reproduce it with `console-bench --suite picture` using the same prints and prompt, plus `--core` and `--capture`.
 
 ### Two subjects on one postcard
 

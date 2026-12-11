@@ -454,9 +454,13 @@ fn compare_custom(train: &str, held: &str) -> Result<String, String> {
         let known = library.iter().any(|(_, grid)| *grid == target);
         let print = postcard(&weights, caption);
         let nearest = retrieve(&library, caption);
+        let best_existing = library.iter()
+            .map(|(_, grid)| ink_recall(&target, grid))
+            .fold(0.0, f64::max);
+        let copied = library.iter().any(|(_, grid)| *grid == print);
         writeln!(
             report,
-            "{caption:?}, {} target: learned {:.3}, nearest {:.3}, paper {:.3}; cells {}",
+            "{caption:?}, {} target: learned {:.3}, nearest {:.3}, paper {:.3}; best entire training drawing {best_existing:.3}, output seen in training {copied}; cells {}",
             if known { "training-image" } else { "new-image" },
             ink_recall(&target, &print),
             ink_recall(&target, nearest),
@@ -632,6 +636,25 @@ mod tests {
             .is_err()
         );
         assert!(compare_custom(train, &format!("{held}\n{held}")).is_err());
+    }
+
+    #[test]
+    fn gatehouse_outputs_recombine_seen_parts() {
+        let train = include_str!("../../../test/painter/gatehouses.txt");
+        let held = include_str!("../../../test/painter/gatehouses-eval.txt");
+        let weights = fit(train, false).unwrap();
+        let library = print_examples(train).unwrap();
+        let probes = print_examples(held).unwrap();
+        assert_eq!((library.len(), probes.len()), (12, 6));
+        let mut wins = 0;
+        for (caption, target) in probes {
+            let prediction = postcard(&weights, caption);
+            assert!(library.iter().all(|(_, drawing)| *drawing != target && *drawing != prediction));
+            if library.iter().all(|(_, drawing)| ink_recall(&target, &prediction) > ink_recall(&target, drawing)) {
+                wins += 1;
+            }
+        }
+        assert_eq!(wins, 4);
     }
 
     #[test]

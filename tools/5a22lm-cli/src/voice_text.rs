@@ -286,6 +286,9 @@ pub(crate) fn pronounce(repo: &Path, args: &[String]) -> Result<String, String> 
     if ram[0x306] != 1 || ram[0x308] != 0 || &ram[0x320..0x324] != b"SOUP" {
         return Err("stop advanced the queue or damaged the input".into());
     }
+    if let Some(path) = flag_path(args, "--auditions") {
+        listening_set(&core, &rom, &path)?;
+    }
     Ok(format!(
         "Voice Workshop {}. {} ARAM bytes. Native typed text, whole words and grapheme rules, unknown gaps, edit and 20-letter cap, five shared sounds, stereo frication, plosive release, closed mouth after stop passed. Isolated P onset {:.1}/{:.1} ms after the sampled pad frame.",
         sfc::sha256_hex(&rom),
@@ -293,6 +296,55 @@ pub(crate) fn pronounce(repo: &Path, args: &[String]) -> Result<String, String> 
         closure_ms[0],
         closure_ms[1]
     ))
+}
+
+// Numbered audio-only clips for free transcription. Two repeated clips check
+// within-listener consistency. Both word-order arms use exactly the same units.
+fn listening_set(core: &Path, rom: &[u8], out: &Path) -> Result<(), String> {
+    let phrases: [(&str, &[u8], u8); 4] = [
+        ("MOO PAP", &[0, 2, 5, 3, 1, 3], 0),
+        ("PAP MOO", &[3, 1, 3, 5, 0, 2], 0),
+        ("SOUP MOO", &[4, 2, 3, 5, 0, 2], 1),
+        ("SOME MOO", &[4, 1, 0, 5, 0, 2], 1),
+    ];
+    let mut clips = Vec::new();
+    for (text, phones, dictionary) in phrases {
+        let mut controller = Script::new();
+        controller.type_text(text);
+        let (audio, starts) = run_word(core, rom, controller, text, phones, dictionary, 0)?;
+        for (&id, &start) in phones.iter().zip(&starts) {
+            if id < 3 {
+                super::unit(&audio, start + 3, start + 8, usize::from(id))?;
+            }
+        }
+        // Start an equal number of fields before X for every phrase. The
+        // capture extends beyond the final release; pad silence to three seconds.
+        let begin = audio.ends[starts[0] - 8];
+        let mut samples = audio.samples[begin..].to_vec();
+        let length = (3.0 * audio.sample_rate).round() as usize;
+        if samples.len() > length || samples.last().is_none_or(|end| end.iter().any(|v| v.unsigned_abs() > 32)) {
+            return Err(format!("listening clip {text} exceeds its silent tail"));
+        }
+        samples.resize(length, [0, 0]);
+        if clips.iter().any(|other: &emu::AudioTrace| other.samples == samples) {
+            return Err(format!("different readings collapsed to identical PCM at {text}"));
+        }
+        clips.push(emu::AudioTrace { sample_rate: audio.sample_rate, samples, ..Default::default() });
+    }
+    crate::maker::publish_receipt(out, |dir| {
+        let mut key = String::from("clip\tinput\twav_sha256\n");
+        let mut responses = String::from("clip\twords_heard\n");
+        for (index, id) in [2, 0, 3, 1, 2, 1].into_iter().enumerate() {
+            let label = format!("clip-{}.wav", index + 1);
+            let path = dir.join(&label);
+            sound::publish_wav(&clips[id], &path)?;
+            let hash = sfc::sha256_hex(&sfc::read_capped(&path, 1024 * 1024)?);
+            key.push_str(&format!("{label}\t{}\t{hash}\n", phrases[id].0));
+            responses.push_str(&format!("{label}\t\n"));
+        }
+        std::fs::write(dir.join("responses.tsv"), responses).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("reveal-after-listening.tsv"), key).map_err(|e| e.to_string())
+    })
 }
 
 fn noise_window(audio: &emu::AudioTrace, hiss: usize, release: usize) -> Result<(), String> {

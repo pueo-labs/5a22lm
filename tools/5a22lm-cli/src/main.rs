@@ -99,6 +99,7 @@ fn dispatch() -> Result<(), String> {
         "hygiene" => finish("hygiene", json, hygiene::run_hygiene(&repo)),
         "build" => cmd_build(&repo, &args, json),
         "rom-check" => cmd_rom_check(&args, json),
+        "mac-check" if args.iter().any(|a| a == "--bus-split") => finish("mac-check", json, macbench::bus_split(&repo, &args)),
         "mac-check" => finish("mac-check", json, macbench::check(&repo)),
         "tile-spans" => finish("tile-spans", json, tile_spans::run(&args)),
         "layout" => finish("layout", json, layout::check(&repo, &args)),
@@ -638,6 +639,8 @@ VERBS:
             The read stops at 8 MiB. A directory or fifo is rejected and not opened.
             Use --packed-tables to compare the finished model ranges.
             Dynamic HDMA and general save allocation require separate evidence.
+  mac-check --bus-split --core <libretro.so> [--fixture-model]
+            Compare four code and weight bus placements on identical packed rows.
   mac-check Assemble the no-model matrix bench and run it on the Rust 65816
             core. Rows must match the integer dot product. Clock totals are
             the host bus model, not a seconds-per-token figure.
@@ -663,7 +666,7 @@ VERBS:
   mesen-s-check --core <libretro.so> [--json]
             Cold boot the title, reject a swapped title and verify scalar kernel outputs.
   picture-codebook [--shape-palettes] [--out <preview.sfc>] [--core <libretro.so>] [--capture <preview.png>] [--force]   Fit native 4bpp patches and measure held-out reconstruction.
-  voice-pronounce --core <libretro.so> [--capture <new.wav>] [--screenshot <new.png>]
+  voice-pronounce --core <libretro.so> [--capture <new.wav>] [--screenshot <new.png>] [--auditions <new-directory>]
             Replay the interactive pronunciation workshop.
   voice-compose   --core <libretro.so> [--out <new.sfc>] [--capture <new.wav>] [--screenshot <new.png>]
   voice-duration  --listen (--labels <JSUT BASIC5000 lab directory> | --fixture) [--out <new.sfc>] [--core <libretro.so>]

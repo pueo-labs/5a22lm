@@ -78,6 +78,16 @@ Run `voice-pronounce --core <libretro.so> --capture build/workshop.wav --screens
 
 These five sounds are a synthetic English pilot. The vowels approximate broad categories and the workshop has no stress, coarticulation or learned prosody. The checks establish that a typed spelling produced the scheduled sounds in both channels. Blinded human transcription, free-running receiver text and general Japanese text pronunciation remain open.
 
+### Listen without the captions
+
+The English workshop can produce six numbered, three-second stereo WAVs. A controller types four short phrases into the cartridge. Two use the same words in opposite orders. Two differ in the first word. Two clips reappear verbatim to check whether a listener gives the same transcription twice. The five sound units and their timing are the ones used in ordinary play. Each file starts just before the speak command and ends in silence, with menu time and captions removed.
+
+```sh
+"$cli" voice-pronounce --core "$core" --auditions build/voice-listening
+```
+
+Give the listener the six numbered clips and `responses.tsv`. Ask them to write the words they hear, with a question mark for an unclear word. Compare responses with `reveal-after-listening.tsv` after the session. Score exact phrase and word position separately, and record listener agreement on the repeated clips. This fixed-order set can be replayed across source revisions. Snes9x and Mesen-S both reproduced the queued units, the expected vowel or nasal in both channels and four distinct waveforms. Human transcriptions and a natural-voice comparison remain open. The example comes from Snes9x. [Hear the MOO PAP cartridge recording](audio/workshop-moo-pap.wav)
+
 ## Japanese timing listening cartridge
 
 ![Choosing the phrase-edge timing for the Japanese reading sama](screens/kana-timing.png)
