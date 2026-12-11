@@ -11,6 +11,41 @@ fn word(bytes: &[u8], at: usize) -> u16 {
     u16::from_le_bytes([bytes[at], bytes[at + 1]])
 }
 
+pub(super) fn image(
+    repo: &Path,
+    tables: &Path,
+    pack: &layout::Packed,
+    tok: &crate::ref_model::Tokenizer,
+    prompt: &[usize],
+    flags: &'static [&'static str],
+    identity: &[u8; 32],
+) -> Result<Vec<u8>, String> {
+    let dispatch = crate::tools::dispatch_rows(tok)?;
+    let mut rom = forward_image(
+        repo,
+        tables,
+        pack,
+        true,
+        &dispatch,
+        ForwardMode::CacheReplay {
+            positions: COUNT as u16,
+            prompt,
+            flags,
+        },
+    )?;
+    let bank = &mut rom[IDENTITY..IDENTITY + 32768];
+    if bank.iter().any(|&v| v != 0xff) {
+        return Err("save identity overlaps ROM payload".into());
+    }
+    bank[..32].copy_from_slice(identity);
+    crate::radio::install_thresholds(bank, 32, pack)?;
+    rom[0x7fd6] = 2;
+    rom[0x7fd8] = 1;
+    sfc::fix_lorom_checksum(&mut rom)?;
+    pack.verify_cartridge(&rom, true)?;
+    Ok(rom)
+}
+
 pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     let core = flag_path(args, "--core").ok_or("saved-replay-check needs --core")?;
     let scratch = Scratch::new("saved-replay")?;
@@ -29,23 +64,6 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
         );
     }
     let pack = layout::from_tables(scratch.path())?;
-    let dispatch = crate::tools::dispatch_rows(&tok)?;
-    let mut rom = forward_image(
-        repo,
-        scratch.path(),
-        &pack,
-        true,
-        &dispatch,
-        ForwardMode::CacheReplay {
-            positions: COUNT as u16,
-            prompt: &prompt,
-            flags: &["SAVED_REPLAY"],
-        },
-    )?;
-    let bank = &mut rom[IDENTITY..IDENTITY + 32768];
-    if bank.iter().any(|&v| v != 0xff) {
-        return Err("save identity overlaps ROM payload".into());
-    }
     let tag = |model: &str, tokenizer: &str, abi: u8| {
         let mut hash = Sha256::new();
         hash.update(b"saved-replay/top2/Q4-temp16");
@@ -55,14 +73,17 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
         for id in &prompt {
             hash.update((*id as u16).to_le_bytes());
         }
-        hash.finalize()
+        <[u8; 32]>::from(hash.finalize())
     };
-    bank[..32].copy_from_slice(&tag(&receipt.model_sha256, &receipt.tok_sha256, 1));
-    crate::radio::install_thresholds(bank, 32, &pack)?;
-    rom[0x7fd6] = 2;
-    rom[0x7fd8] = 1;
-    sfc::fix_lorom_checksum(&mut rom)?;
-    pack.verify_cartridge(&rom, true)?;
+    let rom = image(
+        repo,
+        scratch.path(),
+        &pack,
+        &tok,
+        &prompt,
+        &["SAVED_REPLAY"],
+        &tag(&receipt.model_sha256, &receipt.tok_sha256, 1),
+    )?;
     let mut model = IntTransformer::load(scratch.path())?;
     let mut inputs = Vec::new();
     let mut outputs = Vec::new();

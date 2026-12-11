@@ -1,0 +1,80 @@
+//! The east harbor as one 4bpp landscape and shared capital-letter tiles.
+use crate::scene_tiles;
+use std::collections::BTreeMap;
+
+fn harbor(x: usize, y: usize) -> u8 {
+    if !(19..99).contains(&y) {
+        return 0;
+    }
+    let hills = 44 + x.abs_diff(64).min(45) / 3 + ((x + 3) / 13) % 3;
+    let mut c = if y < hills {
+        2
+    } else if y < 63 {
+        3
+    } else {
+        4
+    };
+    if y < 42 && x.abs_diff(199).pow(2) + y.abs_diff(34).pow(2) < 46 {
+        c = 7;
+    }
+    if (65..99).contains(&y) && (x + (y / 4) * 13) % 39 < 9 && y % 5 == 1 {
+        c = 5;
+    }
+    // Fixed timber pier and a small lighthouse on the headland.
+    if (198..=225).contains(&x) && (58..=61).contains(&y)
+        || matches!(x,200..=202|218..=220) && (62..=74).contains(&y)
+    {
+        c = 6;
+    }
+    if (208..=215).contains(&x) && (36..58).contains(&y) {
+        c = 7;
+    }
+    if (208..=215).contains(&x) && (42..=45).contains(&y) {
+        c = 8;
+    }
+    if (32..=36).contains(&y) && x.abs_diff(212) <= y - 31 {
+        c = 6;
+    }
+    // Ferry hull, wheelhouse, windows and a short stack.
+    if (70..=81).contains(&y) && x >= 47 + (y - 70) && x <= 147 - (y - 70) {
+        c = 6;
+    }
+    if (70..=72).contains(&y) && (49..=145).contains(&x) {
+        c = 8;
+    }
+    if (58..=69).contains(&y) && (65..=122).contains(&x) {
+        c = 7;
+    }
+    if (60..=65).contains(&y) && (70..=116).contains(&x) && (x - 70) % 10 < 6 {
+        c = 3;
+    }
+    if (55..=57).contains(&y) && (62..=125).contains(&x) {
+        c = 6;
+    }
+    if (47..=54).contains(&y) && (85..=91).contains(&x) {
+        c = 8;
+    }
+    c
+}
+
+pub(super) fn build() -> (Vec<u8>, Vec<u8>) {
+    let colors: [u16; 16] = [
+        0x1cc6, 0x6f9e, 0x4630, 0x31ca, 0x3927, 0x522e, 0x18a5, 0x639c, 0x21f2, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    let mut data: Vec<_> = colors.into_iter().flat_map(u16::to_le_bytes).collect();
+    let mut ids = BTreeMap::new();
+    let mut tiles = Vec::new();
+    for glyph in scene_tiles::lettering() {
+        let mut plane = [0u8; 32];
+        plane[..16].copy_from_slice(&glyph);
+        ids.insert(plane, (tiles.len() / 32) as u16);
+        tiles.extend(plane);
+    }
+    for ty in 0..32 {
+        for tx in 0..32 {
+            let id = scene_tiles::tile_id(&mut ids, &mut tiles, harbor, tx, ty);
+            data.extend(id.to_le_bytes());
+        }
+    }
+    (data, tiles)
+}

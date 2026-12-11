@@ -19,6 +19,9 @@ SCENE_LIVE = 1
 .segment "CODE"
 .ifdef FIRST_LAYER
     jmp layer_body
+.ifdef FERRY_CARD
+    jmp reset
+.endif
 .ifdef TERMINAL_INPUT
     ; All layer banks reach the editor through this fixed bank-zero entry.
     jmp edit_again
@@ -38,6 +41,17 @@ SCENE_LIVE = 1
 ; At these boundaries the accumulator is disposable. Leave an interrupted
 ; matrix only after the NMI has returned with all caller registers restored.
 .macro check_edit
+.ifdef FERRY_CARD
+    ; Auto-read stays enabled while the ferry is underway. B returns to
+    ; bank zero, resets the stack, and reopens only a committed route card.
+    lda f:$004212
+    and #1
+    bne :+
+    lda f:$004219
+    bpl :+
+    jml f:$008003
+:
+.endif
 .ifdef KEYBOARD_MODEL
     sep #$20
     .a8
@@ -456,6 +470,11 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
     sei
     clc
     xce
+.ifdef FERRY_CARD
+    ; An in-flight return can arrive from any layer bank.
+    phk
+    plb
+.endif
     cld
     rep #$30
     .a16

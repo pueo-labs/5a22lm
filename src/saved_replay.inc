@@ -75,6 +75,15 @@ SAVE_CRC = $7e3720
     bne @id
     lda f:SAVE+44
     beq @fresh
+.ifdef FERRY_CARD
+    lda f:SAVE+48
+    cmp #$0102
+    bne @fresh
+    eor #$ffff
+    cmp f:SAVE+50
+    bne @fresh
+    jsl f:$8f8003
+.else
     ; Valid battery waits for Start to restore or B to discard the request.
     sep #$20
     .a8
@@ -88,15 +97,21 @@ SAVE_CRC = $7e3720
     bne @cancel
     bit #$1000
     beq @pad
+.endif
     lda #1
     sta f:SAVE_ROUTE
     lda f:SAVE+44
     sta f:PULSE_STATE
     rts
+.ifndef FERRY_CARD
 @cancel:
     lda #2
     sta f:SAVE_ROUTE
+.endif
 @fresh:
+.ifdef FERRY_CARD
+    jsl f:$8f8000
+.endif
     rts
 .endproc
 
@@ -155,12 +170,28 @@ SAVE_CRC = $7e3720
     .a16
     .i16
     lda a:SEQ_POS
+.ifdef FERRY_CARD
+    cmp #6
+    bne :+
+    jsl f:$8f800c
+:
+.endif
     cmp #4
     bne @done
     lda f:SAVE_ROUTE
     bne @done
     lda #0
     sta f:SAVE
+.ifdef FERRY_CARD
+    ; A corrected, player-filed order is the only resumable game state.
+    sta f:SAVE+52
+    jsl f:$8f8006
+    lda f:$7e3744
+    ora #$0100
+    sta f:SAVE+48
+    eor #$ffff
+    sta f:SAVE+50
+.endif
     ldx #0
 @identity:
     lda f:SAVE_IDENTITY,x
@@ -187,6 +218,9 @@ SAVE_CRC = $7e3720
     sta f:SAVE
     lda #$ca
     sta f:$7e3722
+.ifdef FERRY_CARD
+    jsl f:$8f8009
+.endif
 @done:
     rts
 .endproc

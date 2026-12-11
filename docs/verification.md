@@ -647,3 +647,25 @@ A separate positive control changes a generated history ID and the saved state, 
 | Second boot, B then fresh generation | 3,217 | 3,217 |
 
 The controller pulses begin at field 6. These are end-to-end diagnostic fields, including the controller wait. Both cores ran ROM SHA-256 `b088be0c9566e8c1a61e402388e6b33d9bc973c322e960eadfd2ee4651ed6a12`. This fixture covers one fixed prompt and one checkpoint. General terminal saves, replacement of an existing filing with torn-write recovery, and a same-prompt three-way timing comparison including a live WRAM hit remain open.
+
+### Ferry Post
+
+Build with `ferry-post` and open `build/ferry-post.sfc`. This separate stock-model game uses a 512 KiB FastROM board with 2 KiB of battery SRAM. A takes the mail bag for West Pier. The harbor sends a correction while the ferry receives a radio phrase. Press A to file the East Pier order. When the screen says **SAFE TO POWER OFF**, the cartridge has committed the corrected destination, processed and pending token IDs, and sampler state.
+
+Start sails on. After a power cycle, Start reopens the route and rebuilds the six-position radio context from the saved IDs. B leaves the card on file. B while receiving returns to the desk and drops the unfinished transmission. At the dock, X attempts the old West Pier and leaves the bag aboard. B returns from that refusal. A delivers at East Pier. Later boots redisplay the one filed receipt.
+
+![Ferry Post at the dock, with East and West pier controls and radio copy](screens/ferry-post.png)
+
+The Snes9x capture is field 3,275 after power-on. The controller pressed Start at field 12. The four radio pieces, 343, 269, 410 and 447, display as **MY AND A**. The last two were generated after restoring sampler state $7138. The game reads its destination from the validated route card. The model supplies the radio text and has no delivery authority.
+
+Run `ferry-check --core <libretro.so>` with the pinned checkpoint and tokenizer. Add `--capture <new.png>` to capture the dock. Both emulators used ROM SHA-256 `eab01645b8c809e17a5da63db8c4218f5fc3088b36f23ff3a869fb666e2e551f`.
+
+| T1/T2 six-position check | Native result |
+| --- | --- |
+| Fresh trip and trip resumed from SRAM | All 2,040 used KV bytes, four generated IDs and the final sampler match the integer reference. Both dock framebuffers match pixel for pixel. |
+| Dock ready from power-on | Snes9x and Mesen-S reach the dock at field 3,412 uninterrupted and field 3,229 on the second boot. The uninterrupted script waits until field 2,260 to sail. The restored script presses Start at field 12. These absolute fields include the scripted waits. |
+| Cancel during a restored forward | A B press during fields 640 through 659 returns to the resume desk by field 700 with the battery unchanged. |
+| Stale destination | X at the dock displays the closed-pier refusal. The corrected destination and the saved record remain intact. A structurally paired West Pier state in the battery fails validation even with a previous delivery receipt present. |
+| Delivery ownership | After B returns to the dock, A files the East delivery. Another A and a reboot with A held leave all battery bytes unchanged. The next boot shows the receipt without starting another model turn. |
+
+The game extends the [48-byte ID and sampler checkpoint](#cold-continuation-from-cartridge-sram) with a two-byte versioned route state, its two-byte complement and a four-byte delivery receipt tied to the checkpoint CRC. It allocates 56 bytes total and stores zero KV bytes in SRAM. The six-position radio turn and two post-reset draws cover one correction and delivery. Longer conversations, sixteen post-reset draws and an overflowing context window on both model sizes remain open under #26. This route uses its state card in game code. It does not test whether the model remembers the pier.

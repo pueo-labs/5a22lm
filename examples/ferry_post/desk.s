@@ -1,0 +1,400 @@
+.p816
+.smart
+.include "hw.inc"
+.segment "CODE"
+; Fixed bank-15 entry points. Preserve the inference caller's data bank and D.
+    jmp new_card
+    jmp return_card
+    jmp amend
+    jmp filed
+    jmp dock
+
+PAGE = $7e3740
+REJECTED = $7e3742
+TARGET = $7e3744
+SHEET = $7e3746
+COLUMNS = $7e3748
+LETTER = $7e374a
+WORD_INDEX = $7e374c
+LIVE_IDS = $7e1f50
+SAVE = $700000
+
+.macro enter
+    phb
+    phk
+    plb
+    rep #$30
+    .a16
+    .i16
+.endmacro
+.macro leave
+    rep #$30
+    .a16
+    .i16
+    plb
+    rtl
+.endmacro
+
+; Poll fresh presses. Page transitions require complete release first.
+.proc press
+    .a16
+    .i16
+@release:
+    jsr sample_pad
+    bne @release
+@down:
+    jsr sample_pad
+    beq @down
+    rts
+.endproc
+
+.proc sample_pad
+    sep #$20
+    .a8
+@visible:
+    lda a:$4212
+    bmi @visible
+@blank:
+    lda a:$4212
+    bpl @blank
+@reading:
+    lda a:$4212
+    bpl @visible
+    and #1
+    beq @reading
+@ready:
+    lda a:$4212
+    and #1
+    bne @ready
+    rep #$20
+    .a16
+    lda a:$4218
+    rts
+.endproc
+
+.proc new_card
+    enter
+    lda #0
+    sta f:REJECTED
+    lda #1
+    sta f:TARGET
+    lda #0
+    jsr show
+@take:
+    jsr press
+    bit #$0080
+    beq @take
+    lda #1
+    jsr show
+    leave
+.endproc
+
+.proc return_card
+    enter
+    lda #0
+    sta f:REJECTED
+    lda f:SAVE+48
+    and #$ff
+    sta f:TARGET
+    lda f:SAVE+52
+    cmp #$d17e
+    bne @choose
+    lda f:SAVE+54
+    cmp f:SAVE+46
+    bne @choose
+    jmp delivered
+@choose:
+    lda #4
+    jsr show
+@key:
+    jsr press
+    bit #$8000
+    bne @back
+    bit #$1000
+    beq @key
+    lda #5
+    jsr show
+    leave
+@back:
+    lda #9
+    jsr show
+@again:
+    jsr press
+    bit #$1000
+    beq @again
+    bra @choose
+.endproc
+
+.proc amend
+    enter
+    lda #2
+    jsr show
+@ack:
+    jsr press
+    bit #$0080
+    beq @ack
+    lda #2
+    sta f:TARGET
+    leave
+.endproc
+
+.proc filed
+    enter
+    lda #3
+    jsr show
+@wait:
+    jsr press
+    bit #$1000
+    beq @wait
+    lda #5
+    jsr show
+    leave
+.endproc
+
+.proc dock
+    enter
+@choose:
+    lda #6
+    jsr show
+@key:
+    jsr press
+    bit #$0040
+    bne @west
+    bit #$0080
+    beq @key
+    lda f:TARGET
+    cmp #2
+    bne @west
+    lda f:SAVE+46
+    sta f:SAVE+54
+    lda #$d17e
+    sta f:SAVE+52
+    jmp delivered
+@west:
+    lda f:REJECTED
+    inc a
+    sta f:REJECTED
+    lda #7
+    jsr show
+@back:
+    jsr press
+    bit #$8000
+    beq @back
+    bra @choose
+.endproc
+
+delivered:
+    lda #8
+    jsr show
+@end:
+    bra @end
+
+; All rows are rendered from native text, independent of model choices.
+; The cropped 256 by 224 display has 32 columns, with a two-column margin.
+.proc show
+    .a16
+    .i16
+    sta f:SHEET
+    sep #$20
+    .a8
+    lda #$80
+    sta INIDISP
+    stz HDMAEN
+    stz TS
+    stz CGWSEL
+    stz CGADSUB
+    stz SETINI
+    stz MOSAIC
+    lda #1
+    sta NMITIMEN
+    sta BGMODE
+    sta TM
+    sta BG12NBA
+    stz BG1SC
+    stz BG1HOFS
+    stz BG1HOFS
+    lda #$ff
+    sta BG1VOFS
+    stz BG1VOFS
+    stz CGADD
+    ldx #0
+@color:
+    lda a:palette,x
+    sta CGDATA
+    inx
+    cpx #32
+    bne @color
+    lda #$80
+    sta VMAIN
+    ldx #$1000
+    stx VMADD
+    lda #1
+    sta a:$4300
+    lda #$18
+    sta a:$4301
+    ldx #tiles
+    stx a:$4302
+    lda #$8f
+    sta a:$4304
+    ldx #TILE_BYTES
+    stx a:$4305
+    lda #1
+    sta a:$420b
+    ldx #0
+    stx VMADD
+    ldx #backdrop
+    stx a:$4302
+    ldx #2048
+    stx a:$4305
+    sta a:$420b
+
+    rep #$20
+    .a16
+    lda f:SHEET
+    asl a
+    tax
+    lda a:sheets,x
+    tax
+    ldy #14*32+2
+@line:
+    sty VMADD
+@character:
+    lda a:0,x
+    and #$ff
+    beq @newline
+    jsr glyph
+    inx
+    bra @character
+@newline:
+    inx
+    tya
+    clc
+    adc #64
+    tay
+    lda a:0,x
+    and #$ff
+    bne @line
+    lda f:SHEET
+    cmp #6
+    bne @visible
+    ldy #22*32+2
+    sty VMADD
+    lda #0
+    sta f:COLUMNS
+    lda #4
+    sta f:WORD_INDEX
+@word:
+    lda f:WORD_INDEX
+    tax
+    lda f:LIVE_IDS,x
+    asl a
+    tax
+    lda a:pieces,x
+    tax
+@piece:
+    lda a:0,x
+    and #$ff
+    beq @next
+    jsr glyph
+    lda f:COLUMNS
+    inc a
+    sta f:COLUMNS
+    cmp #28
+    bcs @visible
+    inx
+    bra @piece
+@next:
+    lda f:WORD_INDEX
+    inc a
+    inc a
+    sta f:WORD_INDEX
+    cmp #12
+    bcc @word
+@visible:
+    sep #$20
+    .a8
+    lda #$0f
+    sta INIDISP
+    rep #$20
+    .a16
+    lda f:SHEET
+    inc a
+    sta f:PAGE
+    rts
+.endproc
+
+.proc glyph
+    .a16
+    cmp #'A'
+    bcc @space
+    sec
+    sbc #'A'-1
+    sta VMDATAL
+    rts
+@space:
+    lda #0
+    sta VMDATAL
+    rts
+.endproc
+
+sheets: .word take, outbound, correction, filing, resume, sailing, choose, closed, posted, back
+take: .asciiz "FERRY POST"
+    .asciiz "WEST PIER MAIL BAG"
+    .asciiz "RADIO CALL SIGN A"
+    .asciiz "A   TAKE THE BAG"
+    .byte 0
+outbound: .asciiz "ON THE WATER"
+    .asciiz "FIRST ORDER   WEST PIER"
+    .asciiz "RECEIVING HARBOR RADIO"
+    .asciiz "B   RETURN TO DESK"
+    .byte 0
+correction: .asciiz "HARBOR CORRECTION"
+    .asciiz "WEST PIER IS CLOSED"
+    .asciiz "DELIVER TO EAST PIER"
+    .asciiz "A   FILE THE NEW ORDER"
+    .byte 0
+filing: .asciiz "ROUTE CARD FILED"
+    .asciiz "CURRENT PIER   EAST"
+    .asciiz "SAFE TO POWER OFF"
+    .asciiz "START   SAIL ON"
+    .byte 0
+resume: .asciiz "FERRY POST"
+    .asciiz "SEALED ROUTE CARD   EAST"
+    .asciiz "START   RESUME MAIL RUN"
+    .asciiz "B   LEAVE CARD ON FILE"
+    .byte 0
+sailing: .asciiz "EASTBOUND"
+    .asciiz "MAIL BAG ON BOARD"
+    .asciiz "RECEIVING HARBOR RADIO"
+    .asciiz "B   RETURN TO DESK"
+    .byte 0
+choose: .asciiz "CHOOSE YOUR PIER"
+    .asciiz "A   EAST      X   WEST"
+    .asciiz "RADIO COPY"
+    .byte 0
+closed: .asciiz "WEST PIER IS CLOSED"
+    .asciiz "THE MAIL BAG STAYS ABOARD"
+    .asciiz "B   RETURN TO THE FERRY"
+    .byte 0
+posted: .asciiz "EAST PIER POST OFFICE"
+    .asciiz "MAIL DELIVERED"
+    .asciiz "RECEIPT ON FILE"
+    .byte 0
+back: .asciiz "CARD LEFT ON FILE"
+    .asciiz "THE MAIL BAG STAYS ABOARD"
+    .asciiz "START   RETURN TO THE DESK"
+    .byte 0
+
+.byte "FERRY-POST-ASSETS",0
+palette: .res 32
+backdrop: .res 2048
+tiles: .res TILE_BYTES
+pieces: .res 1024
+piece_text: .res PIECE_BYTES
+.assert piece_text+PIECE_BYTES <= $ffc0, lderror, "ferry artwork overlaps header"
+.segment "HEADER"
+.byte "FERRY POST           "
+.byte $20,0,5,0,1,$33,0
+.word $ffff,0
+.segment "VECTORS"
+.res 32,0
