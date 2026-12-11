@@ -357,12 +357,16 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
             0
         }
     };
-    for (frame, act, msg, misses) in [
-        (18, 0, 4, 0),
-        (42, 0, 2, 1),
-        (90, 1, 3, 1),
-        (126, 2, 3, 1),
-        (162, 3, 3, 1),
+    let mut dma = Vec::new();
+    for (frame, act, msg, misses, begin, bytes, peak) in [
+        (18, 0, 4, 0, 1280, 64, 64),
+        (42, 0, 2, 1, 1280, 64, 64),
+        (54, 0, 2, 1, 1436, 10, 64),
+        (66, 0, 1, 1, 0, 1344, 1344),
+        (78, 0, 1, 1, 1436, 10, 1344),
+        (90, 1, 3, 1, 0, 1728, 1728),
+        (126, 2, 3, 1, 0, 1728, 1728),
+        (162, 3, 3, 1, 0, 1728, 1728),
     ] {
         let run = emu::drive_pad(&core, &rom, None, frame, play)?;
         if run.wram[0x40] != act || run.wram[0x4a] != msg || run.wram[0x4c] != misses {
@@ -371,7 +375,38 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
                 run.wram[0x40], run.wram[0x4a], run.wram[0x4c]
             ));
         }
+        let word = |at: usize| u16::from_le_bytes([run.wram[at], run.wram[at + 1]]);
+        if (word(0x5e), word(0x60), word(0x62)) != (begin, bytes, peak) {
+            return Err(format!(
+                "stage frame {frame} map start, bytes, peak: {}, {}, {}",
+                word(0x5e),
+                word(0x60),
+                word(0x62)
+            ));
+        }
+        let (h0, v0, h1, v1) = (word(0x64), word(0x66), word(0x68), word(0x6a));
+        if !(225..=260).contains(&v0)
+            || !(v0..=260).contains(&v1)
+            || h0 > 340
+            || h1 > 340
+            || (v0, h0) >= (v1, h1)
+        {
+            return Err(format!("stage frame {frame} VBlank: {v0},{h0}..{v1},{h1}"));
+        }
+        dma.push(format!("{frame}={bytes}B {v0},{h0}..{v1},{h1}"));
         let picture = emu::crop_black(run.frame.as_ref().ok_or("missing stage frame")?);
+        let hand = match (act, run.wram[0x42]) {
+            (3, _) => "BEST SHOW   RECOVERED",
+            (_, 0) => "YOUR HAND   LEFT",
+            _ => "YOUR HAND   RIGHT",
+        };
+        scene_tiles::verify_caption(&picture, 22, hand)?;
+        for (row, controls) in [
+            (24, "LEFT RIGHT MOVE   B SWAP"),
+            (26, "A SILK   Y BELL   SELECT RESET"),
+        ] {
+            scene_tiles::verify_caption(&picture, row, if act == 3 { "" } else { controls })?;
+        }
         if (picture.width, picture.height) != (256, 224) {
             return Err("bad stage framebuffer size".into());
         }
@@ -396,6 +431,12 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
                 &path,
             )?;
         }
+    }
+    let idle = emu::drive_pad(&core, &rom, None, 22, |frame| {
+        if (12..16).contains(&frame) { 1 << 6 } else { 0 }
+    })?;
+    if idle.wram[0x60..0x64] != [0; 4] {
+        return Err("selecting the current wing scheduled DMA".into());
     }
     // Keep the audience's best performance across an encore and a cold boot.
     let mut save = vec![0xff; 8192];
@@ -471,8 +512,9 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
     })?;
     let bell = crate::sound::verify_windows(&sound, &[(30, 45, 0), (90, 110, 500), (210, 235, 0)])?;
     Ok(format!(
-        "{}: cue required, caught swap, recovery, three reveals, repeated silk, encore, cold best score and eight save-write boundaries matched; stereo bell {bell}; ROM {}",
+        "{}: cue required, caught swap, recovery, three reveals, repeated silk, encore, cold best score and eight save-write boundaries matched; stereo bell {bell}; active DMA frame=bytes V,H {}, same wing 0B; ROM {}",
         core.display(),
+        dma.join(" / "),
         sfc::sha256_hex(&rom)
     ))
 }

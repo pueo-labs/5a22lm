@@ -300,6 +300,8 @@ Run `notice-check --core <library>`. The route checks every room pixel, the key 
 
 For a proposed row schedule, use `tile-spans --setup 48 --cell 16 --dirty 1,2,6,7,8,20,21,30`. With those illustrative clock costs, the optimal spans are 1 through 8, 20 through 21 and 30 alone. They cost 320 units versus 512 for isolated cells and 560 for the full row. The offline tool only combines cells in one legal row. The native game uses the simpler one-span-per-changed-row rule measured above.
 
+The Vanishing Act also keeps the stage map resident. Replaying the same wing uploads zero bytes, moving the hand uploads ten, and changing the message alone uploads 64. In the three-act emulator replay the gaze and message together used 1344 bytes. The largest act transition used 1728 bytes, down from the previous full 2048-byte map. All eight sampled transfers started on NTSC scanline 225 and the largest finished on scanline 236 on both Mesen-S and Snes9x. The stage suite also checks the volunteer, sound and interrupted saves.
+
 ### Playable scene captures
 
 The first README gallery shows frame 48 of each authored route on Mesen-S (core SHA256 `019a4ff2cd8d8c5284dc707934f6663d04ca674030ab0e54ae4adab8526739d7`). The second gallery shows the opening Picture Letters print and frame 162 of the stage rehearsal in Snes9x. The CLI removes overscan and writes native 256 by 224 RGB. Different cores expand the five-bit colors differently. Use the specified core for exact PNG comparison. All five captures use the project's own art and need no external model.
@@ -310,7 +312,7 @@ The first README gallery shows frame 48 of each authored route on Mesen-S (core 
 | Japanese watch | `12ebe64b3c10c0f2d6b643469306ce704767ebf77739cae5f1685ed84761caa8` |
 | Village notices | `cecbaa730f00da08d15baeab0be9e085ff4c6c743ec0a40ab81a5d5f49a0fe50` |
 | Sailboat at dusk | `a5f14af861433e9e5d67789dd17beb85e5e7fdc5635fc232d7887855884915c4` |
-| Curtain call | `98cc4e820c8ec199923e79fa71ca13013370102f3178453852842c30bd64615c` |
+| Curtain call | `bec3d9ee61196d49666beaba3c53eec3aff6c19dd97c30d0b934a6ed8ff33ce4` |
 
 ```sh
 cli=tools/5a22lm-cli/target/release/5a22lm-cli

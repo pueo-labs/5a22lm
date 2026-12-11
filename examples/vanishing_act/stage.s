@@ -14,6 +14,15 @@ TRICK = $4e
 BELL_EPOCH = $50
 BEST = $52
 SAVE_SLOT = $54
+PAINTED_ACT = $56
+PAINTED_GAZE = $58
+PAINTED_MESSAGE = $5a
+PAINTED_WING = $5c
+MAP_BEGIN = $5e
+MAP_BYTES = $60
+ACTIVE_PEAK = $62
+HV_START = $64
+HV_END = $68
 SAVE = $700000
 SAVE_MAGIC = $5631 ; version one, stage volunteer
 .ifndef SAVE_START
@@ -36,6 +45,7 @@ MAP = $0800
     plb
     stz a:LAST_PAD
     stz a:$0010
+    stz a:ACTIVE_PEAK
     jsr fresh
     jsr load_best
     sep #$20
@@ -277,9 +287,33 @@ MAP = $0800
 @done:
     rts
 .endproc
+; Read the nine-bit counters in pairs. The second read exposes one
+; counter bit and seven open-bus bits.
+.proc sample_hv
+    .a8
+    lda a:SLHV
+    lda a:OPHCT
+    sta a:HV_START,x
+    lda a:OPHCT
+    and #1
+    sta a:HV_START+1,x
+    lda a:OPVCT
+    sta a:HV_START+2,x
+    lda a:OPVCT
+    and #1
+    sta a:HV_START+3,x
+    rts
+.endproc
 .proc paint
     .a16
     .i16
+    ; Boot initializes even the offscreen rows. Live paints transmit just
+    ; the interval containing changed scenery and captions.
+    jsr plan_upload
+    lda a:MAP_BYTES
+    bne :+
+    rts
+:
     lda a:ACT
     asl a
     ora a:GAZE
@@ -348,9 +382,107 @@ MAP = $0800
 @upload:
     sep #$20
     .a8
-    jsr upload_map
+    lda a:$0010
+    beq @setup
+@visible:
+    lda a:$4212
+    bmi @visible
+@blank:
+    lda a:$4212
+    bpl @blank
+@setup:
+    ldx #0
+    jsr sample_hv
     rep #$20
     .a16
+    lda a:MAP_BEGIN
+    lsr a
+    sta VMADD
+    lda a:MAP_BEGIN
+    clc
+    adc #MAP
+    sta a:$4302
+    lda a:MAP_BYTES
+    sta a:$4305
+    ; Channel zero retains mode 1, $2118 and bank zero from tile DMA.
+    ; VRAM word increment remains one after the high byte.
+    sep #$20
+    .a8
+    lda #1
+    sta a:$420b
+    ldx #HV_END-HV_START
+    jsr sample_hv
+    lda #$0f
+    sta INIDISP
+    rep #$20
+    .a16
+    rts
+.endproc
+; The map uses 64 bytes per row. Scene rows 0..15 depend on act and
+; gaze. Row 20 depends on the message and row 22 on the hand. Act
+; transitions can also replace the best score and erase both control rows.
+.proc plan_upload
+    .a16
+    stz a:MAP_BEGIN
+    lda a:$0010
+    bne @live
+    lda #2048
+    bra @remember
+@live:
+    lda a:ACT
+    cmp a:PAINTED_ACT
+    beq @same_act
+    lda #27*64
+    bra @count
+@same_act:
+    ; Select the first and last changed sections independently, since a
+    ; cue or encore can change several fields in one controller edge.
+    lda a:GAZE
+    cmp a:PAINTED_GAZE
+    bne @end
+    lda #20*64
+    sta a:MAP_BEGIN
+    lda a:MESSAGE
+    cmp a:PAINTED_MESSAGE
+    bne @end
+    lda #22*64+4+2*(left_side-left)
+    sta a:MAP_BEGIN
+    lda a:WING
+    cmp a:PAINTED_WING
+    bne @end
+    stz a:MAP_BYTES
+    rts
+@end:
+    lda a:WING
+    cmp a:PAINTED_WING
+    beq :+
+    lda #22*64+4+2*(right_end-right)
+    bra @size
+:
+    lda a:MESSAGE
+    cmp a:PAINTED_MESSAGE
+    beq :+
+    lda #21*64
+    bra @size
+:
+    lda #16*64
+@size:
+    sec
+    sbc a:MAP_BEGIN
+@count:
+    cmp a:ACTIVE_PEAK
+    bcc @remember
+    sta a:ACTIVE_PEAK
+@remember:
+    sta a:MAP_BYTES
+    lda a:ACT
+    sta a:PAINTED_ACT
+    lda a:GAZE
+    sta a:PAINTED_GAZE
+    lda a:MESSAGE
+    sta a:PAINTED_MESSAGE
+    lda a:WING
+    sta a:PAINTED_WING
     rts
 .endproc
 .proc line
@@ -391,8 +523,11 @@ caught: .asciiz "CAUGHT   BOW AND TRY AGAIN"
 clear: .asciiz "THE HAND WAS QUICKER"
 spotless: .asciiz "BEST SHOW   NO CAUGHT SWAPS"
 recovered: .asciiz "BEST SHOW   RECOVERED"
-left: .asciiz "YOUR HAND   LEFT"
-right: .asciiz "YOUR HAND   RIGHT"
+left: .byte "YOUR HAND   "
+left_side: .asciiz "LEFT"
+right: .byte "YOUR HAND   RIGHT"
+right_end: .byte 0
+.assert right_end-right >= left_side-left+4, error, "hand suffix must cover LEFT"
 hints: .asciiz "LEFT RIGHT MOVE   B SWAP"
 controls: .asciiz "A SILK   Y BELL   SELECT RESET"
 .byte "TOKENS4SNES-STAGE",0
