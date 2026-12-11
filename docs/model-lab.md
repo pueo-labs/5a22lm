@@ -66,3 +66,16 @@ Give the cartridge a short prompt. Rust fits a small image model from 16 origina
 ```
 
 The model predicts two palette-index bits at each of 16 by 12 positions. A signed perceptron learns each bit from byte-pair features. The 384 classifier rows reduce exactly to 16 distinct rows. The cartridge stores 1024 weight bytes and 384 one-byte indices. A prompt needs just 16 dot products for all 192 cells. The renderer enlarges each cell to 16 by 16 screen pixels. Mesen-S and Snes9x matched the host's 192 cells and their placement across 57344 pixels for the sailboat, a French prompt, an unfamiliar scene and a maximum-length input. This verifies inference and rendering. Recognizing novel subjects is an open quality test. [Original drawings and captions](../test/painter/prints.txt)
+
+Run `picture-study` to compare the integer image model with its cheapest competitor: retrieving an original drawing using cosine similarity of the same caption features. Each case scores recall separately for each of the four inks, then averages the four values. A blank sheet earns 0.250. This measures agreement with one target drawing; other aesthetically valid interpretations can score poorly.
+
+| Withheld prompt | Learned picture | Retrieved drawing |
+| --- | ---: | ---: |
+| the sail on my boat | 1.000 | 1.000 |
+| a fir in the snow | 0.824 | 1.000 |
+| the whale in the water | 0.842 | 1.000 |
+| a roof on a cottage | 0.827 | 1.000 |
+| a moth with open wings | 0.344 | 0.353 |
+| a brass bell | 0.403 | 0.543 |
+
+The final two subjects have no training drawing. The learned model beat the blank sheet but never beat retrieval on these six prompts. The next data collection should systematically vary shape, color, part placement and composition across independently drawn families. Keep these exposed prompts as regressions and create fresh held-out families for future selection. [Unseen drawings](../test/painter/unseen.txt)

@@ -24,19 +24,7 @@ fn fit() -> Result<Vec<i8>, String> {
     let mut samples = Vec::new();
     for print in PRINTS.trim().split("\n\n") {
         let (captions, raster) = print.split_once('\n').ok_or("missing raster")?;
-        if raster.lines().count() != 12 || raster.lines().any(|line| line.len() != 16) {
-            return Err("expected a 16 by 12 original print".into());
-        }
-        let cells = raster
-            .lines()
-            .flat_map(str::bytes)
-            .map(|b| {
-                b".o+#"
-                    .iter()
-                    .position(|&c| c == b)
-                    .ok_or("unknown palette ink")
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let cells = parse_grid(raster)?;
         for prompt in captions.split('|') {
             samples.push((features(prompt), cells.clone()));
         }
@@ -47,7 +35,7 @@ fn fit() -> Result<Vec<i8>, String> {
         for (input, cells) in &samples {
             for (index, row) in weights.as_chunks_mut::<64>().0.iter_mut().enumerate() {
                 let bit = (cells[index / 2] >> (index % 2)) & 1;
-                if usize::from(score(row, input) >= 0) != bit {
+                if u8::from(score(row, input) >= 0) != bit {
                     let delta = if bit == 1 { 1 } else { -1 };
                     for &id in input {
                         row[id] = row[id].saturating_add(delta);
@@ -211,6 +199,118 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
         sfc::sha256_hex(&rom),
         sfc::sha256_hex(&cells)
     ))
+}
+
+/// Macro-average over the inks actually present, so matching paper alone
+/// cannot win a picture comparison by covering a large blank border.
+fn ink_recall(target: &[u8], output: &[u8]) -> f64 {
+    let mut total = [0u16; 4];
+    let mut correct = [0u16; 4];
+    for (&t, &o) in target.iter().zip(output) {
+        total[t as usize] += 1;
+        correct[t as usize] += u16::from(t == o);
+    }
+    let present = total.iter().filter(|&&n| n > 0).count();
+    total
+        .iter()
+        .zip(correct)
+        .filter(|(n, _)| **n > 0)
+        .map(|(&n, c)| f64::from(c) / f64::from(n))
+        .sum::<f64>()
+        / present as f64
+}
+
+fn parse_grid(text: &str) -> Result<Vec<u8>, String> {
+    if text.lines().count() != 12 || text.lines().any(|line| line.len() != 16) {
+        return Err("expected a 16 by 12 original print".into());
+    }
+    text.lines()
+        .flat_map(str::bytes)
+        .map(|b| {
+            b".o+#"
+                .iter()
+                .position(|&c| c == b)
+                .map(|i| i as u8)
+                .ok_or_else(|| "unknown palette ink".to_owned())
+        })
+        .collect()
+}
+
+pub(crate) fn study() -> Result<String, String> {
+    use std::fmt::Write;
+    let trained = fit()?;
+    let mut library = Vec::new();
+    for record in PRINTS.trim().split("\n\n") {
+        let (captions, grid) = record.split_once('\n').ok_or("missing scene")?;
+        let cells = parse_grid(grid)?;
+        for caption in captions.split('|') {
+            library.push((caption, cells.clone()));
+        }
+    }
+    let mut report = String::from(
+        "Picture study v1, host integer. Per-ink recall averages paper and each visible ink equally.\n",
+    );
+    let paraphrases = [
+        "the sail on my boat",
+        "a fir in the snow",
+        "the whale in the water",
+        "a roof on a cottage",
+    ];
+    let mut cases: Vec<_> = paraphrases
+        .iter()
+        .zip(PRINTS.trim().split("\n\n"))
+        .map(|(&caption, record)| {
+            Ok((
+                "paraphrase",
+                caption,
+                parse_grid(record.split_once('\n').ok_or("missing scene")?.1)?,
+            ))
+        })
+        .collect::<Result<_, String>>()?;
+    for record in include_str!("../../../test/painter/unseen.txt")
+        .trim()
+        .split("\n\n")
+    {
+        let (caption, grid) = record.split_once('\n').ok_or("missing unseen scene")?;
+        cases.push(("unseen", caption, parse_grid(grid)?));
+    }
+    for (group, caption, target) in cases {
+        // Strong cheap control: retrieve an original print by cosine similarity
+        // of the same hashed text features. Earlier training examples break ties.
+        let counts = |sentence: &str| {
+            let mut bins = [0.0f64; 64];
+            for i in features(sentence) {
+                bins[i] += 1.0;
+            }
+            let norm = bins.iter().map(|v| v * v).sum::<f64>().sqrt();
+            bins.map(|v| v / norm)
+        };
+        let query = counts(caption);
+        let mut nearest = &library[0].1;
+        let mut best = f64::NEG_INFINITY;
+        for (text, grid) in &library {
+            let similarity = query
+                .iter()
+                .zip(counts(text))
+                .map(|(a, b)| a * b)
+                .sum::<f64>();
+            if similarity > best {
+                best = similarity;
+                nearest = grid;
+            }
+        }
+        let generated = decode(&trained, caption);
+        writeln!(
+            report,
+            "{group} {caption:?}: learned {:.3}, nearest {:.3}, paper {:.3}, output {}",
+            ink_recall(&target, &generated),
+            ink_recall(&target, nearest),
+            ink_recall(&target, &[0; CELLS]),
+            sfc::sha256_hex(&generated)
+        )
+        .unwrap();
+    }
+    Ok(report)
 }
 
 #[cfg(test)]

@@ -9,8 +9,21 @@ use std::{fmt::Write, path::Path};
 const CASES: &str = include_str!("../../../test/dialogue/fact-pairs.tsv");
 
 pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
-    let suite = flag_value(args, "--suite")
-        .ok_or("choose --suite dialogue, inference, actions, controller, saves or audio")?;
+    let suite = flag_value(args, "--suite").ok_or(
+        "choose --suite dialogue, inference, picture, actions, controller, saves or audio",
+    )?;
+    if !matches!(suite.as_str(), "inference" | "dialogue")
+        && args
+            .iter()
+            .any(|a| matches!(a.as_str(), "--model" | "--model-sha256" | "--tokenizer"))
+    {
+        return Err(format!(
+            "{suite} uses its own cartridge fixture; model selection is available in dialogue and inference"
+        ));
+    }
+    if suite == "dialogue" && args.iter().any(|a| a == "--core" || a == "--tokenizer") {
+        return Err("dialogue uses the stock tokenizer and host integer reference".into());
+    }
     if suite == "picture" {
         return crate::picture::run(repo, args, true);
     }

@@ -91,6 +91,7 @@ fn dispatch() -> Result<(), String> {
             let core = flag_path(&args, "--core").ok_or("notice-check needs --core")?;
             finish("notice-check",json,notice::verify(&repo,&core,flag_path(&args,"--capture").as_deref()))
         }
+        "picture-study" => finish("picture-study",json,picture::study()),
         "console-bench" => finish("console-bench", json, console_bench::run(&repo, &args)),
         "student-refine" => finish("student-refine", json, student::refine(&repo, &args)),
         "student-warmup" => finish("student-warmup", json, student::prepare(&repo, &args)),
@@ -592,6 +593,7 @@ VERBS:
             real controller sequences with the on-cartridge tokenizer (6 to 256 positions).
   snes9x-check --core <libretro.so> [--json]
             Cold boot the title, reject a swapped title and verify scalar kernel outputs.
+  picture-study   Compare held-out original prints against retrieval and paper controls.
   console-bench --suite dialogue|inference|picture|actions|controller|saves|audio [--core <libretro.so>] [--json]
   student-refine --out <candidate.bin> [--model <parent> --model-sha256 <hash>]
   student-warmup --input <shard> --revision <dataset-commit> --sha256 <shard-hash> --out <path> [--json]
