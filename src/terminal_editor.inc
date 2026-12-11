@@ -87,6 +87,19 @@
     beq @editing
     jmp @submit
 @editing:
+.ifdef TERMINAL_SETTINGS
+    bit #$0040
+    beq :+
+    sep #$20
+    .a8
+    lda f:TERMINAL_DECODE_MODE
+    inc a
+    and #3
+    sta f:TERMINAL_DECODE_MODE
+    jmp @paint
+:
+    .a16
+.endif
     bit #$8000
 .ifdef ACTION_PANEL
     bne @erase
@@ -372,6 +385,13 @@ space_hint_end:
     iny
     dex
     bne @letter
+.ifdef TERMINAL_SETTINGS
+    jmp draw_decode_setting
+.else
     rts
+.endif
 .endproc
+.ifdef TERMINAL_SETTINGS
+.include "terminal_decoding.inc"
+.endif
 .endif

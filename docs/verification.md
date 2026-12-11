@@ -579,7 +579,7 @@ The live editor uses eight glyph bytes at $0440. Submission writes the length at
 
 Run `sequence --phrase-pad --mapping fast` or select `slow`. The controller copies FOG, types a space and WALL, tries an extra space and an extra letter, submits, cancels during prefill, erases and replaces the final L, then resubmits. Mesen-S and Snes9x matched T1/T2 in both mappings. Both read the ten prompt IDs `1 410 453 441 463 410 448 447 438 438` and generated `310 269`, displayed as "ily and". The second Start was supplied on zero-based input frame 492. The first piece "ily" appeared on field 5842 on Mesen-S and 5841 on Snes9x in FastROM, and on field 6915 on both in SlowROM. The inspector showed eleven cached positions per layer and the editor reopened with the complete draft.
 
-The eleven-position ROM digests are `5340eef686763762f9b9c506a0e60a816023c0b86ed95e007f9792544000a7eb` (FastROM) and `9f39832fb62649c2354d5744629811cea8e08924a2a0ee53d97a5e958ac02e39` (SlowROM). Set `A22LM_SHOT_DIR` to a fresh directory during the FastROM replay to reproduce the Mesen-S field 338 image above.
+The earlier eleven-position ROMs, before the decoding control, had digests `5340eef686763762f9b9c506a0e60a816023c0b86ed95e007f9792544000a7eb` (FastROM) and `9f39832fb62649c2354d5744629811cea8e08924a2a0ee53d97a5e958ac02e39` (SlowROM). Set `A22LM_SHOT_DIR` to a fresh directory during the FastROM replay to reproduce the Mesen-S field 338 image above.
 
 ### Kit cancellation and prompt banks
 
@@ -706,3 +706,22 @@ The first two replies occupy positions 29 and 74 in the 108-position stream. The
 Snes9x and Mesen-S each completed the three-turn T1/T2 run in 97,406 emulator fields. The cartridge uses ROM SHA-256 `63c7b67e4a4a9f9785c995532419377aab1a45a4086bc91936b39650dee6cc67`. The check starts from normal core power-on WRAM. The source-only `first_overflow_replaces_slot_four_and_preserves_the_sinks` test seeds 68 synthetic positions, executes the first overwriting position on the Rust 65816 core, and compares all retained bytes and final logits. [Ring layout and bounds](math.md#stock-four-sink-attention-ring)
 
 Together, the long Ferry and ring cartridges cover #26's sixteen-token save criterion on stock and the stock half of the three-turn window-overflow criterion. The two-model sweep at windows 64, 112, 144, 206 and 256, with and without sinks, and the larger model's three-turn native overflow remain outside these receipts. The sixteen-draw game and the 108-position study use separate cartridges.
+
+### Playable terminal decoding settings
+
+Build the standard terminal with `build --target terminal`. In the editor, X cycles **GREEDY**, **TOP TWO TEMP HALF**, **TOP TWO TEMP ONE** and **TOP TWO TEMP TWO**. The next X returns to greedy. L/R browse starter cards, Y copies a starter, Select inserts a space, and Start submits the current draft. The first boot selects greedy. Each sampled submission starts from $ACE1 so the same draft and setting can be repeated. B during generation returns to the editor with both intact.
+
+![Terminal editor showing FOG and top-two sampling at temperature two](screens/terminal-decoding.png)
+
+The Snes9x FastROM image is field 59 of the editor replay, after Y copies FOG and three separate presses of X. Run `terminal-decode-check --core <libretro.so> --fastrom` to reproduce the four selections and complete turns. Omit `--fastrom` for SlowROM or add `--capture <new.png>` for the editor image. Snes9x and Mesen-S matched these seven generated IDs for FOG, whose four prompt pieces follow BOS.
+
+| Player setting | Native continuation IDs | Decoded continuation |
+| --- | --- | --- |
+| Greedy | 421, 425, 411, 286, 261, 376, 268 | `lue was a little b` |
+| Top two, temperature 0.5 | 420, 412, 264, 423, 412, 286, 261 | `randma was a` |
+| Top two, temperature 1 | 420, 412, 264, 423, 412, 269, 410 | `randma and ` (trailing space) |
+| Top two, temperature 2 | 420, 412, 264, 423, 412, 269, 311 | `randma and her` |
+
+T1/T2 covers all eleven input positions, 3,740 KV bytes across the five layers, all 512 final Q9 logits, the generated IDs, final sampler and rendered transcript. Seven draws leave the LFSR at $ED89. Greedy consumes zero draws. With temperature two selected, B pressed during generation at field 2,571 on FastROM restored the draft and selection at field 2,576. On SlowROM the corresponding fields were 3,065 and 3,070. Both cores then resubmitted the same FOG draft, reproduced all seven IDs and matched the entire displayed answer.
+
+The default eleven-position ROMs are 524,288 bytes: FastROM `070f73b68d3e488222e8b7d1cbe8762fcb8507f06274c58636e2507d77ca5591` and SlowROM `fa5fa438517cd3953945c71a807e9c7db38d53324e15e28aa768f9b51d86313c`. The FastROM build with `--count 256` passes stock preflight at 524,288 bytes, SHA-256 `d8662d9d387ce08973245cb778f84a7cc462242f1329597479b5be0e44769d33`. Its 256-position limit remains a separate run from the eleven-position interactive proof. Arbitrary top-k, an independent player-controlled repetition multiplier, and the 512-position SRAM board remain open.

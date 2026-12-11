@@ -54,7 +54,7 @@ STARTS   = $1230
 EVENTS   = $1240
 HV_OPEN  = $0600
 HV_CLOSE = $0604
-.ifdef WIDE_DRAFT
+.if .defined(WIDE_DRAFT) .or .defined(TERMINAL_SETTINGS)
 .include "terminal_layout.inc"
 .endif
 CAP      = 3
