@@ -65,6 +65,10 @@ a residual word, an earlier cache byte, a token and a CRC independently and
 requires each corruption to fail. Longer runs, live pad input, MesenCE or
 ares CI, and whole-token timing remain open.
 
+### Effective bank for the FastROM enable
+
+The reset preflight walks at most 96 bytes of the linked reset routine. To count an absolute `STA $420D` as enabling FastROM, the immediately preceding accumulator load must set bit zero and the known data bank must map the system registers. The 65816 starts with DBR zero. The check also recognizes adjacent bank pushes and pulls, an immediate accumulator push and pull into DBR, and the destination bank of a block move. A pull from an unknown stack location cannot establish the bank. A store at the same address in WRAM leaves MEMSEL alone. A 16-bit accumulator or index store beginning at the adjacent `$420C` can overwrite MEMSEL with its second byte. The reset check conservatively removes its earlier proof on such a write to a register mirror. The hot-path bus trace remains a separate check. [65816 bank register](https://www.sneslab.net/wiki/Bank_Address_Register) · [Block move operands](https://snes.nesdev.org/wiki/MVN)
+
 ## Independent cold boot and scalar kernel CI
 
 The workflow builds the libretro core from [Snes9x 1.63](https://github.com/snes9xgit/snes9x/releases/tag/1.63), commit `921f9f7b83660eb44ad263022a57a4a029057c37`. This is a host test tool. To repeat with the core built by `make -C libretro` in that checkout, run:

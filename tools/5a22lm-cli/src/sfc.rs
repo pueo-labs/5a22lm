@@ -375,7 +375,7 @@ fn check_fastrom_claim(rom: &[u8], fastrom: bool) -> Result<(), String> {
     let reset = u16::from_le_bytes([rom[0x7FFC], rom[0x7FFD]]);
     let start = (reset - 0x8000) as usize;
     let end = (start + RESET_WINDOW).min(LOROM_HEADER);
-    let (memsel, transfer) = fastrom_path(&rom[start..end]);
+    let FastReset { memsel, transfer, unproven_bank } = fastrom_path(&rom[start..end]);
     if let Some((bank, address, enabled)) = transfer
         && bank >= 0x80
     {
@@ -410,9 +410,22 @@ fn check_fastrom_claim(rom: &[u8], fastrom: bool) -> Result<(), String> {
     } else {
         "no JML or JSL to bank $80-$FF"
     };
+    let timing = if transfer.is_some_and(|(bank, _, enabled)| bank >= 0x80 && !enabled) {
+        ", high-bank transfer precedes MEMSEL proof"
+    } else { "" };
+    let detail = unproven_bank.map(|(offset, bank)| {
+        let target = bank.map_or_else(|| "unknown DBR".to_owned(), |b| format!("DBR ${b:02X}"));
+        format!(", absolute store at {} uses {target}", bus_of_file(start + offset))
+    }).unwrap_or_default();
     Err(format!(
-        "FastROM bit set at $00:FFD5 (file 0x7FD5) but the reset path at ${reset:04X} has {missing}"
+        "FastROM bit set at $00:FFD5 (file 0x7FD5) but the reset path at ${reset:04X} has {missing}{detail}{timing}"
     ))
+}
+
+struct FastReset {
+    memsel: bool,
+    transfer: Option<(u8, u16, bool)>,
+    unproven_bank: Option<(usize, Option<u8>)>,
 }
 
 /// Walk the reset path as instructions. M and X start 8-bit.
@@ -424,13 +437,16 @@ fn check_fastrom_claim(rom: &[u8], fastrom: bool) -> Result<(), String> {
 /// was `LDA #` with bit 0 set. A later `STZ`, read-modify-write, indexed
 /// store, or long store to a system-bank mirror clears that claim. The accumulator is not
 /// tracked further.
-fn fastrom_path(path: &[u8]) -> (bool, Option<(u8, u16, bool)>) {
+fn fastrom_path(path: &[u8]) -> FastReset {
     let mut i = 0;
     let mut m16 = false;
     let mut x16 = false;
     let mut memsel = false;
     let mut transfer = None;
-    let mut loaded_bit0 = false;
+    let mut loaded_byte = None;
+    let mut data_bank = Some(0u8);
+    let mut pushed_byte = None;
+    let mut unproven_bank = None;
     while i < path.len() {
         let op = path[i];
         // The next fetch is not known. A branch may be taken, and BRK, COP,
@@ -448,20 +464,37 @@ fn fastrom_path(path: &[u8]) -> (bool, Option<(u8, u16, bool)>) {
         } else {
             0
         };
-        // STZ, read-modify-write, and indexed absolute stores clear the bit.
-        // A long store to a system-bank mirror does too. writes_abs is true for STA absolute,
-        // which is handled first so a known immediate is not cleared here.
-        let clears = abs == 0x420D
-            && (writes_abs(op) || (matches!(op, 0x8F | 0x9F) && path[i + 3] & 0x40 == 0));
-        if op == 0x8D && abs == 0x420D {
-            memsel = loaded_bit0;
-        } else if clears {
+        let long_store = matches!(op, 0x8F | 0x9F);
+        let bank = if long_store { Some(path[i + 3]) } else { data_bank };
+        let system = bank.map(|b| b & 0x40 == 0);
+        let wide = match op { 0x8c | 0x8e => x16, _ => m16 };
+        let touches_memsel = abs == 0x420d || (wide && abs == 0x420c);
+        if op == 0x8d && abs == 0x420d {
+            if system != Some(false) {
+                memsel = system == Some(true) && loaded_byte.is_some_and(|b| b & 1 == 1);
+            }
+            unproven_bank = if system == Some(true) { None } else { Some((i, bank)) };
+        } else if touches_memsel && system != Some(false) && (writes_abs(op) || long_store) {
             memsel = false;
+            unproven_bank = None;
         } else if matches!(op, 0x22 | 0x5C) {
             transfer = Some((path[i + 3], abs, memsel));
         }
-        // The low byte of A is what a 16-bit store writes to $420D first.
-        loaded_bit0 = op == 0xA9 && (path[i + 1] & 1) == 1;
+        // Reset executes in bank zero. Recognize adjacent pushes and pulls;
+        // other stack contents cannot establish a bank for an absolute write.
+        match op {
+            0xab => data_bank = pushed_byte,
+            0x44 | 0x54 => data_bank = Some(path[i + 1]),
+            0x20 | 0x22 => data_bank = None,
+            _ => (),
+        }
+        pushed_byte = match op {
+            0x4b => Some(0), // PHK
+            0x8b => data_bank, // PHB
+            0x48 => loaded_byte, // PHA pushes the low byte last
+            _ => None,
+        };
+        loaded_byte = if op == 0xa9 { Some(path[i + 1]) } else { None };
         if matches!(op, 0xC2 | 0xE2) {
             apply_width(op, path[i + 1], &mut m16, &mut x16);
         }
@@ -470,7 +503,7 @@ fn fastrom_path(path: &[u8]) -> (bool, Option<(u8, u16, bool)>) {
             break;
         }
     }
-    (memsel, transfer)
+    FastReset { memsel, transfer, unproven_bank }
 }
 
 /// Opcodes after which the next byte in the window may not be fetched.
@@ -1418,6 +1451,31 @@ mod tests {
         assert!(preflight(&late).unwrap_err().contains("precedes MEMSEL"));
         let mirrored = rom_with_fastrom_plant(&[0xa9, 1, 0x8d, 0x0d, 0x42, 0xa9, 0, 0x8f, 0x0d, 0x42, 0xbf, 0x5c, 0, 0x80, 0x80, 0x40]);
         assert!(preflight(&mirrored).unwrap_err().contains("no STA"));
+    }
+
+    #[test]
+    fn fastrom_reset_tracks_the_data_bank_and_second_store_byte() {
+        let cart = |setup: &[u8], later: &[u8]| {
+            let code = [setup, &[0xa9, 1, 0x8d, 0x0d, 0x42], later, &[0x5c, 0, 0x80, 0x80, 0x40]].concat();
+            rom_with_fastrom_plant(&code)
+        };
+        for bank in [0x40, 0x7e, 0x7f, 0xc0] {
+            for setup in [vec![0xa9, bank, 0x48, 0xab], vec![0x54, bank, 0], vec![0x44, bank, 0]] {
+                let msg = preflight(&cart(&setup, &[])).unwrap_err();
+                assert!(msg.contains(&format!("DBR ${bank:02X}")) && msg.contains("absolute store at"), "{msg}");
+            }
+        }
+        assert!(preflight(&cart(&[0xab], &[])).unwrap_err().contains("unknown DBR"));
+        for setup in [&[0xab, 0x4b, 0xab][..], &[0xa9, 0xbf, 0x48, 0xab], &[0x8b, 0xab]] {
+            preflight(&cart(setup, &[])).unwrap();
+        }
+        // A write to WRAM after a proven enable leaves the register alone.
+        preflight(&cart(&[], &[0xa9, 0x7e, 0x48, 0xab, 0x9c, 0x0d, 0x42])).unwrap();
+        for store in [&[0xc2, 0x20, 0x9c, 0x0c, 0x42][..], &[0xc2, 0x10, 0x8e, 0x0c, 0x42],
+                      &[0xc2, 0x20, 0x8f, 0x0c, 0x42, 0x80]] {
+            assert!(preflight(&cart(&[], store)).is_err());
+        }
+        preflight(&cart(&[], &[0x9c, 0x0c, 0x42])).unwrap();
     }
 
     #[test]
