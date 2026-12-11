@@ -1465,6 +1465,12 @@ impl IntTransformer {
         self.forward_inner(token, pos, false, None, Some(residuals), None)
     }
 
+    pub(crate) fn forward_pair_placement(&mut self, token: usize, pos: usize, residuals: &mut Vec<i16>) -> (Vec<i16>, Vec<Vec<i16>>) {
+        let mut serial = paired_heads::Replay::default();
+        let logits = self.forward_inner(token, pos, false, None, Some(residuals), Some(AttentionExperiment::Pair(&mut serial)));
+        (logits, serial.heads.into_iter().map(|head| head.scores).collect())
+    }
+
     pub(crate) fn forward_mass(&mut self, token: usize, pos: usize, study: &mut crate::attention_mass::Study) -> Vec<i16> {
         self.forward_inner(token,pos,false,None,None,Some(AttentionExperiment::Mass(study)))
     }

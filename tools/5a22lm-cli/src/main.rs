@@ -634,7 +634,7 @@ VERBS:
             Dry-run a compact bank map and compare every payload with canonical-v1.
   pad-live  Verify auto-joypad transitions on the rendered screen with local emulators.
   tokenize --text <prompt> [--tokenizer <path>] [--no-bos] [--eos] [--emu] [--json]
-  sequence --cache-traffic [--cutoffs both|probability|gap|neither] [--json]
+  sequence --cache-traffic [--paired-placement [--emu]] [--cutoffs both|probability|gap|neither] [--json]
             Compare packed cache reads and full layer outputs at positions 1, 50 and 255.
   sequence [--dry] [--mapping slow|fast] [--scene-prefix cold|dma] [--prompt <text> | --live-pad | --cancel-pad] [--count 2..256] [--model <path>] [--tokenizer <path>] [--emu] [--json]
             Generate greedy tokens and compare the resident cache. --live-pad verifies two

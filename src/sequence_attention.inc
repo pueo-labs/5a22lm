@@ -15,6 +15,10 @@ cache_head = SEQ_HEAD
 .include "bench_attn.s"
 .endscope
 
+.ifdef PAIR_PLACEMENT
+.include "paired_placement.inc"
+.endif
+
 .proc sequence_mix
     rep #$30
     .a16
@@ -77,6 +81,9 @@ cache_head = SEQ_HEAD
     sta a:$001c
 @head:
     jsr sequence_head::one_head
+.ifdef PAIR_PLACEMENT
+    jsr capture_pair_head
+.endif
     rep #$30
     .a16
     .i16

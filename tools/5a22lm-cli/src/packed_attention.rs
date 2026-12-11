@@ -58,7 +58,7 @@ pub(super) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     let mut options = args.iter().skip(1);
     while let Some(option) = options.next() {
         match option.as_str() {
-            "--cache-traffic" | "--json" => (),
+            "--cache-traffic" | "--paired-placement" | "--emu" | "--json" => (),
             "--cutoffs" | "--repo-root" | "--model" | "--tokenizer" => {
                 options
                     .next()
@@ -69,6 +69,17 @@ pub(super) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
         }
     }
     let (label, flags) = crate::attnbench::cutoffs(args)?;
+    let placement = args.iter().any(|s| s == "--paired-placement");
+    let emulator = args.iter().any(|s| s == "--emu");
+    if emulator && !placement { return Err("this emulator receipt requires --paired-placement".into()); }
+    let flags: &'static [&str] = if placement {
+        match label {
+            "both" => &["PAIR_PLACEMENT"],
+            "probability" => &["PAIR_PLACEMENT", "STUDY_GAP_SIXTEEN"],
+            "gap" => &["PAIR_PLACEMENT", "STUDY_ALWAYS_DIVIDE"],
+            _ => &["PAIR_PLACEMENT", "STUDY_ALWAYS_DIVIDE", "STUDY_GAP_SIXTEEN"],
+        }
+    } else { flags };
     let dir = Scratch::new("packed-attention")?;
     let model =
         crate::flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
@@ -86,7 +97,9 @@ pub(super) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     let mut next = 1;
     for pos in 0..256 {
         let input = prompt.get(pos).copied().unwrap_or(next);
-        let logits = reference.forward_layers(input, pos, &mut residuals);
+        let (logits, scores) = if placement && matches!(pos, 1 | 50 | 255) {
+            reference.forward_pair_placement(input, pos, &mut residuals)
+        } else { (reference.forward_layers(input, pos, &mut residuals), Vec::new()) };
         next = reference.sample_next(&logits, 1, 16, 0, &[], false).0;
         ids.push(next);
         if !matches!(pos, 1 | 50 | 255) {
@@ -125,6 +138,34 @@ pub(super) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
         let cpu = Cpu::cache_replay(&rom, &seed)?;
         verify_sequence(&cpu.wram, &ids, &cache, &logits, 0, restored)?;
         let crc = verify_layer_trace(&cpu.wram, &residuals, &ids, prefix.len(), restored)?;
+        if placement {
+            let expected = pair_placement::expected(&scores, &cache, &reference.exp_lut)?;
+            pair_placement::verify(&cpu.wram, &expected)?;
+            if pos == 1 {
+                if emulator {
+                    let mut ncores = 0;
+                    for &(name, path) in emu::CORES {
+                        if !Path::new(path).is_file() { continue; }
+                        let state = emu::drive_sequence(Path::new(path), &rom, 2, name == "snes9x", None)?;
+                        if state.wram.is_empty() { continue; }
+                        verify_sequence(&state.wram, &ids, &cache, &logits, 0, 0)?;
+                        verify_layer_trace(&state.wram, &residuals, &ids, prefix.len(), 0)?;
+                        pair_placement::verify(&state.wram, &expected)?;
+                        lines.push(format!("{name}: all twenty cold position-1 workspace CRCs and full layer parity."));
+                        ncores += 1;
+                    }
+                    if ncores < 2 { return Err("need two independent cold placement receipts".into()); }
+                }
+                let alias = pair_placement::alias_right(&rom)?;
+                let wrong = Cpu::cache_replay(&alias, &seed)?;
+                verify_sequence(&wrong.wram, &ids, &cache, &logits, 0, restored)?;
+                verify_layer_trace(&wrong.wram, &residuals, &ids, prefix.len(), restored)?;
+                if pair_placement::verify(&wrong.wram, &expected).is_ok() {
+                    return Err("paired workspace accepted aliased score rows".into());
+                }
+            }
+            lines.push(format!("Position {pos}: all twenty native paired workspace CRCs matched in stock bank 7F (1600 bytes); serial inference."));
+        }
         let trace = cpu.cache_traffic.ok_or("no packed-cache traffic trace")?;
         let first = trace
             .stage_ends
@@ -188,3 +229,6 @@ mod tests {
         }
     }
 }
+
+#[path = "pair_placement.rs"]
+mod pair_placement;
