@@ -72,6 +72,8 @@ pub(crate) fn prepare(repo: &Path, args: &[String]) -> Result<String, String> {
     ))
 }
 
+mod answer_rows;
+
 const TRAIN: &str = include_str!("../../../test/dialogue/refinement-train.tsv");
 const DEV: &str = include_str!("../../../test/dialogue/refinement-dev.tsv");
 
@@ -86,6 +88,22 @@ pub(crate) fn refine(repo: &Path, args: &[String]) -> Result<String, String> {
     let parent = sfc::read_capped(&input, convert::MODEL_READ_CAP)?;
     if sfc::sha256_hex(&parent) != expected {
         return Err("parent checkpoint SHA-256 mismatch".into());
+    }
+    if args.iter().any(|s| s == "--answer-rows") {
+        if args.iter().any(|s| {
+            matches!(
+                s.as_str(),
+                "--fact-contrast" | "--per-channel" | "--pause-after" | "--resume"
+            )
+        }) {
+            return Err("answer-row fitting takes a fresh parent and one fixed schedule".into());
+        }
+        return answer_rows::run(
+            repo,
+            &parent,
+            &out,
+            args.iter().any(|s| s == "--keep-trial"),
+        );
     }
     let contrast = args.iter().any(|s| s == "--fact-contrast");
     if contrast || args.iter().any(|s| s == "--per-channel") {
