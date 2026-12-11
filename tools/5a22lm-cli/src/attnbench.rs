@@ -23,7 +23,7 @@ const WORD_BYTES: usize = 660;
 
 pub fn check(repo: &Path) -> Result<String, String> {
     let luts = convert::build_luts();
-    let rom = link_bench(repo, &luts, false)?;
+    let rom = link_bench(repo, &luts, &[])?;
     sfc::inspect(&rom)?;
     let cpu = Cpu::run(
         &rom,
@@ -75,7 +75,7 @@ fn exp_table(luts: &[u8]) -> Vec<u16> {
 }
 
 pub(crate) fn linked_rom(repo: &Path) -> Result<Vec<u8>, String> {
-    link_bench(repo, &convert::build_luts(), false)
+    link_bench(repo, &convert::build_luts(), &[])
 }
 
 /// Word count at `$1200` once this WRAM matches `attend_head`.
@@ -84,7 +84,7 @@ pub(crate) fn prove(_rom: &[u8], wram: &[u8]) -> Result<usize, String> {
     check_results(wram, &exp_table(&luts))
 }
 
-fn link_bench(repo: &Path, luts: &[u8], replay: bool) -> Result<Vec<u8>, String> {
+fn link_bench(repo: &Path, luts: &[u8], defines: &[&str]) -> Result<Vec<u8>, String> {
     let ca65 = crate::audit::find_tool("ca65")?;
     let ld65 = crate::audit::find_tool("ld65")?;
     let temp = crate::scratch::Scratch::new("attn")?;
@@ -109,8 +109,8 @@ fn link_bench(repo: &Path, luts: &[u8], replay: bool) -> Result<Vec<u8>, String>
     let inc_s = inc.to_str().ok_or("src path is not UTF-8")?;
     let scratch_s = scratch.to_str().ok_or("scratch path is not UTF-8")?;
     let mut args = vec!["--cpu", "65816", "-I", scratch_s, "-I", inc_s, "-o", obj_s];
-    if replay {
-        args.extend(["-D", "CACHE_REPLAY"]);
+    for &define in defines {
+        args.extend(["-D", define]);
     }
     args.push(src_s);
     run_tool(&ca65, &args)?;
@@ -176,7 +176,17 @@ pub fn checkpoint(repo: &Path, args: &[String]) -> Result<String, String> {
     let prompt = tokenizer.encode("Once upon a time", true, false);
     let mut model = crate::ref_model::IntTransformer::load(dir.path())?;
     let luts = convert::build_luts();
-    let base = link_bench(repo, &luts[..2048 + 768 * 2], true)?;
+    let control = args.iter().position(|arg| arg == "--cutoffs")
+        .map(|i| args.get(i + 1).map(String::as_str).ok_or("--cutoffs needs a mode"))
+        .transpose()?;
+    let defines: &[&str] = match control.unwrap_or("both") {
+        "both" => &["CACHE_REPLAY"],
+        "probability" => &["CACHE_REPLAY", "STUDY_GAP_SIXTEEN"],
+        "gap" => &["CACHE_REPLAY", "STUDY_ALWAYS_DIVIDE"],
+        "neither" => &["CACHE_REPLAY", "STUDY_GAP_SIXTEEN", "STUDY_ALWAYS_DIVIDE"],
+        _ => return Err("--cutoffs expects both, probability, gap or neither".into()),
+    };
+    let base = link_bench(repo, &luts[..2048 + 768 * 2], defines)?;
     let mut token = prompt[0];
     let mut lines = Vec::new();
     for pos in 0..256 {
@@ -190,6 +200,7 @@ pub fn checkpoint(repo: &Path, args: &[String]) -> Result<String, String> {
                 .iter()
                 .flat_map(|r| r[..68].iter().copied())
                 .collect();
+            let mut clocks = 0;
             for head in 0..8 {
                 let rom = replay_image(&base, head, &q.packed_query, &records)?;
                 let lanes = &q.attention_mix[head * 8..head * 8 + 8];
@@ -203,6 +214,7 @@ pub fn checkpoint(repo: &Path, args: &[String]) -> Result<String, String> {
                 )?;
                 verify_replay(&cpu.wram, &records, lanes)
                     .map_err(|e| format!("position {pos} head {head}: {e}"))?;
+                clocks += cpu.clocks;
                 if args.iter().any(|arg| arg == "--emu") {
                     let mut cores = 0;
                     for &(name, path) in crate::emu::CORES {
@@ -228,6 +240,11 @@ pub fn checkpoint(repo: &Path, args: &[String]) -> Result<String, String> {
                         return Err("need two independent WRAM receipts".into());
                     }
                 }
+            }
+            if let Some(label) = control {
+                lines.push(format!(
+                    "cutoffs {label}, position {pos}: {clocks} host bus-model clocks across eight matched scalar-head ROMs including setup"
+                ));
             }
             lines.push(format!("position {pos}, token {token}: {} resident records, 8 heads and 64 mixed Q11 words match",pos+1));
         }
@@ -430,7 +447,7 @@ mod tests {
     #[test]
     fn replay_reads_last_slot_and_the_selected_head_pair() {
         let luts = convert::build_luts();
-        let base = link_bench(&repo_root_from_manifest(), &luts[..2048 + 768 * 2], true).unwrap();
+        let base = link_bench(&repo_root_from_manifest(), &luts[..2048 + 768 * 2], &["CACHE_REPLAY"]).unwrap();
         let mut query = [0u8; 66];
         query[64] = 128;
         query[65] = 10;

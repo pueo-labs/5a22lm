@@ -966,6 +966,7 @@ EXP_OFF = 2048
     lda a:$0032
     adc a:$0082
     sta a:$0032
+.ifndef STUDY_ALWAYS_DIVIDE
     ; A rounded numerator below Z has quotient zero. Keep its original
     ; LUT weight in Z and its V exponent in the later alignment pass.
     cmp a:$0062
@@ -981,6 +982,7 @@ EXP_OFF = 2048
     lda #0
     bra @pbyte
 @nonzero_prob:
+.endif
     sep #$30
     .a8
     .i8
@@ -1164,7 +1166,11 @@ EXP_OFF = 2048
     sec
     sbc a:$00c0
     ; 255*255 is below the first rounding threshold for gap 9.
+.ifdef STUDY_GAP_SIXTEEN
+    cmp #16
+.else
     cmp #9
+.endif
     bcc @live
     jmp @keynext
 @live:

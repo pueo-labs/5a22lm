@@ -626,7 +626,7 @@ VERBS:
             Check the exact three-product rotation on the converter Q14 tables.
   index-read [--json]
             Compare same-page and crossing indexed WRAM reads in two emulators.
-  attention-replay [--model <path>] [--tokenizer <path>] [--emu] [--json]
+  attention-replay [--cutoffs both|probability|gap|neither] [--model <path>] [--tokenizer <path>] [--emu] [--json]
             Compare eight heads over resident checkpoint records at 1, 50 and 255.
   first-token [--model <path>] [--tokenizer <path>] [--tools-only] [--emu] [--json]
             Compare five BOS cache records and either the full classifier or five tool rows.

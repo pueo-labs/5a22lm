@@ -557,6 +557,19 @@ the combined native frame measurement above cannot be credited to the gap
 check. These counts describe the arithmetic, independent of the cartridge's
 physical KV layout or the number of bus reads it performs.
 
+### Isolating the two exact cutoffs
+
+Run `attention-replay --cutoffs <mode> --emu` for each row. These are host bus-model clocks summed over eight separate SlowROM layer-zero head diagnostics including initialization. All four modes reproduced all 64 Q11 outputs and the original cache records at each position in the Rust 65816 core, Mesen-S and Snes9x (kernel parity). Each used the same pinned stock integer-greedy history from "Once upon a time". Emulator execution confirmed the outputs. The clocks in this table come from the Rust bus model.
+
+| Mode | Position 1 | Position 50 | Position 255 |
+| --- | ---: | ---: | ---: |
+| Neither | 3270424 | 48146816 | 181184800 |
+| Exponent gap only | 3270424 | 48146816 | 181184800 |
+| Zero probability only | 3271576 | 42486608 | 135915296 |
+| Both | 3271576 | 42486608 | 135915296 |
+
+At two keys the probability test costs 1152 model clocks across eight heads. At 256 keys it saves 45269504. Lowering the gap cutoff from 16 to 9 changes none of these counts. Both gap variants still perform the same immediate comparison. Other layers and prompts may take different branches. The game keeps both exact cutoffs.
+
 ### Teacher-forced quality by retained context
 
 The Rust host `eval --corpus <path>` accepts the pinned validation text
