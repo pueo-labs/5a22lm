@@ -720,7 +720,7 @@ VERBS:
             Score the 300 frozen validation excerpts with float and integer arithmetic.
   mass-study [--prompt <text> | --corpus <validation-file> | --facts] [--model <path>] [--tokenizer <path>] [--json]
             Measure attention mass and compare two host arithmetic controls on pinned inputs.
-  qwen-tokenizer --input <directory> [--text <text>] [--corpus <validation-file> [--weight-only]] [--json]
+  qwen-tokenizer --input <directory> [--text <text>] [--corpus <validation-file> [--weight-only | --packed-kv]] [--json]
             Check the pinned BPE and a 300-excerpt float evaluation against upstream.
   qwen-forward --input <directory-with-pinned-hf-files> [--json]
             Compare the incremental host forward pass with independent full-prefix logits.

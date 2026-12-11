@@ -50,3 +50,19 @@ This measures matrix-weight sensitivity. The full integer experiment in issue #2
 **Storage.** The 2,031,616 signed weight bytes plus 25,600 bytes for 12,800 row scales total 2,057,216 bytes. Keeping the 1,536 biases and 2,176 gains at four bytes each brings the parameter representation measured here to **2,072,064 bytes**, compared with 8,141,312 bytes of raw float32 parameters. The host uses dequantized buffers to run the experiment. These totals exclude headers, tokenizer, lookup tables, executable code and KV.
 
 The separate stock-format estimate using byte biases and Q4.11 gain words is 2,063,104 bytes before those extras. Applying weight scales directly would clip 14 biases. A proposed stock-style int8 KV cache costs 544 bytes per position, or 139,264 bytes for 256 positions. Keeping each layer inside one WRAM bank with the existing low 16 KiB reservation caps it at 192 positions before extra scratch. This experiment uses a float cache and establishes no native fit or speed. [Board budget and bias study](math.md#qwen2-stock-board-and-bias-study)
+
+## A packed cache that stays in two WRAM banks
+
+Run `qwen-tokenizer --input <directory> --corpus <TinyStories-valid.txt> --packed-kv`. The Rust study keeps up to 192 positions. Each of eight layers stores 32 signed K bytes after rotary position encoding, 32 signed V bytes, and a separate two-byte scale for each vector. The persistent cache payload is 104,448 bytes. Three complete layers fit above the low 16 KiB reservation in bank $7E. Five fit in bank $7F with 256 bytes left in that bank. Each new position replaces the oldest once the cache fills. Position encoding continues with the original absolute position.
+
+| Same 45,172 targets on the 300 validation excerpts | Weight-only | Weights and packed KV |
+| --- | ---: | ---: |
+| Bits per original UTF-8 byte | 0.54195856 | 0.54209283 |
+| Correct target | 31,767 | 31,757 |
+| Float winner ranked first | 44,762 | 44,705 |
+| Float winner in top five | 45,172 | 45,172 |
+| Mean KL from float, nats per target | 0.00043954 | 0.00057557 |
+
+Only 15 predictions required evicting an old position on this excerpt set. This measures cache quantization much more extensively than long-context recall. The host expands one layer transiently for float attention. The 104,448 bytes account for persistent K and V only. An integer attention kernel, its working memory, integer residuals, a linked board and playable generation remain open.
+
+For the independent check, load the same checkpoint in eager PyTorch, round the same matrix rows, then round each post-RoPE key and each value along its last dimension with its own scale. Apply the full causal mask and also mask any key 192 or more positions behind the query. Teacher-force the same inputs in one pass per excerpt. This produced 0.54209605 bits/byte, 31,756 correct targets, 44,710 reference winners at top one, all 45,172 at top five, and mean KL 0.00057552. The Rust command checks the aggregate loss to one bit, the two top-one counts to ten positions and mean KL to 0.000001 nats. It checks top-five agreement, peak depth and eviction count exactly.

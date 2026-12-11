@@ -70,10 +70,74 @@ impl LayerCache {
     }
 }
 
+const STOCK_POSITIONS: usize = 192;
+
+struct PackedRow {
+    codes: [i8; 32],
+    mantissa: u8,
+    exponent: u8,
+}
+
+impl PackedRow {
+    fn encode(values: &[f32; 32]) -> Result<Self, String> {
+        let row = crate::convert::quantize_matrix(values, 1, 32)?;
+        Ok(Self {
+            codes: row
+                .w
+                .try_into()
+                .map_err(|_| "wrong packed Qwen head width")?,
+            mantissa: row.sm[0],
+            exponent: row.se[0],
+        })
+    }
+    fn values(&self) -> [f32; 32] {
+        let scale = f32::from(self.mantissa) * 2.0f32.powi(-i32::from(self.exponent));
+        self.codes.map(|v| f32::from(v) * scale)
+    }
+}
+
+struct PackedPair {
+    key: PackedRow,
+    value: PackedRow,
+}
+const _: () = assert!(std::mem::size_of::<PackedPair>() == 68);
+
+struct StockCache {
+    rows: std::collections::VecDeque<PackedPair>,
+}
+
+impl StockCache {
+    fn new() -> Self {
+        Self {
+            rows: std::collections::VecDeque::with_capacity(STOCK_POSITIONS),
+        }
+    }
+    fn append(&mut self, key: &[f32; 32], value: &[f32; 32]) -> Result<(), String> {
+        let pair = PackedPair {
+            key: PackedRow::encode(key)?,
+            value: PackedRow::encode(value)?,
+        };
+        if self.rows.len() == STOCK_POSITIONS {
+            self.rows.pop_front();
+        }
+        self.rows.push_back(pair);
+        Ok(())
+    }
+    fn unpack(&self) -> LayerCache {
+        // Floating attention is the arithmetic control. Expand one layer
+        // transiently on the host; only the encoded rows carry between steps.
+        LayerCache {
+            keys: self.rows.iter().map(|r| r.key.values()).collect(),
+            values: self.rows.iter().map(|r| r.value.values()).collect(),
+        }
+    }
+}
+
 struct Session<'a> {
     model: &'a Model,
     cache: [LayerCache; 8],
     pos: usize,
+    stock_cache: Option<[StockCache; 8]>,
 }
 impl<'a> Session<'a> {
     fn new(model: &'a Model) -> Self {
@@ -81,6 +145,13 @@ impl<'a> Session<'a> {
             model,
             cache: Default::default(),
             pos: 0,
+            stock_cache: None,
+        }
+    }
+    fn with_stock_cache(model: &'a Model) -> Self {
+        Self {
+            stock_cache: Some(std::array::from_fn(|_| StockCache::new())),
+            ..Self::new(model)
         }
     }
     fn step(&mut self, token: usize) -> Result<Vec<f32>, String> {
@@ -88,14 +159,23 @@ impl<'a> Session<'a> {
             return Err("Qwen2 token or position outside pinned configuration".into());
         }
         let mut x = self.model.embedding[token * 128..(token + 1) * 128].to_vec();
-        for (layer, cache) in self.model.layers.iter().zip(&mut self.cache) {
+        for (layer_id, (layer, cache)) in self.model.layers.iter().zip(&mut self.cache).enumerate()
+        {
             let input = norm(&x, &layer.input);
             let mut q = layer.q.apply(&input);
             let mut key: [f32; 32] = layer.k.apply(&input).try_into().unwrap();
             let value = layer.v.apply(&input).try_into().unwrap();
             rotate(&mut key, self.pos);
-            cache.keys.push(key);
-            cache.values.push(value);
+            let expanded;
+            let cache = if let Some(packed) = &mut self.stock_cache {
+                packed[layer_id].append(&key, &value)?;
+                expanded = packed[layer_id].unpack();
+                &expanded
+            } else {
+                cache.keys.push(key);
+                cache.values.push(value);
+                &*cache
+            };
             let mut mixed = Vec::with_capacity(128);
             for head in q.as_chunks_mut::<32>().0 {
                 rotate(head, self.pos);
@@ -194,7 +274,7 @@ pub(crate) fn validate(dir: &Path) -> Result<String, String> {
 /// reconstruct the matrix in float32 for the weight-only forward pass.
 fn round_matrix(weights: &mut [f32], width: usize) -> Result<usize, String> {
     let rows = weights.len() / width;
-    let q = crate::convert::quantize_matrix(weights, rows, width)?;
+    let q = super::quantize_projection(weights, rows, width)?;
     for (row, (values, codes)) in weights
         .chunks_exact_mut(width)
         .zip(q.w.chunks_exact(width))
@@ -289,6 +369,7 @@ pub(super) fn corpus_quality(
     tok: &Tokenizer,
     records: &[&str],
     weight_only: bool,
+    packed_kv: bool,
 ) -> Result<String, String> {
     use std::fmt::Write;
     let model = Model::load(dir)?;
@@ -305,9 +386,16 @@ pub(super) fn corpus_quality(
     let mut correct = 0;
     let mut bytes = 0;
     let mut comparison = Comparison::default();
+    let mut packed = Comparison::default();
+    let mut evictions = 0usize;
+    let mut peak = 0usize;
     for &text in records {
         let mut session = Session::new(&model);
         let mut approximate = rounded.as_ref().map(Session::new);
+        let mut stock = rounded
+            .as_ref()
+            .filter(|_| packed_kv)
+            .map(Session::with_stock_cache);
         let mut prev = 1000;
         for id in tok.encode(text)? {
             let target = usize::from(id);
@@ -316,6 +404,11 @@ pub(super) fn corpus_quality(
             correct += usize::from(float.top == target);
             if let Some(q) = &mut approximate {
                 comparison.score(&float, &Distribution::new(&q.step(prev)?), target);
+            }
+            if let Some(q) = &mut stock {
+                packed.score(&float, &Distribution::new(&q.step(prev)?), target);
+                evictions += usize::from(q.pos > STOCK_POSITIONS);
+                peak = peak.max(q.pos.min(STOCK_POSITIONS));
             }
             count += 1;
             prev = target;
@@ -357,12 +450,55 @@ pub(super) fn corpus_quality(
             comparison.bits / bytes as f64, (comparison.bits - bits) / bytes as f64,
             comparison.correct, count, comparison.top1, comparison.top5, mean_kl).unwrap();
     }
+    if packed_kv {
+        // The independent float32 full-prefix run rounds post-RoPE K and V
+        // for each token and masks out keys older than the same 192 positions.
+        let mean_kl = packed.kl / count as f64;
+        if (peak, evictions) != (192, 15)
+            || !packed.bits.is_finite()
+            || (packed.bits - 76_797.66365200153).abs() > 1.
+            || packed.correct.abs_diff(31_756) > 10
+            || packed.top1.abs_diff(44_710) > 10
+            || packed.top5 != count
+            || !mean_kl.is_finite()
+            || (mean_kl - 0.000575516907231889).abs() > 0.000001
+        {
+            return Err(format!(
+                "Qwen2 packed-cache replay differs from upstream: peak {peak}, evicted {evictions}, {} bits, {} correct, {} top-one, {} top-five, KL {mean_kl}",
+                packed.bits, packed.correct, packed.top1, packed.top5
+            ));
+        }
+        write!(report, "\nWeight and KV int8, newest {STOCK_POSITIONS} positions: {:.8} bits/byte ({:+.8} vs weight-only), {}/{count} correct, float top-one in packed top-one/top-five {}/{count} and {}/{count}, mean KL(float || packed) {:.8} nats; peak {peak} positions, {} persistent KV bytes, {evictions} evicted positions across the corpus. Host floating attention and residuals.",
+            packed.bits / bytes as f64, (packed.bits - comparison.bits) / bytes as f64, packed.correct,
+            packed.top1, packed.top5, mean_kl, peak * 8 * std::mem::size_of::<PackedPair>()).unwrap();
+    }
     Ok(report)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stock_cache_evicts_whole_pairs_and_keeps_independent_scales() {
+        let mut cache = StockCache::new();
+        let zeros = PackedRow::encode(&[0.; 32]).unwrap();
+        assert_eq!(
+            (zeros.mantissa, zeros.exponent, zeros.values()),
+            (0, 0, [0.; 32])
+        );
+        for pos in 0..=STOCK_POSITIONS {
+            cache
+                .append(&[pos as f32; 32], &[-(pos as f32) / 64.; 32])
+                .unwrap();
+        }
+        assert_eq!(cache.rows.len(), STOCK_POSITIONS);
+        let decoded = cache.unpack();
+        assert!((decoded.keys[0][0] - 1.).abs() < 0.01);
+        assert!((decoded.values[0][0] + 1. / 64.).abs() < 0.0002);
+        assert!((decoded.keys[191][0] - 192.).abs() < 1.);
+        assert!((decoded.values[191][0] + 3.).abs() < 0.02);
+    }
 
     #[test]
     fn weight_only_rows_keep_separate_scales_and_round_ties_even() {

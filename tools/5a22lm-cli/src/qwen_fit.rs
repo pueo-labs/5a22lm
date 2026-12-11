@@ -85,6 +85,23 @@ struct Fit {
     peak_gain: f32,
 }
 
+// Both raw operands use symmetric signed bytes from -127 through 127.
+fn projection_bound(cols: usize) -> Result<usize, String> {
+    const MAX_I24: usize = (1 << 23) - 1;
+    cols.checked_mul(127 * 127)
+        .filter(|&bound| cols > 0 && bound <= MAX_I24)
+        .ok_or_else(|| format!("width {cols} cannot guarantee a signed 24-bit raw projection"))
+}
+
+fn quantize_projection(
+    data: &[f32],
+    rows: usize,
+    cols: usize,
+) -> Result<convert::Quantized, String> {
+    projection_bound(cols)?;
+    convert::quantize_matrix(data, rows, cols)
+}
+
 impl Fit {
     fn matrix(
         &mut self,
@@ -93,7 +110,7 @@ impl Fit {
         cols: usize,
         bias: &[f32],
     ) -> Result<(), String> {
-        let q = convert::quantize_matrix(data, rows, cols)?;
+        let q = quantize_projection(data, rows, cols)?;
         self.matrices += 1;
         self.weights += q.w.len();
         self.scales += q.sm.len() + q.se.len();
@@ -300,7 +317,7 @@ pub(crate) fn study(dir: &Path) -> Result<String, String> {
         full = 256 * kv,
         cap = 112 * 1024 / kv,
         bank_limit = bank_local_context(16384, 8, 68),
-        raw_bound = 512 * 127 * 127
+        raw_bound = projection_bound(512)?
     ))
 }
 
@@ -316,6 +333,19 @@ mod tests {
         assert_eq!((fit.bias_clips, fit.changed_rows), (1, 1));
         assert!(fit.bias_squared_error[1] < fit.bias_squared_error[0]);
         assert!(fit.weight_squared_error[1] >= fit.weight_squared_error[0]);
+    }
+
+    #[test]
+    fn converter_rejects_the_first_unrepresentable_signed_dot() {
+        assert_eq!(projection_bound(512).unwrap(), 8_258_048);
+        assert_eq!(projection_bound(520).unwrap(), 8_387_080);
+        assert!(
+            quantize_projection(&[0.; 521], 1, 521)
+                .err()
+                .is_some_and(|e| e.contains("24-bit"))
+        );
+        assert!(projection_bound(usize::MAX).is_err());
+        assert!(projection_bound(0).is_err());
     }
 
     #[test]
