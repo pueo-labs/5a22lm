@@ -79,3 +79,16 @@ Run `picture-study` to compare the integer image model with its cheapest competi
 | a brass bell | 0.403 | 0.543 |
 
 The final two subjects have no training drawing. The learned model beat the blank sheet but never beat retrieval on these six prompts. The next data collection should systematically vary shape, color, part placement and composition across independently drawn families. Keep these exposed prompts as regressions and create fresh held-out families for future selection. [Unseen drawings](../test/painter/unseen.txt)
+
+## The Vanishing Act
+
+```sh
+"$cli" build --target vanishing-act
+"$cli" console-bench --suite stage --core "$core"
+```
+
+Choose a wing with Left or Right. A raises a silk on that side. Y rings a handbell. Watch the volunteer's pupils, then press B at the named prop's table while they look elsewhere. A caught swap lets you bow and try again. Complete the wooden bird, the borrowed glove and the empty chair to reach curtain call. Select starts another rehearsal. The visual tell works with the sound muted.
+
+The SNES policy consumes five visible state bits: selected wing, previous gaze, silk or bell, whether the performer repeated a side, and whether the final volunteer is watching. The host fits a nearest-example classifier from 14 manually labeled rehearsal states in coordinates relative to the cued side. Each possible input becomes a single gaze byte in a 32-byte ROM table. The model receives the cue before a swap can be attempted. Only the authored state machine advances an act. A repeated silk draws a different response on the same wing, so blindly following the latest prop is observably different in play.
+
+The native replay asks for a swap too early, gets caught, recovers, completes three acts and starts an encore. It checks the stage framebuffer against the original art including pupils, props and their final reveal. The SPC700 plays a timed bell with a visual equivalent. Full production still includes distinct volunteer personalities, more trick choreography, encore saves and blind player comparison. [Production issue and additional concepts](https://github.com/pueo-labs/tokens4snes/issues/55)

@@ -10,7 +10,7 @@ Order of the waves follows `ricohlm`: the platform first, then one good scene, t
 
 ## Playable checkpoint and upcoming waves
 
-Cape Orion has English and Japanese authored routes, an optional live English receiver with greedy and pulse-timed sampling, and a four-entry battery journal that can redisplay filed broadcasts from their saved token IDs. The terminal, Action Desk and Village Notice Board also build today. [Build and play](README.md) · [Reproduce the emulator checks](docs/verification.md)
+Cape Orion has English and Japanese authored routes, an optional live English receiver with greedy and pulse-timed sampling, and a four-entry battery journal that can redisplay filed broadcasts from their saved token IDs. The terminal, Action Desk, Village Notice Board, Picture Letters and The Vanishing Act rehearsal also build today. [Build and play](README.md) · [Reproduce the emulator checks](docs/verification.md)
 
 | Work wave | Issues and exit evidence |
 | --- | --- |
@@ -241,5 +241,5 @@ The float reference (`FloatTransformer`) and integer reference (`IntTransformer`
 
 ## New creative tracks
 
-- [The Vanishing Act, #55](https://github.com/pueo-labs/tokens4snes/issues/55) develops a predictive volunteer for a three-act stage show. Rehearsal, the three acts, policy comparison, production and replay each have acceptance criteria.
+- [The Vanishing Act, #55](https://github.com/pueo-labs/tokens4snes/issues/55) now includes a three-trick playable rehearsal, a 32-byte gaze policy and a native bell. Rehearsal, the three acts, policy comparison, production and replay each have acceptance criteria.
 - [Prompt Painter, #7](https://github.com/pueo-labs/tokens4snes/issues/7) adds free-text picture generation, with a native composition control and a learned generator measured on unfamiliar prompts.

@@ -88,3 +88,6 @@ jobs:
 
       - name: Compare native picture inference and the displayed pixels with the Rust decoder
         run: tools/5a22lm-cli/target/release/5a22lm-cli console-bench --suite picture --prompt "a little sailboat" --core "$HOME/.local/libretro/snes9x_libretro.so"
+
+      - name: Replay the stage rehearsal and verify the native bell
+        run: tools/5a22lm-cli/target/release/5a22lm-cli console-bench --suite stage --core "$HOME/.local/libretro/snes9x_libretro.so"

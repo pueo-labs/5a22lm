@@ -14,6 +14,8 @@ Compare dialogue, legal actions, inference, saves, controller behavior and audio
 
 **Picture Letters** is a second, experimental cartridge. Give it a short opening prompt and its own image model draws a four-ink print on the console. Press Start to write another prompt with the controller. [Build a picture cartridge](docs/model-lab.md#picture-letters)
 
+**The Vanishing Act** uses a 32-byte decision policy. Distract a volunteer, swap three stage props while their eyes are elsewhere and take a bow. [Build and play the stage rehearsal](docs/model-lab.md#the-vanishing-act)
+
 ## Build your first cartridge
 
 From the repository root, use stable Rust with Cargo and the cc65 V2.19 assemblers `ca65` and `ld65` on your path. The authored night watch builds offline once the toolchain and Rust crate sources are available.

@@ -1,0 +1,331 @@
+//! Three-act stage rehearsal. Only gaze is inferred. The game owns the reveal.
+use crate::{emu, flag_path, rombuild, scene_tiles, sfc};
+use std::{collections::BTreeMap, path::Path};
+
+const COLORS: [u16; 16] = [
+    0x1083u16, 0x14a6, 0x10a9, 0x19cd, 0x2a53, 0x431d, 0x1910, 0x24ac, 0x2129, 0x39ae, 0x367b,
+    0x677e, 0, 0, 0, 0,
+];
+const MARKER: &[u8] = b"TOKENS4SNES-STAGE\0";
+
+// Original rehearsal labels. Relative features: gaze already on the cued side,
+// bell instead of silk, repeated side, experienced volunteer. Outcome: follow.
+const EXAMPLES: &[(u8, bool)] = &[
+    (0, true),
+    (1, true),
+    (2, true),
+    (3, true),
+    (4, false),
+    (5, false),
+    (6, true),
+    (7, true),
+    (8, true),
+    (10, true),
+    (12, false),
+    (13, false),
+    (14, false),
+    (15, true),
+];
+
+fn gaze(state: u8) -> u8 {
+    let side = state & 1;
+    let previous = state >> 1 & 1;
+    let features = (state >> 2) << 1 | u8::from(side == previous);
+    let follow = EXAMPLES
+        .iter()
+        .min_by_key(|(key, _)| (key ^ features).count_ones())
+        .unwrap()
+        .1;
+    if follow { side } else { 1 - side }
+}
+
+fn pixel(x: usize, y: usize, act: usize, gaze: usize) -> u8 {
+    // Footlights, two draped tables, velvet curtains and carved proscenium.
+    if y >= 111 {
+        if y == 111 || y == 122 {
+            return 8;
+        }
+        if y >= 124 && x % 28 < 6 {
+            return 5;
+        }
+        return if ((x + y / 6) / 32).is_multiple_of(2) {
+            3
+        } else {
+            2
+        };
+    }
+    if y < 7 || !(4..=251).contains(&x) {
+        return if (x + y) % 16 < 4 { 5 } else { 4 };
+    }
+    let edge = x.min(255 - x);
+    if y < 18 || edge < 10 + (105 - y.min(105)) / 4 {
+        return if ((edge + y / 6) / 6).is_multiple_of(2) {
+            6
+        } else {
+            7
+        };
+    }
+    // Bird, borrowed glove and a chair are physical silhouettes on the tables.
+    // The encore lets the bird leave its perch with the glove.
+    if act == 0 || act == 3 {
+        let (cx, cy) = if act == 0 {
+            (59usize, 69usize)
+        } else {
+            (91, 44)
+        };
+        let dx = x.abs_diff(cx);
+        let dy = y.abs_diff(cy);
+        if x == cx + 5 && y == cy - 4 {
+            return 1;
+        }
+        if dx * dx + dy * dy * 3 < 48 || (x.abs_diff(cx + 5) < 4 && y.abs_diff(cy - 3) < 4) {
+            return 5;
+        }
+        if (cx + 8..=cx + 10).contains(&x) && y == cy - 3 {
+            return 10;
+        }
+        if (cx - 12..cx - 5).contains(&x) && y.abs_diff(cy - 2) < 2 {
+            return 5;
+        }
+        if (x == cx - 2 || x == cx + 2) && (cy + 3..cy + 7).contains(&y) {
+            return 4;
+        }
+    }
+    if act == 1 || act == 3 {
+        let (cx, cy) = if act == 1 {
+            (197usize, 71usize)
+        } else {
+            (103, 51)
+        };
+        if x.abs_diff(cx) < 4 && y.abs_diff(cy) < 5
+            || (cx - 4..cx + 5).contains(&x) && (cx + x) % 2 == 0 && (cy - 8..cy - 2).contains(&y)
+            || x.abs_diff(cx - 5) < 2 && y.abs_diff(cy - 1) < 3
+        {
+            return 11;
+        }
+    }
+    if act >= 2
+        && ((53..=55).contains(&x) && (57..76).contains(&y)
+            || (53..66).contains(&x) && (66..69).contains(&y)
+            || (63..66).contains(&x) && (69..76).contains(&y))
+    {
+        return 5;
+    }
+    for center in [59usize, 197] {
+        let dx = x.abs_diff(center);
+        if (76..82).contains(&y) && dx < 29 {
+            return 5;
+        }
+        if (82..106).contains(&y) && dx < 26 {
+            return if dx % 9 < 3 { 6 } else { 7 };
+        }
+        if (106..111).contains(&y) && (18..23).contains(&dx) {
+            return 4;
+        }
+    }
+    let dx = x.abs_diff(128);
+    let dy = y.abs_diff(61);
+    if (78..110).contains(&y) && dx < (y - 77).min(24) {
+        return if dx < 4 { 5 } else { 9 };
+    }
+    if dx * dx * 3 + dy * dy * 2 < 950 {
+        if y < 51 {
+            return 2;
+        }
+        if (57..65).contains(&y) && ((115..125).contains(&x) || (131..141).contains(&x)) {
+            if x.abs_diff(117 + gaze * 5) < 2 || x.abs_diff(133 + gaze * 5) < 2 {
+                return 1;
+            }
+            return 11;
+        }
+        if (71..73).contains(&y) && dx < 5 {
+            return 2;
+        }
+        return 10;
+    }
+    if y < 36 && (x + 3 * y) % 79 < 2 {
+        return 5;
+    }
+    if y > 99 { 8 } else { 1 }
+}
+
+fn image(repo: &Path) -> Result<Vec<u8>, String> {
+    let mut rom = rombuild::diagnostic(repo, "examples/vanishing_act/stage.s", &[], MARKER)?;
+    let at = rom
+        .windows(MARKER.len())
+        .position(|s| s == MARKER)
+        .ok_or("missing stage assets")?
+        + MARKER.len();
+    for state in 0..32 {
+        rom[at + state] = gaze(state as u8);
+    }
+    let colors = COLORS;
+    for (i, color) in colors.iter().enumerate() {
+        rom[at + 32 + i * 2..at + 34 + i * 2].copy_from_slice(&color.to_le_bytes());
+    }
+    let mut tiles = Vec::new();
+    for glyph in scene_tiles::lettering() {
+        let mut tile = [0; 32];
+        for y in 0..8 {
+            // Font pixels select cream ink 11 (planes zero, one and three).
+            tile[2 * y] = glyph[2 * y];
+            tile[2 * y + 1] = glyph[2 * y];
+            tile[17 + 2 * y] = glyph[2 * y];
+        }
+        tiles.extend_from_slice(&tile);
+    }
+    let mut index = BTreeMap::new();
+    for scene in 0..8 {
+        for y in 0..16 {
+            for x in 0..32 {
+                let before = tiles.len();
+                let tile = scene_tiles::tile_id(
+                    &mut index,
+                    &mut tiles,
+                    |px, py| pixel(px, py, scene / 2, scene % 2),
+                    x,
+                    y,
+                );
+                if tiles.len() != before {
+                    for (h, v, bits) in [
+                        (true, false, 0x4000),
+                        (false, true, 0x8000),
+                        (true, true, 0xc000),
+                    ] {
+                        let mut flipped = [0u8; 32];
+                        for (off, dst) in flipped.iter_mut().enumerate() {
+                            let src = if v {
+                                (off & 17) | (14 - (off & 14))
+                            } else {
+                                off
+                            };
+                            let byte = tiles[before + src];
+                            *dst = if h { byte.reverse_bits() } else { byte };
+                        }
+                        index.entry(flipped).or_insert(tile | bits);
+                    }
+                }
+                let addr = at + 64 + 1024 * scene + 2 * (y * 32 + x);
+                rom[addr..addr + 2].copy_from_slice(&tile.to_le_bytes());
+            }
+        }
+    }
+    if tiles.len() > 8192 {
+        return Err(format!("stage needs {} tile bytes", tiles.len()));
+    }
+    rom[at + 64 + 8192..at + 64 + 8192 + tiles.len()].copy_from_slice(&tiles);
+    crate::sound::install(repo, &mut rom)?;
+    sfc::fix_lorom_checksum(&mut rom)?;
+    sfc::preflight(&rom)?;
+    Ok(rom)
+}
+
+pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, String> {
+    let rom = image(repo)?;
+    if !bench {
+        let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/vanishing-act.sfc"));
+        if out.extension().and_then(|s| s.to_str()) != Some("sfc") {
+            return Err("expected .sfc output".into());
+        }
+        if !args.iter().any(|s| s == "--dry-run") {
+            rombuild::publish_file(&out, &rom, args.iter().any(|s| s == "--force"))?;
+        }
+        return Ok(format!(
+            "{}: three-trick rehearsal {}",
+            out.display(),
+            sfc::sha256_hex(&rom)
+        ));
+    }
+    let core = flag_path(args, "--core").ok_or("stage requires --core")?;
+    // B without a cue, draw gaze left, get caught, recover, then finish all acts.
+    let events = [
+        1,
+        1 << 8,
+        1,
+        1 << 7,
+        1 << 1,
+        1 << 6,
+        1,
+        1 << 8,
+        1 << 7,
+        1,
+        1 << 1,
+        1 << 6,
+        1,
+    ];
+    let play = |frame: u32| {
+        let n = frame.saturating_sub(12) as usize;
+        if frame >= 12 && n % 12 < 4 {
+            events.get(n / 12).copied().unwrap_or(0)
+        } else {
+            0
+        }
+    };
+    for (frame, act, msg, misses) in [
+        (18, 0, 4, 0),
+        (42, 0, 2, 1),
+        (90, 1, 3, 1),
+        (126, 2, 3, 1),
+        (162, 3, 3, 1),
+    ] {
+        let run = emu::drive_pad(&core, &rom, None, frame, play)?;
+        if run.wram[0x40] != act || run.wram[0x4a] != msg || run.wram[0x4c] != misses {
+            return Err(format!(
+                "stage frame {frame}: act {}, message {}, misses {}",
+                run.wram[0x40], run.wram[0x4a], run.wram[0x4c]
+            ));
+        }
+        let picture = emu::crop_black(run.frame.as_ref().ok_or("missing stage frame")?);
+        if (picture.width, picture.height) != (256, 224) {
+            return Err("bad stage framebuffer size".into());
+        }
+        for y in 0..128 {
+            for x in 0..256 {
+                let ink = COLORS[pixel(x, y, act as usize, run.wram[0x44] as usize) as usize];
+                for (plane, channel) in picture.rgb[y * 256 + x].into_iter().enumerate() {
+                    let expected = (((ink >> (plane * 5)) & 31) * 255 / 31) as u8;
+                    if expected.abs_diff(channel) > 8 {
+                        return Err(format!(
+                            "stage prop or gaze differs at {x},{y} in act {act}"
+                        ));
+                    }
+                }
+            }
+        }
+        if frame == 162
+            && let Some(path) = flag_path(args, "--capture")
+        {
+            scene_tiles::publish_capture(
+                &emu::crop_black(run.frame.as_ref().ok_or("missing stage frame")?),
+                &path,
+            )?;
+        }
+    }
+    // The second identical silk cue turns the gaze away, unlike always-follow.
+    // After the first reveal Select must restore the whole opening state.
+    let repeated = |f| match f {
+        12..=16 | 28..=32 => 1 << 8,
+        44..=48 => 1,
+        60..=64 => 1 << 2,
+        _ => 0,
+    };
+    for (frame, act, gaze) in [(20, 0, 0), (36, 0, 1), (52, 1, 1), (68, 0, 0)] {
+        let run = emu::drive_pad(&core, &rom, None, frame, repeated)?;
+        if (run.wram[0x40], run.wram[0x44]) != (act, gaze) {
+            return Err(format!("repeated silk or encore differs at frame {frame}"));
+        }
+    }
+    let (_, sound) = emu::drive_audio(&core, &rom, 240, |frame| {
+        if (60..=65).contains(&frame) {
+            1 << 1
+        } else {
+            0
+        }
+    })?;
+    let bell = crate::sound::verify_windows(&sound, &[(30, 45, 0), (90, 110, 500), (210, 235, 0)])?;
+    Ok(format!(
+        "{}: cue required, caught swap, recovery, three reveals, repeated silk and encore matched; stereo bell {bell}; ROM {}",
+        core.display(),
+        sfc::sha256_hex(&rom)
+    ))
+}

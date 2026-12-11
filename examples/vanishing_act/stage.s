@@ -1,0 +1,328 @@
+; A three-trick stage rehearsal. The learned policy chooses only the gaze.
+.p816
+.smart
+.include "hw.inc"
+.segment "CODE"
+LAST_PAD = $30
+ACT = $40
+WING = $42
+GAZE = $44
+HISTORY = $46
+MESSAGE = $4a
+MISSES = $4c
+TRICK = $4e
+BELL_EPOCH = $50
+MAP = $0800
+.proc reset
+    sei
+    clc
+    xce
+    cld
+    rep #$30
+    .a16
+    .i16
+    ldx #$01ff
+    txs
+    lda #0
+    tcd
+    phk
+    plb
+    stz a:LAST_PAD
+    stz a:$0010
+    jsr fresh
+    sep #$20
+    .a8
+    lda #$8f
+    sta INIDISP
+    stz NMITIMEN
+    jsr install_station_audio
+    sta a:BELL_EPOCH
+    stz HDMAEN
+    stz SETINI
+    stz MOSAIC
+    stz TS
+    stz CGWSEL
+    stz CGADSUB
+    lda #1
+    sta BGMODE
+    sta TM
+    sta BG12NBA
+    stz BG1SC
+    stz BG1HOFS
+    stz BG1HOFS
+    lda #$ff
+    sta BG1VOFS
+    stz BG1VOFS
+    stz CGADD
+    ldx #0
+@palette:
+    lda palette,x
+    sta CGDATA
+    inx
+    cpx #32
+    bne @palette
+    lda #$80
+    sta VMAIN
+    ldx #$1000
+    stx VMADD
+    lda #1
+    sta a:$4300
+    lda #$18
+    sta a:$4301
+    ldx #tiles
+    stx a:$4302
+    stz a:$4304
+    ldx #8192
+    stx a:$4305
+    lda #1
+    sta a:$420b
+    rep #$20
+    .a16
+    jsr paint
+    sep #$20
+    .a8
+    lda #1
+    sta a:$0010
+    sta NMITIMEN
+@frame:
+    jsr pad_edge
+    .a16
+    bit #$2000
+    beq @playing
+    jsr fresh
+    jmp @update
+@playing:
+    ldx a:ACT
+    cpx #3
+    bcc :+
+    jmp @frame
+:
+    bit #$0200
+    beq @right
+    stz a:WING
+    jmp @update
+@right:
+    bit #$0100
+    beq @silk
+    lda #1
+    sta a:WING
+    jmp @update
+@silk:
+    bit #$0080
+    beq @bell
+    lda #0
+    bra @cue
+@bell:
+    bit #$4000
+    beq @swap
+    sep #$20
+    .a8
+    lda a:BELL_EPOCH
+    beq @silent
+    inc a
+    bne :+
+    inc a
+:
+    sta a:BELL_EPOCH
+    lda #3
+    sta a:$2141
+    lda a:BELL_EPOCH
+    sta a:$2140
+@silent:
+    rep #$20
+    .a16
+    lda #1
+@cue:
+    ; Features: prop side, previous gaze, bell, repeating side, last act.
+    asl a
+    asl a
+    ora a:WING
+    sta a:TRICK
+    lda a:GAZE
+    asl a
+    ora a:TRICK
+    sta a:TRICK
+    lda a:WING
+    cmp a:HISTORY
+    bne :+
+    lda #8
+    tsb a:TRICK
+:
+    lda a:ACT
+    cmp #2
+    bne :+
+    lda #16
+    tsb a:TRICK
+:
+    ldx a:TRICK
+    lda policy,x
+    and #1
+    sta a:GAZE
+    lda a:WING
+    sta a:HISTORY
+    lda #1
+    sta a:MESSAGE
+    jmp @update
+@swap:
+    bit #$8000
+    bne :+
+    jmp @frame
+:
+    lda a:HISTORY
+    cmp #2
+    bne :+
+    lda #4
+    sta a:MESSAGE
+    jmp @update
+:
+    lda a:ACT
+    and #1
+    cmp a:WING
+    beq :+
+    lda #5
+    sta a:MESSAGE
+    jmp @update
+:
+    lda a:WING
+    cmp a:GAZE
+    bne @reveal
+    inc a:MISSES
+    lda #2
+    sta a:MESSAGE
+    jmp @update
+@reveal:
+    inc a:ACT
+    lda #3
+    sta a:MESSAGE
+    lda #2
+    sta a:HISTORY
+@update:
+    jsr paint
+    jmp @frame
+.endproc
+.proc fresh
+    .a16
+    stz a:ACT
+    stz a:WING
+    stz a:GAZE
+    stz a:MESSAGE
+    stz a:MISSES
+    lda #2
+    sta a:HISTORY
+    rts
+.endproc
+.proc paint
+    .a16
+    .i16
+    lda a:ACT
+    asl a
+    ora a:GAZE
+    xba
+    asl a
+    asl a
+    tay
+    ldx #0
+@room:
+    lda scenery,y
+    sta a:MAP,x
+    iny
+    iny
+    inx
+    inx
+    cpx #1024
+    bne @room
+@clear:
+    stz a:MAP,x
+    inx
+    inx
+    cpx #2048
+    bne @clear
+    ldx #title
+    ldy #16*64+4
+    jsr line
+    lda a:ACT
+    asl a
+    tax
+    lda acts,x
+    tax
+    ldy #18*64+4
+    jsr line
+    lda a:MESSAGE
+    asl a
+    tax
+    lda messages,x
+    tax
+    ldy #20*64+4
+    jsr line
+    ldx #left
+    lda a:WING
+    beq :+
+    ldx #right
+:
+    ldy #22*64+4
+    jsr line
+    ldx #hints
+    ldy #24*64+4
+    jsr line
+    ldx #controls
+    ldy #26*64+4
+    jsr line
+    sep #$20
+    .a8
+    jsr upload_map
+    rep #$20
+    .a16
+    rts
+.endproc
+.proc line
+    .a16
+@char:
+    lda a:0,x
+    and #255
+    beq @done
+    cmp #32
+    bne :+
+    lda #64
+:
+    sec
+    sbc #64
+    sta a:MAP,y
+    iny
+    iny
+    inx
+    bra @char
+@done:
+    rts
+.endproc
+.include "pad_map.inc"
+.include "station_audio.inc"
+rti_stub: rti
+acts: .word bird,glove,chair,bows
+messages: .word lesson,watch,caught,clear,waiting,wrong
+title: .asciiz "THE VANISHING ACT"
+bird: .asciiz "THE WOODEN BIRD   LEFT TABLE"
+glove: .asciiz "THE LOST GLOVE   RIGHT TABLE"
+chair: .asciiz "THE EMPTY CHAIR   LEFT TABLE"
+bows: .asciiz "CURTAIN CALL   SELECT ENCORE"
+lesson: .asciiz "SWAP WHERE NOBODY IS LOOKING"
+watch: .asciiz "THE VOLUNTEER FOLLOWS THE CUE"
+waiting: .asciiz "GIVE THE VOLUNTEER A CUE"
+wrong: .asciiz "THE PROP IS ON THE OTHER TABLE"
+caught: .asciiz "CAUGHT   BOW AND TRY AGAIN"
+clear: .asciiz "THE HAND WAS QUICKER"
+left: .asciiz "YOUR HAND   LEFT"
+right: .asciiz "YOUR HAND   RIGHT"
+hints: .asciiz "LEFT RIGHT MOVE   B SWAP"
+controls: .asciiz "A SILK   Y BELL   SELECT RESET"
+.byte "TOKENS4SNES-STAGE",0
+policy: .res 32
+palette: .res 32
+scenery: .res 8192
+tiles: .res 8192
+.segment "HEADER"
+.byte "THE VANISHING ACT    "
+.byte $20,0,5,0,1,0,0
+.word 0,0
+.segment "VECTORS"
+.word 0,0,rti_stub,rti_stub,rti_stub,rti_stub,0,rti_stub
+.word 0,0,rti_stub,0,rti_stub,rti_stub,reset,rti_stub

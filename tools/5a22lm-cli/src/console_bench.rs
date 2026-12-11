@@ -24,6 +24,9 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     if suite == "dialogue" && args.iter().any(|a| a == "--core" || a == "--tokenizer") {
         return Err("dialogue uses the stock tokenizer and host integer reference".into());
     }
+    if suite == "stage" {
+        return crate::stage::run(repo, args, true);
+    }
     if suite == "picture" {
         return crate::picture::run(repo, args, true);
     }

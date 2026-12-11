@@ -41,6 +41,7 @@ mod sfc;
 mod stress;
 mod student;
 mod picture;
+mod stage;
 mod console_bench;
 mod sound;
 mod t0;
@@ -187,6 +188,7 @@ fn check_hash(
 
 fn cmd_build(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
     let target = flag_value(args, "--target").unwrap_or_else(|| "blank".to_string());
+    if target == "vanishing-act" { return finish("build",json,stage::run(repo,args,false)); }
     if target == "picture" { return finish("build",json,picture::run(repo,args,false)); }
     if target == "station-sound" { return finish("build",json,sound::build(repo,args)); }
     if target == "action-desk" { return finish("build",json,projection::action_desk(repo,args,false)); }
@@ -541,7 +543,7 @@ VERBS:
             A text fifo is rejected and not opened.
   build     --target terminal [--count 6..256] [--fastrom] [--dry] [--out <file.sfc>] [--force] [--dry-run]
   build     --target picture --prompt <text> [--out <file.sfc>] [--force]
-  build     --target action-desk|notice-board|station-sound [--out <file.sfc>] [--force] [--dry-run]
+  build     --target vanishing-act|action-desk|notice-board|station-sound [--out <file.sfc>] [--force] [--dry-run]
   build     --target midnight [--language en|ja] [--model-on [--fastrom]] [--out <file.sfc>] [--force] [--dry-run]
   build     --target blank [--out <file.sfc>] [--force] [--dry-run] [--json]
             Assemble the blank SlowROM LoROM and patch its checksum.
@@ -594,7 +596,7 @@ VERBS:
   snes9x-check --core <libretro.so> [--json]
             Cold boot the title, reject a swapped title and verify scalar kernel outputs.
   picture-study   Compare held-out original prints against retrieval and paper controls.
-  console-bench --suite dialogue|inference|picture|actions|controller|saves|audio [--core <libretro.so>] [--json]
+  console-bench --suite dialogue|inference|picture|stage|actions|controller|saves|audio [--core <libretro.so>] [--json]
   student-refine --out <candidate.bin> [--model <parent> --model-sha256 <hash>]
   student-warmup --input <shard> --revision <dataset-commit> --sha256 <shard-hash> --out <path> [--json]
       Prepare complete TinyStories training records for a 64-token stock student.
