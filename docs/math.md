@@ -32,7 +32,7 @@ A 512 KiB (4 Mbit) LoROM holds the data with about 240 KiB left over for code, t
 
 ### 2.1 Canonical tables
 
-`5a22lm-cli convert` writes canonical-v1, the logical tensors. It does not choose a cartridge bank (D18). Issues #28 and #29 still choose 512 KiB against the 2 MiB bank-sliced map, and direct page at `$2100` against hot vectors on the direct page.
+`5a22lm-cli convert` writes canonical-v1, the logical tensors. It does not choose a cartridge bank (D18). The compact 512 KiB layout runs the stock checkpoint. Decision D19 selects direct page at `$2100` for the terminal and radio matrix kernels. Issue #28 compares the compact layout with the 2 MiB bank-sliced candidate.
 
 The quantizer matches ricohlm math.md section 2.1, and the bytes on disk do not. For each output row, `s = max|w| / 127`. A weight is `round_ties_even(w / s_eff)` clamped to [-127, 127]. The stored byte is that signed value. `-128` is never produced. An all-zero row stores scale mantissa 0 and exponent 0. Otherwise the scale is a block float: exponent `e = clamp(floor(8 - log2(s)), 0, 31)`, mantissa `m = round_ties_even(s * 2^e)` adjusted into [128, 255], and `s_eff = m * 2^(-e)`.
 
@@ -549,8 +549,22 @@ Across these histories, stock integer mass error ranged from -25 to +17
 counts. The largest deficit was on Lily at position 224, layer 4, head 4.
 On Tim the exact-mass control lost eight float top-1 agreements. The
 production cartridge keeps nearest-byte rounding. Both alternatives are
-host experiments. Cartridge timing, held-out retention, and the effect on
-individual value-mix channels remain open under #46.
+host experiments.
+
+#### Drift in individual value-mix channels
+
+The prompt replay compares the signed Q11 outputs of attention after rounding and saturation, immediately before quantization for the output projection. All modes receive identical token IDs. Each mode builds its own KV cache, so the differences include propagation from earlier layers and positions. Each row below compares 81,920 channel values per alternative (256 positions, five layers, eight heads and eight lanes). One count is 1/2048.
+
+| Prompt | Changed channels, apportioned / wide | Mean absolute drift, apportioned / wide | Maximum absolute drift, apportioned / wide |
+| --- | ---: | ---: | ---: |
+| Once upon a time | 72,982 / 80,363 | 53.828 / 55.502 | 1,499 / 2,408 |
+| One day a little | 73,045 / 80,489 | 54.817 / 57.419 | 1,572 / 1,388 |
+| Lily had a | 73,344 / 80,364 | 52.742 / 57.387 | 1,513 / 1,842 |
+| Tim went to the | 73,323 / 80,517 | 50.418 / 54.854 | 1,343 / 1,690 |
+
+The largest wide drift, 2,408 counts, occurred at position 57, layer 2, head 0, lane 1. Across all four histories, 2 of 40,800 multi-key stock rows had a maximum minus minimum score of at most one Q6 count. In 4,623 rows at least one probability reached 230/255. All four runs used the full causal prefix. The observed V exponents ranged from 13 to 16, every visited V mantissa was nonzero, and all modes completed with zero residual saturations. The uniform 170/171-key cliff remains a synthetic arithmetic witness.
+
+The pinned-checkpoint regression freezes the “Once upon a time” trace at SHA-256 `942f758038d01f9dd16c4dac3afe9a008a161fe74e25b3e110657327be7a7d27`. In causal position, layer and head order it hashes Q6 scores and nearest probability bytes, then each layer's Q11 mix and final residual vector and its two cumulative clamp counters. The 256 selected token IDs follow. Words and counters use little-endian encoding. The command also compares the nearest logits and complete packed KV cache with the ordinary stock forward pass. In three release runs on an AMD Ryzen 7 7840U, instrumented host elapsed times over these 256 positions were 83 to 89 ms for nearest (256/256 stock decisions), 101 to 105 ms for apportioned (247/256) and 80 to 81 ms for wide (245/256). Only nearest records the score/probability hash and per-key counters, so these times describe the instrumented runs. Both alternatives have distinct arithmetic and no stock T0 through T2 parity claim.
 
 #### Held-out effect of probability rounding
 
@@ -584,10 +598,19 @@ pairs at every distance**. Nearest and apportioned each got four of eight
 individual sides right at each distance. Wide got three, four and four.
 Changing which fact the player supplied never reliably selected both
 matching answers in any pair. The loss gain on prose gives no evidence
-of better clue retention on this small fixture. Filler is repetitive and
-the fact always appears first. A middle-position test and independent
-dialogue families would answer different questions. [Research on evidence
+of better clue retention on this small fixture. In this first test the filler is repetitive and the fact always appears first. [Research on evidence
 placement in language-model contexts](https://aclanthology.org/2024.tacl-1.9/)
+
+The same command also scores four pairs derived from the Notice Board and Midnight Signal: the lost kettle, the handle by the lamp, the three tape pulses and the voice from last winter. Each pair changes the relevant fact and exchanges the correct answer with its foil. The metric requires a positive signed margin on both sides. Moving the clue among 18 identical filler sentences held the total prompt length at 220 to 229 positions. [Paired prompts and replies](../test/dialogue/attention-clues.tsv)
+
+| Clue placement | Prompt positions | Nearest pairs | Apportioned pairs | Wide pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Direct question, no filler | 22 to 31 | 2/4 | 1/4 | 1/4 |
+| Before all 18 sentences | 220 to 229 | 0/4 | 0/4 | 0/4 |
+| Between two groups of nine | 220 to 229 | 1/4 | 1/4 | 1/4 |
+| After all 18 sentences | 220 to 229 | 1/4 | 1/4 | 1/4 |
+
+Only the handle passed both sides in the middle and late positions. Stock also passed the season question in the short context. Neither alternative improved clue retention here. The authored games continue to resolve these clues through their own logic. This result supports retaining stock arithmetic. Native execution cost and controller response for either alternative remain unmeasured because neither has a cartridge kernel. The prompt command's host wall time includes instrumentation and is unsuitable for estimating a cartridge wait.
 
 The cartridge computes the softmax numerator as
 `(w << 8) - w + floor(Z/2)` in two words. For at most 256 keys,

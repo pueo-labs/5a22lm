@@ -1697,6 +1697,9 @@ impl IntTransformer {
                 self.max_abs_res_q11 = self.max_abs_res_q11.max((x[i] as i32).abs());
             }
             if let Some(trace) = residuals.as_deref_mut() { trace.extend_from_slice(&x); }
+            if let Some(s) = study.as_deref_mut() {
+                s.layer_receipt(&att_out_q11, &x, [self.residual_sat, self.other_sat]);
+            }
             if l==0 && pos==0 && let Some(pair)=inputs.as_deref_mut(){
                 pair[1].layer_end.clone_from(&x);
                 pair[1].ffn_clamps[1]=self.residual_sat-before_final_residual;

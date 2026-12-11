@@ -1,5 +1,6 @@
 //! Host arithmetic experiment. The stock cartridge always uses nearest-byte probabilities.
 use crate::ref_model::{FloatTransformer, IntTransformer, Tokenizer};
+use sha2::{Digest, Sha256};
 use std::{fmt::Write, path::Path, time::Instant};
 
 #[derive(Clone, Copy, Debug)]
@@ -19,12 +20,54 @@ struct Band {
     entries: usize,
 }
 
+/// Only the fixed 256-position prompt replay retains per-channel data.
+#[derive(Default)]
+struct PromptTrace {
+    digest: Sha256,
+    mixes: Vec<[i16; 64]>,
+    near_flat: usize,
+    sharp: [usize; 8],
+    multi_key: usize,
+    value_exponents: [u64; 32],
+    zero_value_mantissas: u64,
+}
+
+fn mix_drift(stock: &[[i16; 64]], alternative: &[[i16; 64]]) -> Result<String, String> {
+    if stock.is_empty() || stock.len() != alternative.len() || !stock.len().is_multiple_of(5) {
+        return Err("incomplete attention mix trace".into());
+    }
+    let mut changed = [0usize; 8];
+    let mut peaks = [0u16; 8];
+    let mut absolute = 0u64;
+    let (mut peak, mut location) = (0u16, (0, 0, 0, 0));
+    for (i, (reference, observed)) in stock.iter().zip(alternative).enumerate() {
+        for ch in 0..64 {
+            let delta = reference[ch].abs_diff(observed[ch]);
+            let lane = ch % 8;
+            changed[lane] += usize::from(delta != 0);
+            peaks[lane] = peaks[lane].max(delta);
+            absolute += u64::from(delta);
+            if delta > peak {
+                peak = delta;
+                location = (i / 5, i % 5, ch / 8, lane);
+            }
+        }
+    }
+    Ok(format!(
+        "Post-clamp AV Q11 drift: changed {}/{}, mean absolute {:.3}, lane peaks {peaks:?}, largest {peak} at (position, layer, head, lane) {location:?}.",
+        changed.iter().sum::<usize>(),
+        stock.len() * 64,
+        absolute as f64 / (stock.len() * 64) as f64
+    ))
+}
+
 pub(crate) struct Study {
     mode: Mode,
     bands: [Band; 4],
     worst: (i32, usize, usize, usize),
     peak_acc: u64,
     terms: [[u64; 6]; 5],
+    trace: Option<PromptTrace>,
 }
 
 impl Study {
@@ -35,6 +78,7 @@ impl Study {
             worst: (0, 0, 0, 0),
             peak_acc: 0,
             terms: [[0; 6]; 5],
+            trace: None,
         }
     }
 
@@ -47,6 +91,24 @@ impl Study {
         head: usize,
     ) -> Option<Vec<u16>> {
         let pos = scores.len() - 1;
+        if let Some(trace) = &mut self.trace
+            && matches!(self.mode, Mode::Nearest)
+        {
+            for score in scores {
+                trace.digest.update(score.to_le_bytes());
+            }
+            trace.digest.update(nearest);
+            if scores.len() > 1 {
+                trace.multi_key += 1;
+                let range = scores
+                    .iter()
+                    .max()
+                    .unwrap()
+                    .abs_diff(*scores.iter().min().unwrap());
+                trace.near_flat += usize::from(range <= 1);
+                trace.sharp[head] += usize::from(nearest.iter().any(|&p| p >= 230));
+            }
+        }
         let error = nearest.iter().map(|&p| i32::from(p)).sum::<i32>() - 255;
         let band = &mut self.bands[pos / 64];
         if band.rows == 0 {
@@ -99,6 +161,13 @@ impl Study {
         if !matches!(self.mode, Mode::Nearest) {
             return;
         }
+        if let Some(trace) = &mut self.trace {
+            if mantissa == 0 {
+                trace.zero_value_mantissas += 1;
+            } else {
+                trace.value_exponents[usize::from(exponent)] += 1;
+            }
+        }
         let class = if p == 0 {
             0
         } else if mantissa == 0 {
@@ -118,6 +187,20 @@ impl Study {
     pub(crate) fn observe_acc(&mut self, acc: &[i64; 8]) {
         for value in acc {
             self.peak_acc = self.peak_acc.max(value.unsigned_abs());
+        }
+    }
+
+    pub(crate) fn layer_receipt(&mut self, mix: &[i16; 64], residual: &[i16], clips: [usize; 2]) {
+        if let Some(trace) = &mut self.trace {
+            trace.mixes.push(*mix);
+            if matches!(self.mode, Mode::Nearest) {
+                for value in mix.iter().chain(residual) {
+                    trace.digest.update(value.to_le_bytes());
+                }
+                for count in clips {
+                    trace.digest.update((count as u64).to_le_bytes());
+                }
+            }
         }
     }
 }
@@ -202,10 +285,18 @@ fn held_out(
 }
 
 const FACT_DISTANCES: [usize; 3] = [0, 10, 20];
+const GAME_CLUES: &str = include_str!("../../../test/dialogue/attention-clues.tsv");
 
-fn fact_prompt(tok: &Tokenizer, prompt: &str, filler: &str) -> Result<Vec<usize>, String> {
+fn fact_prompt(
+    tok: &Tokenizer,
+    prompt: &str,
+    before: usize,
+    after: usize,
+) -> Result<Vec<usize>, String> {
     let (fact, question) = prompt.rsplit_once(". ").ok_or("missing fact boundary")?;
-    Ok(tok.encode(&format!("{fact}.{filler} {question}"), true, false))
+    let prefix = "The room was quiet. ".repeat(before);
+    let gap = " The room was quiet.".repeat(after);
+    Ok(tok.encode(&format!("{prefix}{fact}.{gap} {question}"), true, false))
 }
 
 /// Compare both sides of the public dialogue pairs after identical intervening
@@ -217,13 +308,16 @@ fn fact_retention(tables: &Path, tok: &Tokenizer) -> Result<String, String> {
     );
     for mode in [Mode::Nearest, Mode::Apportioned, Mode::Wide] {
         let mut study = Study::new(mode);
-        for repeats in FACT_DISTANCES {
-            let filler = " The room was quiet.".repeat(repeats);
+        let generic =
+            FACT_DISTANCES.map(|after| ("dialogue", crate::console_bench::CASES, 0, after));
+        let placements = [(0, 0), (0, 18), (9, 9), (18, 0)]
+            .map(|(before, after)| ("game clues", GAME_CLUES, before, after));
+        for (family, cases, before, after) in generic.into_iter().chain(placements) {
             let mut pairs = 0;
             let mut sides = 0;
             let mut lengths = Vec::new();
             let mut margins = Vec::new();
-            for row in crate::console_bench::CASES.lines() {
+            for row in cases.lines() {
                 let cols: Vec<_> = row.split('\t').collect();
                 let [case, first, second, a, b] = cols.as_slice() else {
                     return Err("invalid dialogue fixture".into());
@@ -231,14 +325,14 @@ fn fact_retention(tables: &Path, tok: &Tokenizer) -> Result<String, String> {
                 let replies = [tok.encode(a, false, true), tok.encode(b, false, true)];
                 let mut matched = 0;
                 for (side, prompt) in [first, second].into_iter().enumerate() {
-                    let ids = fact_prompt(tok, prompt, &filler)?;
+                    let ids = fact_prompt(tok, prompt, before, after)?;
                     if ids.is_empty()
                         || replies
                             .iter()
                             .any(|r| r.is_empty() || ids.len() + r.len() - 1 > 256)
                     {
                         return Err(format!(
-                            "fact study exceeds the stock context in {case} after {repeats} filler sentences"
+                            "fact study exceeds the stock context in {case} with filler placement {before}/{after}"
                         ));
                     }
                     lengths.push(ids.len());
@@ -268,7 +362,8 @@ fn fact_retention(tables: &Path, tok: &Tokenizer) -> Result<String, String> {
                 sides += matched;
             }
             let (min, max) = (lengths.iter().min().unwrap(), lengths.iter().max().unwrap());
-            write!(out, "\n{mode:?}, {repeats} filler sentences, {min}..{max} prompt positions: {pairs}/4 pairs, {sides}/8 facts. {}", margins.join(", ")).unwrap();
+            let count = cases.lines().count();
+            write!(out, "\n{mode:?}, {family}, filler before/after {before}/{after}, {min}..{max} prompt positions: {pairs}/{count} pairs, {sides}/{} facts. {}", count * 2, margins.join(", ")).unwrap();
         }
     }
     Ok(out)
@@ -327,9 +422,11 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     let mut out = format!(
         "Host checkpoint study, float-greedy continuation after {prompt:?}. All three arithmetic modes receive the same 256 input IDs."
     );
+    let mut stock_mixes = Vec::new();
     for mode in [Mode::Nearest, Mode::Apportioned, Mode::Wide] {
         let mut model = IntTransformer::load(temp.path())?;
         let mut study = Study::new(mode);
+        study.trace = Some(PromptTrace::default());
         let mut float_agree = 0;
         let mut ids = Vec::new();
         let mut max_logit_drift = 0;
@@ -354,6 +451,24 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
             stock_agree += usize::from(model.sample_next(scores, 1, 16, 0, &[], false).0 == id);
         }
         write!(out,"\n{mode:?}: float top-1 {float_agree}/256, stock top-1 {stock_agree}/256, max logit drift {max_logit_drift} Q9, residual saturations {}, other saturations {}, peak absolute AV accumulator {}, instrumented host {millis} ms.",model.residual_sat,model.other_sat,study.peak_acc).unwrap();
+        let mut trace = study.trace.take().unwrap();
+        if trace.mixes.len() != 256 * 5 {
+            return Err("expected five layer mixes at each prompt position".into());
+        }
+        if matches!(mode, Mode::Nearest) {
+            for id in &ids {
+                trace.digest.update((*id as u16).to_le_bytes());
+            }
+            let mut digest = String::with_capacity(64);
+            for byte in trace.digest.finalize() {
+                write!(digest, "{byte:02x}").unwrap();
+            }
+            write!(out, "\nNearest score/probability/mix/residual/clamp/token SHA256 {digest}. Among {} multi-key rows, {} had Q6 score range at most one and {} had a probability of at least 230/255 (by head: {:?}).", trace.multi_key, trace.near_flat, trace.sharp.iter().sum::<usize>(), trace.sharp).unwrap();
+            write!(out, "\nVisited V exponents 0..31 for nonzero mantissas: {:?}; zero mantissa visits {}.", trace.value_exponents, trace.zero_value_mantissas).unwrap();
+            stock_mixes = trace.mixes;
+        } else {
+            write!(out, "\n{}", mix_drift(&stock_mixes, &trace.mixes)?).unwrap();
+        }
         if matches!(mode, Mode::Nearest) {
             writeln!(out,"\nAV terms by layer (zero probability, zero mantissa, gap >=16, gap 9..15, other rounded zero, live):").unwrap();
             for (layer, classes) in study.terms.iter().enumerate() {
@@ -376,6 +491,33 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lane_drift_keeps_signed_extremes_and_head_coordinates() {
+        let mut reference = [[0i16; 64]; 10];
+        let mut observed = reference;
+        reference[9][63] = i16::MIN;
+        observed[9][63] = i16::MAX;
+        let report = mix_drift(&reference, &observed).unwrap();
+        assert!(report.contains("changed 1/640"), "{report}");
+        assert!(report.contains("largest 65535 at (position, layer, head, lane) (1, 4, 7, 7)"));
+        assert!(mix_drift(&reference, &observed[..5]).is_err());
+    }
+
+    #[test]
+    fn checkpoint_prompt_keeps_the_lineage_receipt() {
+        let repo = crate::rombuild::repo_root_from_manifest();
+        if !repo.join("models/stories260K.bin").is_file()
+            || !repo.join("models/tok512.bin").is_file()
+        {
+            return;
+        }
+        let report = run(&repo, &[]).unwrap();
+        assert!(
+            report.contains("942f758038d01f9dd16c4dac3afe9a008a161fe74e25b3e110657327be7a7d27")
+        );
+    }
+
     #[test]
     fn paired_prompts_and_scored_replies_fit_the_stock_context() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models/tok512.bin");
@@ -383,13 +525,14 @@ mod tests {
             return;
         }
         let tok = Tokenizer::load(&path).unwrap();
-        for repeats in FACT_DISTANCES {
-            let filler = " The room was quiet.".repeat(repeats);
-            for row in crate::console_bench::CASES.lines() {
+        let dialogue = FACT_DISTANCES.map(|n| (crate::console_bench::CASES, 0, n));
+        let clues = [(0, 0), (0, 18), (9, 9), (18, 0)].map(|(a, b)| (GAME_CLUES, a, b));
+        for (cases, before, after) in dialogue.into_iter().chain(clues) {
+            for row in cases.lines() {
                 let cols: Vec<_> = row.split('\t').collect();
                 for prompt in &cols[1..3] {
-                    let ids = fact_prompt(&tok, prompt, &filler).unwrap();
-                    if repeats == 0 {
+                    let ids = fact_prompt(&tok, prompt, before, after).unwrap();
+                    if before + after == 0 {
                         assert_eq!(ids, tok.encode(prompt, true, false));
                     }
                     for reply in &cols[3..5] {
