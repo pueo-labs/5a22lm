@@ -136,6 +136,23 @@ Picture Letters also learns a lighting choice directly from text. A separate 64-
 
 The same study measures how much the shape changes when only the caption's light changes. It compares six paired prompts, 1152 cell pairs in total. The original full-caption decoder preserved 1001 ink indices. Its foreground intersection covered 402 of the 478 cells marked in either version. Training with the same drawings under four additional lighting phrases preserved 1051 indices and increased foreground overlap to 328/374. That candidate also lost detail on two familiar subjects: per-ink recall fell from 0.824 to 0.388 for the fir and from 0.842 to 0.402 for the whale. The cartridge keeps the original shape weights and supplies the subject prefix to them when a caption ends in “at dawn”, “at dusk”, “in sunlight”, “in moonlight”, “in amber light” or “in blue light”. The learned palette selector still reads every byte. This preserved all 1152 paired ink indices and all 390 foreground cells in the six comparisons. For example, changing “a bell at dawn” to “a bell at dusk” changes the inks and keeps the bell in place. This suffix convention is authored. Other phrasing still passes through the full shape decoder. Reproduce all three comparisons with `picture-study`.
 
+### Train a picture cartridge from your own prints
+
+Draw two or more subjects you want the player to be able to ask for. The example file contains a harbor lantern and a signal pennant. Each record starts with a line of captions separated by `|`, followed by twelve rows of sixteen cells. Choose from `.o+#` in order from paper to the darkest ink. Leave a blank line between records. The fitter reads up to 64 KiB and 256 caption samples. Each caption can use up to 64 UTF-8 bytes. [Editable training set](../test/painter/wharf.txt)
+
+```sh
+"$cli" build --target picture --prints test/painter/wharf.txt \
+  --prompt "lamp at the wharf" --out build/wharf-letters.sfc
+"$cli" console-bench --suite picture --prints test/painter/wharf.txt \
+  --prompt "lamp at the wharf" --core "$core"
+```
+
+The build fits the signed cell classifiers on your computer and packs the distinct rows into the cartridge. The row index has one byte, allowing up to 256 distinct rows. The 65816 uses those weights for both the opening caption and the player's edits. The corpus digest covers the exact input bytes. Changing from LF to CRLF preserves the learned weights but changes the corpus digest.
+
+![The wharf training cartridge renders a copper lantern on cream paper](screens/wharf-lantern.png)
+
+The wharf model reproduced every cell for all six training captions. The Snes9x screenshot shows `lamp at the wharf` on ROM `6840f16c5f2085b4c1e1ebc68591f774d574b52176f7ff4f6f33bba731f3becc`. Compare a new subject or paraphrase with the intended drawing before drawing conclusions about recognition. The earlier held-out study still uses only the original four training prints.
+
 ### Two subjects on one postcard
 
 Enter `a sailboat and a pine tree at dusk`. The first interior “ and ” divides the subject text into two prompts. The 65816 runs the same 16 learned shape rows on each, takes the central eight columns from each 16 by 12 print, and places them side by side. The lighting head still sees the whole caption. Changing the subject order reverses the panels. The panel arrangement is an authored composition rule. Both subject drawings come from model inference. The extra picture workspace is 192 WRAM bytes. Cartridge size, weights and battery format stay the same.

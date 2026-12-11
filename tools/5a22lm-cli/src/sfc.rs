@@ -92,8 +92,12 @@ pub fn sha256_bytes(data: &[u8]) -> [u8; 32] {
 }
 
 pub fn sha256_hex(data: &[u8]) -> String {
+    format_sha256(&sha256_bytes(data))
+}
+
+pub(crate) fn format_sha256(bytes: &[u8; 32]) -> String {
     let mut out = String::with_capacity(64);
-    for b in sha256_bytes(data) {
+    for b in bytes {
         write!(&mut out, "{b:02x}").unwrap();
     }
     out

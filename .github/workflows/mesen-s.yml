@@ -69,6 +69,7 @@ jobs:
           cli=tools/5a22lm-cli/target/release/5a22lm-cli
           "$cli" museum-check --core "$core"
           "$cli" console-bench --suite picture --prompt "A PINE TREE AND A SAILBOAT at dusk" --core "$core"
+          "$cli" console-bench --suite picture --prints test/painter/wharf.txt --prompt "lamp at the wharf" --core "$core"
           "$cli" console-bench --suite stage --core "$core"
           "$cli" console-bench --suite comet --core "$core"
           "$cli" console-bench --suite comet --fixture-model --core "$core"

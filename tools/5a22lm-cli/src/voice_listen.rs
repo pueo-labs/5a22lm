@@ -1,6 +1,7 @@
 //! A timing comparison restricted to contexts the Japanese cartridge speaks.
-use super::{Path, TICK, flag_path, median, sfc, visit};
+use super::{Path, TICK, flag_path, median, visit};
 use crate::voice::timing;
+use sha2::{Digest, Sha256};
 
 fn context(phone: &str, next: &str) -> Option<usize> {
     match (phone, next) {
@@ -14,14 +15,14 @@ fn context(phone: &str, next: &str) -> Option<usize> {
 
 fn fit(path: &Path) -> Result<([u8; 8], String), String> {
     let mut hist = [[0u32; 256]; 4];
-    let mut train = Vec::new();
+    let mut train = Sha256::new();
     visit(path, true, |name, next, duration| {
         if let Some(id) = context(name, next) {
             let tick =
                 ((u64::from(duration) + u64::from(TICK) / 2) / u64::from(TICK)).clamp(1, 255);
             hist[id][tick as usize] += 1;
-            train.push(id as u8);
-            train.extend(duration.to_le_bytes());
+            train.update([id as u8]);
+            train.update(duration.to_le_bytes());
         }
         Ok(())
     })?;
@@ -40,12 +41,12 @@ fn fit(path: &Path) -> Result<([u8; 8], String), String> {
     table[4..].copy_from_slice(&edge);
     let mut ntest = [0u32; 4];
     let mut errors = [0u64; 4];
-    let mut held = Vec::new();
+    let mut held = Sha256::new();
     visit(path, false, |name, next, duration| {
         if let Some(id) = context(name, next) {
             ntest[id] += 1;
-            held.push(id as u8);
-            held.extend(duration.to_le_bytes());
+            held.update([id as u8]);
+            held.update(duration.to_le_bytes());
             // A fixed, unfitted 1.5x rule provides a phrase-aware baseline.
             let authored = if id == 3 {
                 (u32::from(phone[id]) * 3).div_ceil(2).min(255) as u8
@@ -74,8 +75,8 @@ fn fit(path: &Path) -> Result<([u8; 8], String), String> {
             e[1],
             e[2],
             e[3],
-            sfc::sha256_hex(&train),
-            sfc::sha256_hex(&held)
+            crate::sfc::format_sha256(&train.finalize().into()),
+            crate::sfc::format_sha256(&held.finalize().into())
         ),
     ))
 }

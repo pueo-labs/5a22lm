@@ -77,12 +77,19 @@ fn fit_lighting() -> [i8; 64] {
     row
 }
 
-fn fit(augment: bool) -> Result<Vec<i8>, String> {
+fn fit(prints: &str, augment: bool) -> Result<Vec<i8>, String> {
     let mut samples = Vec::new();
-    for print in PRINTS.trim().split("\n\n") {
+    let normalized = prints.replace("\r\n", "\n");
+    for print in normalized.trim_end().split("\n\n") {
         let (captions, raster) = print.split_once('\n').ok_or("missing raster")?;
         let cells = parse_grid(raster)?;
         for prompt in captions.split('|') {
+            if prompt.trim().is_empty() || prompt.len() > 64 || prompt.chars().any(char::is_control) {
+                return Err("training captions need 1 to 64 UTF-8 bytes without control characters".into());
+            }
+            if samples.len() >= 256 {
+                return Err("picture trainer supports at most 256 caption samples".into());
+            }
             samples.push((features(prompt), cells.clone()));
             if augment {
                 for light in ["at dawn", "at dusk", "in sunlight", "in moonlight"] {
@@ -214,8 +221,17 @@ fn image(repo: &Path, prompt: &str, weights: &[i8]) -> Result<Vec<u8>, String> {
 
 pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, String> {
     let prompt = flag_value(args, "--prompt").unwrap_or_else(|| "a little sailboat".into());
-    let weights = fit(false)?;
+    let custom = if args.iter().any(|s| s == "--prints") {
+        let path = flag_path(args, "--prints").ok_or("--prints needs a training file")?;
+        let bytes = sfc::read_capped(&path, 64 * 1024)?;
+        Some(String::from_utf8(bytes).map_err(|_| "picture training file must be UTF-8")?)
+    } else {
+        None
+    };
+    let prints = custom.as_deref().unwrap_or(PRINTS);
+    let weights = fit(prints, false)?;
     let rom = image(repo, &prompt, &weights)?;
+    let training = sfc::sha256_hex(prints.as_bytes());
     if !bench {
         let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/picture.sfc"));
         if out.extension().and_then(|s| s.to_str()) != Some("sfc") {
@@ -225,7 +241,7 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
             rombuild::publish_file(&out, &rom, args.iter().any(|s| s == "--force"))?;
         }
         return Ok(format!(
-            "{} picture ROM {}",
+            "{} picture ROM {}, training SHA-256 {training}",
             out.display(),
             sfc::sha256_hex(&rom)
         ));
@@ -270,7 +286,7 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
         scene_tiles::publish_capture(&frame, &path)?;
     }
     Ok(format!(
-        "{}: {:?}, 192 predicted cells and all 57344 displayed pixels matched; three-card gallery, cold boot and interrupted-save recovery passed; ROM {}; cell SHA-256 {}",
+        "{}: {:?}, 192 predicted cells and all 57344 displayed pixels matched; training SHA-256 {training}; three-card gallery, cold boot and interrupted-save recovery passed; ROM {}; cell SHA-256 {}",
         core.display(),
         prompt,
         sfc::sha256_hex(&rom),
@@ -363,7 +379,7 @@ fn parse_grid(text: &str) -> Result<Vec<u8>, String> {
 
 pub(crate) fn study() -> Result<String, String> {
     use std::fmt::Write;
-    let trained = fit(false)?;
+    let trained = fit(PRINTS, false)?;
     let mut library = Vec::new();
     let mut originals = Vec::new();
     for record in PRINTS.trim().split("\n\n") {
@@ -407,7 +423,7 @@ pub(crate) fn study() -> Result<String, String> {
         let (caption, grid) = record.split_once('\n').ok_or("missing unseen scene")?;
         cases.push(("unseen", caption, parse_grid(grid)?));
     }
-    let augmented = fit(true)?;
+    let augmented = fit(PRINTS, true)?;
     for (group, caption, target) in cases {
         // Strong cheap control: retrieve an original print by cosine similarity
         // of the same hashed text features. Earlier training examples break ties.
@@ -510,6 +526,24 @@ pub(crate) fn study() -> Result<String, String> {
 mod tests {
     use super::*;
     #[test]
+    fn a_maker_can_train_two_new_prints_for_the_same_decoder() {
+        let prints = include_str!("../../../test/painter/wharf.txt");
+        let weights = fit(prints, false).unwrap();
+        assert_eq!(weights, fit(&prints.replace('\n', "\r\n"), false).unwrap());
+        for record in prints.trim_end().split("\n\n") {
+            let (captions, grid) = record.split_once('\n').unwrap();
+            let expected = parse_grid(grid).unwrap();
+            for prompt in captions.split('|') {
+                assert_eq!(decode(&weights, prompt), expected, "{prompt}");
+            }
+        }
+        let grid = prints.split_once('\n').unwrap().1.split("\n\n").next().unwrap();
+        for captions in [String::new(), "lamp|".into(), "x".repeat(65), "a|".repeat(257)] {
+            assert!(fit(&format!("{captions}\n{grid}"), false).is_err());
+        }
+    }
+
+    #[test]
     fn only_terminal_lighting_phrases_leave_the_shape_input() {
         for suffix in LIGHT_SUFFIXES {
             assert_eq!(
@@ -546,7 +580,7 @@ mod tests {
 
     #[test]
     fn composition_reverses_distinct_panels_and_preserves_single_subjects() {
-        let w = fit(false).unwrap();
+        let w = fit(PRINTS, false).unwrap();
         let ab = postcard(&w, "a sailboat and a pine tree at dusk");
         let ba = postcard(&w, "A PINE TREE AND A SAILBOAT at dawn");
         assert_ne!(ab, ba);
@@ -561,7 +595,7 @@ mod tests {
 
     #[test]
     fn fits_original_prints_and_uses_prompt_content() {
-        let weights = fit(false).unwrap();
+        let weights = fit(PRINTS, false).unwrap();
         let mut correct = 0;
         let mut total = 0;
         for print in PRINTS.trim().split("\n\n") {

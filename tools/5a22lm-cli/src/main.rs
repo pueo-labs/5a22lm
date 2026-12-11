@@ -589,7 +589,7 @@ VERBS:
             past 2 MiB is rejected. A text symlink is rejected and not followed.
             A text fifo is rejected and not opened.
   build     --target terminal [--count 6..256] [--fastrom] [--dry] [--out <file.sfc>] [--force] [--dry-run]
-  build     --target picture --prompt <text> [--out <file.sfc>] [--force]
+  build     --target picture --prompt <text> [--prints <training.txt>] [--out <file.sfc>] [--force]
   build     --target vanishing-act [--volunteer learned|attentive|distracted] [--out <file.sfc>] [--force]
   build     --target action-desk|good-measure|museum|notice-board|signal-voice|station-sound|voice-workshop [--out <file.sfc>] [--force] [--dry-run]
   build     --target comet-dispatch [--model-on] [--out <file.sfc>] [--force] [--dry-run]
@@ -643,7 +643,7 @@ VERBS:
   tokenize --text <prompt> [--tokenizer <path>] [--no-bos] [--eos] [--emu] [--json]
   sequence --cache-traffic [--paired-placement [--emu]] [--cutoffs both|probability|gap|neither] [--json]
             Compare packed cache reads and full layer outputs at positions 1, 50 and 255.
-  sequence [--dry] [--mapping slow|fast] [--scene-prefix cold|dma] [--prompt <text> | --live-pad | --cancel-pad] [--count 2..256] [--model <path>] [--tokenizer <path>] [--emu] [--json]
+  sequence [--dry] [--mapping slow|fast] [--scene-prefix cold|dma] [--prompt <text> | --live-pad | --cancel-pad | --starter-pad] [--count 2..256] [--model <path>] [--tokenizer <path>] [--emu] [--json]
             Generate greedy tokens and compare the resident cache. --live-pad verifies two
             real controller sequences with the on-cartridge tokenizer (6 to 256 positions).
   snes9x-check --core <libretro.so> [--json]

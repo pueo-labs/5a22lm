@@ -6,6 +6,9 @@
     .i8
     stz a:CUR_R
     stz a:CUR_C
+.ifndef ACTION_PANEL
+    stz a:STARTER_OFFSET
+.endif
     lda a:$1f70
     sta a:PLEN
     tax
@@ -39,6 +42,9 @@
     bne @label
     jsr draw_prompt
     jsr draw_keys
+.ifndef ACTION_PANEL
+    jsr draw_starter_panel
+.endif
     jsr program_ppu
     lda #1
     sta NMITIMEN
@@ -73,7 +79,13 @@
     jmp @submit
 @editing:
     bit #$8000
+.ifdef ACTION_PANEL
     bne @erase
+.else
+    beq :+
+    jmp @erase
+:
+.endif
     bit #$0080
     bne @type
     bit #$0100
@@ -84,8 +96,55 @@
     bne @down
     bit #$0800
     bne @up
+.ifndef ACTION_PANEL
+    bit #$0020
+    bne @previous_card
+    bit #$0010
+    bne @next_card
+    bit #$4000
+    bne @use_card
+.endif
     jmp @idle
+.ifndef ACTION_PANEL
+@previous_card:
+    sep #$20
+    .a8
+    lda a:STARTER_OFFSET
+    bne :+
+    lda #9
+:
+    sec
+    sbc #3
+    bra @select_card
+@next_card:
+    sep #$20
+    .a8
+    lda a:STARTER_OFFSET
+    clc
+    adc #3
+    cmp #9
+    bne @select_card
+    lda #0
+@select_card:
+    sta a:STARTER_OFFSET
+    bra @paint
+@use_card:
+    sep #$20
+    .a8
+    ldx a:STARTER_OFFSET
+    ldy #0
+@copy_card:
+    lda starter_letters,x
+    sta a:PROMPT,y
+    inx
+    iny
+    cpy #3
+    bne @copy_card
+    sty a:PLEN
+    bra @paint
+.endif
 @up:
+    .a16
     lda #3
     bra @apply
 @right:
@@ -120,6 +179,9 @@
     stz a:MAP+198
     jsr draw_prompt
     jsr draw_keys
+.ifndef ACTION_PANEL
+    jsr draw_starter_name
+.endif
     ; The composer has finished. Transfer its stable 2 KiB map at VBlank.
     sep #$30
     .a8
@@ -186,3 +248,71 @@ writing_hint: .byte 0,19,3,15,18,9,14,7,0,0,2,0,5,4,9,20
 writing_hint: .byte 0,23,18,9,20,9,14,7,0,0,2,0,5,4,9,20
 .endif
 .res 16,0
+
+
+.ifndef ACTION_PANEL
+; One byte of editor-only work. The stored draft and its five-token ABI
+; stay independent of the highlighted seed.
+STARTER_OFFSET = $0548
+starter_letters: .byte 6,15,7, 15,23,12, 11,5,25
+starter_title: .byte 19,20,1,18,20,5,18
+starter_title_end:
+starter_help: .byte 12,0,18,0,2,18,15,23,19,5,0,0,0,25,0,21,19,5
+starter_help_end:
+
+.proc draw_starter_panel
+    sep #$30
+    .a8
+    .i8
+    lda #13
+    sta a:ROW
+    lda #1
+    sta a:COL
+    ldy #0
+@title:
+    phy
+    lda starter_title,y
+    jsr put_tile
+    ply
+    iny
+    cpy #starter_title_end-starter_title
+    bne @title
+    lda #15
+    sta a:ROW
+    lda #1
+    sta a:COL
+    ldy #0
+@help:
+    phy
+    lda starter_help,y
+    jsr put_tile
+    ply
+    iny
+    cpy #starter_help_end-starter_help
+    bne @help
+    jmp draw_starter_name
+.endproc
+
+.proc draw_starter_name
+    sep #$30
+    .a8
+    .i8
+    lda #13
+    sta a:ROW
+    lda #11
+    sta a:COL
+    ldy a:STARTER_OFFSET
+    ldx #3
+@letter:
+    phx
+    phy
+    lda starter_letters,y
+    jsr put_tile
+    ply
+    plx
+    iny
+    dex
+    bne @letter
+    rts
+.endproc
+.endif

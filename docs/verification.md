@@ -489,7 +489,17 @@ Run `sequence --live-pad --count 6 --mapping fast` with the pinned model and bot
 
 ![Terminal cache inspector showing six positions in each of five layers](screens/terminal-inspector.png)
 
-This Mesen-S capture follows cancellation, replacement of AS with AQ, a completed six-position FastROM turn and one Y press. Both Mesen-S and Snes9x matched the integer reference and the returned draft for ROM `c8b018075f1a087087ee66abce30cd8bb6003fcacbb7f054cc3fb5e7b382001b`. To reproduce the image, set `A22LM_SHOT_DIR` to a fresh directory and run `sequence --cancel-pad --count 6 --mapping fast`. The replay saves the native 256 by 224 frame after checking the navigation.
+This Mesen-S capture follows cancellation, replacement of AS with AQ, a completed six-position FastROM turn and one Y press. Both Mesen-S and Snes9x matched the integer reference and the returned draft for ROM `6f46748bfe40fc51a653169d74ce8810f426805847f00069d834b57aeeac567d`. To reproduce the image, set `A22LM_SHOT_DIR` to a fresh directory and run `sequence --cancel-pad --count 6 --mapping fast`. The replay saves the native 256 by 224 frame after checking the navigation.
+
+### Terminal starter prompts
+
+The terminal opens with an empty draft and FOG selected. L and R cycle through FOG, OWL and KEY in either direction. Browsing preserves the draft. Y copies the displayed seed, B erases a letter, A types the selected key and Start submits. Each starter uses the ordinary three-letter draft and the cartridge's 512-piece tokenizer. The Action Desk retains its own editor controls.
+
+![Terminal editor with FOG in the draft and OWL selected](screens/terminal-starters.png)
+
+Run `sequence --starter-pad --mapping fast` with the pinned checkpoint. The controller replay submits each seed, checks its token IDs and compares all five layers, the cache, 512 logits, first decoded piece and completed transcript with the host integer reference. Separate frame checks hold each shoulder, wrap in both directions, browse OWL while retaining FOG, and edit KEY to KEQ with B and A. The image shows frame 40 of that browsing script on Mesen-S. To reproduce it, point `A22LM_SHOT_DIR` at a fresh directory before running the command.
+
+On the six-position stock FastROM, Start was supplied on zero-based input frame 65. Both emulator lineages matched T1/T2. FOG first showed "l" on field 2544, OWL showed "ily" on field 2017 and KEY showed "e" on field 2544. The same replay with `--mapping slow` matched T1/T2 on both cores and showed the first pieces on fields 3038, 2405 and 3037, respectively. Both mappings completed the short continuations "lu", "ily and B" and "ear".
 
 ### Kit cancellation and prompt banks
 

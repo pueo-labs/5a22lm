@@ -1763,9 +1763,19 @@ pub(crate) fn build_terminal(repo: &Path, args: &[String]) -> Result<String, Str
 #[path = "packed_attention.rs"]
 mod packed_attention;
 
+#[path = "terminal_starters.rs"]
+mod terminal_starters;
+
 pub fn sequence(repo: &Path, args: &[String]) -> Result<String, String> {
     if args.iter().any(|s| s == "--cache-traffic") {
         return packed_attention::run(repo, args);
+    }
+    if args.iter().any(|s| s == "--starter-pad") {
+        let mut receipts = Vec::new();
+        for route in terminal_starters::ROUTES {
+            receipts.push(sequence_case(repo, args, Some(route))?);
+        }
+        return Ok(receipts.join("\n"));
     }
     if args.iter().any(|s| s == "--cancel-pad") {
         return sequence_case(repo, args, Some(("AQ", cancel_buttons, 250)));
@@ -1962,6 +1972,9 @@ fn sequence_case(
             for &(name, path) in emu::CORES {
                 if !Path::new(path).is_file() || (live && name == "bsnes") {
                     continue;
+                }
+                if replay.is_some_and(|(text, _, _)| text == "FOG") && args.iter().any(|s| s == "--starter-pad") {
+                    terminal_starters::preview(Path::new(path), &rom, true)?;
                 }
                 let run = if let Some((draft, buttons, _)) = replay {
                     emu::inspected_turn(Path::new(path), &rom, count, draft, buttons)?
@@ -2256,6 +2269,8 @@ pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, Str
     let actions=legal.map(|id|vec![400,id,17,7,399,300]);
     let desk=forward_image(repo,scratch.path(),&pack,true,&legal,ForwardMode::ActionDesk{tokenizer:&tok,actions:&actions})?;
     sfc::preflight(&desk)?;
+    terminal_starters::preview(core, &rom, false)?;
+    terminal_starters::check_desk(core, &desk)?;
     let accepted=emu::drive(core,&desk,None,3040,false,Some(accept_as))?;
     let frame=accepted.frame.as_ref().ok_or("missing synthetic action receipt")?;
     for (row,line) in [(4,"AS"),(7,"FIRST TOKEN"),(10,"SEE"),(13,"ON"),(15,"ACCEPTED    B  EDIT")] { emu::terminal_text_row(frame,row,line)?; }
