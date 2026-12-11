@@ -4,6 +4,9 @@
 .p816
 .smart
 .include "hw.inc"
+.ifdef WIDE_DRAFT
+.include "terminal_layout.inc"
+.endif
 .if .defined(MUSEUM_LIVE) .or .defined(COMET_LIVE) .or .defined(NOTICE_LIVE)
 SCENE_LIVE = 1
 .endif
@@ -656,7 +659,11 @@ phase:
 .elseif .defined(SCENE_LIVE)
                 lda f:$7e3540,x
 .elseif .defined(TERMINAL_INPUT)
+.ifdef WIDE_DRAFT
+                lda f:DRAFT_IDS,x
+.else
                 lda a:$1f76,x
+.endif
 .else
                 lda seq_prompt_ids,x
 .endif

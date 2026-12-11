@@ -26,6 +26,17 @@ The receipt identifies the ROM, emulator core, buttons and frame numbers. Pass a
 
 A caption mismatch after a source edit gives the first differing pixel. Check the expected caption against the intended story beat. If assembly fails, check that both ca65 and ld65 are installed; a linker segment overflow means code and assets exceeded the bank map. Each receipt directory must be fresh. The maker writes the bundle in a private sibling directory, then publishes the complete directory in one rename. On Linux and macOS, an interruption before publication leaves the requested output name free for retry. On hosts that reserve the output name with an empty directory, choose a fresh name if that reservation survives an interruption. A process killed during staging can leave an `a22lm-maker-receipt-*` directory. Retries use a new staging directory and leave earlier files alone. An incomplete output from an older CLI can be preserved by choosing a fresh output name. For a second emulator, repeat the command with its core and a new receipt directory.
 
+## Run your edited scene with the stock transformer
+
+The scaffold includes the native rumor backend. The release tool uses your project for both editions of the scene and a local runtime checkout for the packed transformer. From outside the checkout, name its path explicitly. Stage the checkpoint and tokenizer in its `models/` directory. A source-only trial can use `--fixture-model` in place of `--model-on`.
+
+```sh
+"$CLI" game-maker verify --project my-village --core "$CORE" \
+  --repo-root /path/to/tokens4snes --model-on --out live-replay
+```
+
+Open `live-replay/notice-live.sfc` and `live-replay/rumor.png`. The bundle also contains the 32 KiB authored cartridge. The 512 KiB FastROM edition uses your edited postings and the same clue rules. Try changing the missing-kettle caption in both the assembly and the independent text expectations to `MIRA NEEDS HER COPPER KETTLE`. Cancelling a rumor with B and opening the posting again with A must show that new line. The verifier checks that exact recovery on the live image. It also checks the authored ending without inference, both model outputs against Rust, late cancellation after one word, and refusal of a false source. The receipt records the core, both cartridge hashes, the displayed rumor, the selected IDs and completion frames. The fixture uses synthetic weights and fixed diagnostic prompts. The stock edition uses the two original Mira prompts. Editing a caption changes the posting the player reads.
+
 ## Check the Mode 7 schedule
 
 The maker also assembles a separate 32 KiB [register scheduling fixture](../test/notice/mode7.s) and boots it twice on the selected core. The first VBlank installs a Mode 7 identity matrix. At the next VBlank the fixture switches to Mode 1 and uses the shared multiplier for one signed kernel product, -7 times 9. With B released the two intervals record one owner each and the product is -63. Holding B requests a second map update between the operand writes and the result read. The second interval then records both owners and the changed coefficients yield zero. Verification checks the overlap and the arithmetic independently. The receipt gives the fixture ROM digest alongside the Notice Board replay.

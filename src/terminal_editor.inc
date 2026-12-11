@@ -17,6 +17,12 @@
     beq @restored
     dex
     lda a:$1f72,x
+.ifdef WIDE_DRAFT
+    cmp #32
+    bne :+
+    lda #64
+:
+.endif
     sec
     sbc #64
     sta a:PROMPT,x
@@ -87,7 +93,13 @@
 :
 .endif
     bit #$0080
+.ifdef WIDE_DRAFT
+    beq :+
+    jmp @type
+:
+.else
     bne @type
+.endif
     bit #$0100
     bne @right
     bit #$0200
@@ -103,9 +115,25 @@
     bne @next_card
     bit #$4000
     bne @use_card
+.ifdef WIDE_DRAFT
+    bit #$2000
+    bne @space
+.endif
 .endif
     jmp @idle
 .ifndef ACTION_PANEL
+.ifdef WIDE_DRAFT
+@space:
+    sep #$20
+    .a8
+    ldx a:PLEN
+    cpx #DRAFT_CAP
+    bcs :+
+    stz a:PROMPT,x
+    inc a:PLEN
+:
+    jmp @paint
+.endif
 @previous_card:
     sep #$20
     .a8
@@ -174,9 +202,18 @@
 @paint:
     rep #$20
     .a16
+.ifdef WIDE_DRAFT
+    ldx #2*(DRAFT_CAP-1)
+@clear_draft:
+    stz a:MAP+194,x
+    dex
+    dex
+    bpl @clear_draft
+.else
     stz a:MAP+194
     stz a:MAP+196
     stz a:MAP+198
+.endif
     jsr draw_prompt
     jsr draw_keys
 .ifndef ACTION_PANEL
@@ -251,7 +288,7 @@ writing_hint: .byte 0,23,18,9,20,9,14,7,0,0,2,0,5,4,9,20
 
 
 .ifndef ACTION_PANEL
-; One byte of editor-only work. The stored draft and its five-token ABI
+; One byte of editor-only work. The stored draft and its tokenizer IDs
 ; stay independent of the highlighted seed.
 STARTER_OFFSET = $0548
 starter_letters: .byte 6,15,7, 15,23,12, 11,5,25
@@ -259,6 +296,10 @@ starter_title: .byte 19,20,1,18,20,5,18
 starter_title_end:
 starter_help: .byte 12,0,18,0,2,18,15,23,19,5,0,0,0,25,0,21,19,5
 starter_help_end:
+.ifdef WIDE_DRAFT
+space_hint: .byte 19,5,12,5,3,20,0,19,16,1,3,5,0,0,0,5,9,7,8,20,0,3,5,12,12,19
+space_hint_end:
+.endif
 
 .proc draw_starter_panel
     sep #$30
@@ -290,6 +331,21 @@ starter_help_end:
     iny
     cpy #starter_help_end-starter_help
     bne @help
+.ifdef WIDE_DRAFT
+    lda #17
+    sta a:ROW
+    lda #1
+    sta a:COL
+    ldy #0
+@spaces:
+    phy
+    lda space_hint,y
+    jsr put_tile
+    ply
+    iny
+    cpy #space_hint_end-space_hint
+    bne @spaces
+.endif
     jmp draw_starter_name
 .endproc
 

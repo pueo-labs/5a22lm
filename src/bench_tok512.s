@@ -3,6 +3,9 @@
 ; All ids, ranks, counts and offsets are 16-bit. Work RAM holds the live ids.
 .p816
 .smart
+.ifdef WIDE_DRAFT
+.include "terminal_layout.inc"
+.endif
 .segment "CODE"
 .ifdef TERMINAL_INPUT
     jmp reset
@@ -190,7 +193,11 @@ T_BUF   = $0400
     stz a:$0010
     .ifdef TERMINAL_INPUT
         lda a:$1f70
-        cmp #4
+        .ifdef WIDE_DRAFT
+            cmp #DRAFT_CAP+1
+        .else
+            cmp #4
+        .endif
         bcc @valid_keyboard
         jmp @invalid
 @valid_keyboard:
@@ -250,7 +257,11 @@ T_BUF   = $0400
 .ifdef TERMINAL_INPUT
     lda a:T_COUNT
     beq @invalid
+.ifdef WIDE_DRAFT
+    cmp #2*(DRAFT_CAP+2)+1
+.else
     cmp #11
+.endif
     bcs @invalid
     lsr a
     sta a:$1f4e
@@ -259,7 +270,11 @@ T_BUF   = $0400
     dex
     dex
     lda a:T_BUF,x
+.ifdef WIDE_DRAFT
+    sta f:DRAFT_IDS,x
+.else
     sta a:$1f76,x
+.endif
     cpx #0
     bne @copy
     rtl

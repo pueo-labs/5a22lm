@@ -331,15 +331,13 @@ fn verify_posting_graph(core: &Path, rom: &[u8], captions: &[&str]) -> Result<()
     Ok(())
 }
 
-pub(crate) fn verify_image(
-    repo: &Path,
-    core: &Path,
-    captures: &[(u32, &Path)],
-    rom: &[u8],
-) -> Result<String, String> {
+pub(crate) fn caption_source(repo: &Path) -> Result<String, String> {
     let bytes = sfc::read_capped(&repo.join("test/notice/captions.txt"), 256)?;
-    let captions = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
-    let captions: Vec<_> = captions.lines().collect();
+    String::from_utf8(bytes).map_err(|e| e.to_string())
+}
+
+pub(crate) fn captions(source: &str) -> Result<Vec<&str>, String> {
+    let captions: Vec<_> = source.lines().collect();
     if captions.len() != 5
         || captions.iter().any(|s| {
             s.is_empty()
@@ -353,6 +351,17 @@ pub(crate) fn verify_image(
             "expected five captions of 1 to 28 uppercase letters, spaces or periods".into(),
         );
     }
+    Ok(captions)
+}
+
+pub(crate) fn verify_image(
+    repo: &Path,
+    core: &Path,
+    captures: &[(u32, &Path)],
+    rom: &[u8],
+) -> Result<String, String> {
+    let source = caption_source(repo)?;
+    let captions = captions(&source)?;
     let room = Room::paint();
     let prompt = captions[4];
     let [missing, lamp, door] = POSTINGS;

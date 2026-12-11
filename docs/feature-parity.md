@@ -81,7 +81,7 @@ This document lists every feature `ricohlm` has and the SNES counterpart planned
 | 50 | [Agent harness `agent`: constrained logit-guided agent](https://github.com/pueo-labs/ricohlm/blob/main/tools/ricohlm-cli/src/agent.rs) | host lineage chooser in `tools` | 17 to 20 | partial | Action Desk runs bounded model proposals on the cartridge. See #27 for the remaining chooser coverage. |
 | 51 | [Foundry: custom-model utility](https://github.com/pueo-labs/ricohlm/blob/main/tools/ricohlm-cli/src/foundry.rs) | [stock-shaped model maker](model-lab.md#refine-a-stock-shaped-candidate) | 16 | partial | The offline corpus preparer and resumable 64-gain fit run locally. The current trials failed the held-out game-fact gate. Broader student training remains open in #39. |
 | 52 | [Cycle profiler, VBlank budget, lock-free pad queue](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md) | H/V-counter timing and input replays | 21 to 25 | partial | Notice Board and the stage have measured display uploads. The live radio checks the NMI multiplier contract and controller latency. |
-| 53 | [Host language: 100% Rust, crates `flate2` and `sha2`](https://github.com/pueo-labs/ricohlm/blob/main/tools/ricohlm-cli/Cargo.toml) | 100% Rust, same two crates at most | 2 | implemented | The host crate uses Rust with sha2 and flate2. |
+| 53 | [Host language: 100% Rust, crates `flate2` and `sha2`](https://github.com/pueo-labs/ricohlm/blob/main/tools/ricohlm-cli/Cargo.toml) | 100% Rust, same two crates at most | 2 | implemented | The host crate currently depends directly on sha2. [Cargo manifest](../tools/5a22lm-cli/Cargo.toml) |
 
 ## 5. Super games: one SNES counterpart per ricohlm cartridge
 

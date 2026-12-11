@@ -662,7 +662,7 @@ VERBS:
   tokenize --text <prompt> [--tokenizer <path>] [--no-bos] [--eos] [--emu] [--json]
   sequence --cache-traffic [--paired-placement [--emu]] [--cutoffs both|probability|gap|neither] [--json]
             Compare packed cache reads and full layer outputs at positions 1, 50 and 255.
-  sequence [--dry] [--mapping slow|fast] [--scene-prefix cold|dma] [--prompt <text> | --live-pad | --cancel-pad | --starter-pad] [--count 2..256] [--model <path>] [--tokenizer <path>] [--emu] [--json]
+  sequence [--dry] [--mapping slow|fast] [--scene-prefix cold|dma] [--prompt <text> | --live-pad | --cancel-pad | --starter-pad | --phrase-pad] [--count 2..256] [--model <path>] [--tokenizer <path>] [--emu] [--json]
             Generate greedy tokens and compare the resident cache. --live-pad verifies two
             real controller sequences with the on-cartridge tokenizer (6 to 256 positions).
   snes9x-check --core <libretro.so> [--json]
@@ -696,7 +696,7 @@ VERBS:
   tile-spans --setup <clocks> --cell <clocks> --dirty <sorted cells in one row>
   game-maker lineage --source <sibling game directory> --out <new plan file>
   game-maker scaffold --project <new-directory>
-  game-maker verify --project <directory> --core <libretro.so> --out <new-directory>
+  game-maker verify --project <directory> --core <libretro.so> --out <new-directory> [--model-on | --fixture-model] [--repo-root <runtime-checkout>]
   notice-check [--model-on|--fixture-model] --core <libretro.so> [--capture <file.png|file.ppm>] [--json]
             Check the village postings, evidence, ending and original room pixels.
   lifecycle [--core <libretro.so>] [--json]

@@ -68,3 +68,99 @@ pub(super) fn check_desk(core: &Path, desk: &[u8]) -> Result<(), String> {
     }
     Ok(())
 }
+
+const A: u16 = 1 << 8;
+const B: u16 = 1;
+const SELECT: u16 = 1 << 2;
+const START: u16 = 1 << 3;
+const RIGHT: u16 = 1 << 7;
+const LEFT: u16 = 1 << 6;
+const DOWN: u16 = 1 << 5;
+const DRAFT: [u16; 20] = [
+    1 << 1,
+    SELECT,
+    RIGHT,
+    A,
+    DOWN,
+    LEFT,
+    A,
+    RIGHT,
+    RIGHT,
+    RIGHT,
+    RIGHT,
+    RIGHT,
+    RIGHT,
+    RIGHT,
+    RIGHT,
+    A,
+    A,
+    SELECT,
+    A,
+    START,
+];
+const EDIT: [u16; 13] = [
+    B, DOWN, RIGHT, RIGHT, RIGHT, RIGHT, RIGHT, RIGHT, RIGHT, RIGHT, A, 0, START,
+];
+
+fn phrase(frame: u32) -> u16 {
+    if (285..291).contains(&frame) {
+        return B;
+    }
+    let (start, buttons): (u32, &[u16]) = if frame >= 348 {
+        (348, &EDIT)
+    } else {
+        (12, &DRAFT)
+    };
+    let Some(tick) = frame.checked_sub(start) else {
+        return 0;
+    };
+    if tick % 12 < 6 {
+        buttons.get((tick / 12) as usize).copied().unwrap_or(0)
+    } else {
+        0
+    }
+}
+
+pub(super) const PHRASE: KeyboardReplay = ("FOG WALL", phrase, 492);
+
+pub(super) fn check_phrase(core: &Path, rom: &[u8]) -> Result<(), String> {
+    // Replace the restored eight-cell phrase with a starter at the end of this
+    // editor-only route. The separate full turn resubmits the phrase instead.
+    let buttons = |f| {
+        if (484..490).contains(&f) {
+            1 << 1
+        } else {
+            phrase(f)
+        }
+    };
+    emu::drive_pad_checkpoints(
+        core,
+        rom,
+        buttons,
+        &[238, 338, 358, 482, 491],
+        0x25,
+        |run| {
+            let frame = run.frames;
+            let draft = match frame {
+                358 => "FOG WAL",
+                491 => "FOG",
+                _ => "FOG WALL",
+            };
+            let image = run.frame.as_ref().ok_or("missing long editor frame")?;
+            emu::terminal_text_row(image, 3, draft)?;
+            emu::terminal_text_row(image, 17, "SELECT SPACE   EIGHT CELLS")?;
+            if frame == 338
+                && core.file_name() == Some(std::ffi::OsStr::new("mesen-s_libretro.so"))
+                && let Some(dir) = std::env::var_os("A22LM_SHOT_DIR")
+            {
+                let digest = crate::sfc::sha256_hex(rom);
+                let path = Path::new(&dir).join(format!("terminal-phrase-{}.png", &digest[..12]));
+                crate::scene_tiles::publish_capture(&emu::crop_black(image), &path)?;
+            }
+            if usize::from(run.wram_prefix(0x25)?[0x24]) != draft.len() {
+                return Err(format!("editor length differs at field {frame}"));
+            }
+            Ok(())
+        },
+    )
+}

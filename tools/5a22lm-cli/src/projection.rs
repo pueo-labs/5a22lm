@@ -501,6 +501,7 @@ fn assemble(
         args.extend(["-D", "SCORE_PHRASES"]);
     }
     if matches!(startup, Startup::Keyboard(_)) {
+        if positions >= WIDE_DRAFT_POSITIONS { args.extend(["-D", "WIDE_DRAFT"]); }
         args.extend(["-D", "INSPECT_CACHE"]);
     }
     if matches!(startup, Startup::Keyboard(_) | Startup::PadPhrases | Startup::Night(..)) {
@@ -854,12 +855,14 @@ fn forward_image(
         if positions > 16 {
             defines.push("LONG_TERMINAL");
         }
+        let wide = matches!(mode, ForwardMode::Keyboard { .. }) && positions >= WIDE_DRAFT_POSITIONS;
+        if wide { defines.push("WIDE_DRAFT"); }
         let mut pad = crate::padbench::link_screen(repo, &defines)?;
         crate::padbench::install_display_pieces(&mut pad, tok)?;
         if matches!(mode, ForwardMode::ActionDesk { .. }) {
             install_observations(&mut pad, tok)?;
         }
-        let encoder = crate::tokenizer_cart::live_image(repo, tok)?;
+        let encoder = crate::tokenizer_cart::live_image(repo, tok, wide)?;
         for (bank, code) in [(14, pad), (15, encoder)] {
             let block = &mut rom[bank * 32768..(bank + 1) * 32768];
             if pack.offsets.values().any(|&offset| offset / 32768 == bank)
@@ -1712,6 +1715,9 @@ pub(crate) fn action_desk(repo: &Path, args: &[String], check: bool) -> Result<S
     ))
 }
 
+// Eight bytes plus BOS and the tokenizer's synthetic leading space can occupy ten positions.
+const WIDE_DRAFT_POSITIONS: u16 = 11;
+
 pub(crate) fn build_terminal(repo: &Path, args: &[String]) -> Result<String, String> {
     let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/terminal.sfc"));
     if out.extension().and_then(|s| s.to_str()) != Some("sfc") {
@@ -1724,7 +1730,7 @@ pub(crate) fn build_terminal(repo: &Path, args: &[String]) -> Result<String, Str
             .filter(|n| (6..=256).contains(n))
             .ok_or("--count expects 6 through 256")?
     } else {
-        6
+        WIDE_DRAFT_POSITIONS
     };
     let model = flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
     let tok = flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
@@ -1771,6 +1777,9 @@ mod terminal_starters;
 pub fn sequence(repo: &Path, args: &[String]) -> Result<String, String> {
     if args.iter().any(|s| s == "--cache-traffic") {
         return packed_attention::run(repo, args);
+    }
+    if args.iter().any(|s| s == "--phrase-pad") {
+        return sequence_case(repo, args, Some(terminal_starters::PHRASE));
     }
     if args.iter().any(|s| s == "--starter-pad") {
         let mut receipts = Vec::new();
@@ -1834,6 +1843,7 @@ fn sequence_case(
             .and_then(|s| s.parse::<u16>().ok())
             .filter(|v| (2..=256).contains(v))
             .ok_or("--count expects 2 through 256")?,
+        None if args.iter().any(|s| s == "--phrase-pad") => WIDE_DRAFT_POSITIONS,
         None if live => 6,
         None => 4,
     };
@@ -1866,6 +1876,9 @@ fn sequence_case(
             "{} prompt IDs exceed the {count} position budget",
             prompt.len()
         ));
+    }
+    if replay.is_some_and(|(text, _, _)| text.len() > 3) && count < WIDE_DRAFT_POSITIONS {
+        return Err("eight-cell editor requires --count 11 or greater".into());
     }
     let scene = match args.iter().position(|a| a == "--scene-prefix") {
         None => None,
@@ -1978,6 +1991,9 @@ fn sequence_case(
                 if replay.is_some_and(|(text, _, _)| text == "FOG") && args.iter().any(|s| s == "--starter-pad") {
                     terminal_starters::preview(Path::new(path), &rom, true)?;
                 }
+                if args.iter().any(|s| s == "--phrase-pad") {
+                    terminal_starters::check_phrase(Path::new(path), &rom)?;
+                }
                 let run = if let Some((draft, buttons, _)) = replay {
                     emu::inspected_turn(Path::new(path), &rom, count, draft, buttons)?
                 } else {
@@ -1996,8 +2012,9 @@ fn sequence_case(
                     {
                         return Err(format!("{name} keyboard text differs"));
                     }
+                    let ids_base = if count >= WIDE_DRAFT_POSITIONS { 0x3240 } else { 0x1f76 };
                     for (i, &id) in prompt.iter().enumerate() {
-                        if run.wram.get(0x1f76 + 2 * i..0x1f78 + 2 * i)
+                        if run.wram.get(ids_base + 2 * i..ids_base + 2 * i + 2)
                             != Some(&(id as u16).to_le_bytes())
                         {
                             return Err(format!("{name} keyboard tokenizer ID {i} differs"));
@@ -2273,6 +2290,7 @@ pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, Str
     sfc::preflight(&desk)?;
     terminal_starters::preview(core, &rom, false)?;
     terminal_starters::check_desk(core, &desk)?;
+    terminal_starters::check_phrase(core, &rom)?;
     let accepted=emu::drive(core,&desk,None,3040,false,Some(accept_as))?;
     let frame=accepted.frame.as_ref().ok_or("missing synthetic action receipt")?;
     for (row,line) in [(4,"AS"),(7,"FIRST TOKEN"),(10,"SEE"),(13,"ON"),(15,"ACCEPTED    B  EDIT")] { emu::terminal_text_row(frame,row,line)?; }

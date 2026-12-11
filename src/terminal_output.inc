@@ -64,6 +64,12 @@
     beq @answer
     lda a:$1f72,y
     and #255
+.ifdef WIDE_DRAFT
+    cmp #32
+    bne :+
+    lda #64
+:
+.endif
     sec
     sbc #64
     sta f:$7e28c2,x
@@ -77,7 +83,12 @@
     dec a
     asl a
     tay
+.ifdef WIDE_DRAFT
+    tyx
+    lda f:DRAFT_IDS,x
+.else
     lda a:$1f76,y
+.endif
     sta a:$68
     ldx #386
 @token:

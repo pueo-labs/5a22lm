@@ -9,6 +9,7 @@ const WORDS: [&str; 4] = ["I", "we", "saw", "had"];
 
 fn cartridge(
     repo: &Path,
+    project: &Path,
     dir: &Path,
     fixture: bool,
 ) -> Result<(Vec<u8>, scene_words::Words), String> {
@@ -29,7 +30,7 @@ fn cartridge(
             crate::tools::dispatch_rows(&tok)?,
         )
     };
-    let mut game = crate::notice::board_image(repo, &["NOTICE_GAME=1"])?;
+    let mut game = crate::notice::board_image(project, &["NOTICE_GAME=1"])?;
     words.install_marked(&mut game, MARKER)?;
     let mut rom = forward_image(
         repo,
@@ -64,17 +65,28 @@ fn cartridge(
 
 pub(crate) fn build(repo: &Path, args: &[String]) -> Result<Vec<u8>, String> {
     let dir = scene_words::tables(repo, args)?;
-    Ok(cartridge(repo, dir.path(), false)?.0)
+    Ok(cartridge(repo, repo, dir.path(), false)?.0)
 }
 
 pub(crate) fn check(repo: &Path, args: &[String], core: &Path) -> Result<String, String> {
+    Ok(check_project(repo, repo, args, core)?.1)
+}
+
+pub(crate) fn check_project(
+    repo: &Path,
+    project: &Path,
+    args: &[String],
+    core: &Path,
+) -> Result<(Vec<u8>, String), String> {
     let fixture = args.iter().any(|arg| arg == "--fixture-model");
+    let caption_source = crate::notice::caption_source(project)?;
+    let captions = crate::notice::captions(&caption_source)?;
     let dir = if fixture {
         super::Scratch::new("notice-fixture")?
     } else {
         scene_words::tables(repo, args)?
     };
-    let (rom, words) = cartridge(repo, dir.path(), fixture)?;
+    let (rom, words) = cartridge(repo, project, dir.path(), fixture)?;
     let mut receipts = Vec::new();
     let mut late = 0;
     let mut capture = None;
@@ -91,7 +103,7 @@ pub(crate) fn check(repo: &Path, args: &[String], core: &Path) -> Result<String,
         _ => 0,
     };
     // A false lamp source and a valid visit to Mira cannot start inference.
-    let mut false_scene = crate::notice::board_image(repo, &["NOTICE_GAME=1", "BAD_POST=1"])?;
+    let mut false_scene = crate::notice::board_image(project, &["NOTICE_GAME=1", "BAD_POST=1"])?;
     words.install_marked(&mut false_scene, MARKER)?;
     let mut planted = rom.clone();
     planted[15 * 32768..].copy_from_slice(&false_scene);
@@ -117,7 +129,7 @@ pub(crate) fn check(repo: &Path, args: &[String], core: &Path) -> Result<String,
         return Err("authored live-cart ending required model work or lost the kettle".into());
     }
     let picture = emu::crop_black(authored.frame.as_ref().ok_or("missing returned kettle")?);
-    scene_tiles::verify_caption(&picture, 23, "THE KETTLE IS HOME")?;
+    scene_tiles::verify_caption(&picture, 23, captions[3])?;
     for (pair, prompt) in words.prompts.iter().enumerate() {
         let buttons = |f| pad(f, pair);
         let unavailable = emu::drive_pad(core, &rom, None, 16, buttons)?;
@@ -207,16 +219,17 @@ pub(crate) fn check(repo: &Path, args: &[String], core: &Path) -> Result<String,
             return Err("cancel retained a rumor or changed the clue".into());
         }
         let fresh = emu::drive_pad(core, &rom, None, cancel + 40, buttons)?;
-        check_line(&fresh, "MIRA LOST A COPPER KETTLE")?;
+        check_line(&fresh, captions[1])?;
     }
     if let Some((out, image)) = capture {
         scene_tiles::publish_capture(&image, &out)?;
     }
-    Ok(format!(
+    let receipt = format!(
         "stock Notice Board {}, {}. B folded early and after the first prediction; A reopened the notice.",
         sfc::sha256_hex(&rom),
         receipts.join(" | ")
-    ))
+    );
+    Ok((rom, receipt))
 }
 
 fn check_line(run: &emu::EmuRun, line: &str) -> Result<(), String> {

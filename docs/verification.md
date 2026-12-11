@@ -107,7 +107,7 @@ CI also assembles a complete cartridge from deterministic synthetic matrices and
 
 ### Player-paced editing
 
-The playable build waits indefinitely for Start, accepts up to three letters and acknowledges each edit with a VBlank tilemap transfer. The AS replay types A and S, erases S with B, retypes it and submits. QQ holds A twice with a release between presses. The two schedules submit at different frames. The synthetic terminal CI case uses ordinary emulator power-on WRAM. `build --target terminal` runs header preflight before publishing the finished file. The default, six-position output remains local in `build/terminal.sfc`.
+The compact six-position build waits indefinitely for Start, accepts up to three letters and acknowledges each edit with a VBlank tilemap transfer. The AS replay types A and S, erases S with B, retypes it and submits. QQ holds A twice with a release between presses. The two schedules submit at different frames. The synthetic terminal CI case uses ordinary emulator power-on WRAM. `build --target terminal` runs header preflight before publishing the finished file. The default output remains local in `build/terminal.sfc`. The current default has eleven positions and the eight-cell editor described below.
 
 ### Streaming receipts
 
@@ -495,13 +495,25 @@ This Mesen-S capture follows cancellation, replacement of AS with AQ, a complete
 
 ### Terminal starter prompts
 
-The terminal opens with an empty draft and FOG selected. L and R cycle through FOG, OWL and KEY in either direction. Browsing preserves the draft. Y copies the displayed seed, B erases a letter, A types the selected key and Start submits. Each starter uses the ordinary three-letter draft and the cartridge's 512-piece tokenizer. The Action Desk retains its own editor controls.
+The terminal opens with an empty draft and FOG selected. L and R cycle through FOG, OWL and KEY in either direction. Browsing preserves the draft. Y copies the displayed seed, B erases a letter, A types the selected key and Start submits. Each starter fills the first three cells of the editable draft and uses the cartridge's 512-piece tokenizer. The Action Desk retains its own editor controls.
 
 ![Terminal editor with FOG in the draft and OWL selected](screens/terminal-starters.png)
 
 Run `sequence --starter-pad --mapping fast` with the pinned checkpoint. The controller replay submits each seed, checks its token IDs and compares all five layers, the cache, 512 logits, first decoded piece and completed transcript with the host integer reference. Separate frame checks hold each shoulder, wrap in both directions, browse OWL while retaining FOG, and edit KEY to KEQ with B and A. The image shows frame 40 of that browsing script on Mesen-S. To reproduce it, point `A22LM_SHOT_DIR` at a fresh directory before running the command.
 
 On the six-position stock FastROM, Start was supplied on zero-based input frame 65. Both emulator lineages matched T1/T2. FOG first showed "l" on field 2544, OWL showed "ily" on field 2017 and KEY showed "e" on field 2544. The same replay with `--mapping slow` matched T1/T2 on both cores and showed the first pieces on fields 3038, 2405 and 3037, respectively. Both mappings completed the short continuations "lu", "ily and B" and "ear".
+
+### Eight-cell terminal editor
+
+The default terminal build has eleven positions. Builds with 11 to 256 positions accept eight editable cells. A types a letter, Select inserts one space, B erases the last cell and Start submits. Spaces count toward the limit. L/R browse the three seeds and Y replaces the draft with the selected seed. Builds with 6 to 10 positions and the Action Desk keep the three-letter editor.
+
+![Eight-cell editor showing FOG WALL after cancelling a live turn](screens/terminal-phrase.png)
+
+The live editor uses eight glyph bytes at $0440. Submission writes the length at $1F70 and at most eight ASCII bytes at $1F72-$1F79. The native tokenizer can produce up to ten input IDs, including BOS and its synthetic leading space. Its twenty-byte ID slot at $7E3240-$7E3253 lies above the inspector counters. Keeping the IDs outside low WRAM preserves the raw draft across inference, the short generated-ID history below $1F70 and the embedding vector at $1F80. Eleven positions guarantee at least two classifier predictions even for the longest unmerged prompt. The compact editor keeps its original five-ID slot at $1F76.
+
+Run `sequence --phrase-pad --mapping fast` or select `slow`. The controller copies FOG, types a space and WALL, tries an extra space and an extra letter, submits, cancels during prefill, erases and replaces the final L, then resubmits. Mesen-S and Snes9x matched T1/T2 in both mappings. Both read the ten prompt IDs `1 410 453 441 463 410 448 447 438 438` and generated `310 269`, displayed as "ily and". The second Start was supplied on zero-based input frame 492. The first piece "ily" appeared on field 5842 on Mesen-S and 5841 on Snes9x in FastROM, and on field 6915 on both in SlowROM. The inspector showed eleven cached positions per layer and the editor reopened with the complete draft.
+
+The eleven-position ROM digests are `5340eef686763762f9b9c506a0e60a816023c0b86ed95e007f9792544000a7eb` (FastROM) and `9f39832fb62649c2354d5744629811cea8e08924a2a0ee53d97a5e958ac02e39` (SlowROM). Set `A22LM_SHOT_DIR` to a fresh directory during the FastROM replay to reproduce the Mesen-S field 338 image above.
 
 ### Kit cancellation and prompt banks
 

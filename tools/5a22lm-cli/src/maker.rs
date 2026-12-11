@@ -143,6 +143,11 @@ pub(crate) fn run(args: &[String]) -> Result<String, String> {
         Some("verify") => {
             let out = flag_path(args, "--out").ok_or("expected --out <new receipt directory>")?;
             let core = flag_path(args, "--core").ok_or("expected --core <libretro library>")?;
+            let stock = args.iter().any(|a| a == "--model-on");
+            let fixture = args.iter().any(|a| a == "--fixture-model");
+            if stock && fixture {
+                return Err("choose a stock or fixture model for the maker replay".into());
+            }
             let snapshot = crate::emu::CoreSnapshot::new(&core)?;
             let rom = notice::image(&project, false)?;
             let scratch = crate::scratch::Scratch::new("maker-frame")?;
@@ -160,6 +165,20 @@ pub(crate) fn run(args: &[String]) -> Result<String, String> {
             let mut receipt = format!(
                 "{result}\n{schedule}\nCore SHA256 {core_hash}\nPad A 10-14, Right 25-29, A 40-44, Right 55-59, A 70-74, B 85-89. All other frames released.\nAuthoritative clue bits 0,1,3. Ending filed at frame 80. Folded at frame 100. Foreign posting denied.\n",
             );
+            let live = if stock || fixture {
+                let runtime = crate::repo_flag(args)?;
+                let frame = scratch.path().join("rumor.png");
+                let mut replay_args = vec!["--capture".to_owned(), frame.to_str().ok_or("capture path encoding")?.to_owned()];
+                replay_args.extend_from_slice(args);
+                let (rom, result) = crate::projection::notice_live::check_project(
+                    &runtime, &project, &replay_args, &snapshot.path,
+                )?;
+                let picture = sfc::read_capped(&frame, 1024 * 1024)?;
+                let source = if fixture { "synthetic" } else { "pinned stock" };
+                receipt.push_str(&format!("Live model: {source}. {result}\n"));
+                receipt.push_str(&format!("Live kettle rumor.png SHA256 {}\n", sfc::sha256_hex(&picture)));
+                Some((rom, picture))
+            } else { None };
             let mut images = Vec::new();
             for ((frame, name), (_, path)) in scenes.iter().zip(&paths) {
                 let bytes = sfc::read_capped(path, 1024 * 1024)?;
@@ -168,6 +187,10 @@ pub(crate) fn run(args: &[String]) -> Result<String, String> {
             }
             publish_receipt(&out, |staged| {
                 fs::write(staged.join("notice.sfc"), &rom).map_err(|e| e.to_string())?;
+                if let Some((live, picture)) = live {
+                    fs::write(staged.join("notice-live.sfc"), live).map_err(|e| e.to_string())?;
+                    fs::write(staged.join("rumor.png"), picture).map_err(|e| e.to_string())?;
+                }
                 for (name, bytes) in images {
                     fs::write(staged.join(name), bytes).map_err(|e| e.to_string())?;
                 }

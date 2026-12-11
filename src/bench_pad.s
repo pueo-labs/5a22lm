@@ -51,6 +51,9 @@ STARTS   = $1230
 EVENTS   = $1240
 HV_OPEN  = $0600
 HV_CLOSE = $0604
+.ifdef WIDE_DRAFT
+.include "terminal_layout.inc"
+.endif
 CAP      = 3
 GLYPHS   = 27
 KEY_N    = 26
@@ -493,7 +496,11 @@ ROW_N    = 3
     jmp @step
 @commit:
     lda a:PLEN
+.ifdef WIDE_DRAFT
+    cmp #DRAFT_CAP
+.else
     cmp #CAP
+.endif
     bcc @commit_ok
     jmp @step
 @commit_ok:
@@ -997,8 +1004,15 @@ bench_main:
     beq @encode
     dex
     lda a:PROMPT,x
+.ifdef WIDE_DRAFT
+    bne :+
+    lda #32
+    bra @store_ascii
+:
+.endif
     clc
     adc #64
+@store_ascii:
     sta a:$1f72,x
     bra @ascii
 @encode:
