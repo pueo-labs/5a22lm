@@ -25,6 +25,7 @@ core=/usr/lib/libretro/snes9x_libretro.so
 | Actions | Action Desk on the chosen core. Exercise the fast first-token choice, phrase fallback, player confirmation and next observation. |
 | Controller | Eight lifecycle cases at two direct-page addresses on the chosen core. |
 | Saves | Standalone Cape Orion controller, rendered scene, filing, reboot and interrupted writes. |
+| Voice | `console-bench --suite voice --core <core>` checks a known four-part volume contour through the native sampler. [Speech clip experiment](voice-and-portrait.md#recorded-speech-through-the-cartridge) |
 | Audio | Controller events, SPC700 acknowledgement and stereo pitch and silence windows. |
 
 Dialogue uses a pinned 512-piece tokenizer, a cold cache per prompt, 24 tokens including BOS for the prompt and 12 including EOS for the reply. The receipt identifies the checkpoint, tokenizer and fixture by SHA-256. These are public development probes. The stock checkpoint preferred both matching replies on **0/4** pairs. Its continuations often introduced a character instead of answering. The complete native Action Desk is a separate way to use the model when a game needs a decision.

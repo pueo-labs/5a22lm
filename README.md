@@ -22,6 +22,8 @@ Compare dialogue, legal actions, inference, saves, controller behavior and audio
 
 Both frames come from stock 32 KiB cartridges. CI replays them in Snes9x and compares the screenshots byte for byte. [Capture recipes and ROM hashes](docs/verification.md#playable-scene-captures)
 
+The [speaking portrait research](docs/voice-and-portrait.md) measures recorded speech through the stock audio path and lays out a custom pronunciation, timing and mouth-animation experiment. The current game plays a tuning cue.
+
 ## Build your first cartridge
 
 From the repository root, use stable Rust with Cargo and the cc65 V2.19 assemblers `ca65` and `ld65` on your path. The authored night watch builds offline once the toolchain and Rust crate sources are available.

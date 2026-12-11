@@ -1,3 +1,6 @@
+.ifndef APU_IMAGE_BYTES
+APU_IMAGE_BYTES = 281
+.endif
 ; Caller sets A8, XY16 and DB to the program bank. A returns the initial
 ; mailbox epoch or zero if the IPL or driver failed to acknowledge.
 .proc install_station_audio
@@ -41,7 +44,7 @@
     cmp a:$2140
     bne @echo
     inx
-    cpx #281
+    cpx #APU_IMAGE_BYTES
     bne @send
     stz a:$2142
     lda #2
@@ -66,4 +69,4 @@
     rts
 .endproc
 .byte "TOKENS4SNES-AUDIO",0
-apu_image: .res 281
+apu_image: .res APU_IMAGE_BYTES

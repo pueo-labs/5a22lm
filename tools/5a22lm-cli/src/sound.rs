@@ -132,37 +132,40 @@ pub(crate) fn check_capture(
         &[(10, 25, 0), (45, 75, 500), (95, 125, 750), (150, 175, 0)],
     )?;
     if let Some(path) = capture {
-        if path.extension().and_then(|s| s.to_str()) != Some("wav") {
-            return Err("sound capture requires a .wav destination".into());
-        }
-        let data_len =
-            u32::try_from(audio.samples.len() * 4).map_err(|_| "PCM exceeds WAV size")?;
-        let rate = audio.sample_rate.round() as u32;
-        let mut wav = Vec::with_capacity(44 + data_len as usize);
-        wav.extend(b"RIFF");
-        wav.extend((36 + data_len).to_le_bytes());
-        wav.extend(b"WAVEfmt ");
-        wav.extend(16u32.to_le_bytes());
-        wav.extend(1u16.to_le_bytes());
-        wav.extend(2u16.to_le_bytes());
-        wav.extend(rate.to_le_bytes());
-        wav.extend((rate * 4).to_le_bytes());
-        wav.extend(4u16.to_le_bytes());
-        wav.extend(16u16.to_le_bytes());
-        wav.extend(b"data");
-        wav.extend(data_len.to_le_bytes());
-        for pair in &audio.samples {
-            for sample in pair {
-                wav.extend(sample.to_le_bytes());
-            }
-        }
-        crate::rombuild::publish_file(path, &wav, false)?;
+        publish_wav(&audio, path)?;
     }
     Ok(format!(
         "Station cue {}: 281 ARAM bytes, three acknowledged pad events, stereo peak/positive crossings by frame interval: {}",
         crate::sfc::sha256_hex(&rom),
         stats
     ))
+}
+
+pub(crate) fn publish_wav(audio: &crate::emu::AudioTrace, path: &Path) -> Result<(), String> {
+    if path.extension().and_then(|s| s.to_str()) != Some("wav") {
+        return Err("sound capture requires a .wav destination".into());
+    }
+    let data_len = u32::try_from(audio.samples.len() * 4).map_err(|_| "PCM exceeds WAV size")?;
+    let rate = audio.sample_rate.round() as u32;
+    let mut wav = Vec::with_capacity(44 + data_len as usize);
+    wav.extend(b"RIFF");
+    wav.extend((36 + data_len).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16u32.to_le_bytes());
+    wav.extend(1u16.to_le_bytes());
+    wav.extend(2u16.to_le_bytes());
+    wav.extend(rate.to_le_bytes());
+    wav.extend((rate * 4).to_le_bytes());
+    wav.extend(4u16.to_le_bytes());
+    wav.extend(16u16.to_le_bytes());
+    wav.extend(b"data");
+    wav.extend(data_len.to_le_bytes());
+    for pair in &audio.samples {
+        for sample in pair {
+            wav.extend(sample.to_le_bytes());
+        }
+    }
+    crate::rombuild::publish_file(path, &wav, false)
 }
 
 pub(crate) fn verify_windows(
