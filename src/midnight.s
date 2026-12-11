@@ -451,6 +451,7 @@ caption_start:
     .assert * - caption_start + col <= 33, error, "caption exceeds tilemap row"
 .endmacro
 pages: .word title, watch, entry, corrected, original, logbook
+callbacks: .word date_changed, channel_clear, voice_named, tape_slowed
 title:
     line 17,2,"MIDNIGHT SIGNAL"
     line 20,2,"CAPE ORION IS CALLING"
@@ -470,7 +471,6 @@ watch:
 callback_hint:
     line 20,2,"X  ANSWER THE DAY WATCH"
     .word $fffe
-callbacks: .word date_changed, channel_clear, voice_named, tape_slowed
 date_changed:
     line 19,2,"WE MOVED THE DATE ON THE CHART"
     line 20,2,"THAT VOICE IS FROM LAST WINTER"
