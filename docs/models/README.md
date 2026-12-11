@@ -60,7 +60,7 @@ Priority: P0 is shared infrastructure, P1 starts first, P5 starts last. "Ready" 
 | [#39](https://github.com/pueo-labs/tokens4snes/issues/39) | Model maker | Rust `model` verbs (recipe, fit, data, train, quant, eval, pack, verify), multithreaded CPU trainer with QAT and distillation | P0 | none | Ready. The existing stock-shape trainer (`student-warmup`, `student-train`, `student-refine`) is the starting point. |
 | [#71](https://github.com/pueo-labs/tokens4snes/issues/71) | GPU training | Burn and CubeCL backends as optional cargo features; the Windows RTX 4090 runbook | P0 | #39 trainer for the runbook commands | Ready for the feature scaffolding and CI compile checks. Runbook commands blocked on #39. |
 | [#87](https://github.com/pueo-labs/tokens4snes/issues/87) | Kernel receipts (H1, H2) | Measured cost of a T0-exact ternary group-of-3 row kernel, a static-scale attention head and a recurrent channel update | P0 | none | Ready. Go or no-go for every ternary model on the console. |
-| [#88](https://github.com/pueo-labs/tokens4snes/issues/88) | Sealed eval sets | The owner's 22 picture prompts as `test/painter`, generated caption strata, 60 paired-fact families, a recall probe, a recent-concepts list | P0 | none | Ready. The 22-prompt set is not in `test/` yet; the owner supplies it. |
+| [#88](https://github.com/pueo-labs/tokens4snes/issues/88) | Sealed eval sets | The owner's 22 held-out picture prompts (`test/painter/held-out-prompts.txt`), generated caption strata, 60 paired-fact families, a recall probe, a recent-concepts list | P0 | none | Ready. The 22-prompt set is committed and sealed in `test/painter/held-out-prompts.txt`. |
 | [#73](https://github.com/pueo-labs/tokens4snes/issues/73) | Fast picture planner | Caption to complete scene plan in one pass, for the composer | P1 | composer (PR #84), #39, sealed caption sets; kernel receipts for the cartridge build | Ready on the host: data pipeline, baseline, sealed sets. Cartridge build blocked on PR #84 and the kernel receipts. |
 | [#75](https://github.com/pueo-labs/tokens4snes/issues/75) | Picture critic | Score a scene against its caption, name the worst problem | P1 | #73 plan format; composer (PR #84) | Ready for the exact checklist critic (no training). Learned critic blocked on #73. |
 | [#77](https://github.com/pueo-labs/tokens4snes/issues/77) | Speech front end | Words to phones, stress and timing for the SPC700 voice | P2 | none | Ready: lexicon coverage test (speech H5) and the Japanese timing refit without JSUT. |
@@ -91,7 +91,7 @@ Related issues: rights manifest and release gate #49, save slots #82, picture ca
 Every model is made the same way: make, eval, refine, repeat.
 
 1. **Recipe and fit.** Write the recipe (use case, budget row from spec section 1, board). `model fit` rejects any shape that breaks the budget before training: matrix input width against the 8 KiB low mirror, WRAM, SRAM, ROM, accumulator bounds.
-2. **Data.** Build the dataset with every source in the #49 manifest. Split by family before augmentation. Seal the test split and record its digest.
+2. **Data.** Build the dataset with every source in the #49 manifest. Synthetic data is regenerated from the committed recipe and seed, never stored or published, and its SHA-256 fingerprints go in the run manifest. Split by family before augmentation. Seal the test split and record its digest.
 3. **Train.** CPU by default; GPU through the optional Burn and CubeCL features (#71). Training runs of two days or more per model on the RTX 4090 are acceptable. Record the backend, seed and trainer revision.
 4. **Quantize and evaluate.** Export the exact integer model. Score the integer reference on the dev split only. Float metrics are reported but never promote a model.
 5. **Refine.** Change one variable at a time (width, mixer, vocabulary, data mix, distillation) and keep every result, including failures.
@@ -133,6 +133,8 @@ Weights and ROMs are never committed. Name them by SHA-256 and hand them over th
 - Data preference: project-made, then CC0 or public domain, then CC BY. No NC, ND, SA or GPL material in the ROM.
 - Teachers: Apache-2.0 only (Olmo 3, Qwen3.5 small). No Llama, Gemma or paid APIs.
 - Commercial game screenshots are local reference only.
+- Teachers run locally through a Rust inference path (Burn or another permissively licensed Rust crate, stated need recorded). No hosted or paid APIs.
+- Synthetic datasets are not stored or published. Each run regenerates them deterministically from the committed recipe and seed, and records SHA-256 fingerprints in the run manifest. Publishing a dataset anywhere, Hugging Face included, is a later opt-in by the owner.
 - Quick Draw strokes approved as a drawing prior (CC BY, attribution, #49 manifest), for the shape-program writer (#74) and as concept frequency for the planner (#73).
 - Japanese (#80):
   - Drop JSUT entirely and refit the Japanese timing table from permitted sources.
@@ -142,6 +144,4 @@ Weights and ROMs are never committed. Name them by SHA-256 and hand them over th
 
 ## Open owner decisions
 
-- **Teacher runtime** (#39): a Rust inference crate such as candle, or teacher data generated outside the repository and imported with a manifest?
-- **Dataset hosting** (#39, #71): where to publish synthetic datasets and searched recipes, so a laptop user can train without the search.
-- **Optional, not needed for the plan:** paid human raters for studies (volunteers are the default), and native-speaker review of Japanese output (#80).
+None open. Optional, not needed for the plan: paid human raters for studies (volunteers are the default), and native-speaker review of Japanese output (#80).

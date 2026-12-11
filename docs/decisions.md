@@ -230,5 +230,7 @@ The row harness sets D and DBR before the timer. D19 measures the separate cost 
 - Data preference is project-made, then CC0 or public domain, then CC BY. No non-commercial, no-derivatives, share-alike or GPL material goes in the ROM.
 - Teachers are Apache-2.0 open-weight models (Olmo 3, Qwen3.5 small). No Llama, Gemma or paid APIs.
 - Commercial game screenshots are local reference only.
+- Teachers run locally through a Rust inference path (Burn or another permissively licensed Rust crate, stated need recorded). No hosted or paid APIs.
+- Synthetic datasets are not stored or published. Each run regenerates them deterministically from the committed recipe and seed, and records SHA-256 fingerprints in the run manifest. Publishing a dataset anywhere is a later opt-in by the owner.
 
 **Why:** The stock model is too slow and too general for most game jobs, and the console rewards models designed backwards from its budgets. Roster, order, loop and open decisions: [Custom models: start here](models/README.md).
