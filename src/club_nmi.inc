@@ -85,4 +85,4 @@
     sta f:$002104
     lda #$30
     sta f:$002104
-    jmp @return
+    ; Fall through to the shared return. Club builds omit the generic B tail.

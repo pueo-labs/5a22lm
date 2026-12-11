@@ -105,7 +105,7 @@ passes on words for the same set.
 
 The pinned
 two-piece cartridge SHA-256 is
-`0b251d6738e7a15e4e13180192a0f8753de1926a171aafcab204f12370e4750b`.
+`2120ae09b959428b03b114715e2eb006cdffd04604a56d4ac49bffedc167716e`.
 
 The benchmark changes only the last selection for each timing comparison.
 For the same premise, the generated tag, a strong authored tag naming the
@@ -183,7 +183,9 @@ during the forced-blank room transition. The 38,912 independently composed
 stage pixels still match the source art.
 
 Pinned long-cartridge SHA-256
-`edde6c484d3067b6b724928acf4d78f444701fea033f5283c140821be4758b61`.
+`10a00b0721ca510b169c3ebe790f87b460a618b18923b48b0fbd852975ff8d64`.
+
+The live NMI handler falls through to its return and omits the generic B path, which the club handler never reaches. The whole handler now fits the 256-byte window that `rom-check` reads for multiplier-latch writes. The earlier long image, `edde6c48...`, failed that preflight. Both live editions matched their previous replays and published Snes9x captures after the change.
 
 ### Blind encore test
 

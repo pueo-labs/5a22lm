@@ -24,6 +24,9 @@
     and #1
     bne @auto_read
 .ifdef CLUB_LIVE
+.if .defined(TURTLE_LIVE) .or .defined(NIGHT_ENTRY)
+.error "club_nmi.inc falls through to @return and cannot share the handler"
+.endif
 .include "club_nmi.inc"
 .endif
 .ifdef TURTLE_LIVE
@@ -162,6 +165,8 @@
     bra @return
 @back:
 .endif
+.ifndef CLUB_LIVE
+    ; The club handler owns B itself and falls through to the return.
     lda f:$004219
     and #$80
     beq @released
@@ -173,6 +178,7 @@
 @released:
     lda #0
     sta f:$7e3204
+.endif
 @return:
     rep #$20
     .a16

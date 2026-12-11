@@ -37,6 +37,7 @@ mod lifecycle;
 mod lineage;
 mod projection;
 mod scratch;
+mod screens;
 mod mathbench;
 mod prefill;
 mod prefix;
@@ -51,6 +52,7 @@ mod sfc;
 mod stress;
 mod student;
 mod picture;
+mod playtest;
 mod picture_tiles;
 mod stage;
 mod console_bench;
@@ -145,6 +147,8 @@ fn dispatch() -> Result<(), String> {
         "voice-duration" => finish("voice-duration",json,voice_duration::study(&repo, &args)),
         "sound-check" => finish("sound-check",json,sound::check_capture(&repo,&flag_path(&args,"--core").ok_or("sound-check needs --core")?,flag_path(&args,"--capture").as_deref())),
         cmd @ ("ferry-post" | "ferry-check") => finish(cmd, json, projection::ferry_post::run(&repo, &args, cmd == "ferry-check")),
+        "screens" => finish("screens",json,screens::run(&repo,&args)),
+        "playtest-kit" => finish("playtest-kit",json,playtest::run(&repo,&args)),
         "terminal-decode-check" => finish("terminal-decode-check",json,projection::terminal_decode::run(&repo,&args)),
         "context-ring-check" => finish("context-ring-check",json,projection::context_ring::run(&repo,&args)),
         "saved-replay-check" => finish("saved-replay-check", json, projection::saved_replay::run(&repo, &args)),
@@ -234,24 +238,29 @@ fn check_hash(
 }
 
 fn cmd_build(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
+    finish("build", json, build_target(repo, args))
+}
+
+/// Build one cartridge and return its report. The playtest kit calls this too.
+pub(crate) fn build_target(repo: &Path, args: &[String]) -> Result<String, String> {
     let target = flag_value(args, "--target").unwrap_or_else(|| "blank".to_string());
-    if target == "fragment-card" { return finish("build", json, lifecycle::build_card(repo, args)); }
-    if target == "afterimage-sessions" { return finish("build", json, afterimage::run(repo, args, false)); }
-    if target == "pulse-deck" { return finish("build", json, pulse::run(repo, args, false)); }
-    if target == "intermission-club" { return finish("build", json, club::run(repo, args, false)); }
-    if target == "good-measure" { return finish("build", json, measure::run(repo, args, false)); }
-    if target == "voice-workshop" { return finish("build", json, voice::build_text(repo, args)); }
-    if target == "signal-voice" { return finish("build", json, voice::build(repo, args)); }
-    if target == "comet-dispatch" { return finish("build", json, comet::run(repo, args, false)); }
-    if target == "museum" { return finish("build", json, museum::build(repo, args)); }
-    if target == "vanishing-act" { return finish("build",json,stage::run(repo,args,false)); }
-    if target == "picture" { return finish("build",json,picture::run(repo,args,false)); }
-    if target == "station-sound" { return finish("build",json,sound::build(repo,args)); }
-    if target == "action-desk" { return finish("build",json,projection::action_desk(repo,args,false)); }
-    if target == "turtle" { return finish("build",json,turtle::run(repo,args,false)); }
-    if target == "notice-board" { return finish("build",json,notice::build(repo,args)); }
-    if target == "midnight" { return finish("build", json, midnight::build(repo, args)); }
-    if target == "terminal" { return finish("build", json, projection::build_terminal(repo, args)); }
+    if target == "fragment-card" { return lifecycle::build_card(repo, args); }
+    if target == "afterimage-sessions" { return afterimage::run(repo, args, false); }
+    if target == "pulse-deck" { return pulse::run(repo, args, false); }
+    if target == "intermission-club" { return club::run(repo, args, false); }
+    if target == "good-measure" { return measure::run(repo, args, false); }
+    if target == "voice-workshop" { return voice::build_text(repo, args); }
+    if target == "signal-voice" { return voice::build(repo, args); }
+    if target == "comet-dispatch" { return comet::run(repo, args, false); }
+    if target == "museum" { return museum::build(repo, args); }
+    if target == "vanishing-act" { return stage::run(repo,args,false); }
+    if target == "picture" { return picture::run(repo,args,false); }
+    if target == "station-sound" { return sound::build(repo,args); }
+    if target == "action-desk" { return projection::action_desk(repo,args,false); }
+    if target == "turtle" { return turtle::run(repo,args,false); }
+    if target == "notice-board" { return notice::build(repo,args); }
+    if target == "midnight" { return midnight::build(repo, args); }
+    if target == "terminal" { return projection::build_terminal(repo, args); }
     if target != "blank" {
         return Err(format!(
             "unknown build target '{target}', expected blank, fragment-card, terminal, midnight, action-desk, comet-dispatch, good-measure, intermission-club, pulse-deck, museum, notice-board, turtle, picture, signal-voice, station-sound, voice-workshop or vanishing-act"
@@ -261,12 +270,11 @@ fn cmd_build(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
     let force = args.iter().any(|a| a == "--force");
     let dry = args.iter().any(|a| a == "--dry-run");
     let report = rombuild::build_blank(repo, &out, force, dry)?;
-    let detail = if dry {
+    Ok(if dry {
         format!("dry-run blank -> {}", out.display())
     } else {
         format_report(&report, &out)
-    };
-    finish("build", json, Ok(detail))
+    })
 }
 
 fn cmd_rom_check(args: &[String], json: bool) -> Result<(), String> {
@@ -727,6 +735,10 @@ VERBS:
   midnight-check [--language en|ja] [--model-on [--fastrom] [--cutoffs both|probability|gap|neither]] [--core <libretro.so>] [--capture <file.png|file.ppm>] [--json]
   sound-check --core <libretro.so> [--capture <file.wav>]
   build --target action-desk [--station-policy indexed|full|authored]
+  screens --core <libretro.so> --rom <file.sfc> --shots F1,F2 [--press F:a+b/hold,...] [--out-dir <dir>]
+            Save PNG frames at chosen fields of a scripted controller replay.
+  playtest-kit [--out-dir <dir>] [--authored-only] [--force]
+            Build and check every playable cartridge for a hardware playtest.
   terminal-decode-check --core <libretro.so> [--fastrom] [--dry] [--capture <editor.png>]
   context-ring-check --core <libretro.so>
   ferry-post [--long-reply] [--out <game.sfc>] [--force]
