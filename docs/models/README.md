@@ -1,6 +1,6 @@
 # Custom models: start here
 
-This page is the entry point for the custom-model work. It is written for someone who has a fresh clone and `gh` access and nothing else. Read it, pick an issue from the roster, and follow the improvement loop. The tracking issue on GitHub is [Custom models: start here](https://github.com/pueo-labs/tokens4snes/issues?q=is%3Aissue+label%3Amodel+%22Custom+models%3A+start+here%22) (label `model`).
+This page is the entry point for the custom-model work. It is written for someone who has a fresh clone and `gh` access and nothing else. Read it, pick an issue from the roster, and follow the improvement loop. The tracking issue on GitHub is [#86, Custom models: start here](https://github.com/pueo-labs/tokens4snes/issues/86).
 
 **Speed figures on this page.** Every custom-model speed or latency figure below is an estimate with no parity tier: no custom kernel has run on a 65816 or in an emulator yet. Stock figures name their tier.
 
