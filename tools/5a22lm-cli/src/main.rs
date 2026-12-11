@@ -37,6 +37,7 @@ mod lifecycle;
 mod lineage;
 mod projection;
 mod scratch;
+mod screens;
 mod mathbench;
 mod prefill;
 mod prefix;
@@ -146,6 +147,7 @@ fn dispatch() -> Result<(), String> {
         "voice-duration" => finish("voice-duration",json,voice_duration::study(&repo, &args)),
         "sound-check" => finish("sound-check",json,sound::check_capture(&repo,&flag_path(&args,"--core").ok_or("sound-check needs --core")?,flag_path(&args,"--capture").as_deref())),
         cmd @ ("ferry-post" | "ferry-check") => finish(cmd, json, projection::ferry_post::run(&repo, &args, cmd == "ferry-check")),
+        "screens" => finish("screens",json,screens::run(&repo,&args)),
         "playtest-kit" => finish("playtest-kit",json,playtest::run(&repo,&args)),
         "terminal-decode-check" => finish("terminal-decode-check",json,projection::terminal_decode::run(&repo,&args)),
         "context-ring-check" => finish("context-ring-check",json,projection::context_ring::run(&repo,&args)),
@@ -733,6 +735,8 @@ VERBS:
   midnight-check [--language en|ja] [--model-on [--fastrom] [--cutoffs both|probability|gap|neither]] [--core <libretro.so>] [--capture <file.png|file.ppm>] [--json]
   sound-check --core <libretro.so> [--capture <file.wav>]
   build --target action-desk [--station-policy indexed|full|authored]
+  screens --core <libretro.so> --rom <file.sfc> --shots F1,F2 [--press F:a+b/hold,...] [--out-dir <dir>]
+            Save PNG frames at chosen fields of a scripted controller replay.
   playtest-kit [--out-dir <dir>] [--authored-only] [--force]
             Build and check every playable cartridge for a hardware playtest.
   terminal-decode-check --core <libretro.so> [--fastrom] [--dry] [--capture <editor.png>]
