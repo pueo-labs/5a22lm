@@ -13,7 +13,7 @@ Original Super Nintendo games whose voices, pictures and decisions come from neu
 **Games and tools around them**
 
 - **Games.** A night-watch mystery, a museum case, a comedy club, an orbital dispatch desk, a pond walk, a harbor ferry, a stage magic act and more. The game owns the rules, the controls and the saves. The models supply voices, words, pictures and choices. Most story games also have an authored edition that plays with no model at all.
-- **Model maker.** One Rust toolchain prepares data, fits the text, picture, decision and speech timing models, packs them into a cartridge and checks every native result against its reference.
+- **Model maker.** Rust tools make models for this console: prepare data, train on a CPU, fit each model to the cartridge's ROM, work RAM and cycle budget, quantize it to the console's integer formats, pack it into the image and check every native result against the integer reference. Text, picture, decision and speech timing models all come out of the same toolchain. [Model maker issue](https://github.com/pueo-labs/tokens4snes/issues/39)
 - **Game maker and playtest kit.** Start a new game from the 65816 kit and scaffold, and build all 37 cartridge images with one command for a playtest.
 
 Start with **Super Midnight Signal**. You take the night watch at Cape Orion, investigate a transmission and decide what goes in the logbook. The lighthouse sweeps and the controller stays active while the console writes the radio reply. The live edition fits the model, its tokenizer and the game in a 512 KiB cartridge with 32 KiB of battery SRAM. A physical-console receipt is still pending. [Architecture](docs/architecture.md) · [Verification](docs/verification.md)
