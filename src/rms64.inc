@@ -200,6 +200,11 @@ N_GAIN_OFFSET = $00c2
     stz a:N_PEAK
     ldx #0
 @gains:
+.if .defined(TERMINAL_SETTINGS) .and .defined(DRY_HISTORY)
+    check_edit
+    rep #$20
+    .a16
+.endif
     lda a:N_SHIFT
     sta a:RS_SHIFT
     lda a:N_R
@@ -304,6 +309,11 @@ N_GAIN_OFFSET = $00c2
     sta a:PACK_E
     ldx #0
 @quant:
+.if .defined(TERMINAL_SETTINGS) .and .defined(DRY_HISTORY)
+    check_edit
+    rep #$20
+    .a16
+.endif
     lda a:N_TMP,x
     jsr norm_shift
     sta a:N_GAIN

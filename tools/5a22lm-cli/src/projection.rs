@@ -508,6 +508,7 @@ fn assemble(
         args.extend(["-D", "SCORE_PHRASES"]);
     }
     if matches!(startup, Startup::Keyboard(_)) {
+        if matches!(layer, Some(0 | 4)) { args.extend(["-D", "TERMINAL_SETTINGS"]); }
         if positions >= WIDE_DRAFT_POSITIONS { args.extend(["-D", "WIDE_DRAFT"]); }
         args.extend(["-D", "INSPECT_CACHE"]);
     }
@@ -860,6 +861,7 @@ fn forward_image(
             return Err("live keyboard needs 6 to 256 positions".into());
         }
         let mut defines = vec!["LIVE_PAD", "LIVE_COMPOSE", "TERMINAL_INPUT"];
+        if matches!(mode, ForwardMode::Keyboard { .. }) { defines.push("TERMINAL_SETTINGS"); }
         if matches!(mode,ForwardMode::ActionDesk { .. }) { defines.push("ACTION_PANEL"); }
         if let ForwardMode::ActionDesk { policy: Some(policy), .. } = mode { defines.extend(["STATION_PLAY", policy.define()]); }
         if positions > 16 {
@@ -950,6 +952,9 @@ fn forward_image(
             }
         }
         rom[bank * 32768..bank * 32768 + len].copy_from_slice(&code[..len]);
+        if layer == 4 && matches!(mode, ForwardMode::Keyboard { .. }) {
+            crate::radio::install_thresholds(&mut rom[bank*32768..(bank+1)*32768], len, pack)?;
+        }
     }
     sfc::fix_lorom_checksum(&mut rom)?;
     if sfc::inspect(&rom)?.fastrom != fast {
@@ -1796,6 +1801,8 @@ pub(crate) mod saved_replay;
 
 #[path = "station_head.rs"]
 pub(crate) mod station_head;
+#[path = "terminal_decode.rs"]
+pub(crate) mod terminal_decode;
 #[path = "terminal_starters.rs"]
 mod terminal_starters;
 #[path = "station_play.rs"]
@@ -2306,6 +2313,7 @@ pub(crate) fn synthetic_phrase_editor(repo: &Path, core: &Path) -> Result<String
     let scratch = Scratch::new("synthetic-editor")?;
     let pack = synthetic_pack(scratch.path())?;
     let (rom, tok) = synthetic_terminal_rom(repo, scratch.path(), &pack)?;
+    terminal_decode::fixture(core,&rom,&tok,scratch.path())?;
     station_play::synthetic_guide(repo, scratch.path(), &pack, &tok, core)?;
     let published = repo.join("docs/screens/terminal-phrase.png");
     terminal_starters::check_phrase(core, &rom, Some(&published))?;
@@ -2317,6 +2325,7 @@ pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, Str
     let scratch = Scratch::new("synthetic-terminal")?;
     let pack = synthetic_pack(scratch.path())?;
     let (rom, tok) = synthetic_terminal_rom(repo, scratch.path(), &pack)?;
+    terminal_decode::fixture(core,&rom,&tok,scratch.path())?;
     station_play::synthetic_guide(repo, scratch.path(), &pack, &tok, core)?;
     let dispatch = SYNTHETIC_DISPATCH;
     let prompt = tok.encode("AS", true, false);

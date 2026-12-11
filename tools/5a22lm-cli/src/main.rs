@@ -145,6 +145,7 @@ fn dispatch() -> Result<(), String> {
         "voice-duration" => finish("voice-duration",json,voice_duration::study(&repo, &args)),
         "sound-check" => finish("sound-check",json,sound::check_capture(&repo,&flag_path(&args,"--core").ok_or("sound-check needs --core")?,flag_path(&args,"--capture").as_deref())),
         cmd @ ("ferry-post" | "ferry-check") => finish(cmd, json, projection::ferry_post::run(&repo, &args, cmd == "ferry-check")),
+        "terminal-decode-check" => finish("terminal-decode-check",json,projection::terminal_decode::run(&repo,&args)),
         "context-ring-check" => finish("context-ring-check",json,projection::context_ring::run(&repo,&args)),
         "saved-replay-check" => finish("saved-replay-check", json, projection::saved_replay::run(&repo, &args)),
         "station-head-check" => finish("station-head-check", json, projection::station_head::run(&repo, &args)),
@@ -726,6 +727,7 @@ VERBS:
   midnight-check [--language en|ja] [--model-on [--fastrom] [--cutoffs both|probability|gap|neither]] [--core <libretro.so>] [--capture <file.png|file.ppm>] [--json]
   sound-check --core <libretro.so> [--capture <file.wav>]
   build --target action-desk [--station-policy indexed|full|authored]
+  terminal-decode-check --core <libretro.so> [--fastrom] [--dry] [--capture <editor.png>]
   context-ring-check --core <libretro.so>
   ferry-post [--long-reply] [--out <game.sfc>] [--force]
   ferry-check [--long-reply] --core <libretro.so> [--capture <dock.png>]

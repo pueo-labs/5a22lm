@@ -193,7 +193,7 @@ CLASS_WINNER = $1c00
 .ifdef SAVED_REPLAY
     jsr saved_sample
 .endif
-.ifdef NIGHT_OUTPUT
+.if .defined(NIGHT_OUTPUT) .or .defined(TERMINAL_SETTINGS)
     jsr radio_sample
 .endif
     ; Compare only the five legal first-token rows. A tie keeps the first

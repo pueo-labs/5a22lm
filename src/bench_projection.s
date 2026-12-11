@@ -7,7 +7,7 @@
 .ifdef STATION_PLAY
 .include "station_play_layout.inc"
 .endif
-.ifdef WIDE_DRAFT
+.if .defined(WIDE_DRAFT) .or .defined(TERMINAL_SETTINGS)
 .include "terminal_layout.inc"
 .endif
 .if .defined(MUSEUM_LIVE) .or .defined(COMET_LIVE) .or .defined(NOTICE_LIVE) .or .defined(TURTLE_LIVE) .or .defined(CLUB_LIVE)
@@ -445,7 +445,7 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
 .assert SEQ_IDS+32 <= SEQ_EMB && SEQ_EMB+128 <= $2000, error, "short token history or embedding crosses its slot"
 .endif
 
-.if .defined(NIGHT_OUTPUT) .or .defined(SAVED_REPLAY)
+.if .defined(NIGHT_OUTPUT) .or .defined(SAVED_REPLAY) .or .defined(TERMINAL_SETTINGS)
 .include "radio_sampler.inc"
 .endif
 .ifdef SAVED_REPLAY
@@ -518,6 +518,22 @@ night_entry:
     .a16
 .endif
 .ifdef TERMINAL_INPUT
+.ifdef TERMINAL_SETTINGS
+.ifdef FASTPATH
+    sep #$20
+    .a8
+    lda #1
+    sta MEMSEL
+    .byte $5c
+    .word fast_editor
+    .byte $80
+fast_editor:
+    rep #$20
+    .a16
+.endif
+    lda #0
+    sta f:TERMINAL_DECODE_MODE
+.endif
     stz a:$1f70
 .ifdef STATION_PLAY
     lda #0
@@ -561,6 +577,16 @@ edit_entry:
     jsl f:$8e8000
 .else
     jsl f:$0e8000
+.endif
+.ifdef TERMINAL_SETTINGS
+    ; Each submission owns a fresh draw stream, including a retry after B.
+    rep #$20
+    .a16
+    lda f:TERMINAL_DECODE_MODE
+    beq :+
+    lda #$ace1
+:
+    sta f:PULSE_STATE
 .endif
 .ifdef ACTION_INPUT
     rep #$30
