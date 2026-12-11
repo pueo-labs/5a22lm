@@ -10,7 +10,7 @@ pub(crate) const CASES: &str = include_str!("../../../test/dialogue/fact-pairs.t
 
 pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     let suite = flag_value(args, "--suite").ok_or(
-        "choose --suite dialogue, inference, picture, stage, stage-policies, mac-nmi, radio-stack, actions, controller, saves, voice or audio",
+        "choose --suite dialogue, inference, picture, stage, stage-policies, mac-nmi, radio-stack, radio-phases, actions, controller, saves, voice or audio",
     )?;
     if !matches!(suite.as_str(), "inference" | "dialogue")
         && args
@@ -44,7 +44,7 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
         "voice" => crate::voice::native_control(repo, args)?,
         "stage-policies" => crate::stage::compare_volunteers(repo, &core)?,
         "mac-nmi" => crate::macbench::vblank_interrupt(repo, &core)?,
-        "radio-stack" => crate::projection::radio_stack(repo, args, &core)?,
+        "radio-stack" | "radio-phases" => crate::projection::radio_stack(repo, args, &core)?,
         "actions" => crate::projection::action_desk(repo, args, true)?,
         "controller" => crate::lifecycle::check(repo, Some(&core))?,
         "saves" => {

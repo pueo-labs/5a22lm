@@ -637,7 +637,7 @@ VERBS:
   voice-study     --pcm <mono.s16le> --rate <8000|12000|16000> [--core <libretro.so> [--capture <new.wav>]]
                   Measure a speech clip in native filter-zero BRR blocks.
   picture-study   Compare held-out original prints against retrieval and paper controls.
-  console-bench --suite dialogue|inference|picture|stage|stage-policies|mac-nmi|radio-stack|voice|actions|controller|saves|audio [--core <libretro.so>] [--json]
+  console-bench --suite dialogue|inference|picture|stage|stage-policies|mac-nmi|radio-stack|radio-phases|voice|actions|controller|saves|audio [--core <libretro.so>] [--json]
   student-refine [--per-channel | --fact-contrast] [--pause-after <1..23> | --keep-trial] [--resume <state>] --out <candidate.bin> [--model <parent> --model-sha256 <hash>]
   student-warmup --input <shard> --revision <dataset-commit> --sha256 <shard-hash> --out <path> [--json]
       Prepare complete TinyStories training records for a 64-token stock student.

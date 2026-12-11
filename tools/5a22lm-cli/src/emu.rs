@@ -2170,7 +2170,19 @@ pub(crate) fn drive_audio_views(
     Ok((run?, trace))
 }
 
+type FrameObserver<'a> = &'a mut dyn FnMut(u32, &[u8]) -> Result<(), String>;
+
+pub(crate) fn drive_observed(
+    core: &Path,
+    rom: &[u8],
+    buttons: impl Fn(u32) -> u16,
+    observe: FrameObserver<'_>,
+) -> Result<EmuRun, String> {
+    drive_with_budget(core, rom, Some((0x10, 1)), Budget::Observed(12000, observe), false, Some(buttons))
+}
+
 enum Budget<'a> {
+    Observed(u32, FrameObserver<'a>),
     ColdTitle(&'static str),
     Terminal(u16, &'a mut Vec<EmuRun>),
     Audio(u32, &'a mut AudioTrace, &'a [u32]),
@@ -2374,7 +2386,7 @@ fn run_loaded(
         unsafe { ptr::copy_nonoverlapping(save.as_ptr(), ptr, save.len()) };
     }
     let max_frames = match budget {
-        Budget::Battery(frames, _) | Budget::Audio(frames, ..) => frames,
+        Budget::Battery(frames, _) | Budget::Audio(frames, ..) | Budget::Observed(frames, _) => frames,
         Budget::ColdTitle(_) => 8,
         Budget::Frames(n) => n,
         Budget::Sequence(n) => u32::from(n) * 6 * STAGE_FRAMES,
@@ -2397,6 +2409,9 @@ fn run_loaded(
         }
         unsafe { (loaded.fns.run)() };
         frames += 1;
+        if let Budget::Observed(_, observe) = &mut budget {
+            with_wram(loaded, |ram| observe(frames, ram))??;
+        }
         if let Some(start) = inspector_start {
             if matches!(frames - start, 20 | 34 | 56) {
                 let view = finish(frames, with_wram(loaded, |ram| ram.to_vec())?);

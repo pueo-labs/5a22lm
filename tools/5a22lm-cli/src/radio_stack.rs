@@ -49,6 +49,13 @@ pub(crate) fn radio_stack(repo: &Path, args: &[String], core: &Path) -> Result<S
     }
     let cache = reference.pack_prefix_kv(ids.len())?;
     let restored = prompt.len() - 1;
+    if crate::flag_value(args, "--suite").as_deref() == Some("radio-phases") {
+        let (run, receipt) = phases::capture(core, &stock, restored, language)?;
+        verify_sequence(&run.wram, &ids, &cache, &logits, restored, restored)?;
+        let crc = verify_layer_trace(&run.wram, &residuals, &ids, prompt.len(), restored)?;
+        return Ok(format!("Stock ROM {}, T1/T2 CRC {crc:04X}, IDs {:?}. {receipt}",
+            sfc::sha256_hex(&stock), &ids[restored..]));
+    }
     let bank15 = 15 * 32768;
     if stock.get(bank15..) != Some(&midnight::scene_bank(repo, Some(&tok), language)?[..]) {
         return Err("stock bank 15 differs from the linked live game".into());
@@ -143,3 +150,6 @@ mod tests {
         assert!(deepest(&a, &b).is_err());
     }
 }
+
+#[path = "radio_phases.rs"]
+mod phases;
