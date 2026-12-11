@@ -55,6 +55,18 @@ For diagnostic reproduction, add `--keep-trial` and a fresh output path. The rej
 
 Repeat with `--fact-contrast` to test a second objective on the same frozen families, 64 gains, 24 updates and learning rate. At the first token where the two possible answers differ, the model sees the same reply prefix for both choices. Its extra loss rewards giving the correct next token the higher logit. Across the eight training choices that binary loss fell from 0.761944 to 0.754568. Integer development loss reached 5.326509 and the trial again scored 0/2 development pairs and 0/4 public dialogue pairs. This small adjustment to the output gains did not teach reliable fact selection. Before adding more data or promoting a checkpoint, compare a trainable representation of the scene facts against a simple authored decision rule.
 
+A long-running experiment can stop at any completed update from 1 through 23.
+Supply a fresh output path for the optimizer state. Resume with the same parent
+and objective. The state records the parent digest, corpus digest, objective
+version, completed update count and all 64 gains as exact float64 bits. The
+reader checks the file digest before applying another update. A resumed run
+applies the same integer development and paired-fact promotion checks. For both objectives, stopping after update seven and resuming through update 24 reproduced the uninterrupted candidate byte for byte.
+
+```sh
+"$cli" student-refine --fact-contrast --pause-after 7 --out build/contrast-7.state
+"$cli" student-refine --fact-contrast --resume build/contrast-7.state --keep-trial --out build/contrast-trial.bin
+```
+
 ## Prepare TinyStories warmup data
 
 Use a permitted local UTF-8 shard of complete records from the training split, ending at a literal `<|endoftext|>`. The command accepts up to 1 MiB per shard and 16384 bytes per story. Supply the upstream dataset commit and the SHA-256 of the exact shard. Only the stock tokenizer is supported.

@@ -89,16 +89,13 @@ pub(crate) fn refine(repo: &Path, args: &[String]) -> Result<String, String> {
     }
     let contrast = args.iter().any(|s| s == "--fact-contrast");
     if contrast || args.iter().any(|s| s == "--per-channel") {
-        return train_gains(
-            repo,
-            &parent,
-            &out,
-            args.iter().any(|s| s == "--keep-trial"),
-            contrast,
-        );
+        return train_gains(repo, &parent, &out, args, contrast);
     }
-    if args.iter().any(|s| s == "--keep-trial") {
-        return Err("--keep-trial requires --per-channel or --fact-contrast".into());
+    if args
+        .iter()
+        .any(|s| matches!(s.as_str(), "--keep-trial" | "--pause-after" | "--resume"))
+    {
+        return Err("trial and optimizer options require --per-channel or --fact-contrast".into());
     }
     // Canonical checkpoint order puts every matrix and preceding norm before this gain.
     let offset = 28 + 4 * (WEIGHT_BYTES + NORM_BYTES / 2 - DIM);
@@ -226,17 +223,77 @@ fn paired_loss_gradient(differences: &[Vec<f64>], gains: &[f64], gradient: &mut 
     loss
 }
 
+const GAIN_UPDATES: usize = 24;
+
+fn save_gain_state(out: &Path, identity: &str, step: usize, gains: &[f64]) -> Result<(), String> {
+    let mut state = format!("{identity}\n{step}\n");
+    for gain in gains {
+        writeln!(state, "{:016x}", gain.to_bits()).unwrap();
+    }
+    let checksum = sfc::sha256_hex(state.as_bytes());
+    writeln!(state, "{checksum}").unwrap();
+    rombuild::publish_file(out, state.as_bytes(), false)
+}
+
+fn load_gain_state(path: &Path, identity: &str) -> Result<(usize, Vec<f64>), String> {
+    let bytes = sfc::read_capped(path, 4096)?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| "invalid optimizer state text")?;
+    let (payload, check) = text
+        .strip_suffix('\n')
+        .and_then(|s| s.rsplit_once('\n'))
+        .ok_or("incomplete optimizer state")?;
+    if sfc::sha256_hex(format!("{payload}\n").as_bytes()) != check {
+        return Err("optimizer state checksum mismatch".into());
+    }
+    let mut rows = payload.lines();
+    if rows.next() != Some(identity) {
+        return Err("optimizer state requires the same parent, corpus and objective".into());
+    }
+    let step = rows
+        .next()
+        .and_then(|s| s.parse::<usize>().ok())
+        .filter(|n| (1..GAIN_UPDATES).contains(n))
+        .ok_or("invalid saved update count")?;
+    let gains: Vec<_> = rows
+        .map(|s| {
+            u64::from_str_radix(s, 16)
+                .ok()
+                .filter(|_| s.len() == 16)
+                .map(f64::from_bits)
+                .filter(|g| g.is_finite())
+                .ok_or("invalid saved gain")
+        })
+        .collect::<Result<_, _>>()?;
+    if gains.len() != crate::convert::DIM {
+        return Err("wrong number of saved optimizer gains".into());
+    }
+    Ok((step, gains))
+}
+
 fn train_gains(
     repo: &Path,
     parent: &[u8],
     out: &Path,
-    keep_trial: bool,
+    args: &[String],
     contrast: bool,
 ) -> Result<String, String> {
     use crate::convert::{self, DIM, NORM_BYTES, WEIGHT_BYTES};
     use crate::ref_model::{AttentionWindow, FloatTransformer, IntTransformer};
     use std::collections::BTreeMap;
 
+    let keep_trial = args.iter().any(|s| s == "--keep-trial");
+    let pause = if args.iter().any(|s| s == "--pause-after") {
+        let step = flag_value(args, "--pause-after")
+            .and_then(|s| s.parse::<usize>().ok())
+            .filter(|n| (1..GAIN_UPDATES).contains(n))
+            .ok_or("pause after 1 through 23 completed updates")?;
+        if keep_trial {
+            return Err("a paused output contains optimizer state only".into());
+        }
+        Some(step)
+    } else {
+        None
+    };
     let scratch = crate::scratch::Scratch::new("supervised-gains")?;
     let path = scratch.path().join("model.bin");
     std::fs::write(&path, parent).map_err(|e| e.to_string())?;
@@ -341,11 +398,31 @@ fn train_gains(
         (nll, paired, grad)
     };
     let (start, paired_start, _) = objective(&gains);
-    for _ in 0..24 {
+    let identity = format!(
+        "t4s-gain-v1 {digest} {} contrast={contrast}",
+        sfc::sha256_hex(FAMILIES.as_bytes())
+    );
+    let mut completed = 0;
+    if args.iter().any(|s| s == "--resume") {
+        let resume = flag_path(args, "--resume").ok_or("missing optimizer state path")?;
+        (completed, gains) = load_gain_state(&resume, &identity)?;
+    }
+    let stop = pause.unwrap_or(GAIN_UPDATES);
+    if stop <= completed {
+        return Err("pause must follow the saved update".into());
+    }
+    for _ in completed..stop {
         let (_, _, grad) = objective(&gains);
         for (g, d) in gains.iter_mut().zip(grad) {
             *g -= 0.15 * d;
         }
+    }
+    if pause.is_some() {
+        save_gain_state(out, &identity, stop, &gains)?;
+        return Ok(format!(
+            "Saved optimizer state after {stop}/{GAIN_UPDATES} updates to {}.",
+            out.display()
+        ));
     }
     let (end, paired_end, _) = objective(&gains);
     let final_loss = end + paired_end;
@@ -409,6 +486,34 @@ fn train_gains(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gain_state_preserves_bits_and_rejects_corruption_or_a_different_training_run() {
+        let dir = crate::scratch::Scratch::new("gain-state").unwrap();
+        let file = dir.path().join("step.state");
+        let gains: Vec<_> = (0..crate::convert::DIM)
+            .map(|i| (i as f64 - 13.0) / 11.0)
+            .collect();
+        save_gain_state(&file, "first objective", 7, &gains).unwrap();
+        assert_eq!(
+            load_gain_state(&file, "first objective").unwrap(),
+            (7, gains.clone())
+        );
+        assert!(
+            load_gain_state(&file, "different objective")
+                .unwrap_err()
+                .contains("same parent")
+        );
+        assert!(save_gain_state(&file, "first objective", 8, &gains).is_err());
+        let mut altered = std::fs::read(&file).unwrap();
+        altered[0] ^= 1;
+        std::fs::write(&file, altered).unwrap();
+        assert!(
+            load_gain_state(&file, "first objective")
+                .unwrap_err()
+                .contains("checksum")
+        );
+    }
 
     #[test]
     fn supervised_gain_gradient_matches_central_difference() {
