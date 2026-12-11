@@ -64,7 +64,8 @@ pub(super) fn art() -> Result<Art, String> {
                 16..40 => 4,
                 40..80 => 3,
                 80..144 => 2,
-                144..192 => 1,
+                // A plain deep band keeps the four HUD lines legible.
+                144..152 => 1,
                 _ => 0,
             };
             let ray = if y < 152 {
@@ -126,7 +127,8 @@ pub(super) fn art() -> Result<Art, String> {
     const PEBBLE: &[&str] = &["...9999..", "..a99999.", "..9988899", "...88888."];
     for n in 0..31 {
         let x = (n * 37 + 13) % 250;
-        let y = 145 + (n * 13 % 5) * 8;
+        // One gravel line at the edge of the deep band, clear of the text.
+        let y = 144 + n % 3;
         shape(&mut pixels, x, y, PEBBLE);
     }
     const WEED: &[&str] = &[
@@ -208,6 +210,7 @@ fn route(f: u32) -> u16 {
         351 => LEFT,
         380 => START,
         390 => SELECT,
+        402 => B,
         _ => 0,
     }
 }
@@ -215,9 +218,9 @@ fn picture(frame: &crate::emu::RgbImage, src: &Art, near: bool) -> Result<(), St
     use crate::scene_tiles;
     for (row, line) in [
         (20, "BENEATH THE WILLOW"),
-        (21, "AUTHORED VIEW   MODEL OFF"),
-        (23, "Y LOOK CLOSE   LR DRIFT"),
-        (25, "A LISTEN ABOVE   B SURFACE"),
+        (22, "AUTHORED VIEW   MODEL OFF"),
+        (24, "Y CLOSER   LEFT RIGHT DRIFT"),
+        (26, "A LISTEN ABOVE   B SURFACE"),
     ] {
         scene_tiles::verify_caption(frame, row, line)?;
     }
@@ -253,9 +256,9 @@ pub(super) fn check(
     let (finished, audio) = emu::drive_audio_views(
         core,
         rom,
-        410,
+        412,
         route,
-        &[32, 261, 279, 313, 321, 327, 345, 354, 400],
+        &[32, 261, 279, 313, 321, 327, 345, 354, 400, 406],
     )?;
     let w = finished.wram_prefix(0x90)?;
     if w[0x72] != 0
@@ -290,13 +293,24 @@ pub(super) fn check(
                     scene_tiles::publish_capture(&p, &out)?;
                 }
             }
-            32 => scene_tiles::verify_caption(&p, 24, "A LISTEN   X DIVE AT THE LOG")?,
+            32 => {
+                scene_tiles::verify_caption(&p, 24, "A LISTEN   X DIVE AT THE LOG")?;
+                // X far from the log names why the dive did not start.
+                scene_tiles::verify_caption(&p, 26, "WALK EAST TO THE LOG TO DIVE")?;
+            }
             327 => {
                 scene_tiles::verify_caption(&p, 22, "THIS PAGE IS STILL EMPTY")?;
                 scene_tiles::verify_caption(&p, 24, "START KEEP AND REST   B UNDO")?;
             }
-            261 | 354 => scene_tiles::verify_caption(&p, 22, "FROM THE REEDS TO THE LOG")?,
+            261 => {
+                scene_tiles::verify_caption(&p, 22, "FROM THE REEDS TO THE LOG")?;
+                // X at the log while the call still sounds is refused aloud.
+                scene_tiles::verify_caption(&p, 26, "WAIT FOR THE CALL TO FADE")?;
+            }
+            354 => scene_tiles::verify_caption(&p, 22, "FROM THE REEDS TO THE LOG")?,
             400 => scene_tiles::verify_caption(&p, 22, "FROM THE REEDS TO THE LOG")?,
+            // B in the journal with nothing unsaved must not claim a loss.
+            406 => scene_tiles::verify_caption(&p, 22, "NOTHING UNSAVED TO LET GO")?,
             _ => unreachable!(),
         }
     }

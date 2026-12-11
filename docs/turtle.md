@@ -8,9 +8,9 @@ fallen willow. Stop wherever you like. There is no timer or required route.
 | --- | --- |
 | Walk | Hold Left or Right. At either end of the pond, Up picks the reed path and Down picks the clover path. |
 | Stop and listen | A makes a pencil note about the current place. Each path has its own two-note call. A new observation replaces the pencil note. |
-| Change your mind | B discards the pencil note. You can keep walking. |
+| Change your mind | B discards the pencil note. You can keep walking. With no note, B says nothing was lost. |
 | Keep this visit | Press Start with a pencil note to copy it into the journal and rest. The next walk starts at the willow in the opposite season. |
-| Look under the log | Stop at the east end. After the call fades, press X. Y switches between wide and close views. Hold Left or Right to drift in close view. |
+| Look under the log | Stop at the east end. After the call fades, press X. Away from the log or during the call, the bottom row says why the dive waits. Y switches between wide and close views. Hold Left or Right to drift in close view. |
 | Surface | B returns to the bank with the pencil note intact. A surfaces, then listens at the log. Pressing both chooses B. |
 | Read an old visit | Select shows the newest inked line. Press again for each older page. A returns to observing the pond. |
 
@@ -34,7 +34,9 @@ bank you actually crossed. [Stereo controller replay](audio/turtle-walk.wav)
 
 A school of four minnows shelters under the fallen tree. Look close and
 drift right to follow the fish into a shaft of light. The controls stay
-fixed on screen as the water moves behind them. You can spend as long as
+fixed on screen as the water moves behind them. A line of gravel marks
+the edge of a deep band, so the four lines of lettering sit on plain dark
+water with a blank row between them. You can spend as long as
 you like underwater. The turtle keeps its place on the bank and nothing
 is entered in the journal until you decide to keep a visit.
 
@@ -42,7 +44,7 @@ is entered in the journal until you decide to keep a visit.
 | --- | --- |
 | ![Four minnows beneath twisted willow roots in a shaft of green light](screens/turtle-dive.png) | ![The magnified school of fish and trailing roots with controls at the foot of the picture](screens/turtle-dive-close.png) |
 
-The dive uses a 32 by 28 map built from 193 original chunky tiles. As the
+The dive uses a 32 by 28 map built from 195 original chunky tiles. As the
 turtle walks, the cartridge unpacks 64 ROM bytes per frame into a 16 KiB
 tile buffer at $7E:2000-$7E:5FFF. The pond's shortest walk to the dive
 site gives it time to finish. Upon diving, the PPU reads the map from the
@@ -140,7 +142,7 @@ The bench checks queue overflow, full drain, early and late B,
 departure after the first word, departure after display, and denial for
 same-bank or stale observations. The post-thought save replay cuts power
 after each of its 13 SRAM stores and boots the ordinary cartridge with
-each intermediate image. The live dive stages its 12,352 bytes of tile
+each intermediate image. The live dive stages its 12,480 bytes of tile
 pixels in a 12,800-byte area at $7E:C800, beyond the model cache.
 
 ```sh
@@ -153,14 +155,14 @@ pixels in a 12,800-byte area at $7E:C800, beyond the model cache.
 The fixture substitutes synthetic model parameters and shorter inputs so
 the same control, math and journal checks can run without a checkpoint.
 The authentic ROM SHA-256 is
-`f20a671231f11ea903a6f13ca143a686e43ac37e5b3ca64fab56360a569fa87c`.
+`1ef191aec4f589e5dfa69d1829cdfcae411d1190cdcd64f443d585bab748dd68`.
 [Native thought and site validation](../examples/turtle/thought.inc) |
 [Cartridge and host comparison](../tools/5a22lm-cli/src/turtle_live.rs)
 
 ## Replay evidence
 
 The 32 KiB ROM has SHA-256
-`7ebb969a32e68f852fede1ff1e999c2aa0c61e4b155cb4b3e28843e24117d031`.
+`c584625eab75fe924da20df6fba453195f8d46d86a49db5e049682b982030a6b`.
 A 555-frame controller replay walks the two trails, changes a route choice
 at the log, crosses out a note, sleeps and reads the previous visit. The
 checks compare the source artwork to the rendered banks, the walking and
@@ -169,9 +171,11 @@ moves between still frames while the shore stays in place. Six stereo
 windows check the distinct calls and quiet periods.
 
 The dive replay also attempts entry from the wrong bank, during a step and
-during an audible call. It checks all 40,960 pixels above the control panel
-against the source at normal scale and at maximum rightward drift in close
-view. It reads the journal on the frame immediately after the B exit, walks
+during an audible call. It reads the reason shown at the wrong bank and
+during the call. A press while walking stays silent. It also presses B in
+the journal with no note and checks that nothing is reported lost. It
+checks all 40,960 pixels above the control panel against the source at
+normal scale and at maximum rightward drift in close view. It reads the journal on the frame immediately after the B exit, walks
 on the frame immediately after the A exit, checks the restored call in
 stereo and verifies that diving alone changes no battery byte.
 

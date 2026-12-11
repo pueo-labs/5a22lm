@@ -532,7 +532,7 @@ needs: .asciiz "KEEP BOTH ROUTES ON TWO DAYS"
 working: .asciiz "POND THOUGHT   WALK OR WAIT"
 folded: .asciiz "THOUGHT LET GO"
 gone: .asciiz "THE MOMENT HAS PASSED"
-think_hint: .asciiz "Y THINK   START KEEP   B UNDO"
+think_hint: .asciiz "Y THINK  START KEEP  B UNDO"
 thinking_hint: .asciiz "WALK THE BANK   B TO STOP"
 lines: .addr i_play,i_want,we_play,we_want
 i_play: .asciiz "I PLAY WHERE TWO PATHS MEET"

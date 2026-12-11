@@ -421,12 +421,20 @@ MAP = $0800
     jsr line
     bra @upload
 @record:
+    ; This show's result first, then the best show kept in SRAM.
+    ldx #this_recovered
+    lda a:MISSES
+    bne :+
+    ldx #this_spotless
+:
+    ldy #22*64+4
+    jsr line
     ldx #recovered
     lda a:BEST
     bne :+
     ldx #spotless
 :
-    ldy #22*64+4
+    ldy #24*64+4
     jsr line
 @upload:
     sep #$20
@@ -574,12 +582,14 @@ bird: .asciiz "THE WOODEN BIRD   LEFT TABLE"
 glove: .asciiz "THE LOST GLOVE   RIGHT TABLE"
 chair: .asciiz "THE EMPTY CHAIR   LEFT TABLE"
 bows: .asciiz "CURTAIN CALL   SELECT ENCORE"
-lesson: .asciiz "SWAP WHERE NOBODY IS LOOKING"
+lesson: .asciiz "CUE ONE SIDE  SWAP THE OTHER"
 watch: .asciiz "WATCH THE VOLUNTEER EYES"
 waiting: .asciiz "GIVE THE VOLUNTEER A CUE"
-wrong: .asciiz "THE PROP IS ON THE OTHER TABLE"
+wrong: .asciiz "PROP IS ON THE OTHER TABLE"
 caught: .asciiz "CAUGHT   BOW AND TRY AGAIN"
 clear: .asciiz "THE HAND WAS QUICKER"
+this_spotless: .asciiz "THIS SHOW   NO CAUGHT SWAPS"
+this_recovered: .asciiz "THIS SHOW   RECOVERED"
 spotless: .asciiz "BEST SHOW   NO CAUGHT SWAPS"
 recovered: .asciiz "BEST SHOW   RECOVERED"
 left: .byte "YOUR HAND   "
@@ -590,7 +600,7 @@ right_end: .byte 0
 .assert right_side-right = left_side-left, error, "hand suffixes must align"
 .assert right_end-right_side = 5, error, "hand upload covers five cells"
 hints: .asciiz "LEFT RIGHT MOVE   B SWAP"
-controls: .asciiz "A SILK   Y BELL   SELECT RESET"
+controls: .asciiz "A SILK  Y BELL  SELECT RESET"
 .byte "TOKENS4SNES-STAGE",0
 policy: .res 32
 palette: .res 32

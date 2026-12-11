@@ -309,7 +309,7 @@ club_restore:
 club_present:
     lda #2
     sta a:PHASE
-    stz a:CHOICE
+    sta a:CHOICE              ; no callback chosen yet
     stz a:EARLY
     lda a:ROOM
     beq :+
@@ -346,7 +346,8 @@ club_reprise:
     jmp club_present
 @none:
     rts
-club_book_keys: .asciiz "LR PAGES   R REPRISE   B BACK"
+club_book_keys: .byte "LR PAGES  "
+club_one_keys: .asciiz "R REPRISE  B BACK"
 .ifdef CLUB_LONG
 club_offer: .asciiz "A HOUSE  Y LONG TAG  B FOLD"
 .else
@@ -367,7 +368,7 @@ oclock: .asciiz "ONE CLOCK   HOURS TO SPARE"
 house_lines: .addr f0,f1,f0,f1,l0,l1
 f0: .asciiz "SNAIL EXPRESS COSTS A LEAF"
 f1: .asciiz "THE MOTH SAVED YOU A LAMP"
-l0: .asciiz "THE BAG HAD ME CARRY ITS TIPS"
+l0: .asciiz "THE BAG MADE ME CARRY TIPS"
 l1: .asciiz "THE CLOCK CLOCKED OUT EARLY"
 .byte "CLUB-FAMILY-WORDS",0
 family_context: .res 76

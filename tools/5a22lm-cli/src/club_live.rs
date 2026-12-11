@@ -23,7 +23,7 @@ const RESPONSE: [&str; 8] = [
 const HOUSE: [&str; 4] = [
     "SNAIL EXPRESS COSTS A LEAF",
     "THE MOTH SAVED YOU A LAMP",
-    "THE BAG HAD ME CARRY ITS TIPS",
+    "THE BAG MADE ME CARRY TIPS",
     "THE CLOCK CLOCKED OUT EARLY",
 ];
 const AUTHORED: [&str; 4] = [
@@ -352,7 +352,8 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
     if long {
         let field = fourth.ok_or("missing fourth real token")? + 5;
         let waiting = emu::drive_pad(&core, &rom, None, field, |f| pad(f, 0))?;
-        scene_tiles::verify_caption(&frame(&waiting)?, 24, "WORDS OOOO")?;
+        // Four beads on the meter row, a blank row below the main line.
+        scene_tiles::verify_caption(&frame(&waiting)?, 23, "WORDS ****")?;
         if let Some(out) = flag_path(args, "--wait-capture") {
             scene_tiles::publish_capture(&frame(&waiting)?, &out)?;
         }
@@ -445,7 +446,9 @@ fn verify_filing(
     let stores = if long { 72 } else { 44 };
     let before = vec![255; 2048];
     let play = |f| {
-        if f == first_done + 44 {
+        if f == first_done + 40 {
+            RIGHT
+        } else if f == first_done + 44 {
             A
         } else if f == first_done + 64 {
             1 << 3
@@ -516,7 +519,15 @@ fn verify_filing(
             return Err(format!("mixed set after SRAM store {index}"));
         }
         if published {
-            scene_tiles::verify_caption(&frame(&boot)?, 25, caption)?;
+            // The receipt joins the name, the stored tag sits alone and a
+            // single page offers no paging.
+            let shown = frame(&boot)?;
+            scene_tiles::verify_caption(&shown, 19, "MATINEE   SET ONE OF ONE")?;
+            scene_tiles::verify_caption(&shown, 22, "THE BACK ROW WANTS AN ENCORE")?;
+            scene_tiles::verify_caption(&shown, 23, "")?;
+            scene_tiles::verify_caption(&shown, 24, caption)?;
+            scene_tiles::verify_caption(&shown, 25, "")?;
+            scene_tiles::verify_caption(&shown, 26, "R REPRISE  B BACK")?;
         }
     }
     if torn != saved {
@@ -561,7 +572,7 @@ fn verify_filing(
             }
             let adjective = usize::from(u16::from_le_bytes([first_ids[0], first_ids[1]]) == 376);
             let noun = usize::from(u16::from_le_bytes([first_ids[2], first_ids[3]]) == 284);
-            scene_tiles::verify_caption(&frame(&boot)?, 25, RESPONSE[2 * adjective + noun])?;
+            scene_tiles::verify_caption(&frame(&boot)?, 24, RESPONSE[2 * adjective + noun])?;
         }
     }
     let generated_save = saved.clone();
@@ -572,7 +583,7 @@ fn verify_filing(
         rom,
         175,
         |f| match f {
-            35 => RIGHT,
+            35 | 122 => RIGHT,
             47 | 87 | 133 => A,
             151 => 1 << 3,
             _ => 0,
@@ -583,10 +594,13 @@ fn verify_filing(
         return Err("ordinary filing lost the previous generated callback".into());
     }
     let page = recall(&mut saved, 0, true)?;
-    scene_tiles::verify_caption(&frame(&page)?, 25, caption)?;
+    let shown = frame(&page)?;
+    scene_tiles::verify_caption(&shown, 19, "MATINEE   SET TWO OF TWO")?;
+    scene_tiles::verify_caption(&shown, 24, caption)?;
+    scene_tiles::verify_caption(&shown, 26, "LR PAGES  R REPRISE  B BACK")?;
     let play_reprise = |f| match f {
         36 => 1 << 9,
-        52 => RIGHT,
+        52 | 100 => RIGHT,
         64 => 1 << 11,
         104 => A,
         _ => 0,
@@ -656,6 +670,7 @@ fn verify_overwrite(
     };
     let play = |f| match f {
         23 if room == 1 => SELECT,
+        122 => RIGHT,
         47 | 87 | 133 => A,
         151 => 1 << 3,
         _ => 0,

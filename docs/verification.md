@@ -368,7 +368,7 @@ The first README gallery shows frame 48 of each authored route on Mesen-S (core 
 | Village notices | `cecbaa730f00da08d15baeab0be9e085ff4c6c743ec0a40ab81a5d5f49a0fe50` |
 | Sailboat at dusk | `bce1253eafe0ff1cfaebc0b91ec7b992df0e3efa05718feb2f0c84231dbe58a1` |
 | Sailboat and pine at dusk | `ad08d4ff31081c735962b11cde128ce6b08f1c7d1795dcf97c3036a11fe9963d` |
-| Curtain call | `1790b6d3e872b7f90dcd7b7559655c5b5981e21981ffb8799df92bc8fb9adaf7` |
+| Curtain call | `7ca1a8465390ba0b0e6104ca265e1a0cf830325cb65f0ecc7be1318878faf70d` |
 
 ```sh
 cli=tools/5a22lm-cli/target/release/5a22lm-cli

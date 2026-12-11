@@ -184,15 +184,15 @@ DIVE_LAST=FLIP_PENDING
     sta a:HUD_Y
     ldx #title
     jsr label
-    lda #168
+    lda #176
     sta a:HUD_Y
     ldx #authored
     jsr label
-    lda #184
+    lda #192
     sta a:HUD_Y
     ldx #look
     jsr label
-    lda #200
+    lda #208
     sta a:HUD_Y
     ldx #surface
     jsr label
@@ -219,7 +219,7 @@ DIVE_LAST=FLIP_PENDING
     rts
 title: .asciiz "BENEATH THE WILLOW"
 authored: .asciiz "AUTHORED VIEW   MODEL OFF"
-look: .asciiz "Y LOOK CLOSE   LR DRIFT"
+look: .asciiz "Y CLOSER   LEFT RIGHT DRIFT"
 surface: .asciiz "A LISTEN ABOVE   B SURFACE"
 .endproc
 .proc label

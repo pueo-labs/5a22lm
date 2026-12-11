@@ -121,16 +121,23 @@ ARRIVAL=$70
     lda a:LAST_PAD
     and #$0f00
     bne @surface
+    ldx #dive_far
     lda a:POS
     cmp #200
-    bcc @surface
+    bcc @refuse
+    ldx #dive_wait
     lda a:CALL_LEFT
-    bne @surface
+    bne @refuse
     lda a:EXPANDED
     cmp #DIVE_BYTES
-    bne @surface
+    bne @refuse
     jsr enter_dive
     jmp @loop
+@refuse:
+    ; Name the reason on the key row until the next caption redraw.
+    lda #26*32+2
+    sta VMADD
+    jsr line
 @surface:
 .ifdef TURTLE_GAME
     lda a:HELD
@@ -177,8 +184,13 @@ ARRIVAL=$70
 @discard:
     bit #$8000
     beq @observe
-    stz a:DRAFT
+    ; Only an unsaved observation floats away. Otherwise nothing was lost.
+    lda #5
+    ldx a:DRAFT
+    beq :+
     lda #2
+:
+    stz a:DRAFT
     sta a:STATUS
     bra @draw
 @observe:
@@ -548,6 +560,8 @@ ARRIVAL=$70
     beq @journal
     cmp #2
     beq @discard
+    cmp #5
+    beq @kept
     lda a:DRAFT
     cmp #4
     bcc @describe
@@ -577,6 +591,9 @@ ARRIVAL=$70
     bra @describe
 @discard:
     ldx #erased
+    bra @caption
+@kept:
+    ldx #nothing_lost
     bra @caption
 @arrive:
     ldx #walk
@@ -684,10 +701,13 @@ autumn: .asciiz "SUPER TURTLE   AUTUMN DAWN"
 walk: .asciiz "TWO PATHS MEET AT THE LOG"
 explore: .asciiz "A LISTEN   X DIVE AT THE LOG"
 controls: .asciiz "A LISTEN   SELECT JOURNAL"
-directions: .asciiz "WALK LR   UP REEDS DOWN LOW"
+directions: .asciiz "LEFT RIGHT  UP REED DOWN LOW"
 save: .asciiz "START KEEP AND REST   B UNDO"
 page: .asciiz "SELECT OLDER    A LISTEN"
 erased: .asciiz "THE UNSAVED LINE FLOATS AWAY"
+nothing_lost: .asciiz "NOTHING UNSAVED TO LET GO"
+dive_far: .asciiz "WALK EAST TO THE LOG TO DIVE"
+dive_wait: .asciiz "WAIT FOR THE CALL TO FADE"
 from_reeds: .asciiz "LAST TIME THROUGH THE REEDS"
 from_leaves: .asciiz "LAST TIME BY THE CLOVER PATH"
 empty: .asciiz "THIS PAGE IS STILL EMPTY"
