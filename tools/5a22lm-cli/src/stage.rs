@@ -313,6 +313,52 @@ pub(crate) fn compare_volunteers(repo: &Path, core: &Path) -> Result<String, Str
     Ok(report)
 }
 
+// Each edge starts at a libretro input boundary. Inspect every following
+// completed field until all three caption rows show the new stage state.
+fn visible_rehearsal(core: &Path, rom: &[u8]) -> Result<String, String> {
+    const BIRD: &str = "THE WOODEN BIRD   LEFT TABLE";
+    const GLOVE: &str = "THE LOST GLOVE   RIGHT TABLE";
+    const LESSON: &str = "SWAP WHERE NOBODY IS LOOKING";
+    const EYES: &str = "WATCH THE VOLUNTEER EYES";
+    const LEFT: &str = "YOUR HAND   LEFT";
+    const RIGHT: &str = "YOUR HAND   RIGHT";
+    let states = [
+        [BIRD, LESSON, LEFT],
+        [BIRD, LESSON, RIGHT],
+        [BIRD, EYES, RIGHT],
+        [BIRD, EYES, LEFT],
+        [GLOVE, "THE HAND WAS QUICKER", LEFT],
+        [BIRD, LESSON, LEFT],
+    ];
+    let moves = [(12, 1 << 7), (24, 1 << 1), (36, 1 << 6), (48, 1), (60, 1 << 2)];
+    let fields: Vec<_> = moves.iter().flat_map(|&(edge, _)| edge..=edge + 5).collect();
+    let (_, trace) = emu::drive_audio_views(core, rom, 200, |f| {
+        moves.iter().find(|&&(edge, _)| edge == f).map_or(0, |m| m.1)
+    }, &fields)?;
+    let mut delays = Vec::new();
+    for (i, &(edge, _)) in moves.iter().enumerate() {
+        let mut changed = None;
+        for (field, image) in trace.views.iter().filter(|(f, _)| (edge..=edge + 5).contains(f)) {
+            let picture = emu::crop_black(image);
+            let matches = |state: &[&str; 3]| [18, 20, 22].into_iter().zip(state)
+                .all(|(row, caption)| scene_tiles::verify_caption(&picture, row, caption).is_ok());
+            if matches(&states[i + 1]) {
+                if *field == edge { return Err(format!("stage anticipated input at {edge}")); }
+                changed.get_or_insert(field - edge);
+            } else if changed.is_some() || !matches(&states[i]) {
+                return Err(format!("partial or stale stage captions after edge {edge} at {field}"));
+            }
+        }
+        let delay = changed.ok_or_else(|| format!("stage edge {edge} had no visible response"))?;
+        if delay > 2 {
+            return Err(format!("stage edge {edge} took {delay} fields to reach the screen"));
+        }
+        delays.push(delay);
+    }
+    let bell = crate::sound::verify_windows(&trace, &[(8, 20, 0), (53, 72, 500), (175, 195, 0)])?;
+    Ok(format!("right/bell/left/reveal/encore input to complete captions {delays:?} fields, stereo {bell}"))
+}
+
 pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, String> {
     let volunteer = match args.iter().position(|s| s == "--volunteer") {
         None => Volunteer::Learned,
@@ -569,8 +615,9 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
         }
     })?;
     let bell = crate::sound::verify_windows(&sound, &[(30, 45, 0), (90, 110, 500), (210, 235, 0)])?;
+    let visible = visible_rehearsal(&core, &rom)?;
     Ok(format!(
-        "{}: cue required, caught swap, recovery, three reveals, repeated silk, encore, cold best score and eight save-write boundaries matched; stereo bell {bell}; active DMA frame=bytes V,H {}, same wing 0B; ROM {}",
+        "{}: cue required, caught swap, recovery, three reveals, repeated silk, encore, cold best score and eight save-write boundaries matched; stereo bell {bell}; active DMA frame=bytes V,H {}, same wing 0B; {visible}; ROM {}",
         core.display(),
         dma.join(" / "),
         sfc::sha256_hex(&rom)

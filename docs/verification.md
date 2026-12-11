@@ -326,6 +326,8 @@ The Vanishing Act also keeps the stage map resident. Replaying the same wing upl
 
 The stage also keeps the 2048-byte tilemap in WRAM between controller fields. Changing wings rewrites five tile words. A message change writes the new text and clears the rest of its 30-word caption area, so shorter messages erase their predecessors. Either edit previously rebuilt the entire shadow map and all its labels. A diagnostic seeds two untouched tile words after boot. Both survive the message and hand edits, then the next gaze change replaces them. The VRAM transfer sizes above are unchanged. Before and after this change, the curtain-call PNG matched byte for byte on each core and the eight interrupted-save checks passed.
 
+A second rehearsal sends one-field Right, bell, Left, reveal and encore inputs at boundaries 12, 24, 36, 48 and 60. The test reads all three caption rows on every completed field through five fields after each edge, and captures stereo PCM on the same run. Both cores first showed each complete change two fields after its input boundary (maximum and nearest-rank p95 both two across these five moves). Every sampled screen matched the old or new captions in full. The bell was active on both channels through the reveal and encore. These counts describe the emulator input and framebuffer callbacks on this route. Controller polling, television output and other games have separate timing.
+
 ### Picture Letters, Vanishing Act and Museum battery profiles
 
 Use the profile for the cartridge being checked. Each builder runs the same check before writing its image.
