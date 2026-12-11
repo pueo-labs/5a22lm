@@ -1,6 +1,6 @@
 # Tokens4SNES
 
-A reference for running machine-learning models on a stock Super Nintendo: language, text to graphics, decisions and speech, made to fit the console and integrated into its games. Every model executes on the stock Ricoh 5A22 CPU of a plain LoROM cartridge in 65816 assembly, with native SPC700 sound. Nothing is streamed and no chip is added.
+A reference for running machine-learning models on a stock Super Nintendo: language, text to graphics, decisions and speech, made to fit the console and integrated into its games. Every model executes on the stock Ricoh 5A22 CPU of a plain LoROM cartridge in 65816 assembly, with native SPC700 sound, and every host tool is Rust. Nothing is streamed and no chip is added.
 
 The project's first priority is the reusable part: Rust tools that train and fit custom models, evals that measure them, a reference integer path that checks every native result, and documented patterns for wiring a model into gameplay. Original games come second, but they are not demos. Each one explores a pattern and aims to be worth playing.
 
@@ -14,7 +14,7 @@ The project's first priority is the reusable part: Rust tools that train and fit
 
 **Models that run on the cartridge**
 
-- **Text.** The published TinyStories `stories260K` checkpoint, quantized to int8, runs all five layers with up to 256 positions of key-value cache in work RAM. Snes9x and Mesen-S match the Rust integer reference token for token, cache byte for cache byte, on SlowROM and FastROM boards. The model maker also trains our own students of the same shape. They already replay on both emulators, and the published checkpoint stays the default until one of them plays better.
+- **Text.** Custom language models trained in Rust for this console, with the published TinyStories `stories260K` checkpoint as an easy-to-verify reference. The reference, quantized to int8, runs all five layers with up to 256 positions of key-value cache in work RAM, and Snes9x and Mesen-S match the Rust integer reference token for token, cache byte for cache byte, on SlowROM and FastROM boards. Our own trained models already replay on both emulators. Each becomes a cartridge's default once it beats the reference on the documented evals.
 - **Text to graphics.** Picture Letters is our own image model. It turns a typed caption into a four-ink print on the console and keeps your postcards in battery memory. You can retrain it from your own captioned drawings.
 - **Decisions.** A learned 32-byte policy plays the volunteer you must fool in The Vanishing Act. In Station Shift the text model scores five legal actions on the console and proposes one, and the player can overrule it.
 - **Text to speech.** Voice Workshop turns a typed phrase into speech on the console from an original sound set, and a learned 128-byte model times Japanese speech on the SPC700. Pronouncing any English word is the next step.
