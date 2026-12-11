@@ -241,5 +241,5 @@ The float reference (`FloatTransformer`) and integer reference (`IntTransformer`
 
 ## New creative tracks
 
-- [The Vanishing Act, #55](https://github.com/pueo-labs/tokens4snes/issues/55) now includes a three-trick playable rehearsal, a 32-byte gaze policy and a native bell. Three matched controller traces distinguish the learned volunteer from two playable authored controls in both emulators. Longer tricks, differentiated visual tells, encore saves and player preference remain open.
+- [The Vanishing Act, #55](https://github.com/pueo-labs/tokens4snes/issues/55) now includes a three-trick playable rehearsal, a 32-byte gaze policy and a native bell. Three matched controller traces distinguish the learned volunteer from two playable authored controls in both emulators. Best catch counts survive cold boot and interrupted writes. Longer tricks, differentiated visual tells, saved encore seeds and player preference remain open.
 - [Prompt Painter, #7](https://github.com/pueo-labs/tokens4snes/issues/7) adds free-text picture generation, with a native composition control and a learned generator measured on unfamiliar prompts.

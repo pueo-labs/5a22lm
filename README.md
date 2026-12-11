@@ -14,7 +14,7 @@ Compare dialogue, legal actions, inference, saves, controller behavior and audio
 
 **Picture Letters** is a second, experimental cartridge. Give it a short opening prompt and its own image model draws a four-ink print on the console. Try the same subject at dawn and at dusk to change the paper and inks. Press Start to write another prompt with the controller. [Build a picture cartridge](docs/model-lab.md#picture-letters)
 
-**The Vanishing Act** uses a 32-byte decision policy. Distract a volunteer, swap three stage props while their eyes are elsewhere and take a bow. Try the same trick on an attentive or distracted volunteer to see which cues still work. [Build and play the stage rehearsal](docs/model-lab.md#the-vanishing-act)
+**The Vanishing Act** uses a 32-byte decision policy. Distract a volunteer, swap three stage props while their eyes are elsewhere and take a bow. The battery saves your best catch count for each volunteer. Try the same trick on an attentive or distracted volunteer to see which cues still work. [Build and play the stage rehearsal](docs/model-lab.md#the-vanishing-act)
 
 | Picture Letters, "a little sailboat at dusk" | The Vanishing Act, curtain call |
 | --- | --- |

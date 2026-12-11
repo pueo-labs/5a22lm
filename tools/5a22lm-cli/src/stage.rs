@@ -178,7 +178,12 @@ fn pixel(x: usize, y: usize, act: usize, gaze: usize) -> u8 {
 }
 
 pub(crate) fn image(repo: &Path, volunteer: Volunteer) -> Result<Vec<u8>, String> {
-    let mut rom = rombuild::diagnostic(repo, "examples/vanishing_act/stage.s", &[], MARKER)?;
+    let defines: &[&str] = match volunteer {
+        Volunteer::Learned => &[],
+        Volunteer::Attentive => &["ATTENTIVE"],
+        Volunteer::Distracted => &["DISTRACTED"],
+    };
+    let mut rom = rombuild::diagnostic(repo, "examples/vanishing_act/stage.s", defines, MARKER)?;
     let at = rom
         .windows(MARKER.len())
         .position(|s| s == MARKER)
@@ -392,6 +397,57 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
             )?;
         }
     }
+    // Keep the audience's best performance across an encore and a cold boot.
+    let mut save = vec![0xff; 8192];
+    emu::drive_battery(&core, &rom, 162, play, &mut save)?;
+    let mut expected = vec![0xff; 8192];
+    expected[..6].copy_from_slice(&[b'V', b'1', 1, 0, 0xfe, 0xff]);
+    if save != expected {
+        return Err("one-catch score or SRAM guard differs".into());
+    }
+    let clean = |f| if f < 44 { 0 } else { play(f) };
+    let clean_run = emu::drive_battery(&core, &rom, 162, clean, &mut save)?;
+    let frame = emu::crop_black(
+        clean_run
+            .frame
+            .as_ref()
+            .ok_or("missing clean curtain call")?,
+    );
+    scene_tiles::verify_caption(&frame, 22, "BEST SHOW   NO CAUGHT SWAPS")?;
+    expected[8..14].copy_from_slice(&[b'V', b'1', 0, 0, 0xff, 0xff]);
+    if save != expected {
+        return Err("clean show failed to preserve previous record".into());
+    }
+    emu::drive_battery(&core, &rom, 162, play, &mut save)?;
+    if save != expected {
+        return Err("worse show overwrote the best record".into());
+    }
+    // Cold boot at every byte boundary of the four little-endian stores.
+    let mut interrupted = expected.clone();
+    interrupted[8..16].fill(0xff);
+    let writes = [
+        (8, 0),
+        (9, 0),
+        (10, 0),
+        (11, 0),
+        (12, 0xff),
+        (13, 0xff),
+        (8, b'V'),
+        (9, b'1'),
+    ];
+    for cut in 0..=writes.len() {
+        let before = interrupted.clone();
+        let boot = emu::drive_battery(&core, &rom, 10, |_| 0, &mut interrupted)?;
+        let best = u16::from_le_bytes([boot.wram[0x52], boot.wram[0x53]]);
+        if best != u16::from(cut < writes.len()) || interrupted != before {
+            return Err(format!(
+                "best show recovery failed after {cut} written bytes"
+            ));
+        }
+        if let Some(&(offset, byte)) = writes.get(cut) {
+            interrupted[offset] = byte;
+        }
+    }
     // The second identical silk cue turns the gaze away, unlike always-follow.
     // After the first reveal Select must restore the whole opening state.
     let repeated = |f| match f {
@@ -415,7 +471,7 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
     })?;
     let bell = crate::sound::verify_windows(&sound, &[(30, 45, 0), (90, 110, 500), (210, 235, 0)])?;
     Ok(format!(
-        "{}: cue required, caught swap, recovery, three reveals, repeated silk and encore matched; stereo bell {bell}; ROM {}",
+        "{}: cue required, caught swap, recovery, three reveals, repeated silk, encore, cold best score and eight save-write boundaries matched; stereo bell {bell}; ROM {}",
         core.display(),
         sfc::sha256_hex(&rom)
     ))

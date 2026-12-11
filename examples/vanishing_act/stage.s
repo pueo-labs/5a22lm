@@ -12,6 +12,17 @@ MESSAGE = $4a
 MISSES = $4c
 TRICK = $4e
 BELL_EPOCH = $50
+BEST = $52
+SAVE_SLOT = $54
+SAVE = $700000
+SAVE_MAGIC = $3156 ; "V1" score record
+.ifdef ATTENTIVE
+SAVE_START = 16
+.elseif .defined(DISTRACTED)
+SAVE_START = 32
+.else
+SAVE_START = 0
+.endif
 MAP = $0800
 .proc reset
     sei
@@ -30,6 +41,7 @@ MAP = $0800
     stz a:LAST_PAD
     stz a:$0010
     jsr fresh
+    jsr load_best
     sep #$20
     .a8
     lda #$8f
@@ -186,12 +198,21 @@ MAP = $0800
     lda a:WING
     cmp a:GAZE
     bne @reveal
+    lda a:MISSES
+    cmp #$fffe
+    beq :+
     inc a:MISSES
+:
     lda #2
     sta a:MESSAGE
     jmp @update
 @reveal:
     inc a:ACT
+    lda a:ACT
+    cmp #3
+    bne :+
+    jsr file_score
+:
     lda #3
     sta a:MESSAGE
     lda #2
@@ -209,6 +230,55 @@ MAP = $0800
     stz a:MISSES
     lda #2
     sta a:HISTORY
+    rts
+.endproc
+; Two independent records per volunteer. Lower scores win, so no sequence
+; number is needed. Preserve the best slot until the new marker is complete.
+.proc load_best
+    .a16
+    lda #$ffff
+    sta a:BEST
+    ldx #SAVE_START
+    stx a:SAVE_SLOT
+@slot:
+    lda f:SAVE,x
+    cmp #SAVE_MAGIC
+    bne @next
+    lda f:SAVE+2,x
+    eor f:SAVE+4,x
+    cmp #$ffff
+    bne @next
+    lda f:SAVE+2,x
+    cmp a:BEST
+    bcs @next
+    sta a:BEST
+    txa
+    eor #8
+    sta a:SAVE_SLOT
+@next:
+    cpx #SAVE_START+8
+    beq @done
+    ldx #SAVE_START+8
+    bra @slot
+@done:
+    rts
+.endproc
+.proc file_score
+    .a16
+    lda a:MISSES
+    cmp a:BEST
+    bcs @done
+    ldx a:SAVE_SLOT
+    lda #0
+    sta f:SAVE,x
+    lda a:MISSES
+    sta f:SAVE+2,x
+    eor #$ffff
+    sta f:SAVE+4,x
+    lda #SAVE_MAGIC
+    sta f:SAVE,x
+    jsr load_best
+@done:
     rts
 .endproc
 .proc paint
@@ -254,6 +324,9 @@ MAP = $0800
     tax
     ldy #20*64+4
     jsr line
+    lda a:ACT
+    cmp #3
+    beq @record
     ldx #left
     lda a:WING
     beq :+
@@ -267,6 +340,16 @@ MAP = $0800
     ldx #controls
     ldy #26*64+4
     jsr line
+    bra @upload
+@record:
+    ldx #recovered
+    lda a:BEST
+    bne :+
+    ldx #spotless
+:
+    ldy #22*64+4
+    jsr line
+@upload:
     sep #$20
     .a8
     jsr upload_map
@@ -305,11 +388,13 @@ glove: .asciiz "THE LOST GLOVE   RIGHT TABLE"
 chair: .asciiz "THE EMPTY CHAIR   LEFT TABLE"
 bows: .asciiz "CURTAIN CALL   SELECT ENCORE"
 lesson: .asciiz "SWAP WHERE NOBODY IS LOOKING"
-watch: .asciiz "THE VOLUNTEER FOLLOWS THE CUE"
+watch: .asciiz "WATCH THE VOLUNTEER EYES"
 waiting: .asciiz "GIVE THE VOLUNTEER A CUE"
 wrong: .asciiz "THE PROP IS ON THE OTHER TABLE"
 caught: .asciiz "CAUGHT   BOW AND TRY AGAIN"
 clear: .asciiz "THE HAND WAS QUICKER"
+spotless: .asciiz "BEST SHOW   NO CAUGHT SWAPS"
+recovered: .asciiz "BEST SHOW   RECOVERED"
 left: .asciiz "YOUR HAND   LEFT"
 right: .asciiz "YOUR HAND   RIGHT"
 hints: .asciiz "LEFT RIGHT MOVE   B SWAP"
@@ -321,7 +406,7 @@ scenery: .res 8192
 tiles: .res 8192
 .segment "HEADER"
 .byte "THE VANISHING ACT    "
-.byte $20,0,5,0,1,0,0
+.byte $20,2,5,3,1,0,0
 .word 0,0
 .segment "VECTORS"
 .word 0,0,rti_stub,rti_stub,rti_stub,rti_stub,0,rti_stub
