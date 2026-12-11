@@ -310,7 +310,7 @@ The first README gallery shows frame 48 of each authored route on Mesen-S (core 
 | Japanese watch | `12ebe64b3c10c0f2d6b643469306ce704767ebf77739cae5f1685ed84761caa8` |
 | Village notices | `cecbaa730f00da08d15baeab0be9e085ff4c6c743ec0a40ab81a5d5f49a0fe50` |
 | Sailboat at dusk | `b501d6b1b81409be85cf0a5a21f10ad7706cb7d545165c60ae99a05796628f64` |
-| Curtain call | `00f2b11b10c2720b497fcd0765859d8d2b64b46d57063e83c02a98bf44fdb520` |
+| Curtain call | `98cc4e820c8ec199923e79fa71ca13013370102f3178453852842c30bd64615c` |
 
 ```sh
 cli=tools/5a22lm-cli/target/release/5a22lm-cli

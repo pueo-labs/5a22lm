@@ -180,8 +180,8 @@ fn pixel(x: usize, y: usize, act: usize, gaze: usize) -> u8 {
 pub(crate) fn image(repo: &Path, volunteer: Volunteer) -> Result<Vec<u8>, String> {
     let defines: &[&str] = match volunteer {
         Volunteer::Learned => &[],
-        Volunteer::Attentive => &["ATTENTIVE"],
-        Volunteer::Distracted => &["DISTRACTED"],
+        Volunteer::Attentive => &["SAVE_START=16"],
+        Volunteer::Distracted => &["SAVE_START=32"],
     };
     let mut rom = rombuild::diagnostic(repo, "examples/vanishing_act/stage.s", defines, MARKER)?;
     let at = rom
@@ -401,7 +401,7 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
     let mut save = vec![0xff; 8192];
     emu::drive_battery(&core, &rom, 162, play, &mut save)?;
     let mut expected = vec![0xff; 8192];
-    expected[..6].copy_from_slice(&[b'V', b'1', 1, 0, 0xfe, 0xff]);
+    expected[..6].copy_from_slice(&[b'1', b'V', 1, 0, 0xfe, 0xff]);
     if save != expected {
         return Err("one-catch score or SRAM guard differs".into());
     }
@@ -414,7 +414,7 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
             .ok_or("missing clean curtain call")?,
     );
     scene_tiles::verify_caption(&frame, 22, "BEST SHOW   NO CAUGHT SWAPS")?;
-    expected[8..14].copy_from_slice(&[b'V', b'1', 0, 0, 0xff, 0xff]);
+    expected[8..14].copy_from_slice(&[b'1', b'V', 0, 0, 0xff, 0xff]);
     if save != expected {
         return Err("clean show failed to preserve previous record".into());
     }
@@ -432,8 +432,8 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
         (11, 0),
         (12, 0xff),
         (13, 0xff),
-        (8, b'V'),
-        (9, b'1'),
+        (8, b'1'),
+        (9, b'V'),
     ];
     for cut in 0..=writes.len() {
         let before = interrupted.clone();

@@ -15,12 +15,8 @@ BELL_EPOCH = $50
 BEST = $52
 SAVE_SLOT = $54
 SAVE = $700000
-SAVE_MAGIC = $3156 ; "V1" score record
-.ifdef ATTENTIVE
-SAVE_START = 16
-.elseif .defined(DISTRACTED)
-SAVE_START = 32
-.else
+SAVE_MAGIC = $5631 ; version one, stage volunteer
+.ifndef SAVE_START
 SAVE_START = 0
 .endif
 MAP = $0800
