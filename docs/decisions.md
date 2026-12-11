@@ -53,7 +53,7 @@ The maintainer opened a separately named stock-fit model maker. Corpus preparati
 
 **Call:** Until Wave 2 there was no CI, no code, and no ROM. Wave 2 landed the blank SlowROM, the Rust CLI, and GitHub-hosted CI. Weights stay out of git. No bot or release automation is configured. A tagged release is still a separate decision and needs hardware evidence.
 **Amendment (Dec 9, 2026):** The owner asked for a source tag of the current tree. A tag may name a revision. It attaches no ROM, no weights, and no firmware. It does not say the cartridge runs on a real SNES. That sentence still waits on a recorded console run.
-**Why:** Adding CI before code would only have tested the docs' links. The workflow that exists now runs the auditor, the blank ROM, `mac-check`, and hygiene. It does not run an emulator, and it is not a console receipt.
+**Why:** Adding CI before code would only have tested the docs' links. The first workflow ran the auditor, blank ROM, `mac-check` and hygiene. The current workflow also runs independent Snes9x cartridge replays on GitHub-hosted CI.
 
 ## D10. Model sizing: stay on `stories260K` int8
 

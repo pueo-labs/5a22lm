@@ -151,7 +151,7 @@ fn pixel(x: usize, y: usize, act: usize, gaze: usize) -> u8 {
     if y > 99 { 8 } else { 1 }
 }
 
-fn image(repo: &Path) -> Result<Vec<u8>, String> {
+pub(crate) fn image(repo: &Path) -> Result<Vec<u8>, String> {
     let mut rom = rombuild::diagnostic(repo, "examples/vanishing_act/stage.s", &[], MARKER)?;
     let at = rom
         .windows(MARKER.len())

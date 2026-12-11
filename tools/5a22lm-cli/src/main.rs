@@ -41,6 +41,7 @@ mod sfc;
 mod stress;
 mod student;
 mod picture;
+mod picture_tiles;
 mod stage;
 mod console_bench;
 mod sound;
@@ -92,6 +93,7 @@ fn dispatch() -> Result<(), String> {
             let core = flag_path(&args, "--core").ok_or("notice-check needs --core")?;
             finish("notice-check",json,notice::verify(&repo,&core,flag_path(&args,"--capture").as_deref()))
         }
+        "picture-codebook" => finish("picture-codebook",json,picture_tiles::run(&repo,&args)),
         "picture-study" => finish("picture-study",json,picture::study()),
         "console-bench" => finish("console-bench", json, console_bench::run(&repo, &args)),
         "student-refine" => finish("student-refine", json, student::refine(&repo, &args)),
@@ -595,6 +597,7 @@ VERBS:
             real controller sequences with the on-cartridge tokenizer (6 to 256 positions).
   snes9x-check --core <libretro.so> [--json]
             Cold boot the title, reject a swapped title and verify scalar kernel outputs.
+  picture-codebook [--out <preview.sfc>] [--force]   Fit native 4bpp patches and measure held-out reconstruction.
   picture-study   Compare held-out original prints against retrieval and paper controls.
   console-bench --suite dialogue|inference|picture|stage|actions|controller|saves|audio [--core <libretro.so>] [--json]
   student-refine --out <candidate.bin> [--model <parent> --model-sha256 <hash>]

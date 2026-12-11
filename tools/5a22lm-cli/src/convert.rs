@@ -435,11 +435,7 @@ const PAYLOADS: [&str; 5] = [
 
 /// An experiment must identify both the exact checkpoint and the stock vocabulary.
 pub(crate) fn convert_candidate(model: &Path, tok: &Path, out: &Path, expected: &str) -> Result<ConvertSummary, String> {
-    let meta = convert_stock(model, tok, out, true, false)?;
-    if meta.model_sha256 != expected || meta.tok_sha256 != EXPECTED_TOK_SHA256 {
-        return Err("candidate model or stock tokenizer SHA-256 mismatch".into());
-    }
-    Ok(meta)
+    convert_checked(model, tok, out, Some(expected), false)
 }
 
 pub fn convert_stock(
@@ -449,14 +445,24 @@ pub fn convert_stock(
     allow_custom_hashes: bool,
     dry_run: bool,
 ) -> Result<ConvertSummary, String> {
+    convert_checked(model_path, tok_path, out_dir, (!allow_custom_hashes).then_some(EXPECTED_MODEL_SHA256), dry_run)
+}
+
+fn convert_checked(
+    model_path: &Path,
+    tok_path: &Path,
+    out_dir: &Path,
+    expected_model: Option<&str>,
+    dry_run: bool,
+) -> Result<ConvertSummary, String> {
     let model_raw = read_capped(model_path, MODEL_READ_CAP)?;
     let tok_raw = read_capped(tok_path, TOK_READ_CAP)?;
     let model_sha = sha256_hex(&model_raw);
     let tok_sha = sha256_hex(&tok_raw);
-    if !allow_custom_hashes {
-        if model_sha != EXPECTED_MODEL_SHA256 {
+    if let Some(expected) = expected_model {
+        if model_sha != expected {
             return Err(format!(
-                "model SHA-256 mismatch for {}\n  expected: {EXPECTED_MODEL_SHA256}\n  actual:   {model_sha}",
+                "model SHA-256 mismatch for {}\n  expected: {expected}\n  actual:   {model_sha}",
                 model_path.display()
             ));
         }
@@ -607,6 +613,11 @@ mod tests {
         fs::write(&tok_path, &tok).unwrap();
         let out_a = dir_a.join("out");
         let out_b = dir_b.join("out");
+        for (digest, diagnostic) in [("wrong", "model SHA-256"), (sha256_hex(&model).as_str(), "tokenizer SHA-256")] {
+            let error = convert_candidate(&model_path, &tok_path, &out_a, digest).err().unwrap();
+            assert!(error.contains(diagnostic), "{error}");
+            assert!(!out_a.exists());
+        }
         let a = convert_stock(&model_path, &tok_path, &out_a, true, false).unwrap();
         let b = convert_stock(&model_path, &tok_path, &out_b, true, false).unwrap();
         assert_eq!(a.manifest_sha256, b.manifest_sha256);

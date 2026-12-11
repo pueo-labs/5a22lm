@@ -110,10 +110,7 @@ pub(crate) fn refine(repo: &Path, args: &[String]) -> Result<String, String> {
         let path = scratch.path().join("candidate.bin");
         std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
         let tables = scratch.path().join(format!("tables-{}", scale.to_bits()));
-        let meta = convert::convert_stock(&path, &tokenizer, &tables, true, false)?;
-        if meta.tok_sha256 != sfc::EXPECTED_TOK_SHA256 {
-            return Err("stock tokenizer hash differs".into());
-        }
+        convert::convert_candidate(&path, &tokenizer, &tables, &sfc::sha256_hex(&bytes))?;
         let tok = Tokenizer::load(&tables.join("tokenizer.bin"))?;
         let mut model = crate::ref_model::IntTransformer::load(&tables)?;
         let loss = reply_loss(&mut model, &tok, TRAIN)?;

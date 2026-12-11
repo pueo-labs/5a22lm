@@ -92,3 +92,21 @@ Choose a wing with Left or Right. A raises a silk on that side. Y rings a handbe
 The SNES policy consumes five visible state bits: selected wing, previous gaze, silk or bell, whether the performer repeated a side, and whether the final volunteer is watching. The host fits a nearest-example classifier from 14 manually labeled rehearsal states in coordinates relative to the cued side. Each possible input becomes a single gaze byte in a 32-byte ROM table. The model receives the cue before a swap can be attempted. Only the authored state machine advances an act. A repeated silk draws a different response on the same wing, so blindly following the latest prop is observably different in play.
 
 The native replay asks for a swap too early, gets caught, recovers, completes three acts and starts an encore. It checks the stage framebuffer against the original art including pupils, props and their final reveal. The SPC700 plays a timed bell with a visual equivalent. Full production still includes distinct volunteer personalities, more trick choreography, encore saves and blind player comparison. [Production issue and additional concepts](https://github.com/pueo-labs/tokens4snes/issues/55)
+
+## Learning the picture format
+
+A dictionary of reusable patches lets a model predict a small visual code. For a stock SNES, the native code can be an 8 by 8 tile with four bitplanes. Each pattern occupies 32 bytes. A tilemap entry can flip a pattern horizontally and vertically. The PPU draws it directly. [Discrete representation learning](https://proceedings.neurips.cc/paper/2017/hash/7a98af17e63a0ac09ce2e96d03992fbc-Abstract.html) · [Learned visual vocabularies](https://compvis.github.io/taming-transformers/) · [SNES tilemap format](https://snes.nesdev.org/wiki/Tilemaps)
+
+```sh
+"$cli" picture-codebook --core "$core" --out build/notice-codebook.sfc --capture build/notice-codebook.png
+```
+
+The host fits native patterns to the eight stage views and holds out the entire Village Notice Board room. It starts with 16 solid inks. Each additional pattern is the training patch with the largest frequency-weighted remaining pixel error, after accounting for all four orientations. The study compares ink indices in the target palette. It preserves the Notice Board's caption font and game logic. This is an image reconstruction experiment. Training a caption model to produce these codes is a later step.
+
+| Atlas | Correct held-out pixels of 32768 | Exact tiles of 512 |
+| --- | ---: | ---: |
+| 16 patterns, 512 bytes | 22057 | 66 |
+| 32 patterns, 1024 bytes | 22174 | 66 |
+| 64 patterns, 2048 bytes | 22659 | 66 |
+
+The 64-pattern dictionary gained 602 correct pixels over solid inks and recovered no additional complete tile. Both independent emulators reproduced every pixel of the resulting approximation. The two scenes assign colors to different palette indices. Next compare shape tokens with separately selected palette banks, and train on more than one scene family before freezing the representation.

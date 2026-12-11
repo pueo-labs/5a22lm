@@ -138,7 +138,7 @@ Starts from: [`ricohlm` Wave 4](https://github.com/pueo-labs/ricohlm/blob/main/R
 
 Starts from: [`ricohlm` Wave 5](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md) and [`.github/workflows/ci.yml`](https://github.com/pueo-labs/ricohlm/blob/main/.github/workflows/ci.yml). Pushes: nothing hardware-specific; this is tooling.
 
-- The verify half is already on main. `.github/workflows/ci.yml` runs `cargo test`, clippy, and `5a22lm-cli all` (auditor, blank ROM, `mac-check`, `t0`, hygiene) on GitHub-hosted runners, with cc65 pinned. The independent-emulator job does not exist yet. The local `emu` verb is not that job. Cached model files arrive with the converter. No `cancel-in-progress`.
+- The verify half is already on main. `.github/workflows/ci.yml` runs `cargo test`, clippy, and `5a22lm-cli all` (auditor, blank ROM, `mac-check`, `t0`, hygiene) on GitHub-hosted runners, with cc65 pinned. The same workflow builds or restores Snes9x and replays the model-free cartridge fixtures. Mesen-S provides a second local replay. Stock checkpoint runs use separately supplied model files. No `cancel-in-progress`.
 - ROM preflight (`rom-check`), `.sfc` inspection and payload packing, controller replay with negative controls, hygiene check, all in Rust.
 
 **Exit:** CI is green on `main` at the revision being claimed; each check has a planted failure it rejects.
