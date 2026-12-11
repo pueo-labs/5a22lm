@@ -4,6 +4,8 @@ use super::{
     ForwardMode, IntTransformer, Path, Scratch, convert, emu, flag_path, forward_image, layout, sfc,
 };
 use crate::ref_model::Tokenizer;
+#[path = "museum_live_file.rs"]
+mod file;
 const PROMPTS: [&str; 2] = ["gull", "cuts"];
 const WORDS: [&str; 4] = ["I", "we", "saw", "named"];
 const LIVE_MARKER: &[u8] = b"MUSEUM-LIVE-PROMPTS\0";
@@ -89,8 +91,35 @@ fn linked(
     pack: &layout::Packed,
     dispatch: &[usize; 5],
 ) -> Result<Vec<u8>, String> {
-    let mut game = crate::museum::image(repo, &["MUSEUM_GAME=1"])?;
+    linked_game(repo, dir, words, pack, dispatch, false)
+}
+
+fn linked_game(
+    repo: &Path,
+    dir: &Path,
+    words: &Words,
+    pack: &layout::Packed,
+    dispatch: &[usize; 5],
+    cut: bool,
+) -> Result<Vec<u8>, String> {
+    let mut defines = vec!["MUSEUM_GAME=1"];
+    if cut {
+        defines.push("LIVE_FILE_TRACE=1");
+    }
+    let mut game = crate::museum::image(repo, &defines)?;
     words.install(&mut game)?;
+    let program = &mut game[..sfc::LOROM_HEADER];
+    let at = program
+        .windows(LIVE_MARKER.len())
+        .position(|w| w == LIVE_MARKER)
+        .ok_or("missing Museum identity slot")?
+        + LIVE_MARKER.len();
+    let slots = program
+        .get_mut(at..at + 108)
+        .ok_or("Museum identity crosses the header")?;
+    // Bind the native table pack and the game's exact prompt/vocabulary mapping.
+    let identity = file::identity(&pack.image, &slots[..76]);
+    slots[76..].copy_from_slice(&identity);
     let mut rom = forward_image(
         repo,
         dir,
@@ -112,7 +141,8 @@ fn linked(
     scene.copy_from_slice(&game);
     // The bank-zero header owns the live board. The game assembles the
     // save descriptor from its actual battery constants in bank fifteen.
-    rom[0x7f90..0x7f9e].copy_from_slice(&game[0x7f90..0x7f9e]);
+    rom[0x7f90..0x7fac].copy_from_slice(&game[0x7f90..0x7fac]);
+    rom[0x7fdb] = 1;
     sfc::fix_lorom_checksum(&mut rom)?;
     sfc::preflight(&rom)?;
     sfc::BoardProfile::Museum.verify(&rom)?;
@@ -216,6 +246,22 @@ pub(crate) fn check(repo: &Path, args: &[String], core: &Path) -> Result<String,
             &ram[0x3520..0x352e]
         ));
     }
+    let trace_rom = linked_game(repo, dir.path(), &words, &pack, &dispatch, true)?;
+    let scene = &rom[15 * 32768..];
+    let at = scene
+        .windows(LIVE_MARKER.len())
+        .position(|w| w == LIVE_MARKER)
+        .ok_or("missing linked live identity")?
+        + LIVE_MARKER.len();
+    let identity = file::identity(&pack.image, &scene[at..at + 76]);
+    let archive = file::Replay {
+        core,
+        rom: &rom,
+        trace_rom: &trace_rom,
+        identity: &identity,
+    };
+    let mut battery = file::legacy();
+    let mut saved = Vec::new();
     let mut receipts = Vec::new();
     for (pair, keys, seen) in [
         (0, vec![A, B, LEFT, A, RIGHT, X], 5),
@@ -286,6 +332,23 @@ pub(crate) fn check(repo: &Path, args: &[String], core: &Path) -> Result<String,
         {
             crate::scene_tiles::publish_capture(&frame, &path)?;
         }
+        let previous = saved
+            .last()
+            .map(|(ids, line): &([u16; 2], String)| file::Archived {
+                pair: 1,
+                ids: *ids,
+                line,
+            });
+        let new = file::Archived {
+            pair: (pair + 1) as u8,
+            ids: [ids[0] as u16, ids[1] as u16],
+            line: &line,
+        };
+        if pair == 1 {
+            file::seed_older_slot(&mut battery);
+        }
+        battery = archive.check(&battery, previous, new, &keys, run.frames)?;
+        saved.push((new.ids, line.clone()));
         receipts.push(format!(
             "pair {} {:?} => {ids:?}, scores {scores:?}, {line}",
             pair + 1,
@@ -299,12 +362,9 @@ pub(crate) fn check(repo: &Path, args: &[String], core: &Path) -> Result<String,
     if ram[0x3520] != 3 || ram[0x44] != 5 {
         return Err("museum cancel lost evidence".into());
     }
-    let solved = emu::drive_pad(core, &rom, None, 110, |f| buttons(f, &[LEFT, A, Y]))?;
-    if solved.wram_prefix(0x47)?[0x46] != 3 {
-        return Err("live Museum cannot solve without a curator".into());
-    }
+    file::no_turn(core, &rom)?;
     Ok(format!(
-        "{} FastROM {}. {}; {}. Both final 512-row classifiers and all five native KV layers matched the integer reference; cancel, missing-pair and independent solve passed.",
+        "{} FastROM {}. {}; {}. Both final 512-row classifiers and all five native KV layers matched the integer reference; cancel, missing-pair and independent solve passed. Archive cold boots matched after all 100 native store boundaries; byte corruption and CRC-valid malformed records fell back.",
         if fixture {
             "Synthetic fixture"
         } else {

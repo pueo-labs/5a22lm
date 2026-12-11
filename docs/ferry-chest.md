@@ -35,7 +35,7 @@ The ledger calls for a gull and two cuts. The tide lantern has the gull but only
 
 </details>
 
-Mesen-S and Snes9x passed the same stock ROM, SHA256 `b45497b4cc8ba0969c7d85ad97f66466c42265b64b144f13f3265b1ddbfc8c22`. The published opening frame comes from Snes9x. The replay checks the opening hall, all three close inspections and the native text for each clue. It tries all three claims, checks both mismatch explanations, wins with and without consulting the authored curator, returns to the hall after comparisons and starts a new case. It checks the actual upper 256 by 128 pixels against each expected art plate. Persisting live curator tokens, testing a wider vocabulary and fresh-player solving sessions remain open in the Museum issue. [Museum production issue](https://github.com/pueo-labs/tokens4snes/issues/4)
+Mesen-S and Snes9x passed the same stock ROM, SHA256 `b45497b4cc8ba0969c7d85ad97f66466c42265b64b144f13f3265b1ddbfc8c22`. The published opening frame comes from Snes9x. The replay checks the opening hall, all three close inspections and the native text for each clue. It tries all three claims, checks both mismatch explanations, wins with and without consulting the authored curator, returns to the hall after comparisons and starts a new case. It checks the actual upper 256 by 128 pixels against each expected art plate. The opt-in edition also retains live curator tokens. Wider vocabulary tests and fresh-player solving sessions remain open in the Museum issue. [Museum production issue](https://github.com/pueo-labs/tokens4snes/issues/4)
 
 ## Turning an exhibit
 
@@ -61,21 +61,39 @@ With the pinned `models/stories260K.bin` and `models/tok512.bin` present, the li
 
 Inspect the lantern and key, or the bell and key. On either inspection view, X requests a live comparison. The turntable restores Mode 1 before inference begins. The thinking screen accepts B to cancel. L on the ordinary inspection plate requests the authored comparison. With only one object inspected, X asks the player to inspect a matching pair. The game owns the clue, inspected-object mask and claim decision throughout.
 
-The live turn generates two vocabulary tokens. The five-layer transformer reads the prompt `gull` or `cuts`, scores all 512 vocabulary rows and chooses the higher-scoring allowed first word (`I` or `we`). It feeds that token back through all five layers before choosing `saw` or `named`. The renderer appends the verified evidence as `THE GULL` or `THE TWIN CUTS`. This is a small constrained language task. The case file retains the authored note separately; the live tokens last for the turn.
+The live turn generates two vocabulary tokens. The five-layer transformer reads the prompt `gull` or `cuts`, scores all 512 vocabulary rows and chooses the higher-scoring allowed first word (`I` or `we`). It feeds that token back through all five layers before choosing `saw` or `named`. The renderer appends the verified evidence as `THE GULL` or `THE TWIN CUTS`. This is a small constrained language task. Solving files the last completed live turn alongside the last authored note. Cancelling a later request preserves the completed turn.
 
 | Inspected pair | Native input token IDs | Q9 scores for I / we | Q9 scores for saw / named | Generated IDs |
 | --- | --- | --- | --- | --- |
 | Lantern and key | 1, 298, 425, 306 | 1390 / 3008 | 1057 / 807 | 382, 394 |
 | Bell and key | 1, 280, 323, 419 | 2129 / 5708 | 959 / 425 | 382, 394 |
 
-Mesen-S and Snes9x ran identical live ROM `ed760df878f2d2e2310ca07285e5daad8e53ab105f648aa6262e6d0268d01147`. Both prompts produced the same two model words, **WE SAW**, with different logits. For each turn the emulator matched the integer reference on the two emitted IDs, four candidate scores, all 512 final logits and all five layers' KV records at every used position. It checked the printed line, cancellation, the missing-pair refusal and the independent solve. `--fixture-model` exercises the same link and replay using deterministic synthetic weights for environments without the checkpoint. `--turn-capture` remains part of the default authored replay.
+Mesen-S and Snes9x ran identical live ROM `56ad99569fd8b40ffea47e2f8134ad3232dda04b3680219f64f859c3cddd4f99`. Both prompts produced the same two model words, **WE SAW**, with different logits. For each turn the emulator matched the integer reference on the two emitted IDs, four candidate scores, all 512 final logits and all five layers' KV records at every used position. It checked the printed line, cancellation, the missing-pair refusal and the independent solve. `--fixture-model` exercises the same link and replay using deterministic synthetic weights for environments without the checkpoint. `--turn-capture` remains part of the default authored replay.
 
 The Snes9x capture of the first live comparison has PNG SHA256 `c7dce42e073a1b4cbe6eddace7ef823815d09be9b499fc57a5eff8bf4d7ba9f4`.
 
 ## Reading the case file after a restart
 
-Solving automatically files this case. The archive retains the inspected-object mask and the last authored note requested during that visit. It shows the label AUTHORED CURATOR NOTE before the text. A solve without a note records NO NOTE REQUESTED. Select opens the file after a cold boot, and B returns to the previous view. Opening or closing the file leaves the current investigation intact.
+Solving automatically files this case. Both editions retain the inspected-object mask and the last authored note requested during that visit. It shows the label AUTHORED CURATOR NOTE before the text. A solve without a note records NO NOTE REQUESTED. Select opens the file after a cold boot, and B returns to the previous view. Opening or closing the file leaves the current investigation intact.
 
-Two eight-byte records occupy the first 16 bytes of SRAM. Each contains a one-byte commit tag, format version, generation, evidence and note ID, followed by complemented copies of the three data bytes. An update invalidates the alternate record, writes the seven body bytes, then publishes the commit tag. Loading validates the tag, version, complements and evidence needed for each comparison before choosing the next generation modulo 256.
+The default edition uses two eight-byte records in the first 16 bytes of SRAM. Each contains a one-byte commit tag, format version, generation, evidence and note ID, followed by complemented copies of the three data bytes. An update invalidates the alternate record, writes the seven body bytes, then publishes the commit tag. Loading validates the tag, version, complements and evidence needed for each comparison before choosing the next generation modulo 256.
 
 The emulator replay halts a diagnostic build after **each of the nine native SRAM byte stores**, first with an empty battery and then with two previously committed records. For all 18 cuts, the test checks the entire 2 KiB against the expected write prefix, cold-boots the ordinary cartridge with those bytes and reads its actual case-file screen when a file is present. It also checks both pre-write states, a damaged note byte, a well-formed note referring to an uninspected object, generation rollover, and Start reopening the investigation. Physical battery retention remains unmeasured.
+
+### Live case file
+
+Select opens the last solved file from the hall or verdict screen. A file with a completed live turn opens on **FILED LIVE CURATOR TURN**. Its two words are decoded from the saved token IDs. The game adds the saved pair's evidence. X switches between the live turn and the separately labeled authored note. A visit without a completed model turn opens directly on its authored page.
+
+Cartridge release 1 reads the original version-one case records and writes the following version-two records into two 64-byte slots starting at SRAM offsets 16 and 80. The 2 KiB battery remains sufficient. A new-format save leaves both legacy slots intact.
+
+| Byte offsets | Meaning |
+| --- | --- |
+| 0 through 4 | Commit marker `CB` hex, format 2, generation modulo 256, inspected mask, authored note ID |
+| 5 through 9 | Pair ID (0 for no completed turn, 1 for gull, 2 for twin cuts) and two little-endian vocabulary IDs |
+| 10 through 14 | Policy 1 selects the higher signed logit, with a tie favoring the first candidate. The four-byte seed is zero because this policy takes no random draws. |
+| 15 through 46 | SHA256 of the native packed model image followed by the game's 76-byte prompt and candidate-ID map |
+| 47 through 48 | Little-endian CRC-16/CCITT-FALSE over bytes 1 through 46 |
+
+The loader checks the checksum, identity, policy, seed, permissible word for each slot, and evidence for both the live pair and any authored note. A no-turn record requires both token IDs to be zero. When the new records fail verification it can still open the original authored file. A foreign model identity cannot supply words for this cartridge's decoder.
+
+The live replay starts with a legacy generation-255 file, files an actual gull turn at generation zero, and replaces an older alternate slot with the twin-cuts turn. In a diagnostic build the 65816 copies the two layouts' 144 reserved SRAM bytes to WRAM immediately after each store. The host compares each snapshot with the expected byte prefix, then cold-boots the ordinary cartridge with that battery and reads the rendered verdict and note. This covers all 50 store boundaries for each of the two updates. The ordinary build also plays and saves both turns and must produce the same final 2 KiB. The replay damages each of the 49 bytes in the newer record separately and exercises CRC-correct records containing invalid evidence, authored note, pair, token IDs, policy, seed or identity. Each rejection must redisplay the previous case.

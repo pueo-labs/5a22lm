@@ -172,6 +172,15 @@ cut_at: .byte 0
     .i16
     say 16, case_file_title
     say 18, filed_solution
+.ifdef MUSEUM_GAME
+    lda a:FILE_PAIR
+    beq :+
+    lda a:FILE_TAB
+    bne :+
+    jsr paint_live_file
+    bra @objects
+:
+.endif
     say 20, filed_author
     ldx #no_note
     lda a:CASE_NOTE
@@ -184,6 +193,7 @@ cut_at: .byte 0
 @put:
     ldy #22*64+4
     jsr text
+@objects:
     lda a:CASE_SEEN
     and #3
     asl
@@ -192,6 +202,13 @@ cut_at: .byte 0
     tax
     ldy #24*64+4
     jsr text
+.ifdef MUSEUM_GAME
+    lda a:FILE_PAIR
+    beq :+
+    say 26, file_tabs
+    rts
+:
+.endif
     say 26, close_file
     rts
 .endproc

@@ -173,6 +173,12 @@ live_done:
     rep #$30
     .a16
     .i16
+    lda f:LIVE_PAIR
+    sta f:VISIT_PAIR
+    lda f:LIVE_IDS
+    sta f:VISIT_IDS
+    lda f:LIVE_IDS+2
+    sta f:VISIT_IDS+2
     lda #2
 live_restore:
     sta f:LIVE_RENDER
@@ -232,20 +238,32 @@ live_restore:
 @words:
     say 22, model_label
     lda f:LIVE_IDS
+    jsr live_subject
+    lda f:LIVE_IDS+2
+    jsr live_verb
+    lda f:LIVE_PAIR
+    jmp live_suffix
+.endproc
+.proc live_subject
+    .a16
     ldx #first_word
     cmp live_vocab
     beq :+
     ldx #second_word
 :
-    jsr text
-    lda f:LIVE_IDS+2
+    jmp text
+.endproc
+.proc live_verb
+    .a16
     ldx #third_word
     cmp live_vocab+4
     beq :+
     ldx #fourth_word
 :
-    jsr text
-    lda f:LIVE_PAIR
+    jmp text
+.endproc
+.proc live_suffix
+    .a16
     ldx #gull_end
     cmp #1
     beq :+
@@ -267,3 +285,4 @@ prompt_offsets: .word 0,34
 .byte "MUSEUM-LIVE-PROMPTS",0
 prompts: .res 68
 live_vocab: .res 8
+model_identity: .res 32

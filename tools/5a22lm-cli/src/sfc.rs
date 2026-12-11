@@ -300,8 +300,11 @@ impl BoardProfile {
             (0x20, 5)
         };
         board_header(&report, name, mode, size, ram_size)?;
+        let live_museum = matches!(self, Self::Museum) && size == 9;
+        let version = rom[LOROM_HEADER + 0x1b];
         if &rom[LOROM_HEADER..LOROM_HEADER + 21] != title
-            || rom[LOROM_HEADER + 0x1a..LOROM_HEADER + 0x1c] != [0, 0]
+            || rom[LOROM_HEADER + 0x1a] != 0
+            || (version != 0 && !(live_museum && version == 1))
         {
             return Err(format!("{name}: wrong cartridge title, maker code or release version"));
         }
@@ -318,7 +321,19 @@ impl BoardProfile {
         if layout[5] != kind || !allowed_starts.contains(&start) || spacing != stride || bytes != used || slots != 2 {
             return Err(format!("{name}: save layout differs from the selected board at $00:FF90"));
         }
-        Ok(format!("{name}: {capacity} bytes of battery SRAM; {slots} records of {bytes} bytes, stride {spacing}, reserved $70:{start:04X} through $70:{:04X}", end - 1))
+        let mut result = format!("{name}: {capacity} bytes of battery SRAM; {slots} records of {bytes} bytes, stride {spacing}, reserved $70:{start:04X} through $70:{:04X}", end - 1);
+        if matches!(self, Self::Museum) {
+            let extension = &rom[SAVE_LAYOUT + 14..SAVE_LAYOUT + 28];
+            if version == 1 || extension.starts_with(b"T4SR") {
+                // Live archive shares the battery with the version-one case files.
+                const LIVE_FILE: &[u8] = b"T4SR\x01\x04\x10\x00\x70\x40\x00\x31\x00\x02";
+                if extension != LIVE_FILE {
+                    return Err("The Ferry Chest: missing or incorrect live archive layout at $00:FF9E".into());
+                }
+                result.push_str("; two 49-byte live records, stride 64, reserved $70:0010 through $70:008F");
+            }
+        }
+        Ok(result)
     }
 }
 
@@ -926,6 +941,19 @@ mod tests {
                 live[LOROM_HEADER + 0x15] = 0x30;
                 fix_lorom_checksum(&mut live).unwrap();
                 profile.verify(&live).unwrap();
+                live[LOROM_HEADER + 0x1b] = 1;
+                fix_lorom_checksum(&mut live).unwrap();
+                assert!(profile.verify(&live).unwrap_err().contains("live archive"));
+                let ext = SAVE_LAYOUT + 14;
+                live[ext..ext+14].copy_from_slice(b"T4SR\x01\x04\x10\x00\x70\x40\x00\x31\x00\x02");
+                fix_lorom_checksum(&mut live).unwrap();
+                assert!(profile.verify(&live).unwrap().contains("through $70:008F"));
+                for field in 0..14 {
+                    let mut bad = live.clone();
+                    bad[ext + field] ^= 1;
+                    fix_lorom_checksum(&mut bad).unwrap();
+                    assert!(profile.verify(&bad).unwrap_err().contains("live archive"));
+                }
                 live[SAVE_LAYOUT + 11] = 9;
                 fix_lorom_checksum(&mut live).unwrap();
                 assert!(profile.verify(&live).unwrap_err().contains("overlaps"));

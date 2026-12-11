@@ -43,7 +43,11 @@ READY = $0010
     stz a:TURN_PROBED
     stz a:TURN_PRODUCT
     jsr rt_init
+.ifdef MUSEUM_GAME
+    jsr read_live_file
+.else
     jsr read_case
+.endif
     stz a:LAST_PAD
     sep #$20
     .a8
@@ -104,6 +108,7 @@ READY = $0010
     lda #0
     sta f:LIVE_RENDER
     sta f:LIVE_FINISHED
+    sta f:VISIT_PAIR
 .endif
     stz a:VISIT_NOTE
     stz a:PICK
@@ -133,6 +138,17 @@ READY = $0010
 @archive_key:
     cpx #5
     bne @open_file
+.ifdef MUSEUM_GAME
+    bit #$0040
+    beq :+
+    ldx a:FILE_PAIR
+    beq :+
+    lda a:FILE_TAB
+    eor #1
+    sta a:FILE_TAB
+    jmp @paint
+:
+.endif
     bit #$8000
     beq @poll
     lda a:FILE_RETURN
@@ -148,6 +164,12 @@ READY = $0010
     cpx #3
     bne @check_solved
 @archive:
+.ifdef MUSEUM_GAME
+    phx
+    jsr read_live_file
+    stz a:FILE_TAB
+    plx
+.endif
     stx a:FILE_RETURN
     lda #5
     sta a:VIEW
@@ -156,11 +178,24 @@ READY = $0010
     cpx #3
     bne @open
     bit #$1000
+.ifdef MUSEUM_GAME
+    bne :+
+    jmp @poll
+:
+    jmp @new_case
+.else
     bne @new_case
     bra @poll
+.endif
 @open:
     bit #$8000
+.ifdef MUSEUM_GAME
+    beq :+
+    jmp @hall
+:
+.else
     bne @hall
+.endif
     cpx #0
     bne @inspect_key
     bit #$0100
@@ -223,7 +258,11 @@ READY = $0010
     and #255
     cmp #2
     bne @wrong
+.ifdef MUSEUM_GAME
+    jsr file_live_case
+.else
     jsr file_case
+.endif
     lda #3
     bra @verdict
 @wrong:
@@ -582,6 +621,7 @@ READY = $0010
 .include "turntable.inc"
 .ifdef MUSEUM_GAME
 .include "live_curator.inc"
+.include "live_file.inc"
 .endif
 mask: .byte 1,2,4
 stamps: .byte 1,0,1
@@ -630,6 +670,12 @@ rti_stub: rti
 .faraddr CASE_BASE
 .word CASE_STRIDE,CASE_BYTES
 .byte 2
+.ifdef MUSEUM_GAME
+.byte "T4SR",1,4
+.faraddr V2_BASE
+.word V2_STRIDE,V2_BYTES
+.byte 2
+.endif
 .segment "HEADER"
 .byte "THE FERRY CHEST      "
 .byte $20,2,5,1,1,0,0
