@@ -86,7 +86,7 @@ Header: title and map mode at `$FFC0-$FFD5`, chipset at `$FFD6`, ROM size at `$F
 | 5A22 divider (`$4204-$4206`) | unsigned 16 / 8 to 16-bit quotient and remainder | 16 CPU cycles | divide by zero returns `$FFFF` | [source] [fullsnes](https://problemkaputt.de/fullsnes.htm) |
 | PPU multiplier (`$211B` x `$211C` to `$2134-$2136`) | **signed 16 x 8 to 24 bit** | none: readable immediately | shares hardware with Mode 7; writing `$211B` twice (low byte then high byte) uses a latch shared with the BG1 scroll registers and the Mode 7 registers, so an interrupt or HDMA write to those in between corrupts the product; unusable while Mode 7 is rendering | [source] [SNESdev: Multiplication](https://snes.nesdev.org/wiki/Multiplication), [fullsnes](https://problemkaputt.de/fullsnes.htm) |
 
-`ricohlm` needs an offset-binary correction and sign-splitting to use MMC5's unsigned multiplier. The PPU multiplier is signed, takes one 16-bit operand and one 8-bit operand, and costs no wait, so the signed `[-127, 127]` int8 rule can be used directly ([derived]).
+`Tokens4NES` needs an offset-binary correction and sign-splitting to use MMC5's unsigned multiplier. The PPU multiplier is signed, takes one 16-bit operand and one 8-bit operand, and costs no wait, so the signed `[-127, 127]` int8 rule can be used directly ([derived]).
 
 ### Reported cost per multiply-accumulate (third party, not reproduced)
 
@@ -118,7 +118,7 @@ SA-1 multiply-sum timing: 6 SA-1 cycles per operation ([source] fullsnes, SA-1 A
 - Assemblers: **ca65/ld65** support the 65816 ([cc65 ca65 docs](https://cc65.github.io/doc/ca65.html), Zlib license); **asar** assembles 65816, SPC700 and Super FX ([asar](https://github.com/RPGHacker/asar)); **WLA-DX** supports 65816 ([WLA-DX](https://github.com/vhelin/wla-dx)). The [SNESdev tools page](https://snes.nesdev.org/wiki/Tools) says only ca65 currently has full debugging support in Mesen.
 - Emulators: **MesenCE** (GPL-3.0, supports SNES) ([MesenCE](https://github.com/nesdev-org/MesenCE)); **ares** and **bsnes** (accuracy-focused, bsnes lineage) ([ares](https://github.com/ares-emulator/ares), [bsnes](https://github.com/bsnes-emu/bsnes)). `sim65` simulates only 6502 and 65C02, so it cannot test 65816 code ([sim65 docs](https://github.com/cc65/cc65/blob/master/doc/sim65.sgml)).
 - Flash carts: **FXPAK Pro** advertises ROM sizes up to 128 Mbit (96 Mbit implemented) and supports SA-1 and Super FX ([vendor page](https://krikzz.com/our-products/cartridges/fxpak-pro.html), [sd2snes](https://sd2snes.de/blog/about)). elya-snes reports building for a Kaico Super DSP flash cart ([reported]).
-- Whether MesenCE's headless Lua test runner works for SNES ROMs is [unverified]; `ricohlm` uses it for NES.
+- Whether MesenCE's headless Lua test runner works for SNES ROMs is [unverified]; `Tokens4NES` uses it for NES.
 
 
 ## 6. Sources
@@ -160,7 +160,7 @@ Primary or reference sources first. "Used for" says which claims in this repo re
 
 | Source | Used for |
 | --- | --- |
-| [pueo-labs/ricohlm](https://github.com/pueo-labs/ricohlm) | the NES project: quantization rule, parity ladder, budgets, measured NES speeds |
+| [pueo-labs/Tokens4NES](https://github.com/pueo-labs/Tokens4NES) | the NES project: quantization rule, parity ladder, budgets, measured NES speeds |
 | [Scottcjn/elya-snes](https://github.com/Scottcjn/elya-snes), [project page](https://elyanlabs.ai/snes-llm.html) | reported per-MAC costs and SNES token rates |
 | [vabruzzo/snes-gpt](https://github.com/vabruzzo/snes-gpt) | SNES name-generator prior art |
 | [ErikPelli/nes-ai](https://github.com/ErikPelli/nes-ai), [sadovsky/mNESt](https://github.com/sadovsky/mNESt) | NES neural-net prior art |
@@ -173,7 +173,7 @@ The NESdev Wiki returned an access error to automated fetches, so no NES-side cl
 
 1. Real-hardware behavior of every number on this page.
 2. The reported per-MAC costs on our own matrix shapes.
-3. Both non-MAC overheads in [math.md](math.md), the 5% assumption and ricohlm's 15%, and the 16 KiB WRAM reserve. The two overheads are shown until a measurement replaces them.
+3. Both non-MAC overheads in [math.md](math.md), the 5% assumption and Tokens4NES's 15%, and the 16 KiB WRAM reserve. The two overheads are shown until a measurement replaces them.
 4. SA-1 throughput, board-specific contention and larger BW-RAM configurations remain unmeasured here. For S-CPU ROM fetches D5 follows the Nintendo board specification. [SNES Development Manual, Book II, SA-1 section 2.2.1, printed page 1-2-3](https://www.backoldgaming.com/data/medias/files/documents/book2.pdf#page=15).
 5. Whether MesenCE's test runner, or `ares`, can drive headless SNES parity runs. A local libretro harness has run mesen-s, bsnes, and snes9x. That is not MesenCE and not ares.
 6. Quality cost of int4 and post-training ternary quantization for these particular small checkpoints (see [math.md](math.md) section 5.5).

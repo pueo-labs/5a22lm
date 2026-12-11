@@ -801,7 +801,7 @@ fn bus_of_file(off: usize) -> String {
 
 fn check_geometry(rom: &[u8]) -> Result<(), String> {
     if rom.len() % 1024 == 512 {
-        return Err("image has a 512-byte copier header; 5a22lm images do not".to_string());
+        return Err("image has a 512-byte copier header; Tokens4SNES images do not".to_string());
     }
     if rom.len() < MIN_ROM || rom.len() > MAX_ROM || !rom.len().is_power_of_two() {
         return Err(format!(
@@ -884,7 +884,7 @@ mod tests {
         rom[2] = 0xFB;
         rom[0x7FFC] = 0x00;
         rom[0x7FFD] = 0x80;
-        let title = b"5A22LM";
+        let title = b"TOKENS4SNES";
         rom[LOROM_HEADER..LOROM_HEADER + title.len()].copy_from_slice(title);
         for b in &mut rom[LOROM_HEADER + title.len()..LOROM_HEADER + 21] {
             *b = b' ';
@@ -893,7 +893,7 @@ mod tests {
         rom[LOROM_HEADER + 0x17] = 5;
         fix_lorom_checksum(&mut rom).unwrap();
         let report = inspect(&rom).unwrap();
-        assert_eq!(report.title, "5A22LM");
+        assert_eq!(report.title, "TOKENS4SNES");
         assert!(!report.fastrom);
         assert_eq!(report.reset, 0x8000);
     }
@@ -916,7 +916,7 @@ mod tests {
         rom[0x7FFD] = 0x80;
         rom[0x7FEA] = 0x04;
         rom[0x7FEB] = 0x80;
-        let title = b"5A22LM";
+        let title = b"TOKENS4SNES";
         rom[LOROM_HEADER..LOROM_HEADER + title.len()].copy_from_slice(title);
         for b in &mut rom[LOROM_HEADER + title.len()..LOROM_HEADER + 21] {
             *b = b' ';
@@ -932,15 +932,15 @@ mod tests {
     #[test]
     fn printed_titles_handle_padding_and_reject_embedded_controls() {
         let mut rom = base_rom();
-        rom[LOROM_HEADER + 6..LOROM_HEADER + 21].fill(0);
+        rom[LOROM_HEADER + 11..LOROM_HEADER + 21].fill(0);
         fix_lorom_checksum(&mut rom).unwrap();
-        assert_eq!(inspect(&rom).unwrap().title, "5A22LM");
+        assert_eq!(inspect(&rom).unwrap().title, "TOKENS4SNES");
         for byte in [0, 9, 10, 27, 127, 128] {
             rom[LOROM_HEADER + 2] = byte;
             fix_lorom_checksum(&mut rom).unwrap();
             assert!(inspect(&rom).unwrap_err().contains("header title"));
         }
-        rom[LOROM_HEADER..LOROM_HEADER + 6].fill(b' ');
+        rom[LOROM_HEADER..LOROM_HEADER + 11].fill(b' ');
         fix_lorom_checksum(&mut rom).unwrap();
         assert!(inspect(&rom).unwrap_err().contains("empty"));
     }

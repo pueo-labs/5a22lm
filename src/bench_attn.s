@@ -1655,7 +1655,7 @@ EXP_OFF = 2048
 .endproc
 
 marker:
-    .byte "5A22LM-ATTN", 0
+    .byte "TOKENS4SNES-ATTN", 0
 mix_mode: .byte 0
 
 dir:

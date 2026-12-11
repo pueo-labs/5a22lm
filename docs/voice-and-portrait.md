@@ -123,7 +123,7 @@ The phone-only table is `5, 4, 6, 4` ticks. The phrase-edge table is `5, 3, 6, 7
 Build the playable ROM from local labels or verify both timing policies in an emulator. The optional WAV plays SAMA first with per-phone timing and then with phrase-edge timing. CI supplies a separate synthetic duration table through `--fixture`.
 
 ```sh
-cli=tools/5a22lm-cli/target/release/5a22lm-cli
+cli=tools/tokens4snes-cli/target/release/tokens4snes-cli
 "$cli" voice-duration --listen --labels "$labels" --out build/kana-timing.sfc
 "$cli" voice-duration --listen --labels "$labels" --core "$core" --capture build/kana-comparison.wav
 "$cli" voice-duration --listen --fixture --core "$core" --screenshot build/kana-timing.png

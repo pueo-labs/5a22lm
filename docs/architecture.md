@@ -1,6 +1,6 @@
 # System Architecture
 
-This document defines the hardware-honest architecture of 5a22lm on a stock Ricoh 5A22 and a commercial LoROM cartridge with battery SRAM and no enhancement chip. It covers the SlowROM and FastROM views of one image, the ROM table, the memory map, the runtime contract, the 60 Hz console, and the verification seams. It starts from [`ricohlm`'s architecture](https://github.com/pueo-labs/ricohlm/blob/main/docs/architecture.md) and changes only what the SNES forces.
+This document defines the hardware-honest architecture of Tokens4SNES on a stock Ricoh 5A22 and a commercial LoROM cartridge with battery SRAM and no enhancement chip. It covers the SlowROM and FastROM views of one image, the ROM table, the memory map, the runtime contract, the 60 Hz console, and the verification seams. It starts from [`Tokens4NES`'s architecture](https://github.com/pueo-labs/Tokens4NES/blob/main/docs/architecture.md) and changes only what the SNES forces.
 
 **Playable implementation.** Both stock board builds execute all five layers from a 512 KiB LoROM. The terminal encodes the 512-piece vocabulary, updates its transcript by DMA and accepts controller input during generation. The lighthouse game shares the inference kernels, restores a scene prefix from ROM bank $0E and runs its scene in bank $0F. It keeps four filings in a two-slot battery journal. Eight adjacent 32-byte records hold versioned token IDs so the next broadcast can be staged outside the four visible generations. The reference and two independent emulators agree on the eight-token radio replay. [Cartridge builds and verification](verification.md)
 
@@ -10,7 +10,7 @@ The Ricoh 5A22 runs original ca65 assembly from `src/`. The audio processor runs
 
 Both builds are one LoROM image. The stock header bytes are `$20` (SlowROM) and `$30` (FastROM): SNESdev lays `$FFD5` out as `001smmmm`, and map mode 0 with that high prefix is those two bytes ([source] [SNESdev: ROM header](https://snes.nesdev.org/wiki/ROM_header)). `rom-check` rejects any other map byte. The stock chipset byte is `$00` (ROM), `$01` (ROM and RAM), or `$02` (ROM, RAM, and battery). `rom-check` rejects a coprocessor chipset ([source] same page, `$FFD6`). The stock destination byte is `$00` or `$01`. SNESdev says those two codes are always NTSC, and that most other codes are treated as PAL, with the discrepancies never settled ([source] same page, `$FFD9`). `rom-check` rejects any other destination. The header speed bit says whether that ROM is 120 ns. On a LoROM board, cartridge pin A23 is not connected, so banks `$80-$BF` select the same ROM address lines as banks `$00-$3F` ([source] [SNESdev: Memory map](https://snes.nesdev.org/wiki/Memory_map)). `MEMSEL` (`$420D` bit 0) selects the speed of the `$80` view: 6 master clocks when the bit is set, 8 when it is clear ([source] [SNESdev: Timing](https://snes.nesdev.org/wiki/Timing)). The FastROM build sets the header bit, leaves a trampoline in bank `$00`, and jumps to the `$80` view of the same bytes. `rom-check` requires that `STA $420D` and that jump in the first 96 bytes at the reset vector, each as an instruction. The store counts when the previous instruction is `LDA #` and that immediate has bit 0 set. A store of zero does not, and the accumulator is not tracked through any other instruction. The last straight-line write to `$420D` is the one that counts. `STZ`, a read-modify-write, or a long store clears it. A `JML` ends that path, so bytes after that opcode are not read. So do `JMP`, `BRA`, `BRL`, a conditional branch, `RTS`, `RTL`, `BRK`, `COP`, `STP`, and an indirect jump. The flags are not tracked, and the target is not followed. A `JSL` returns, so the walk continues. An RTI opcode ends that path too. The byte triple `8D 0D 42` inside an operand does not count, and neither does a `JML` opcode that is only the operand of another instruction. Bytes later in the image do not count. The SlowROM build leaves `MEMSEL` clear. The blank ROM is the SlowROM shape. This plan uses the `$80` banks as a speed view, which is what a ROM under 1 MiB needs. It does not depend on the disputed extra capacity above 2 MiB ([research.md](research.md) section 2.2).
 
-There is no mapper. The 65816 program bank and data bank are the bank switch. This pair replaces ricohlm's SXROM/MMC5 pair ([docs/feature-parity.md](feature-parity.md), rows 30 and 31). The kernels, forward pass, tokenizer, terminal, inspector, SPC700 audio, and SRAM session are the same on both builds.
+There is no mapper. The 65816 program bank and data bank are the bank switch. This pair replaces Tokens4NES's SXROM/MMC5 pair ([docs/feature-parity.md](feature-parity.md), rows 30 and 31). The kernels, forward pass, tokenizer, terminal, inspector, SPC700 audio, and SRAM session are the same on both builds.
 
 ## 2. ROM Allocation (512 KiB LoROM, 16 x 32 KiB Banks)
 
@@ -43,7 +43,7 @@ A host walk of all seven matrices reads the same 45,312 weight and 1,200 scale b
 
 - Activation vectors, logits, token buffer, display shadow, stack and direct page: 16 KiB reserve ([estimate]).
 - KV cache: 320 to 340 bytes per position, 256 positions in the stock builds, 337 to 358 at most in WRAM ([docs/math.md](math.md) section 3). Section 6.2 stores that budget as five layer blocks so a walk stays inside one WRAM bank.
-- ricohlm's 2 KiB internal RAM plus 32 KiB banked PRG-RAM becomes one flat 128 KiB.
+- Tokens4NES's 2 KiB internal RAM plus 32 KiB banked PRG-RAM becomes one flat 128 KiB.
 - Section 6.2 places the desk inside this reserve and the KV array in the rest of WRAM. [math.md](math.md) section 3 still owns the 16 KiB figure until a measured map replaces it.
 
 ### 3.2 Cartridge SRAM (`$70:0000-$70:7FFF`, 32 KiB)
@@ -144,7 +144,7 @@ SRAM is `$70:0000-$70:7FFF`, 32 KiB, at SlowROM timing, so nothing hot lives the
 Each refusal is a slower idea on this bus.
 
 - A matrix staged in WRAM pays 8 clocks twice, once to arrive and once to be read. Streaming FastROM pays 6 once (rules 6 and 7).
-- A self-modified stub in WRAM fetches its opcodes at 8 clocks. The same bytes in the `$80` view cost 6. This is the opposite of ricohlm's RAM stub (rule 14).
+- A self-modified stub in WRAM fetches its opcodes at 8 clocks. The same bytes in the `$80` view cost 6. This is the opposite of Tokens4NES's RAM stub (rule 14).
 - The SPC700 does not see WRAM or the multiplier. Audio is one driver upload, then four bytes on `$2140-$2143` between tokens (rule 21). Sampled speech is a later cartridge, checked for ROM space when that cartridge is built.
 - The SA-1 cannot see WRAM or the PPU multiplier, so the one-bank trick does not transfer. It stays a separate ROM after the stock cartridge has its reproducible emulator baseline (D5). Super FX is a different instruction set.
 - Weights encoded as immediate operands are generated code. The language rule is hand-written assembly plus data tables (rule 22).

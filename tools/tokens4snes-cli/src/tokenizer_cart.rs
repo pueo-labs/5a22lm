@@ -9,7 +9,7 @@ use crate::{
 };
 use std::{collections::HashMap, fs, path::Path};
 
-const MARKER: &[u8] = b"5A22LM-BPE512\0";
+const MARKER: &[u8] = b"TOKENS4SNES-BPE512\0";
 const ASCII: usize = 6 + 254;
 const UNICODE: usize = ASCII + 256;
 const STARTS: usize = UNICODE + 513 * 8;

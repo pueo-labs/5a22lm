@@ -7823,7 +7823,7 @@ mod tests {
         let scratch_dir = crate::scratch::Scratch::new("audit-link").unwrap();
         let dir = scratch_dir.path().to_path_buf();
         let link = dir.join("gone.s");
-        std::os::unix::fs::symlink("/no/such/5a22lm-audit-target", &link).unwrap();
+        std::os::unix::fs::symlink("/no/such/tokens4snes-audit-target", &link).unwrap();
         let mut violations = Vec::new();
         audit_tree(&dir, &mut violations).unwrap();
         assert!(

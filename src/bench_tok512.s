@@ -289,7 +289,7 @@ T_BUF   = $0400
     bra @park
 .endproc
 
-.byte "5A22LM-BPE512",0
+.byte "TOKENS4SNES-BPE512",0
 flags:      .word 0
 prefix_id:  .word 0
 prompt_len: .word 0

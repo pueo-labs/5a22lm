@@ -464,7 +464,7 @@ xw64:
     .endrepeat
 
 marker:
-    .byte "5A22LM-MACBENCH", 0
+    .byte "TOKENS4SNES-MACBENCH", 0
     .byte 10
     .byte 2, 64, 0
     .byte 2, 172, 0

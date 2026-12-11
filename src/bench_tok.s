@@ -806,7 +806,7 @@
 .endproc
 
 marker:
-    .byte "5A22LM-TOKBENCH", 0
+    .byte "TOKENS4SNES-TOKBENCH", 0
 
 ; Twelve pieces. " a" is stored twice so lookup must keep the later index.
 ; "ab" and "bc" share a score so the earlier pair must win. The last piece

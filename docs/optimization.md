@@ -11,7 +11,7 @@ Checked again on Dec 9, 2026 against the SNESdev pages for [Timing](https://snes
    - Zero-latch (Design A). Weights are 16-bit words `(junk, W)` and activations are `(x, 0)`. A 16-bit store to `$211A` writes junk and then `W`, so `M7A = W * 256 + old`. A 16-bit store to `$211C` writes `x` and then `0`, and that `0` leaves `old = 0`. The 16-bit read at `$2135` is `W * x`. About 160 bus clocks per MAC on FastROM and 196 on SlowROM. The weights double. [derived]
    - Latch-chain (Design B). Plain bytes. One write of `W` to `$211B` leaves the previous activation in the low half of `M7A`. The error `E` depends only on the activation vector, and an all-zero weight row produces `E`. The dot product is the raw row sum minus `E`. Prime `old` with `x[n-1]` before every row, including the first. About 134 bus clocks per MAC on FastROM and 166 on SlowROM. No other write to the shared latch may happen anywhere in the matrix (rule 17). [derived]
 2. One int8 times one int8 fits in 16 bits (`127 * 127 = 16129`). The textbook form puts the activation, sign-extended, on the 16-bit port and the weight on the 8-bit port, and the high product byte `$2136` is only the sign of that one product. Zero-latch and latch-chain keep the same 16-bit product width: zero-latch reads it at `$2135`, and latch-chain reads `$2135` because the low byte holds the latched error. A long dot product still needs the software accumulator in rule 3. [derived]
-3. The row sum still needs a software accumulator. The longest dot product in this checkpoint is bounded by 2,774,188, which fits in a signed 24-bit sum (the limit is 8,388,607). [source] the bound is ricohlm's, restated in [math.md](math.md).
+3. The row sum still needs a software accumulator. The longest dot product in this checkpoint is bounded by 2,774,188, which fits in a signed 24-bit sum (the limit is 8,388,607). [source] the bound is Tokens4NES's, restated in [math.md](math.md).
 4. The 5A22 unsigned multiplier at `$4202/$4203` stays a bench comparison. It needs up to 8 CPU cycles of wait, and the read instruction's own cycles count toward that wait. It is the wrong default for a signed int8 rule. [source] SNESdev Multiplication.
 5. Do not insert padding NOPs after `$211C`. The product is ready immediately. [source] same page: "way too fast for the S-CPU to ever read the result too soon."
 
@@ -30,7 +30,7 @@ The cartridge these rules describe is [architecture.md](architecture.md) section
 11. In the MAC loop the accumulator is 16-bit and the index registers are 8-bit. A 16-bit index adds one cycle to `abs,X`, `abs,Y`, and `(dp),Y` reads when the index registers are 16-bit (the X flag is 0) or the access crosses a page, and it adds that cycle to every indexed write. It does not add the cycle to `dp,X`. [source] W65C816S datasheet, note 4 on the cycle table. [reported] elya-snes measured the same A=16, X=8 choice.
 12. Unroll only as far as a measurement says to. The multiply itself is no longer the cost. Moving the two operands is. [reported] elya-snes: int8 did not beat their ternary kernel, because of the loads.
 13. Skip a zero weight only when a measured branch is cheaper than the load. Do not assume this checkpoint is sparse.
-14. No self-modifying stub in the baseline. ROM cannot be written. A stub copied to WRAM runs at 8 master clocks, slower than FastROM indexed code, unless a later measurement says otherwise. This is the opposite of ricohlm's RAM matvec stub.
+14. No self-modifying stub in the baseline. ROM cannot be written. A stub copied to WRAM runs at 8 master clocks, slower than FastROM indexed code, unless a later measurement says otherwise. This is the opposite of Tokens4NES's RAM matvec stub.
 15. ca65 is invoked with `.p816` and `.smart`, so `REP` and `SEP` change the operand width the assembler emits. A wrong width is a silent 65816 bug. The blank ROM already uses this.
 
 ## 4. Interrupts, Mode 7, and the screen
@@ -43,7 +43,7 @@ The cartridge these rules describe is [architecture.md](architecture.md) section
 
 ## 5. Audio and the SPC700
 
-21. The MAC loop does not touch the APU. A driver is uploaded once. Later tokens poke the four communication ports `$2140-$2143`. Sampled speech replaces ricohlm's 2A03 formant synth, and only on the cartridges that speak. Whether the sample data fits the spare ROM is checked when that cartridge is built, not assumed.
+21. The MAC loop does not touch the APU. A driver is uploaded once. Later tokens poke the four communication ports `$2140-$2143`. Sampled speech replaces Tokens4NES's 2A03 formant synth, and only on the cartridges that speak. Whether the sample data fits the spare ROM is checked when that cartridge is built, not assumed.
 
 ## 6. What we will not do in the baseline
 

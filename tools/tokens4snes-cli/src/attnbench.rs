@@ -14,7 +14,7 @@ use crate::cpu::{Cpu, RunOptions};
 use crate::ref_model::{HeadIn, attend_head, lfsr16_next, qk_score_q6};
 use crate::sfc;
 
-const MARKER: &[u8] = b"5A22LM-ATTN\0";
+const MARKER: &[u8] = b"TOKENS4SNES-ATTN\0";
 const RESULT: usize = 0x1200;
 /// 128 KiB WRAM minus the 16 KiB reserve in math.md section 3.
 const WRAM_BUDGET: usize = 114_688;
@@ -118,7 +118,7 @@ fn link_bench(repo: &Path, luts: &[u8], defines: &[&str]) -> Result<Vec<u8>, Str
     run_tool(&ld65, &["-C", &cfg_s, "-o", link_s, obj_s])?;
     let mut rom = fs::read(&linked).map_err(|e| format!("read linked bench: {e}"))?;
     if !rom.windows(MARKER.len()).any(|w| w == MARKER) {
-        return Err("linked bench ROM is missing the 5A22LM-ATTN marker".to_string());
+        return Err("linked bench ROM is missing the TOKENS4SNES-ATTN marker".to_string());
     }
     sfc::fix_lorom_checksum(&mut rom)?;
     Ok(rom)

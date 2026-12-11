@@ -25,7 +25,7 @@ pub(crate) mod comet_live;
 #[path = "museum_live.rs"]
 pub(crate) mod museum_live;
 
-const MARKER: &[u8] = b"5A22LM-PROJECTIONS\0";
+const MARKER: &[u8] = b"TOKENS4SNES-PROJECTIONS\0";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kernel {

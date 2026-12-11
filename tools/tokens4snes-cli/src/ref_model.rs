@@ -1,6 +1,6 @@
 //! Float and integer references for stories260K.
 //!
-//! The integer path is the ricohlm forward pass: Q4.11 residual, Q6.9 attention
+//! The integer path is the Tokens4NES forward pass: Q4.11 residual, Q6.9 attention
 //! scores stored as Q_QK, per-row scales, and the same LUTs. The matvec is the
 //! signed product. It does not use the NES offset-binary correction.
 //! Context on this reference is 256 positions, the SNES baseline. The float

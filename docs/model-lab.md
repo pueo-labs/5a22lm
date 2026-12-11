@@ -7,7 +7,7 @@ Start with a question the game can answer. Does changing a fact change the reply
 Build the release CLI and install the stock model and tokenizer as described in the [README](../README.md). From the repository root:
 
 ```sh
-cli=tools/5a22lm-cli/target/release/5a22lm-cli
+cli=tools/tokens4snes-cli/target/release/tokens4snes-cli
 core=/usr/lib/libretro/snes9x_libretro.so
 "$cli" console-bench --suite dialogue
 "$cli" console-bench --suite inference --mapping fast --count 6 --emu
@@ -255,7 +255,7 @@ limits. Both emulator lineages reproduce the exact 15-bit SNES
 colors, including the wood grain and stationary lettering. A second sequence cold-boots a separately filed caption, inspects
 it without writing SRAM, opens its editor and repaints. The original gallery
 power-cut and corruption checks run on the turntable build as well.
-[Framebuffer and controller replay](../tools/5a22lm-cli/src/picture_turn.rs)
+[Framebuffer and controller replay](../tools/tokens4snes-cli/src/picture_turn.rs)
 
 ### Two subjects on one postcard
 
@@ -351,7 +351,7 @@ The independent reference used CPU float64 PyTorch autograd, full-sequence causa
 | First layer query, row 47 column 18 | 0.185746 | 0.185136 |
 | First layer FFN down projection, row 36 column 66 | 0.849552 | 0.849055 |
 
-The test allows 0.002 absolute gradient error and 0.00003 nats per token. The fixture deliberately uses token 410 twice as input and once as a scored target. Its input and output derivatives have opposite signs, so losing either path is observable. These selected coordinates have measurable gradients on this fixture. Passing the check qualifies this loss and these derivative controls; a full optimizer and training-quality evaluation remain separate. [Rust gradient checks](../tools/5a22lm-cli/src/student_gradient.rs)
+The test allows 0.002 absolute gradient error and 0.00003 nats per token. The fixture deliberately uses token 410 twice as input and once as a scored target. Its input and output derivatives have opposite signs, so losing either path is observable. These selected coordinates have measurable gradients on this fixture. Passing the check qualifies this loss and these derivative controls; a full optimizer and training-quality evaluation remain separate. [Rust gradient checks](../tools/tokens4snes-cli/src/student_gradient.rs)
 
 ## Train all five stock layers on a local CPU
 
@@ -360,7 +360,7 @@ The Rust trainer differentiates all 260,032 trainable scalars in the stock check
 Use `student-gradient` first. Then use either eight deliberately small wiring examples or the prepared TinyStories training split. No runtime downloads or host ML libraries are needed.
 
 ```sh
-cli=tools/5a22lm-cli/target/release/5a22lm-cli
+cli=tools/tokens4snes-cli/target/release/tokens4snes-cli
 "$cli" student-train --eight-rows --updates 100 --out build/wiring.bin
 prepared=$(sha256sum build/warmup.tsv | cut -d' ' -f1)
 "$cli" student-train --warmup build/warmup.tsv --sha256 "$prepared" --updates 100 --pause-after 37 --out build/step37.t4state

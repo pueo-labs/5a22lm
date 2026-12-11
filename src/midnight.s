@@ -567,7 +567,7 @@ beam_tiles: .res 4096
 beam_maps: .res 2048
 zero_byte: .byte 0
 .ifdef LIVE_NIGHT
-.byte "5A22LM-DISPLAY",0
+.byte "TOKENS4SNES-DISPLAY",0
 display_offsets: .res 1024
 display_pieces: .res 8192
 .endif

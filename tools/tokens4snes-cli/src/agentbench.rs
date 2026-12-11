@@ -13,7 +13,7 @@ use crate::agent::{self, Proposal, Stop, Trace};
 use crate::cpu::{Cpu, RunOptions};
 use crate::sfc;
 
-const MARKER: &[u8] = b"5A22LM-AGENTLOOP\0";
+const MARKER: &[u8] = b"TOKENS4SNES-AGENTLOOP\0";
 const STRIDE: usize = 96;
 const REC0: usize = 0x0400;
 const HV_TAIL: usize = 0x07B8;
@@ -472,7 +472,7 @@ pub fn linked_rom(repo: &Path) -> Result<Vec<u8>, String> {
     run_tool(&ld65, &["-C", &cfg_s, "-o", link_s, obj_s])?;
     let mut rom = fs::read(&linked).map_err(|e| format!("read linked bench: {e}"))?;
     if !rom.windows(MARKER.len()).any(|w| w == MARKER) {
-        return Err("linked bench ROM is missing the 5A22LM-AGENTLOOP marker".to_string());
+        return Err("linked bench ROM is missing the TOKENS4SNES-AGENTLOOP marker".to_string());
     }
     sfc::fix_lorom_checksum(&mut rom)?;
     Ok(rom)

@@ -1336,7 +1336,7 @@ case_fault:
 ; bytes. Splitting a case across lines would make the later bytes a new
 ; instruction, so keep each case on one line.
 marker:
-    .byte "5A22LM-AGENTLOOP", 0
+    .byte "TOKENS4SNES-AGENTLOOP", 0
 script:
     .byte 8
     ; Agree. Budget 256, cap 4, 3 rounds. Prefix 1 2 3, card 9.

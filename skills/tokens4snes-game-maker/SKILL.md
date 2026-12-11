@@ -1,5 +1,5 @@
 ---
-name: 5a22lm-game-maker
+name: tokens4snes-game-maker
 description: Scaffold and replay a Tokens4SNES game scene or plan its SNES follow-on from a staged Tokens4NES example using the offline Rust CLI.
 ---
 

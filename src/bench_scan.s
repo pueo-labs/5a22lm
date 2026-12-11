@@ -1166,7 +1166,7 @@ EXP_OFF = 2048
 .endproc
 
 marker:
-    .byte "5A22LM-SCANBENCH", 0
+    .byte "TOKENS4SNES-SCANBENCH", 0
 
 dir:
     .byte 9

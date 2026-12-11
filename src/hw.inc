@@ -1,4 +1,4 @@
-; Stock S-CPU and S-PPU registers used by 5a22lm.
+; Stock S-CPU and S-PPU registers used by Tokens4SNES.
 ; Names follow the SNESdev register map. Each line is the address only.
 ; The multiply latch rule lives in docs/optimization.md and docs/decisions.md D3.
 ; The shared old latch is $210D-$210E and $211B-$2120. A latch-chain kernel

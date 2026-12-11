@@ -38,7 +38,7 @@ The two source pairs select editable summaries. The default prompts are `Mira an
 
 Run `notice-check --model-on --core <libretro.so>` to replay both source pairs, compare all five layers' KV records and final 512 logits with the independent Rust integer reference, and check that the visible words match the predictions. The same check exercises a planted bogus lamp ID, an authored-only return, early cancellation and cancellation after the first prediction. `--fixture-model` runs these checks using generated weights on a host without a checkpoint.
 
-On the pinned stock ROM `024c78e975c1330ef5f731853813abacef532a6797adf2c6f32a2a448719da78`, Mesen-S and Snes9x both yielded WE HAD (IDs 382, 381) for both sources. The measured source-to-source comparison started each X request on input frame 92 and observed completed fragments at emulator frames 6425 and 5788, with token, KV and logit parity on both cores. Swapping the kettle for the lamp changed the speaker candidate scores from 1176/5159 to 616/4987 and the verb scores from 1965/2972 to 1612/2619. The synthetic control yielded WE SAW for the kettle and WE HAD for the lamp. The screenshot shows the pinned cartridge on Snes9x.
+On the pinned stock ROM `f7df0e38c37ba6d03b62e25ec86fd3d12c5cb3ccab1573a64f1994bf2956ac72`, Mesen-S and Snes9x both yielded WE HAD (IDs 382, 381) for both sources. The measured source-to-source comparison started each X request on input frame 92 and observed completed fragments at emulator frames 6425 and 5788, with token, KV and logit parity on both cores. Swapping the kettle for the lamp changed the speaker candidate scores from 1176/5159 to 616/4987 and the verb scores from 1965/2972 to 1612/2619. The synthetic control yielded WE SAW for the kettle and WE HAD for the lamp. The screenshot shows the pinned cartridge on Snes9x.
 
 ![Notice Board showing the live kettle rumor](screens/notice-rumor.png)
 
@@ -55,7 +55,7 @@ The game consumes each ID with the saved epoch. It decodes the token into a 23-t
 Run these from the repository root after building the Rust CLI. Substitute an installed core path if needed.
 
 ```sh
-cli=tools/5a22lm-cli/target/release/5a22lm-cli
+cli=tools/tokens4snes-cli/target/release/tokens4snes-cli
 core=/usr/lib/libretro/snes9x_libretro.so
 "$cli" lifecycle
 "$cli" lifecycle --core "$core"

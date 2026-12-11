@@ -12,7 +12,7 @@ use crate::cpu::{Cpu, RunOptions};
 use crate::ref_model::{IntTransformer, rshift_round_signed};
 use crate::sfc;
 
-const MARKER: &[u8] = b"5A22LM-MATHBENCH\0";
+const MARKER: &[u8] = b"TOKENS4SNES-MATHBENCH\0";
 
 pub fn check(repo: &Path) -> Result<String, String> {
     let luts = convert::build_luts();
@@ -126,7 +126,7 @@ fn link_bench(repo: &Path, luts: &[u8]) -> Result<Vec<u8>, String> {
     run_tool(&ld65, &["-C", &cfg_s, "-o", link_s, obj_s])?;
     let mut rom = fs::read(&linked).map_err(|e| format!("read linked bench: {e}"))?;
     if !rom.windows(MARKER.len()).any(|w| w == MARKER) {
-        return Err("linked bench ROM is missing the 5A22LM-MATHBENCH marker".to_string());
+        return Err("linked bench ROM is missing the TOKENS4SNES-MATHBENCH marker".to_string());
     }
     sfc::fix_lorom_checksum(&mut rom)?;
     Ok(rom)

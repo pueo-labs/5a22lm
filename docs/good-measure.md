@@ -72,7 +72,7 @@ audibility floor, stayed below clipping and left a quiet tail. Changing the
 first note in the resident score to C4 made the listener reject the altered
 cartridge at the first attack. The ears still decide whether the tone and
 arrangement are worth keeping.
-[PCM checks](../tools/5a22lm-cli/src/measure_listen.rs)
+[PCM checks](../tools/tokens4snes-cli/src/measure_listen.rs)
 
 ## Play with the cadence
 
@@ -107,7 +107,7 @@ rule leaves space on request. For a bass answer it chooses A2 after a rising
 pickup, G2 after a fall, and the earlier bass pitch after a level pickup.
 The authored comparison also leaves space when asked and otherwise plays the
 pitch already on the page. [Scores and target edits](../test/measure/edits.tsv) |
-[Training and comparisons](../tools/5a22lm-cli/src/measure_policy.rs) |
+[Training and comparisons](../tools/tokens4snes-cli/src/measure_policy.rs) |
 [Cartridge chooser](../examples/good_measure/cadence.inc)
 
 | Held-out request | Fitted | Contour rule | Authored |
@@ -159,8 +159,8 @@ patches, with echo disabled. A frame can change one 2-byte tilemap entry
 for the picking hand. Scene changes transfer 1,216 bytes of background map
 under forced blank. The two rooms and lettering share 544 Mode 1 tiles
 (17,408 bytes), with a separate caption palette for the resting room.
-[Original artwork](../tools/5a22lm-cli/src/measure_art.rs) |
-[Instrument and cartridge packer](../tools/5a22lm-cli/src/measure.rs) |
+[Original artwork](../tools/tokens4snes-cli/src/measure_art.rs) |
+[Instrument and cartridge packer](../tools/tokens4snes-cli/src/measure.rs) |
 [BRR format and end flags](https://snes.nesdev.org/wiki/BRR_samples)
 
 The playable slice establishes one volatile keeper and a family show with a
