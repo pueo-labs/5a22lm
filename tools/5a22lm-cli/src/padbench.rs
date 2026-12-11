@@ -7,7 +7,9 @@ use std::path::Path;
 use crate::cpu::{Cpu, RunOptions};
 
 const MARKER: &[u8] = b"5A22LM-PADSCREEN\0";
-const GLYPHS: usize = 27;
+const GLYPHS: usize = 28;
+/// Tile 27 is the gold mark drawn in the cell left of the selected key.
+const KEY_MARK: u8 = 27;
 const KEYS_N: usize = 26;
 const ROW_N: usize = 3;
 const CAP: usize = 3;
@@ -72,7 +74,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
     compare_machine(&cpu.wram, &script, &frame)?;
     let crc = frame.crc;
     Ok(format!(
-        "pad-screen: {GLYPHS} glyphs, {KEYS_N} keys, {} scripted buttons. The cursor clamps. The prompt is PAD. Token CRC-16 is {crc:04X}. The cursor rests on M in gold $129F. The other keys are cream $433D on field $38C2. The multiplier product is 0. This is a cartridge trace of a scripted pad. It is not a live controller. It is not a model trace. It is not a console time. The core does not draw the picture. The cartridge strobes $2137 and stores $213C and $213D around the VRAM upload. This core reads those registers as 0, so the stored bytes are not a latch and not a console time.",
+        "pad-screen: {GLYPHS} glyphs, {KEYS_N} keys, {} scripted buttons. The cursor clamps. The prompt is PAD. Token CRC-16 is {crc:04X}. The cursor rests on M in gold $129F, with a gold mark in the cell to its left. The other keys are cream $433D on field $38C2. The multiplier product is 0. This is a cartridge trace of a scripted pad. It is not a live controller. It is not a model trace. It is not a console time. The core does not draw the picture. The cartridge strobes $2137 and stores $213C and $213D around the VRAM upload. This core reads those registers as 0, so the stored bytes are not a latch and not a console time.",
         EVENTS.len()
     ))
 }
@@ -117,20 +119,21 @@ pub(crate) fn golden_glyphs() -> Vec<[u8; 16]> {
         [0x20, 0x20, 0x20, 0xA0, 0x40],
         [0xA0, 0xA0, 0xC0, 0xA0, 0xA0],
         [0x80, 0x80, 0x80, 0x80, 0xE0],
-        [0xA0, 0xE0, 0xA0, 0xA0, 0xA0],
-        [0xA0, 0xE0, 0xE0, 0xA0, 0xA0],
+        [0x88, 0xD8, 0xA8, 0x88, 0x88],
+        [0x90, 0xD0, 0xB0, 0x90, 0x90],
         [0x40, 0xA0, 0xA0, 0xA0, 0x40],
         [0xC0, 0xA0, 0xC0, 0x80, 0x80],
         [0x40, 0xA0, 0xA0, 0xE0, 0x60],
         [0xC0, 0xA0, 0xC0, 0xA0, 0xA0],
         [0x60, 0x80, 0x40, 0x20, 0xC0],
         [0xE0, 0x40, 0x40, 0x40, 0x40],
-        [0xA0, 0xA0, 0xA0, 0xA0, 0x40],
+        [0xA0, 0xA0, 0xA0, 0xA0, 0xE0],
         [0xA0, 0xA0, 0xA0, 0x40, 0x40],
-        [0xA0, 0xA0, 0xA0, 0xE0, 0xA0],
+        [0x88, 0x88, 0xA8, 0xD8, 0x88],
         [0xA0, 0xA0, 0x40, 0xA0, 0xA0],
         [0xA0, 0xA0, 0x40, 0x40, 0x40],
         [0xE0, 0x20, 0x40, 0x80, 0xE0],
+        [0x20, 0x30, 0x38, 0x30, 0x20],
     ];
     for row in rows {
         out.push(glyph(row));
@@ -227,6 +230,7 @@ fn compose(script: &Script) -> Result<Frame, String> {
             let tile = script.keys[starts[row] + col];
             let pal = u8::from(row == usize::from(cur_r) && col == usize::from(cur_c));
             put(&mut map, 6 + row * 2, 2 + col * 2, tile, pal);
+            put(&mut map, 6 + row * 2, 1 + col * 2, if pal == 0 { 0 } else { KEY_MARK }, pal);
         }
     }
     let tokens: Vec<usize> = prompt[..usize::from(plen)]
@@ -286,6 +290,13 @@ fn expect_frame(frame: &Frame) -> Result<(), String> {
     let (tile, pal) = cell(&frame.map, 10, 14);
     if tile != 13 || pal != 4 {
         return Err(format!("pad cursor cell is tile {tile} palette {pal}"));
+    }
+    let (tile, pal) = cell(&frame.map, 10, 13);
+    if tile != KEY_MARK || pal != 4 {
+        return Err(format!("pad cursor mark is tile {tile} palette {pal}"));
+    }
+    if cell(&frame.map, 6, 1) != (0, 0) {
+        return Err("pad shows a cursor mark beside an unselected key".to_string());
     }
     let (tile, pal) = cell(&frame.map, 6, 2);
     if tile != 17 || pal != 0 {
@@ -396,12 +407,33 @@ pub(crate) fn composed_picture(
 }
 
 /// One bounded display entry per vocabulary ID. Tile zero is space and
-/// tiles 1 through 26 use the keyboard alphabet. Tile 27 marks other glyphs.
+/// tiles 1 through 26 use the keyboard alphabet. Tiles 55, 56 and 57 are
+/// comma, period and apostrophe. Tile 27 marks other glyphs.
 pub(crate) fn install_display_pieces(
     rom: &mut [u8],
     tok: &crate::ref_model::Tokenizer,
 ) -> Result<(), String> {
-    install_piece_tiles(rom, tok, |_| 27)
+    install_piece_tiles(rom, tok, display_tile)
+}
+
+/// Terminal tile for a generated character outside the keyboard alphabet.
+pub(crate) fn display_tile(c: char) -> u8 {
+    match c {
+        ',' => 55,
+        '.' => 56,
+        '\'' => 57,
+        _ => 27,
+    }
+}
+
+/// The eight plane-0 rows the terminal draws for a non-letter character.
+pub(crate) fn display_glyph(c: char) -> [u8; 8] {
+    match display_tile(c) {
+        55 => [0, 0, 0, 0, 0x40, 0x80, 0, 0],
+        56 => [0, 0, 0, 0, 0x40, 0, 0, 0],
+        57 => [0x40, 0x40, 0, 0, 0, 0, 0, 0],
+        _ => [0xe0, 0x20, 0x40, 0, 0x40, 0, 0, 0],
+    }
 }
 
 pub(crate) fn install_piece_tiles(rom: &mut [u8], tok: &crate::ref_model::Tokenizer, punctuation: fn(char) -> u8) -> Result<(), String> {

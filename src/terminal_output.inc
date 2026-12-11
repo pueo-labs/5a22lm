@@ -270,6 +270,11 @@
 .endproc
 ; The 16 cells each show 16 positions. Each pixel column has two
 ; independently fillable rows, so even one new position changes the gauge.
+; FULL appears once every compiled position holds a cached token.
+.ifndef TERMINAL_CAPACITY
+.error "TERMINAL_CAPACITY names the compiled position count"
+.endif
+.assert TERMINAL_CAPACITY >= 6 && TERMINAL_CAPACITY <= 256, error, "terminal capacity is 6 to 256 positions"
 .proc draw_budget
     .a16
     .i16
@@ -303,7 +308,7 @@
     cpx #32
     bne @cell
     lda a:$1f46
-    cmp #256
+    cmp #TERMINAL_CAPACITY
     bne @done
     ldx #0
 @full:

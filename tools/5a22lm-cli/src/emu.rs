@@ -331,11 +331,17 @@ pub fn picture_pad(frame: &EmuFrame) -> Result<(), String> {
     if (active.width, active.height) != (256, 224) {
         return Err(format!("pad active area {}x{}", active.width, active.height));
     }
+    // The gold cursor mark sits in tile (13, 10), immediately left of M.
+    let glyphs = crate::padbench::golden_glyphs();
     for (i, &px) in active.rgb.iter().enumerate() {
         let x = i % 256;
         let y = i / 256;
-        let on_m = (80..85).contains(&y)
-            && (x == 112 || x == 114 || (x == 113 && y == 81));
+        let tile = match (y / 8, x / 8) {
+            (10, 13) => Some(27),
+            (10, 14) => Some(13),
+            _ => None,
+        };
+        let on_m = tile.is_some_and(|t| glyphs[t][2 * (y % 8)] & (0x80 >> (x % 8)) != 0);
         if is_gold(px) != on_m {
             return Err(format!("pad cursor differs at ({x},{y})"));
         }
@@ -352,6 +358,11 @@ pub fn picture_title(frame: &EmuFrame) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// The editor's note under the draft after B interrupts a turn.
+pub(crate) const TERMINAL_STOPPED: &str = "STOPPED  DRAFT KEPT";
+/// Row 15 of the editor while the terminal model writes.
+pub(crate) const TERMINAL_WRITING_FOOTER: &str = "B STOPS AND KEEPS THE DRAFT";
 
 /// Check a complete text row, including erased cells, after a pad transition.
 pub(crate) fn terminal_text_row(frame: &EmuFrame, row: usize, text: &str) -> Result<(), String> {
@@ -461,6 +472,8 @@ pub(crate) fn inspected_turn(
     let frame = editor.frame.as_ref().ok_or("missing retained draft")?;
     terminal_text_row(frame, 1, "A TYPE  B ERASE  START RUN")?;
     terminal_text_row(frame, 3, draft)?;
+    // B after a finished turn is not an interruption.
+    terminal_text_row(frame, 4, "")?;
     if let Some(dir) = std::env::var_os("A22LM_SHOT_DIR")
         && core.file_name() == Some(std::ffi::OsStr::new("mesen-s_libretro.so"))
     {
@@ -477,6 +490,7 @@ pub(crate) fn terminal_picture(
     prompt: &str,
     continuation: &str,
     used: usize,
+    capacity: usize,
 ) -> Result<(), String> {
     let active = crop_black(frame);
     if (active.width, active.height) != (256, 224) {
@@ -484,18 +498,17 @@ pub(crate) fn terminal_picture(
     }
     let mut ink = vec![false; 256 * 224];
     let glyphs = crate::padbench::golden_glyphs();
-    let question = [0xe0, 0x20, 0x40, 0, 0x40];
-    let full_label = if used == 256 { "FULL" } else { "" };
+    let full_label = if used == capacity { "FULL" } else { "" };
     for (base, start, text) in [(1, 1, "B EDIT"), (3, 1, prompt), (6, 1, continuation), (24, 1, "CONTEXT"), (24, 26, full_label)] {
         let skipped_rows = text.chars().count().div_ceil(30).saturating_sub(16);
         for (i, c) in text.chars().skip(skipped_rows * 30).enumerate() {
             let col = start + i % 30;
             let row = base + i / 30;
-            for (y, &fallback) in question.iter().enumerate() {
+            for y in 0..8 {
                 let bits = match c.to_ascii_uppercase() {
                     ' ' => 0,
                     letter @ 'A'..='Z' => glyphs[letter as usize - 'A' as usize + 1][y * 2],
-                    _ => fallback,
+                    other => crate::padbench::display_glyph(other)[y],
                 };
                 for x in 0..8 {
                     ink[(8 * row + y) * 256 + 8 * col + x] = bits & (0x80 >> x) != 0;
@@ -3339,14 +3352,24 @@ mod tests {
         })
         .expect("cream on the field");
         let gold = [255, 164, 32];
-        for y in 80..85 {
-            rgb[y * 256 + 112] = gold;
-            rgb[y * 256 + 114] = gold;
+        // M at 112..116 and the cursor mark at 106..108, rows 80..84.
+        for (y, m, mark) in [
+            (80, &[112, 116][..], &[106][..]),
+            (81, &[112, 113, 115, 116][..], &[106, 107][..]),
+            (82, &[112, 114, 116][..], &[106, 107, 108][..]),
+            (83, &[112, 116][..], &[106, 107][..]),
+            (84, &[112, 116][..], &[106][..]),
+        ] {
+            for &x in m.iter().chain(mark) {
+                rgb[y * 256 + x] = gold;
+            }
         }
-        rgb[81 * 256 + 113] = gold;
         let mut pad = EmuFrame { width: 256, height: 224, rgb: rgb.clone() };
-        picture_pad(&pad).expect("gold M at the last key");
+        picture_pad(&pad).expect("gold mark and M at the last key");
         pad.rgb.swap(81 * 256 + 113, 81 * 256 + 105);
+        assert!(picture_pad(&pad).unwrap_err().contains("cursor differs"));
+        pad.rgb.swap(81 * 256 + 113, 81 * 256 + 105);
+        pad.rgb.swap(82 * 256 + 108, 82 * 256 + 110);
         assert!(picture_pad(&pad).unwrap_err().contains("cursor differs"));
         let mut phosphor = vec![[0, 0, 0]; 256 * 224];
         for px in phosphor.iter_mut().take(30) {

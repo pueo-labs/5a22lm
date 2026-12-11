@@ -586,6 +586,10 @@ fast_editor:
     lda #0
     sta f:TERMINAL_DECODE_MODE
 .endif
+    ; Power-on WRAM is not zero on a console. Clear the cancel flag so the
+    ; first editor does not report an interrupted turn.
+    lda #0
+    sta f:$7e3204
     stz a:$1f70
 .ifdef STATION_PLAY
     lda #0

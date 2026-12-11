@@ -58,7 +58,8 @@ HV_CLOSE = $0604
 .include "terminal_layout.inc"
 .endif
 CAP      = 3
-GLYPHS   = 27
+GLYPHS   = 28
+KEY_MARK = 27
 KEY_N    = 26
 ROW_N    = 3
 
@@ -75,6 +76,8 @@ ROW_N    = 3
     jmp show_result
     jmp inspect_controls
  .endif
+    ; Layer code reaches the progress mark after the fixed entries above.
+    jmp show_progress
 .endif
 
 .proc rti_stub
@@ -721,6 +724,17 @@ ROW_N    = 3
     sep #$30
     .a8
     .i8
+    ; The cell left of each key holds the gold cursor mark or a blank.
+    dec a:COL
+    lda a:PAL
+    beq :+
+    lda #KEY_MARK
+:
+    sta a:TILE
+    jsr plot
+    sep #$30
+    .a8
+    .i8
     inc a:CI
     lda a:CI
     asl a
@@ -813,6 +827,34 @@ ROW_N    = 3
     rts
 .endproc
 
+; Comma, period and apostrophe for generated text, after the inspector's
+; digits at tiles 45 to 54. The editor uploads them in forced blank.
+.if .defined(TERMINAL_INPUT) .and (.not .defined(ACTION_PANEL))
+PUNCTUATION_TILE = 55
+.proc upload_punctuation
+    sep #$30
+    .a8
+    .i8
+    lda #<($1000 + PUNCTUATION_TILE * 8)
+    sta VMADD
+    lda #>($1000 + PUNCTUATION_TILE * 8)
+    sta VMADD+1
+    ldx #0
+@row:
+    lda punctuation_glyphs,x
+    sta VMDATAL
+    stz VMDATAL+1
+    inx
+    cpx #24
+    bne @row
+    rts
+punctuation_glyphs:
+    .byte 0,0,0,0,$40,$80,0,0
+    .byte 0,0,0,0,$40,0,0,0
+    .byte $40,$40,0,0,0,0,0,0
+.endproc
+.endif
+
 .proc upload_palette
     rep #$10
     .i16
@@ -872,6 +914,9 @@ ROW_N    = 3
     lda #$10
     sta VMADD+1
     jsr upload_tiles
+.if .defined(TERMINAL_INPUT) .and (.not .defined(ACTION_PANEL))
+    jsr upload_punctuation
+.endif
     sep #$30
     .a8
     .i8
@@ -1223,8 +1268,10 @@ pad_fault:
 marker:
     .byte "5A22LM-PADSCREEN", 0
 script:
-    .byte 27
-    ; Tile 0 is blank. Tiles 1..26 are A..Z. Plane 0 holds a 3x5 glyph.
+    .byte 28
+    ; Tile 0 is blank. Tiles 1..26 are A..Z and tile 27 marks the key cursor.
+    ; Plane 0 holds each glyph. Most are 3x5. M and W are 5x5 and N is 4x5
+    ; so that they stay distinct from H, U and V.
     .byte $00, $10, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00
     .byte $00, $10, $40, $00, $a0, $00, $e0, $00, $a0, $00, $a0, $00, $00, $00, $00, $00, $00, $00
     .byte $00, $10, $c0, $00, $a0, $00, $c0, $00, $a0, $00, $c0, $00, $00, $00, $00, $00, $00, $00
@@ -1238,20 +1285,21 @@ script:
     .byte $00, $10, $20, $00, $20, $00, $20, $00, $a0, $00, $40, $00, $00, $00, $00, $00, $00, $00
     .byte $00, $10, $a0, $00, $a0, $00, $c0, $00, $a0, $00, $a0, $00, $00, $00, $00, $00, $00, $00
     .byte $00, $10, $80, $00, $80, $00, $80, $00, $80, $00, $e0, $00, $00, $00, $00, $00, $00, $00
-    .byte $00, $10, $a0, $00, $e0, $00, $a0, $00, $a0, $00, $a0, $00, $00, $00, $00, $00, $00, $00
-    .byte $00, $10, $a0, $00, $e0, $00, $e0, $00, $a0, $00, $a0, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $88, $00, $d8, $00, $a8, $00, $88, $00, $88, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $90, $00, $d0, $00, $b0, $00, $90, $00, $90, $00, $00, $00, $00, $00, $00, $00
     .byte $00, $10, $40, $00, $a0, $00, $a0, $00, $a0, $00, $40, $00, $00, $00, $00, $00, $00, $00
     .byte $00, $10, $c0, $00, $a0, $00, $c0, $00, $80, $00, $80, $00, $00, $00, $00, $00, $00, $00
     .byte $00, $10, $40, $00, $a0, $00, $a0, $00, $e0, $00, $60, $00, $00, $00, $00, $00, $00, $00
     .byte $00, $10, $c0, $00, $a0, $00, $c0, $00, $a0, $00, $a0, $00, $00, $00, $00, $00, $00, $00
     .byte $00, $10, $60, $00, $80, $00, $40, $00, $20, $00, $c0, $00, $00, $00, $00, $00, $00, $00
     .byte $00, $10, $e0, $00, $40, $00, $40, $00, $40, $00, $40, $00, $00, $00, $00, $00, $00, $00
-    .byte $00, $10, $a0, $00, $a0, $00, $a0, $00, $a0, $00, $40, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $a0, $00, $a0, $00, $a0, $00, $a0, $00, $e0, $00, $00, $00, $00, $00, $00, $00
     .byte $00, $10, $a0, $00, $a0, $00, $a0, $00, $40, $00, $40, $00, $00, $00, $00, $00, $00, $00
-    .byte $00, $10, $a0, $00, $a0, $00, $a0, $00, $e0, $00, $a0, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $88, $00, $88, $00, $a8, $00, $d8, $00, $88, $00, $00, $00, $00, $00, $00, $00
     .byte $00, $10, $a0, $00, $a0, $00, $40, $00, $a0, $00, $a0, $00, $00, $00, $00, $00, $00, $00
     .byte $00, $10, $a0, $00, $a0, $00, $40, $00, $40, $00, $40, $00, $00, $00, $00, $00, $00, $00
     .byte $00, $10, $e0, $00, $20, $00, $40, $00, $80, $00, $e0, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $10, $20, $00, $30, $00, $38, $00, $30, $00, $20, $00, $00, $00, $00, $00, $00, $00
     ; QWERTY rows, then widths, then the button script.
     ; Left, up, nine rights, commit, down, eight lefts, commit,
     ; two rights, commit, two downs, ten rights, commit.

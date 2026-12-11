@@ -63,8 +63,26 @@ pub(super) fn check_desk(core: &Path, desk: &[u8]) -> Result<(), String> {
     // leave its composer empty until the ordinary keyboard A edge.
     let run = emu::drive_pad(core, desk, None, 88, browse)?;
     let frame = run.frame.as_ref().ok_or("missing Action Desk editor")?;
-    for row in [3, 13, 15] {
-        emu::terminal_text_row(frame, row, "")?;
+    for (row, line) in [
+        (3, ""),
+        (4, ""),
+        (13, "STATION ACTION DESK"),
+        (15, "ORDER  TWO OR THREE LETTERS"),
+    ] {
+        emu::terminal_text_row(frame, row, line)?;
+    }
+    // Start on an empty draft is refused in the editor, which stays open.
+    let refused = emu::drive_pad(core, desk, None, 40, |f| if (12..18).contains(&f) { START } else { 0 })?;
+    if refused.wram.get(0x1f70) != Some(&0) || refused.wram.get(0x38b0) != Some(&0) {
+        return Err("Action Desk accepted an empty order".into());
+    }
+    let frame = refused.frame.as_ref().ok_or("missing refused Action Desk order")?;
+    for (row, line) in [
+        (1, "A TYPE  B ERASE  START RUN"),
+        (3, ""),
+        (4, "ORDER NEEDS TWO LETTERS"),
+    ] {
+        emu::terminal_text_row(frame, row, line)?;
     }
     Ok(())
 }
@@ -153,8 +171,13 @@ pub(super) fn check_phrase(
             let image = run.frame.as_ref().ok_or("missing long editor frame")?;
             emu::terminal_text_row(image, 3, draft)?;
             if frame == 265 {
+                emu::terminal_text_row(image, 4, "")?;
+                emu::terminal_text_row(image, 15, emu::TERMINAL_WRITING_FOOTER)?;
+                emu::terminal_text_row(image, 19, "")?;
                 return emu::terminal_text_row(image, 1, "WRITING  B EDIT");
             }
+            // B during prefill leaves a note that the next edit retires.
+            emu::terminal_text_row(image, 4, if frame == 338 { emu::TERMINAL_STOPPED } else { "" })?;
             emu::terminal_text_row(image, 1, "A TYPE  B ERASE  START RUN")?;
             emu::terminal_text_row(image, 17, "SELECT SPACE   EIGHT CELLS")?;
             if frame == 338

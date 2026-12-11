@@ -253,11 +253,18 @@ pub(super) fn check(
         ));
     }
     let screen = run.frame.as_ref().ok_or("missing station framebuffer")?;
+    // After the shift the board names why nothing can be filed, in place of
+    // a WAIT proposal and selection.
     for (row, line) in [
         (2, "STATION SHIFT"),
+        (3, "SHIFT COMPLETE"),
         (4, "SCORE TWO OF TWO"),
-        (9, "WAIT"),
-        (12, "WAIT"),
+        (8, ""),
+        (9, ""),
+        (11, ""),
+        (12, ""),
+        (15, ""),
+        (18, "ALL ORDERS FILED"),
     ] {
         emu::terminal_text_row(screen, row, line)?;
     }
@@ -269,18 +276,34 @@ pub(super) fn check(
         core,
         rom,
         input,
-        &[2450, 5100],
+        &[2450, 2605, 5100],
         0x38ec,
         &mut |view: &emu::EmuRun| {
             let panel = view.frame.as_ref().ok_or("missing proposal framebuffer")?;
+            if view.frames == 2605 {
+                // Filing clears the stale proposal and selection.
+                for (row, line) in [
+                    (3, "TYPE AQ  FOR THE DIAL"),
+                    (4, "SCORE ONE OF TWO"),
+                    (8, ""),
+                    (9, ""),
+                    (11, ""),
+                    (12, ""),
+                    (15, ""),
+                    (18, "FILED"),
+                ] {
+                    emu::terminal_text_row(panel, row, line)?;
+                }
+                return Ok(());
+            }
             let (order, score, proposal) = if view.frames == 2450 {
                 (
-                    "AS   SAY THE CALL SIGN",
+                    "TYPE AS  FOR THE CALL SIGN",
                     "SCORE ZERO OF TWO",
                     if guided { "SAY" } else { "SEE" },
                 )
             } else {
-                ("AQ   HOLD THE DIAL", "SCORE ONE OF TWO", "HOLD")
+                ("TYPE AQ  FOR THE DIAL", "SCORE ONE OF TWO", "HOLD")
             };
             for (row, line) in [
                 (2, "STATION SHIFT"),
@@ -289,6 +312,7 @@ pub(super) fn check(
                 (9, proposal),
                 (12, proposal),
                 (15, "LEFT RIGHT CHOOSE   A FILE"),
+                (18, ""),
             ] {
                 emu::terminal_text_row(panel, row, line)?;
             }
