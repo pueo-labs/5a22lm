@@ -144,8 +144,8 @@ pub fn inspect(rom: &[u8]) -> Result<SfcReport, String> {
             "ROM size byte {rom_size_byte} is not a shift count"
         ));
     }
-    let declared = (1usize << rom_size_byte) * 1024;
-    if declared != rom.len() {
+    let declared = 1024u64 << rom_size_byte;
+    if declared != rom.len() as u64 {
         return Err(format!(
             "ROM size byte {rom_size_byte} declares {declared} bytes, image is {}",
             rom.len()
@@ -280,7 +280,7 @@ fn check_fastrom_claim(rom: &[u8], fastrom: bool) -> Result<(), String> {
     }
     let reset = u16::from_le_bytes([rom[0x7FFC], rom[0x7FFD]]);
     let start = (reset - 0x8000) as usize;
-    let end = (start + RESET_WINDOW).min(rom.len());
+    let end = (start + RESET_WINDOW).min(LOROM_HEADER);
     let (memsel, transfer) = fastrom_path(&rom[start..end]);
     if let Some((bank, address, enabled)) = transfer
         && bank >= 0x80
@@ -288,6 +288,15 @@ fn check_fastrom_claim(rom: &[u8], fastrom: bool) -> Result<(), String> {
         if address < 0x8000 {
             return Err(format!(
                 "FastROM reset transfer to ${bank:02X}:${address:04X} is outside the stock linker's upper LoROM window; use ${bank:02X}:8000-FFFF"
+            ));
+        }
+        // The stock profile accepts power-of-two images. Short images mirror
+        // whole banks, including their single reserved header/vector block.
+        let offset = ((usize::from(bank & 0x7f) << 15) | usize::from(address & 0x7fff))
+            & (rom.len() - 1);
+        if (LOROM_HEADER..0x8000).contains(&offset) {
+            return Err(format!(
+                "FastROM reset transfer to ${bank:02X}:${address:04X} maps to reserved header/vector data at file 0x{offset:04X}"
             ));
         }
         if memsel && !enabled {
@@ -1175,6 +1184,25 @@ mod tests {
         assert!(preflight(&late).unwrap_err().contains("precedes MEMSEL"));
         let mirrored = rom_with_fastrom_plant(&[0xa9, 1, 0x8d, 0x0d, 0x42, 0xa9, 0, 0x8f, 0x0d, 0x42, 0xbf, 0x5c, 0, 0x80, 0x80, 0x40]);
         assert!(preflight(&mirrored).unwrap_err().contains("no STA"));
+    }
+
+    #[test]
+    fn fastrom_rejects_header_aliases_but_accepts_code_at_same_address_in_next_bank() {
+        let make = |bank| rom_with_fastrom_plant(&[0xa9, 1, 0x8d, 0x0d, 0x42, 0x5c, 0xfc, 0xff, bank, 0x40]);
+        for bank in [0x80, 0x81, 0xff] {
+            let err = preflight(&make(bank)).unwrap_err();
+            assert!(err.contains("reserved header/vector data at file 0x7FFC"), "{err}");
+        }
+        let mut two_banks = make(0x81);
+        two_banks.resize(65536, 0xea);
+        two_banks[LOROM_HEADER + 0x17] = 6;
+        fix_lorom_checksum(&mut two_banks).unwrap();
+        preflight(&two_banks).unwrap();
+
+        let mut oversized = make(0x80);
+        oversized[LOROM_HEADER + 0x17] = 30;
+        fix_lorom_checksum(&mut oversized).unwrap();
+        assert!(inspect(&oversized).unwrap_err().contains("1099511627776 bytes"));
     }
 
     #[test]

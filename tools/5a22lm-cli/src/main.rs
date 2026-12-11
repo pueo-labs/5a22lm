@@ -557,7 +557,8 @@ VERBS:
             The stock chipset byte is $00, $01, or $02. A coprocessor chipset is rejected.
             The stock destination byte is $00 or $01.
             Also reject a FastROM bit whose first 96 reset bytes lack a MEMSEL
-            store or a high-bank call. The store counts when the previous
+            store followed by a transfer to high-bank LoROM code. Header and vector
+            aliases cannot qualify. The store counts when the previous
             instruction is LDA # with bit 0 set. The last straight-line write
             to $420D is the one that counts. Those bytes count only as
             instructions. A JML ends that path. So do JMP, BRA, BRL, a
