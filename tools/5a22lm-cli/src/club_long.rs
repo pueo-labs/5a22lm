@@ -67,7 +67,7 @@ pub(super) fn verify_short(
     done: u32,
     head: [u8; 4],
 ) -> Result<(), String> {
-    use super::{A, RESPONSE, emu, frame, pad, scene_tiles};
+    use super::{A, RESPONSE, RIGHT, emu, frame, pad, scene_tiles};
     let short_line = RESPONSE[2 * usize::from(u16::from_le_bytes([head[0], head[1]]) == 376)
         + usize::from(u16::from_le_bytes([head[2], head[3]]) == 284)];
     let read = |rom: &[u8], save: &[u8]| -> Result<(), String> {
@@ -83,7 +83,7 @@ pub(super) fn verify_short(
         if cold != save || w[0x60] != 2 || w[0x36a0..0x36a4] != head {
             return Err("cross-edition set lost fact or token pair".into());
         }
-        scene_tiles::verify_caption(&frame(&run)?, 25, short_line)
+        scene_tiles::verify_caption(&frame(&run)?, 24, short_line)
     };
     read(short, long_save)?;
     let mut short_save = vec![255; 2048];
@@ -92,7 +92,9 @@ pub(super) fn verify_short(
         short,
         done + 90,
         |f| {
-            if f == done + 44 {
+            if f == done + 40 {
+                RIGHT
+            } else if f == done + 44 {
                 A
             } else if f == done + 64 {
                 1 << 3

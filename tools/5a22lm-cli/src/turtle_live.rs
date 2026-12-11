@@ -290,6 +290,10 @@ fn controls(
             "turtle stayed still during native thought: {positions:?}"
         ));
     }
+    // A note at the east log offers a thought. The whole hint fits its row.
+    let offered = emu::drive_pad(core, rom, None, 470, |f| path(f, false))?;
+    let screen = shown(&offered, "LAST TIME THROUGH THE REEDS")?;
+    scene_tiles::verify_caption(&screen, 24, "Y THINK  START KEEP  B UNDO")?;
     let denied = emu::drive_pad(core, rom, None, 75, |f| if f == 38 { Y } else { 0 })?;
     shown(&denied, "KEEP BOTH ROUTES ON TWO DAYS")?;
     let same = emu::drive_pad(core, rom, None, 535, |f| {

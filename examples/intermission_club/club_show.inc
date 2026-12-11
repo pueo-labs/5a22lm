@@ -116,12 +116,16 @@ seats: .byte 20,131,46,123,71,136,90,120,108,134,140,126,163,135,181,118,204,132
     bne :+
     lda #club_working
     jsr main_line
+.ifdef CLUB_LONG
+    ; The meter has its own row. Both key lines form one block below it.
+    lda #club_meter
+    jsr sub_line
+    lda #club_wait_buttons
+    ldy #6*64+4
+    jsr line
+.else
     lda #club_wait_buttons
     jsr sub_line
-.ifdef CLUB_LONG
-    lda #club_meter
-    ldy #5*64+4
-    jsr line
 .endif
     lda #club_door
     jmp @hint
@@ -181,6 +185,7 @@ seats: .byte 20,131,46,123,71,136,90,120,108,134,140,126,163,135,181,118,204,132
     tax
     lda names,x
     jsr main_line
+    jsr page_title
     pla
     and #1
     beq @missed
@@ -189,22 +194,38 @@ seats: .byte 20,131,46,123,71,136,90,120,108,134,140,126,163,135,181,118,204,132
 @missed:
     lda #folds
 @receipt:
-    jsr sub_line
 .ifdef CLUB_GAME
+    pha
     jsr filed_tag
-    beq :+
-    ldy #6*64+4
+    beq @plain_receipt
+    ; A stored tag takes row five. The receipt joins the name above it.
+    ldy #5*64+4
     jsr line
+    pla
+    ldy #3*64+4
+    jsr line
+    jsr filed_count
+    cmp #2
     lda #club_book_keys
-    jmp @hint
+    bcs :+
+    lda #club_one_keys
 :
+    jmp @hint
+@plain_receipt:
+    pla
 .endif
-    bra @list_hint
+    jsr sub_line
+    jsr filed_count
+    cmp #2
+    lda #read_keys
+    bcs :+
+    lda #back_keys
+:
+    jmp @hint
 @no_cards:
     lda #empty
     jsr main_line
-@list_hint:
-    lda #read_keys
+    lda #back_keys
     jmp @hint
 @opening:
     lda names,x
@@ -240,13 +261,23 @@ seats: .byte 20,131,46,123,71,136,90,120,108,134,140,126,163,135,181,118,204,132
 @print_tag:
 .endif
     jsr main_line
+    ; Pointers mark the callback as a menu. No callback is chosen at first.
+    lda #pick_left
+    jsr sub_line
+    lda #which
+    ldx a:CHOICE
+    cpx #2
+    bcs :+
     lda a:ROOM
     asl
     ora a:CHOICE
     asl
     tax
     lda options,x
-    jsr sub_line
+:
+    jsr line
+    lda #pick_right
+    jsr line
     lda a:WAITING
     beq @answer
 @hold:
@@ -291,6 +322,43 @@ line:
 @done:
     plx
     rts
+; Row zero names the room and the page, such as MATINEE   SET TWO OF THREE.
+; At 24 or more letters it covers either room title.
+page_title:
+    ldy #4
+    lda a:ROOM
+    asl
+    tax
+    lda rooms,x
+    jsr line
+    lda #set_word
+    jsr line
+    lda a:PAGE
+    asl
+    tax
+    lda ordinals,x
+    jsr line
+    lda #of_word
+    jsr line
+    jsr filed_count
+    dec a
+    asl
+    tax
+    lda ordinals,x
+    jmp line
+; Filed sets are contiguous from page zero.
+filed_count:
+    ldx #0
+@count:
+    lda a:HISTORY,x
+    and #255
+    beq @counted
+    inx
+    cpx #3
+    bne @count
+@counted:
+    txa
+    rts
 titles: .addr family,late
 names: .addr snail,moth,train,clock
 setups: .addr s0,s1,s2,s3
@@ -304,7 +372,7 @@ snail: .asciiz "THE SNAIL POSTMAN"
 moth: .asciiz "THE MOTH USHER"
 train: .asciiz "THE UNACCOMPANIED SUITCASE"
 clock: .asciiz "THE CLOCK ON STRIKE"
-s0: .asciiz "WE HIRED A SNAIL FOR THE MAIL"
+s0: .asciiz "WE HIRED A SNAIL FOR MAIL"
 h0: .asciiz "HE BRINGS HIS OWN ENVELOPE"
 s1: .asciiz "WE HIRED A MOTH AS AN USHER"
 h1: .asciiz "ONE RULE   FIND YOUR SEAT"
@@ -321,7 +389,7 @@ o1: .asciiz "CALL BACK THE MOTH"
 o2: .asciiz "CALL BACK THE SUITCASE"
 o3: .asciiz "CALL BACK THE CLOCK"
 p0: .asciiz "HE ATE THE EXPRESS LANE"
-p1: .asciiz "FRONT ROW   EVERY LAMP IS FULL"
+p1: .asciiz "EVERY FRONT ROW LAMP IS FULL"
 p2: .asciiz "I WAS ITS EMOTIONAL BAGGAGE"
 p3: .asciiz "THE MINUTES WALKED OUT TOO"
 flat: .asciiz "THAT WAS THE OTHER SET"
@@ -331,10 +399,24 @@ save: .asciiz "START FILE   A ANOTHER SET"
 filed: .asciiz "FILED   A AGAIN   X SET LIST"
 choose: .asciiz "LR PICK A PREMISE   A OPEN"
 doors: .asciiz "SELECT ROOM   X SET LIST"
-read_keys: .asciiz "LR PAGES   B BACK TO STAGE"
+read_keys: .byte "LR PAGES   "
+back_keys: .asciiz "B BACK TO STAGE"
+rooms: .addr matinee,cabaret
+matinee: .asciiz "MATINEE"
+cabaret: .asciiz "CABARET"
+set_word: .asciiz "   SET "
+of_word: .asciiz " OF "
+ordinals: .addr one,two,three
+one: .asciiz "ONE"
+two: .asciiz "TWO"
+three: .asciiz "THREE"
+; Text codes 91 and 93 draw the left and right menu pointers.
+pick_left: .asciiz "[ "
+pick_right: .asciiz " ]"
+which: .asciiz "PICK A CALLBACK"
 empty: .asciiz "NO FILED SETS IN THIS ROOM"
 next: .asciiz "A DELIVER THE TAG   B FOLD"
 pause: .asciiz "LET THE ROOM BREATHE"
-shush: .asciiz "ONE BEAT   WATCH THE FRONT ROW"
+shush: .asciiz "WAIT   WATCH THE FRONT ROW"
 keys: .asciiz "LR CHOOSE CALLBACK   A LAND"
 .endproc

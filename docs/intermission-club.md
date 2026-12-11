@@ -12,12 +12,12 @@ can call back the premise this audience actually heard.
 
 | Controller | On stage |
 | --- | --- |
-| Left or Right | Pick one of two premises. After the tag, pick the thing to call back. |
-| A | Open the set, deliver its tag, then land the callback. Press again after the ending for a fresh set. |
+| Left or Right | Pick one of two premises. After the tag, pointers mark the callback menu. No callback is chosen at first. Right picks the first and Left the second, then either switches. |
+| A | Open the set, deliver its tag, then land the chosen callback. Press again after the ending for a fresh set. |
 | B | Fold the set or leave the set list. |
 | Select | Change rooms. The curtain, background and audience change together. A pending line and its sound end at the door. |
 | Start | File a finished set in the current room. |
-| X | Open the room's three most recent filed sets. Left or Right cycles the pages. |
+| X | Open the room's three most recent filed sets. The top row names the page, such as SET TWO OF THREE. Right turns forward and Left back, and both wrap. |
 
 The front row tips its hats during the pause. Deliver the next line once
 the prompt changes. Holding A through the pause leaves the next beat in
@@ -52,7 +52,9 @@ history entry. Start invalidates the destination first and commits it last.
 The next boot selects the latest valid generation for that room. These IDs
 refer to authored lines; no language model runs in this edition.
 
-The controller bench plays all four setups to both endings. It compares
+The controller bench plays all four setups to both endings. It reads the
+empty callback menu, the chosen callback, and an A press that waits until a
+callback is picked. It turns every set list page both ways. It compares
 38,912 stage pixels per captured frame against the original two layers,
 the emcee and all ten audience members. It checks the two encore poses,
 the quiet pose, held and fresh A edges, stereo reactions and a room switch
@@ -88,9 +90,9 @@ premises produce four distinct lines with the pinned checkpoint.
 
 | In-game prompt | Selected token IDs | Snes9x sampled VBlanks |
 | --- | --- | ---: |
-| snail mail | 370, 262 (big, s) | 5,056 |
-| moth light | 376, 284 (little, m) | 5,045 |
-| my bag was | 291, 268 (The, b) | 4,440 |
+| snail mail | 370, 262 (big, s) | 5,055 |
+| moth light | 376, 284 (little, m) | 5,044 |
+| my bag was | 291, 268 (The, b) | 4,439 |
 | my clock was | 291, 280 (The, c) | 5,044 |
 
 These measurements include prompt processing and the extra forward pass for
@@ -105,7 +107,7 @@ passes on words for the same set.
 
 The pinned
 two-piece cartridge SHA-256 is
-`2120ae09b959428b03b114715e2eb006cdffd04604a56d4ac49bffedc167716e`.
+`3b52d6a75974434a224fe76a359f800bafd87815d4874e02709ed3e6f542f853`.
 
 The benchmark changes only the last selection for each timing comparison.
 For the same premise, the generated tag, a strong authored tag naming the
@@ -131,22 +133,22 @@ listener prefers the generated timing or wants an encore.
 
 Build with `--long-set` to give the emcee a longer tag. The usual A still
 delivers the immediate house line. Y starts the five-piece tag. A **WORDS**
-meter gains a circle for each completed piece while the next piece is
-running. The final line replaces the meter. The
+meter on its own row gains a diamond for each completed piece while the
+next piece is running. The final line replaces the meter. The
 room and hat controls keep working, including after four decisions when
 one word remains. The checkpoint fits the same 512 KiB FastROM, 128 KiB
 WRAM and 2 KiB SRAM as the short version.
 
 | The fourth piece has landed | A late-room tag |
 | --- | --- |
-| ![The matinee's waiting emcee with four completed word circles below the controller hints](screens/intermission-long-wait.png) | ![The emcee tells Last Train Cabaret that the clock named the day](screens/intermission-long-clock.png) |
+| ![The matinee's waiting emcee with four diamonds on the WORDS meter above the controller hints](screens/intermission-long-wait.png) | ![The emcee tells Last Train Cabaret that the clock named the day](screens/intermission-long-clock.png) |
 
 | Setup | Five pinned-model IDs | On-stage tag | Snes9x VBlanks |
 | --- | --- | --- | ---: |
 | Snail mail | 370, 262, 394, 311, 374 | BIG SNAIL SAW HER FRIEND | 7,005 |
 | Moth light | 376, 284, 381, 311, 357 | LITTLE MOTH HAD HER MOM | 6,990 |
 | My bag was | 291, 268, 395, 265, 328 | THE BAG NAMED THE DAY | 6,350 |
-| My clock was | 291, 280, 395, 265, 328 | THE CLOCK NAMED THE DAY | 6,983 |
+| My clock was | 291, 280, 395, 265, 328 | THE CLOCK NAMED THE DAY | 6,982 |
 
 The selected noun still uses its first tokenizer piece and a room-owned
 completion. The remaining three decisions select whole words from a finite
@@ -178,12 +180,13 @@ long record. The cross-edition bench opens a long save in the ordinary short ROM
 opens a genuine short save in the long ROM. In both directions it recovers
 the same original token pair. The three-scenario power-cut replay checks
 216 individual native SRAM stores. Packing the four upper stage maps as 19 rows per layer
-makes room in the game bank. The cartridge clears the omitted rows in VRAM
+makes room in the game bank. The two-piece edition packs its maps the same
+way to fit the callback menu and the set list page numbers. The cartridge clears the omitted rows in VRAM
 during the forced-blank room transition. The 38,912 independently composed
 stage pixels still match the source art.
 
 Pinned long-cartridge SHA-256
-`10a00b0721ca510b169c3ebe790f87b460a618b18923b48b0fbd852975ff8d64`.
+`e937fb8043dcab81444b8bf9d351cf9a431ad36d40afcd4a5e81908ae312c165`.
 
 The live NMI handler falls through to its return and omits the generic B path, which the club handler never reaches. The whole handler now fits the 256-byte window that `rom-check` reads for multiplier-latch writes. The earlier long image, `edde6c48...`, failed that preflight. Both live editions matched their previous replays and published Snes9x captures after the change.
 

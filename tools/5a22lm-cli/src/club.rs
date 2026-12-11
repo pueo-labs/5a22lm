@@ -9,6 +9,9 @@ const X: u16 = 1 << 9;
 const START: u16 = 1 << 3;
 const SELECT: u16 = 1 << 2;
 const RIGHT: u16 = 1 << 7;
+const LEFT: u16 = 1 << 6;
+const NOUNS: [&str; 4] = ["SNAIL", "MOTH", "SUITCASE", "CLOCK"];
+const ORDINALS: [&str; 3] = ["ONE", "TWO", "THREE"];
 pub(crate) fn image(repo: &Path, variant: Option<&str>) -> Result<Vec<u8>, String> {
     let defs: Vec<_> = variant.into_iter().collect();
     image_with_flags(repo, &defs)
@@ -37,14 +40,18 @@ pub(crate) fn image_with_flags(repo: &Path, defs: &[&str]) -> Result<Vec<u8>, St
             rom[at..at + 2].copy_from_slice(&tint.to_le_bytes());
         }
     }
-    let map_bytes = if defs.contains(&"CLUB_LONG=1") {
+    let map_bytes = if defs.contains(&"CLUB_GAME=1") {
         19 * 64
     } else {
         2048
     };
     let mut tiles = Vec::new();
     let mut ids = BTreeMap::new();
-    for glyph in scene_tiles::lettering() {
+    // The menu marks follow the capitals as tiles 27, 28 and 29.
+    for glyph in scene_tiles::lettering()
+        .into_iter()
+        .chain(scene_tiles::marks())
+    {
         let mut tile = [0; 32];
         for y in 0..8 {
             for plane in 0..4 {
@@ -146,7 +153,10 @@ fn pad(f: u32, late: bool, prop: bool, hit: bool) -> u16 {
         23 if late => SELECT,
         35 if prop => RIGHT,
         47 | 51 | 87 | 91 | 133 => A,
-        122 if hit == prop => RIGHT,
+        // The first Right picks the first callback and the first Left the
+        // second. A hit names the premise the audience heard.
+        122 if hit != prop => RIGHT,
+        122 => LEFT,
         _ => 0,
     }
 }
@@ -252,7 +262,7 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
                     labels(&view, &[(19, title)])?;
                     let name = match f {
                         56 | 84 => [
-                            "WE HIRED A SNAIL FOR THE MAIL",
+                            "WE HIRED A SNAIL FOR MAIL",
                             "WE HIRED A MOTH AS AN USHER",
                             "MY SUITCASE BOUGHT A TICKET",
                             "OUR CLOCK ASKED FOR A RAISE",
@@ -266,7 +276,7 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
                         145 | 153 if !hit => "THAT WAS THE OTHER SET",
                         145 | 153 => [
                             "HE ATE THE EXPRESS LANE",
-                            "FRONT ROW   EVERY LAMP IS FULL",
+                            "EVERY FRONT ROW LAMP IS FULL",
                             "I WAS ITS EMOTIONAL BAGGAGE",
                             "THE MINUTES WALKED OUT TOO",
                         ][which],
@@ -274,10 +284,25 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
                     };
                     labels(&view, &[(21, name)])?;
                     if *f == 56 {
-                        labels(&view, &[(26, "ONE BEAT   WATCH THE FRONT ROW")])?;
+                        labels(&view, &[(26, "WAIT   WATCH THE FRONT ROW")])?;
                     }
                     if *f == 84 {
                         labels(&view, &[(26, "A DELIVER THE TAG   B FOLD")])?;
+                    }
+                    // The callback is a menu with no choice made until Left
+                    // or Right picks one.
+                    if *f == 97 {
+                        labels(&view, &[(23, "[ PICK A CALLBACK ]")])?;
+                    }
+                    if *f == 129 {
+                        let pick = 2 * usize::from(late) + usize::from(hit == prop);
+                        labels(
+                            &view,
+                            &[
+                                (23, &format!("[ CALL BACK THE {} ]", NOUNS[pick])),
+                                (26, "LR CHOOSE CALLBACK   A LAND"),
+                            ],
+                        )?;
                     }
                     if *f >= 145 && hit {
                         let a = art::check_stage(&view, late, 1);
@@ -367,6 +392,24 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
                     run.frames, w[0x44]
                 ));
             }
+        }
+        Ok(())
+    })?;
+    // A without a chosen callback leaves the set waiting at its menu.
+    let unchosen = |f| match f {
+        47 | 87 | 125 => A,
+        128 => RIGHT,
+        133 => A,
+        _ => 0,
+    };
+    emu::drive_pad_checkpoints(&core, &rom, unchosen, &[127, 135], 0x78, |run| {
+        let w = run.wram_prefix(0x78)?;
+        let expected = if run.frames == 127 { (2, 2) } else { (3, 0) };
+        if (w[0x44], w[0x48]) != expected {
+            return Err(format!(
+                "callback menu on field {}: stage {}, choice {}",
+                run.frames, w[0x44], w[0x48]
+            ));
         }
         Ok(())
     })?;
@@ -491,29 +534,25 @@ fn battery(repo: &Path, core: &Path, rom: &[u8]) -> Result<(), String> {
             };
             let book = emu::drive_battery(core, rom, 80, open, &mut copy)?;
             let index = page % count;
-            let id = usize::from(sets[index]) - 1;
-            let premise = [
-                "THE SNAIL POSTMAN",
-                "THE MOTH USHER",
-                "THE UNACCOMPANIED SUITCASE",
-                "THE CLOCK ON STRIKE",
-            ][2 * room + id / 2];
-            labels(
-                &frame(&book)?,
-                &[
-                    (21, premise),
-                    (
-                        23,
-                        if id % 2 == 1 {
-                            "THE BACK ROW WANTS AN ENCORE"
-                        } else {
-                            "ONE CHAIR FOLDS ITSELF"
-                        },
-                    ),
-                ],
-            )?;
+            check_page(&book, room, index, count, sets)?;
             if copy != saved || usize::from(book.wram_prefix(0x70)?[0x68]) != index {
                 return Err("set list page lost its room or changed the battery".into());
+            }
+            // Left turns the other way and wraps from the first page to the last.
+            let mut copy = saved.clone();
+            let back = |f: u32| match f {
+                24 if room == 1 => SELECT,
+                36 => X,
+                f if f >= 44 && (f - 44).is_multiple_of(8) && (((f - 44) / 8) as usize) < page => {
+                    LEFT
+                }
+                _ => 0,
+            };
+            let book = emu::drive_battery(core, rom, 80, back, &mut copy)?;
+            let index = (count - page % count) % count;
+            check_page(&book, room, index, count, sets)?;
+            if copy != saved || usize::from(book.wram_prefix(0x70)?[0x68]) != index {
+                return Err("set list turned back to the wrong page".into());
             }
         }
     }
@@ -533,9 +572,62 @@ fn battery(repo: &Path, core: &Path, rom: &[u8]) -> Result<(), String> {
         },
         &mut swapped,
     )?;
-    labels(&frame(&book)?, &[(21, "NO FILED SETS IN THIS ROOM")])?;
+    labels(
+        &frame(&book)?,
+        &[
+            (19, "LAST TRAIN CABARET"),
+            (21, "NO FILED SETS IN THIS ROOM"),
+            (26, "B BACK TO STAGE"),
+        ],
+    )?;
     if swapped != unopened {
         return Err("opening a foreign page wrote SRAM".into());
     }
     Ok(())
+}
+// One set list page: the room and page number, the premise and its ending,
+// and the paging keys only when another page exists.
+fn check_page(
+    book: &emu::EmuRun,
+    room: usize,
+    index: usize,
+    count: usize,
+    sets: &[u8; 3],
+) -> Result<(), String> {
+    let id = usize::from(sets[index]) - 1;
+    let premise = [
+        "THE SNAIL POSTMAN",
+        "THE MOTH USHER",
+        "THE UNACCOMPANIED SUITCASE",
+        "THE CLOCK ON STRIKE",
+    ][2 * room + id / 2];
+    let title = format!(
+        "{}   SET {} OF {}",
+        ["MATINEE", "CABARET"][room],
+        ORDINALS[index],
+        ORDINALS[count - 1]
+    );
+    labels(
+        &frame(book)?,
+        &[
+            (19, &title),
+            (21, premise),
+            (
+                23,
+                if id % 2 == 1 {
+                    "THE BACK ROW WANTS AN ENCORE"
+                } else {
+                    "ONE CHAIR FOLDS ITSELF"
+                },
+            ),
+            (
+                26,
+                if count > 1 {
+                    "LR PAGES   B BACK TO STAGE"
+                } else {
+                    "B BACK TO STAGE"
+                },
+            ),
+        ],
+    )
 }

@@ -363,7 +363,7 @@ pub(crate) fn compare_volunteers(
 fn visible_rehearsal(core: &Path, rom: &[u8]) -> Result<String, String> {
     const BIRD: &str = "THE WOODEN BIRD   LEFT TABLE";
     const GLOVE: &str = "THE LOST GLOVE   RIGHT TABLE";
-    const LESSON: &str = "SWAP WHERE NOBODY IS LOOKING";
+    const LESSON: &str = "CUE ONE SIDE  SWAP THE OTHER";
     const EYES: &str = "WATCH THE VOLUNTEER EYES";
     const LEFT: &str = "YOUR HAND   LEFT";
     const RIGHT: &str = "YOUR HAND   RIGHT";
@@ -517,16 +517,17 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
         dma.push(format!("{frame}={bytes}B {v0},{h0}..{v1},{h1}"));
         let picture = emu::crop_black(run.frame.as_ref().ok_or("missing stage frame")?);
         let hand = match (act, wram[0x42]) {
-            (3, _) => "BEST SHOW   RECOVERED",
+            (3, _) => "THIS SHOW   RECOVERED",
             (_, 0) => "YOUR HAND   LEFT",
             _ => "YOUR HAND   RIGHT",
         };
         scene_tiles::verify_caption(&picture, 22, hand)?;
-        for (row, controls) in [
-            (24, "LEFT RIGHT MOVE   B SWAP"),
-            (26, "A SILK   Y BELL   SELECT RESET"),
+        // The curtain call adds the saved best below this show's result.
+        for (row, controls, curtain) in [
+            (24, "LEFT RIGHT MOVE   B SWAP", "BEST SHOW   RECOVERED"),
+            (26, "A SILK  Y BELL  SELECT RESET", ""),
         ] {
-            scene_tiles::verify_caption(&picture, row, if act == 3 { "" } else { controls })?;
+            scene_tiles::verify_caption(&picture, row, if act == 3 { curtain } else { controls })?;
         }
         if (picture.width, picture.height) != (256, 224) {
             return Err("bad stage framebuffer size".into());
@@ -572,7 +573,7 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
         (16, 12, 0, 4, 0, "GIVE THE VOLUNTEER A CUE"),
         (18, 0, 0, 4, 0, "GIVE THE VOLUNTEER A CUE"),
         (23, 0, 1, 3, 0, "THE HAND WAS QUICKER"),
-        (24, 0, 0, 0, 0, "SWAP WHERE NOBODY IS LOOKING"),
+        (24, 0, 0, 0, 0, "CUE ONE SIDE  SWAP THE OTHER"),
         (25, 0, 0, 4, 0, "GIVE THE VOLUNTEER A CUE"),
     ] {
         let run = emu::drive_pad(&core, &rom, None, end + 6, |f| {
@@ -601,15 +602,20 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
             .as_ref()
             .ok_or("missing clean curtain call")?,
     );
-    scene_tiles::verify_caption(&frame, 22, "BEST SHOW   NO CAUGHT SWAPS")?;
+    scene_tiles::verify_caption(&frame, 22, "THIS SHOW   NO CAUGHT SWAPS")?;
+    scene_tiles::verify_caption(&frame, 24, "BEST SHOW   NO CAUGHT SWAPS")?;
     expected[8..14].copy_from_slice(&[b'1', b'V', 0, 0, 0xff, 0xff]);
     if save != expected {
         return Err("clean show failed to preserve previous record".into());
     }
-    emu::drive_battery(&core, &rom, 162, play, &mut save)?;
+    let worse = emu::drive_battery(&core, &rom, 162, play, &mut save)?;
     if save != expected {
         return Err("worse show overwrote the best record".into());
     }
+    // A caught swap must not be reported as the clean best show.
+    let frame = emu::crop_black(worse.frame.as_ref().ok_or("missing worse curtain call")?);
+    scene_tiles::verify_caption(&frame, 22, "THIS SHOW   RECOVERED")?;
+    scene_tiles::verify_caption(&frame, 24, "BEST SHOW   NO CAUGHT SWAPS")?;
     // Cold boot at every byte boundary of the four little-endian stores.
     let mut interrupted = expected.clone();
     interrupted[8..16].fill(0xff);

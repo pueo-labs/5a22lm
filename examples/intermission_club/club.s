@@ -220,6 +220,8 @@ OBJ_ATTR=$78
     lda a:PAD
     bit #$0300
     beq @idle
+    bit #$0200
+    bne @back
     inc a:PAGE
     lda a:PAGE
     cmp #3
@@ -227,10 +229,28 @@ OBJ_ATTR=$78
     tax
     lda a:HISTORY,x
     and #255
-    bne @text
+    bne @paged
 @wrap:
     stz a:PAGE
-    bra @text
+    bra @paged
+@back:
+    ; Left turns back. From the first page it wraps to the last filed set.
+    ldx a:PAGE
+    bne @earlier
+    ldx #2
+@last:
+    lda a:HISTORY,x
+    and #255
+    bne @turned
+    dex
+    bne @last
+    bra @turned
+@earlier:
+    dex
+@turned:
+    stx a:PAGE
+@paged:
+    jmp @text
 @idle:
     jmp @frame
 @playing:
@@ -265,8 +285,17 @@ OBJ_ATTR=$78
     sta a:PREMISE
     bra @text
 @alternate:
+    ; The first Right picks the first callback and the first Left the second.
     lda a:CHOICE
+    cmp #2
+    bne :+
+    lda a:PAD
+    and #$0200
+    beq @picked
+    lda #0
+:
     eor #1
+@picked:
     sta a:CHOICE
 @text:
     jsr captions
@@ -276,9 +305,18 @@ OBJ_ATTR=$78
     bit #$0080
     beq @idle
     lda a:WAITING
-    beq @deliver
+    beq @ready
     inc a:EARLY
     bra @text
+@ready:
+    ; A cannot land a callback until one has been chosen. The unchanged
+    ; menu is simply redrawn.
+    lda a:PHASE
+    cmp #2
+    bne @deliver
+    lda a:CHOICE
+    cmp #2
+    bcs @quiet
 @deliver:
 .ifdef CLUB_GAME
     lda a:PHASE
@@ -305,9 +343,8 @@ OBJ_ATTR=$78
     lda a:PHASE
     cmp #2
     bne @text
-    ; Always offer the first noun initially. Recovering the other premise
-    ; takes a different callback choice from the same audience menu.
-    stz a:CHOICE
+    ; Offer no callback initially. The player picks one from the menu.
+    sta a:CHOICE
     jsr clap
     bra @text
 @payoff:
@@ -413,7 +450,7 @@ OBJ_ATTR=$78
     sta VMAIN
     ldx #0
     stx VMADD
-.ifdef CLUB_LONG
+.ifdef CLUB_GAME
     ; Four 19-row stage maps share implicit zero tails. Blank both 32-row
     ; VRAM maps before the two packed copies, including unused HUD cells.
     lda #9
@@ -529,14 +566,15 @@ OBJ_ATTR=$78
 rti_stub: rti
 .byte "INTERMISSION-CLUB-ART",0
 palette: .res 128
-.ifdef CLUB_LONG
+; Both live editions pack their stage maps to make room in the game bank.
+.ifdef CLUB_GAME
 backdrop: .res 4864
 .else
 backdrop: .res 8192
 .endif
 tiles: .res 16896
 objects: .res 896
-.ifdef CLUB_LONG
+.ifdef CLUB_GAME
 stage_zero: .byte 0
 .endif
 .segment "HEADER"

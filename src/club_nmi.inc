@@ -3,16 +3,17 @@
     rep #$20
     .a16
 .ifdef CLUB_LONG
-    ; Publish one tile when the classifier has actually emitted a piece.
+    ; Publish one bead tile when the classifier has actually emitted a
+    ; piece, on the meter row after WORDS. Tile 28 is not a letter or digit.
     ; No DMA, X, Y, direct page or multiplier access inside the wait NMI.
     lda f:$7e3698
     cmp f:$7e369a
     beq :+
     sta f:$7e369a
     clc
-    adc #24*32+7
+    adc #23*32+7
     sta f:$002116
-    lda #15
+    lda #28
     sta f:$002118
 :
 .endif

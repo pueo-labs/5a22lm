@@ -16,7 +16,7 @@ The controls below were read from the 65816 input code. Emulator waits come from
 
 - **Buttons act on a fresh press.** Holding a button does not repeat it. Comet Dispatch's Y magnifier and TURTLE's walking use held buttons. Ferry Post reads the buttons held at a press after all buttons were released.
 - **Only controller 1 is read.**
-- **On-screen "LR" means the D-pad.** Notice Board, Intermission Club and TURTLE use "LR" for D-pad Left and Right. Intermission's set list also uses the R shoulder button for a reprise.
+- **On-screen "LR" means the D-pad.** Notice Board and Intermission Club use "LR" for D-pad Left and Right. TURTLE spells out LEFT RIGHT. Intermission's set list also uses the R shoulder button for a reprise.
 - **B cancels inference on a fresh press.** If B was already held when the model started, release it and press it again.
 - **To replay a battery game from the beginning,** erase its save file on the flash cartridge.
 
@@ -109,7 +109,7 @@ Images 12 and 13. Walk a turtle around a pond, keep a four-page battery journal 
 
 | Screen | Buttons |
 | --- | --- |
-| Bank | Hold D-pad Left or Right to walk. Near either end, hold Up for the reed path or Down for the clover path. A listens and takes a note. B discards the note. Start keeps the note, rests and changes the season. Select pages the journal. X dives at the east end, after the call ends and with the D-pad released. Live: Y asks for a thought. |
+| Bank | Hold D-pad Left or Right to walk. Near either end, hold Up for the reed path or Down for the clover path. A listens and takes a note. B discards the note. With no note, B says nothing was lost. Start keeps the note, rests and changes the season. Select pages the journal. X dives at the east end, after the call ends and with the D-pad released. Elsewhere, or during the call, the bottom row says why. Live: Y asks for a thought. |
 | Underwater | B surfaces. A surfaces with an east note. Y opens the close view, where Left and Right drift. |
 | Thought (live) | You can keep walking. B, Start, Select or A interrupt it, and so does walking away from the log. |
 
@@ -126,10 +126,10 @@ Images 14 to 16. You are the emcee in two rooms. Land the callback that this aud
 | Any stage | Select switches rooms and wipes the current set. B folds back to the premise. X opens the set list. |
 | Premise | D-pad Left and Right change the premise. A opens the set. |
 | Setup | Wait for the pause, then A delivers the tag. Live: Y asks the model instead. |
-| Tag | D-pad Left and Right change the callback. A lands it after the pause. |
+| Tag | Pointers mark the callback menu. No callback is chosen at first, and A waits for one. D-pad Right picks the first callback and Left the second. Either then switches. A lands it after the pause. |
 | Ending | Start files the set once. A starts a new set. |
-| Set list | D-pad Left and Right turn pages. B returns. Live: the R shoulder button reprises a stored tag. |
-| Live wait | A tips your hat. B uses the house tag. Select changes room. |
+| Set list | The top row names the room and the page, such as SET TWO OF THREE. D-pad Right turns to the next page and Left to the previous one. Both wrap. With one page or none, only B is offered. B returns. Live: the R shoulder button reprises a stored tag. |
+| Live wait | A tips your hat. B uses the house tag. Select changes room. On image 16 the WORDS meter gains a diamond for each finished piece. |
 
 **Try this:** land the right and the wrong callback and file both. Press A during the pause. Switch to the cabaret with Select. Power off and check both rooms' set lists. Live: ask with Y, then reprise a filed tag with R after a power cycle.
 
@@ -139,7 +139,7 @@ Images 14 to 16. You are the emcee in two rooms. Land the callback that this aud
 
 Images 17 to 19 have three volunteers: learned, attentive and distracted. Cue the volunteer, then swap the prop while they look away.
 
-**Controls:** D-pad Left and Right move your hand. A raises a silk on your side. Y rings the bell. B swaps the prop. Select starts a new show, and is the only button on the curtain call.
+**Controls:** D-pad Left and Right move your hand. A raises a silk on your side. Y rings the bell. B swaps the prop. Select starts a new show, and is the only button on the curtain call. The opening line gives the rule: cue one side, then swap on the other while the volunteer looks away. The curtain call shows this show's result and the saved best show.
 
 **Try this:** press B with no cue. Cue the side you are swapping and get caught. Cue the other side, then swap. Finish three acts, then compare the same cues on the other two volunteers without knowing which is which.
 

@@ -68,6 +68,24 @@ pub(crate) fn lettering() -> [[u8; 16]; 27] {
 pub(crate) const DOT_ROWS: [u8; 8] = [0, 0, 0, 0, 0, 0x60, 0x60, 0];
 pub(crate) const QUOTE_ROWS: [u8; 8] = [0x50, 0x50, 0x50, 0, 0, 0, 0, 0];
 
+// Three menu marks that follow the capitals in a game's tile bank. Text
+// codes 91, 92 and 93 select a left pointer, a bead and a right pointer.
+// Captions name them as '[', '*' and ']'.
+pub(crate) fn marks() -> [[u8; 16]; 3] {
+    let strokes = [
+        [2, 6, 14, 30, 14, 6, 2],
+        [0, 4, 14, 31, 14, 4, 0],
+        [8, 12, 14, 15, 14, 12, 8],
+    ];
+    let mut font = [[0; 16]; 3];
+    for (id, rows) in strokes.iter().enumerate() {
+        for (y, &bits) in rows.iter().enumerate() {
+            font[id][y * 2] = bits << 3;
+        }
+    }
+    font
+}
+
 pub(crate) fn verify_caption(
     frame: &crate::emu::RgbImage,
     row: usize,
@@ -77,6 +95,7 @@ pub(crate) fn verify_caption(
         return Err("expected 256 by 224 game frame".into());
     }
     let glyphs = lettering();
+    let marks = marks();
     for y in 0..8 {
         for x in 0_usize..256 {
             let ch = (x / 8).checked_sub(2).and_then(|i| text.as_bytes().get(i));
@@ -85,6 +104,9 @@ pub(crate) fn verify_caption(
                 None | Some(b' ') => 0,
                 Some(b'.') => DOT_ROWS[y],
                 Some(b'"') => QUOTE_ROWS[y],
+                Some(b'[') => marks[0][2 * y],
+                Some(b'*') => marks[1][2 * y],
+                Some(b']') => marks[2][2 * y],
                 _ => [0x70, 0x88, 0x08, 0x10, 0x20, 0, 0x20, 0][y],
             };
             let ink = bits & (0x80 >> (x % 8)) != 0;
