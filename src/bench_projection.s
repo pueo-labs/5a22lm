@@ -16,6 +16,8 @@
 .ifdef ACTION_INPUT
     jmp action_next_entry
 .endif
+.elseif .defined(MUSEUM_LIVE)
+    jml f:$8f8006
 .elseif .defined(NIGHT_ENTRY)
     jmp abort_night
     jmp start_night
@@ -391,7 +393,7 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
 .include "rom_prefix.inc"
 .endif
 
-.if .defined(TERMINAL_INPUT) .or .defined(NIGHT_ENTRY)
+.if .defined(TERMINAL_INPUT) .or .defined(NIGHT_ENTRY) .or .defined(MUSEUM_LIVE)
 .include "terminal_nmi.inc"
 .ifdef NIGHT_ENTRY
 .include "night_flash_steps.inc"
@@ -406,6 +408,14 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
     rep #$30
     .a16
     .i16
+.ifdef MUSEUM_LIVE
+    sep #$20
+    .a8
+    lda #1
+    sta MEMSEL
+    jml f:$8f8000
+    .a16
+.endif
 .ifdef NIGHT_ENTRY
 .ifdef FASTPATH
     sep #$20
@@ -638,6 +648,8 @@ phase:
                 tax
 .ifdef ACTION_INPUT
                 lda f:$7e3900,x
+.elseif .defined(MUSEUM_LIVE)
+                lda f:$7e3540,x
 .elseif .defined(TERMINAL_INPUT)
                 lda a:$1f76,x
 .else
@@ -890,7 +902,9 @@ x2: .res 172, 0
 .endif
 
 .segment "HEADER"
-.ifdef NIGHT_ENTRY
+.ifdef MUSEUM_LIVE
+.byte "THE FERRY CHEST      "
+.elseif .defined(NIGHT_ENTRY)
 .byte "SUPER MIDNIGHT SIGNAL"
 .elseif .defined(ACTION_INPUT)
 .byte "STATION ACTION DESK  "
@@ -904,7 +918,7 @@ x2: .res 172, 0
 .else
 .byte $20
 .endif
-.ifdef NIGHT_ENTRY
+.if .defined(NIGHT_ENTRY) .or .defined(MUSEUM_LIVE)
 .byte $02
 .else
 .byte $00
@@ -914,7 +928,9 @@ x2: .res 172, 0
 .else
 .byte $05
 .endif
-.ifdef NIGHT_ENTRY
+.ifdef MUSEUM_LIVE
+.byte $01
+.elseif .defined(NIGHT_ENTRY)
 .byte $05
 .else
 .byte $00
@@ -925,7 +941,7 @@ x2: .res 172, 0
 .word 0,0,rti_stub,rti_stub,rti_stub
 .ifdef TIMED
 .word count_nmi
-.elseif .defined(TERMINAL_INPUT) .or .defined(NIGHT_ENTRY)
+.elseif .defined(TERMINAL_INPUT) .or .defined(NIGHT_ENTRY) .or .defined(MUSEUM_LIVE)
 .word terminal_nmi
 .else
 .word rti_stub

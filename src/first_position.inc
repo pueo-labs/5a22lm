@@ -182,6 +182,9 @@ CLASS_WINNER = $1c00
     cpx #1024
     bne @argmax
 .endif
+.ifdef MUSEUM_LIVE
+    jsl f:$8f8009
+.endif
 .ifdef NIGHT_OUTPUT
     jsr radio_sample
 .endif
@@ -291,7 +294,16 @@ terminal_record_decision:
 .endif
     inc a:SEQ_POS
     inc a:$0004
-.ifdef NIGHT_OUTPUT
+.ifdef MUSEUM_LIVE
+    lda a:SEQ_POS
+    cmp f:$7e3524
+    bcc :+
+    jml f:$8f8003
+:
+    sep #$20
+    .a8
+    jml f:$808000
+.elseif .defined(NIGHT_OUTPUT)
     ; The receiver starts at the last position of its restored prefix.
     ; Return one completed token to the waiting game kit backend.
     rtl

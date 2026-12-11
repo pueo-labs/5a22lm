@@ -13,7 +13,7 @@ const NAMES: [&str; 3] = ["TIDE LANTERN", "GATE BELL", "WINCH KEY"];
 const STAMP: [&str; 3] = ["MAKER MARK  GULL", "MAKER MARK  WAVE", "MAKER MARK  GULL"];
 const CUTS: [&str; 3] = ["TIDE CUTS   ONE", "TIDE CUTS   TWO", "TIDE CUTS   TWO"];
 
-fn image(repo: &Path, defines: &[&str]) -> Result<Vec<u8>, String> {
+pub(crate) fn image(repo: &Path, defines: &[&str]) -> Result<Vec<u8>, String> {
     let (assets, tiles) = art::pack();
     if tiles > 16384 {
         return Err("museum patterns exceed the BG allocation".into());
@@ -42,14 +42,21 @@ fn image(repo: &Path, defines: &[&str]) -> Result<Vec<u8>, String> {
 }
 
 pub(crate) fn build(repo: &Path, args: &[String]) -> Result<String, String> {
-    let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/ferry-chest.sfc"));
+    let live = args.iter().any(|s| s == "--model-on");
+    let filename = if live {
+        "build/ferry-chest-live.sfc"
+    } else {
+        "build/ferry-chest.sfc"
+    };
+    let out = flag_path(args, "--out").unwrap_or_else(|| repo.join(filename));
     if out.extension().and_then(|s| s.to_str()) != Some("sfc") {
         return Err("expected .sfc output".into());
     }
-    if args.iter().any(|s| s == "--model-on") {
-        return Err("the ferry chest uses the authored curator".into());
-    }
-    let rom = image(repo, &[])?;
+    let rom = if live {
+        crate::projection::museum_live::build(repo, args)?
+    } else {
+        image(repo, &[])?
+    };
     if !args.iter().any(|s| s == "--dry-run") {
         rombuild::publish_file(&out, &rom, args.iter().any(|s| s == "--force"))?;
     }
@@ -174,6 +181,12 @@ fn verify(
 
 pub(crate) fn check(repo: &Path, args: &[String]) -> Result<String, String> {
     let core = flag_path(args, "--core").ok_or("museum-check needs --core")?;
+    if args
+        .iter()
+        .any(|s| matches!(s.as_str(), "--model-on" | "--fixture-model"))
+    {
+        return crate::projection::museum_live::check(repo, args, &core);
+    }
     let rom = image(repo, &[])?;
     let play = |keys: &[u16], pick, seen, view, note| {
         verify(&replay(&core, &rom, keys)?, pick, seen, view, note)

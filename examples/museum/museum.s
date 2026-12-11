@@ -4,6 +4,12 @@
 .smart
 .include "hw.inc"
 .segment "CODE"
+.ifdef MUSEUM_GAME
+    jmp reset
+    jmp live_done
+    jmp live_cancel
+    jmp live_choose
+.endif
 RT_FRAGMENT_CAP = 28
 .include "story_runtime.inc"
 MAP = $0800
@@ -81,7 +87,12 @@ READY = $0010
     sta a:$4301
     ldx #tiles
     stx a:$4302
+.ifdef MUSEUM_GAME
+    lda #$8f
+    sta a:$4304
+.else
     stz a:$4304
+.endif
     ldx #MUSEUM_TILE_BYTES
     stx a:$4305
     lda #1
@@ -89,10 +100,19 @@ READY = $0010
     rep #$20
     .a16
 @new_case:
+.ifdef MUSEUM_GAME
+    lda #0
+    sta f:LIVE_RENDER
+    sta f:LIVE_FINISHED
+.endif
     stz a:VISIT_NOTE
     stz a:PICK
     stz a:SEEN
 @hall:
+.ifdef MUSEUM_GAME
+    lda #0
+    sta f:LIVE_RENDER
+.endif
     stz a:VIEW
     stz a:NOTE
     jsr rt_cancel
@@ -216,12 +236,28 @@ READY = $0010
     stz a:NOTE
     jmp @paint
 @curator:
+.ifdef MUSEUM_GAME
+    bit #$0020
+    beq :+
+    ldx a:VIEW
+    cpx #1
+    bne @idle
+    lda #0
+    sta f:LIVE_RENDER
+    jsr curator
+    jmp @paint
+:
+.endif
     bit #$0040
     beq @idle
     ldx a:VIEW
     cpx #1
     bne @idle
+.ifdef MUSEUM_GAME
+    jsr live_request
+.else
     jsr curator
+.endif
     jmp @paint
 @idle:
     jmp @poll
@@ -236,7 +272,11 @@ READY = $0010
 .ifndef BAD_TURN
     jsr leave_turn
 .endif
+.ifdef MUSEUM_GAME
+    jsr live_request
+.else
     jsr curator
+.endif
 .ifdef BAD_TURN
     jsr leave_turn
 .endif
@@ -445,7 +485,13 @@ READY = $0010
     jmp @need
 :
     cmp #2
+.ifdef MUSEUM_GAME
+    bne :+
+    jmp @wrong
+:
+.else
     beq @wrong
+.endif
     cmp #3
     bne :+
     jmp @solved
@@ -471,6 +517,13 @@ READY = $0010
 @two:
     say 20, two_label
 @note:
+.ifdef MUSEUM_GAME
+    lda f:LIVE_RENDER
+    beq :+
+    jsr live_caption
+    bra @detail_keys
+:
+.endif
     lda a:NOTE
     beq @detail_keys
     dec a
@@ -527,6 +580,9 @@ READY = $0010
 .endproc
 .include "case_file.inc"
 .include "turntable.inc"
+.ifdef MUSEUM_GAME
+.include "live_curator.inc"
+.endif
 mask: .byte 1,2,4
 stamps: .byte 1,0,1
 cuts: .byte 1,2,2
@@ -548,7 +604,12 @@ gull_label: .asciiz "MAKER MARK  GULL"
 wave_label: .asciiz "MAKER MARK  WAVE"
 one_label: .asciiz "TIDE CUTS   ONE"
 two_label: .asciiz "TIDE CUTS   TWO"
-detail_controls: .asciiz "X AUTHORED NOTE  Y FILE CLAIM"
+detail_controls:
+.ifdef MUSEUM_GAME
+    .asciiz "X LIVE  L AUTHORED  Y CLAIM"
+.else
+    .asciiz "X AUTHORED NOTE  Y FILE CLAIM"
+.endif
 back: .asciiz "B RETURN TO HALL"
 rejected: .asciiz "CLAIM RETURNED"
 missing_cut: .asciiz "ONE CUT SHORT OF THE LEDGER"

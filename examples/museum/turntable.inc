@@ -80,7 +80,12 @@ angles:
     sta a:$4301
     ldx #zero_tile
     stx a:$4302
+.ifdef MUSEUM_GAME
+    lda #$8f
+    sta a:$4304
+.else
     stz a:$4304
+.endif
     ldx #$4000
     stx a:$4305
     lda #1
@@ -187,7 +192,12 @@ angles:
     sta a:$4311
     ldx #split
     stx a:$4312
+.ifdef MUSEUM_GAME
+    lda #$8f
+    sta a:$4314
+.else
     stz a:$4314
+.endif
     ; HDMA begins on the next frame. Unblank only at a fresh VBlank.
 @visible:
     lda a:$4212
@@ -228,5 +238,10 @@ split: .byte 127,7,1,7,1,1,0
 zero_tile: .byte 0
 turn_label: .asciiz "INSPECTION TURNTABLE"
 turn_keys: .asciiz "LEFT RIGHT TURN    A CENTER"
-turn_exit: .asciiz "X AUTHORED NOTE    B BACK"
+turn_exit:
+.ifdef MUSEUM_GAME
+    .asciiz "X LIVE CURATOR     B BACK"
+.else
+    .asciiz "X AUTHORED NOTE    B BACK"
+.endif
 turn_open: .asciiz "LEFT RIGHT TURN    B HALL"

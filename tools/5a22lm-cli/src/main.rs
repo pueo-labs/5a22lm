@@ -642,7 +642,7 @@ VERBS:
   student-warmup --input <shard> --revision <dataset-commit> --sha256 <shard-hash> --out <path> [--json]
       Prepare complete TinyStories training records for a 64-token stock student.
   radio-study [--prompt <text>] [--tokens 1..32] [--model <path>] [--tokenizer <path>] [--json]
-  museum-check --core <libretro.so> [--capture <new.png>]
+  museum-check --core <libretro.so> [--model-on] [--capture <new.png>] [--turn-capture <new.png>]
   midnight-check [--language en|ja] [--model-on [--fastrom] [--cutoffs both|probability|gap|neither]] [--core <libretro.so>] [--capture <file.png|file.ppm>] [--json]
   sound-check --core <libretro.so> [--capture <file.wav>]
   action-desk-check --core <libretro.so> [--capture <file.png|file.ppm>]
@@ -660,8 +660,9 @@ VERBS:
   eval --corpus <path> [--tiny1m <pinned-model.bin> [--raw-stories] | --samplers] [--window full|64|112|144|256] [--sinks 0|4] [--json]
             Score the 300 frozen validation excerpts with float and integer arithmetic.
   mass-study [--prompt <text> | --corpus <validation-file> | --facts] [--model <path>] [--tokenizer <path>] [--json]
-  qwen-fit --input <directory-with-pinned-hf-files> [--json]
             Measure attention mass and compare two host arithmetic controls on pinned inputs.
+  qwen-fit --input <directory-with-pinned-hf-files> [--json]
+            Check tied matrix, bias and bank-local context fit for the pinned Qwen2 candidate.
   rope-study [--json]
             Check the exact three-product rotation on the converter Q14 tables.
   index-read [--json]

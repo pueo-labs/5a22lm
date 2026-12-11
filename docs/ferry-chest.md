@@ -16,7 +16,7 @@ Three objects from the same quay are in the museum. One belongs to a ferry shipm
 | Select in the hall or after solving | Read the last filed solution, inspected objects and authored curator note. This option appears after the first solve. |
 | Start after solving | Begin a fresh investigation. The filed solution stays available. |
 
-The cartridge is a 32 KiB stock LoROM with 2 KiB of battery SRAM. It runs all input, inspection, clue, claim and ending logic in 65816 assembly. The Mode 1 hall and inspection plates use original 4bpp art with a shared tile bank. The curator uses the story kit's begin, step and consume calls with a bounded authored response. Asking the curator is optional.
+The default cartridge is a 32 KiB stock LoROM with 2 KiB of battery SRAM. It runs all input, inspection, clue, claim and ending logic in 65816 assembly. The Mode 1 hall and inspection plates use original 4bpp art with a shared tile bank. The curator uses the story kit's begin, step and consume calls with a bounded authored response. Asking the curator is optional.
 
 ```sh
 cli=tools/5a22lm-cli/target/release/5a22lm-cli
@@ -35,7 +35,7 @@ The ledger calls for a gull and two cuts. The tide lantern has the gull but only
 
 </details>
 
-Mesen-S and Snes9x passed the same stock ROM, SHA256 `b45497b4cc8ba0969c7d85ad97f66466c42265b64b144f13f3265b1ddbfc8c22`. The published opening frame comes from Snes9x. The replay checks the opening hall, all three close inspections and the native text for each clue. It tries all three claims, checks both mismatch explanations, wins with and without consulting the authored curator, returns to the hall after comparisons and starts a new case. It checks the actual upper 256 by 128 pixels against each expected art plate. Live model commentary, preservation of future generated token IDs and seed, and fresh-player solving sessions remain open in the Museum issue. [Museum production issue](https://github.com/pueo-labs/tokens4snes/issues/4)
+Mesen-S and Snes9x passed the same stock ROM, SHA256 `b45497b4cc8ba0969c7d85ad97f66466c42265b64b144f13f3265b1ddbfc8c22`. The published opening frame comes from Snes9x. The replay checks the opening hall, all three close inspections and the native text for each clue. It tries all three claims, checks both mismatch explanations, wins with and without consulting the authored curator, returns to the hall after comparisons and starts a new case. It checks the actual upper 256 by 128 pixels against each expected art plate. Persisting live curator tokens, testing a wider vocabulary and fresh-player solving sessions remain open in the Museum issue. [Museum production issue](https://github.com/pueo-labs/tokens4snes/issues/4)
 
 ## Turning an exhibit
 
@@ -45,7 +45,32 @@ The upper viewport displays a flat exhibit plate at five angles from minus 45 to
 
 The controller replay visits all 15 object-angle combinations. For each view it compares actual framebuffer pixels inside transformed tiles to the expected specimen and backdrop, then reads the stationary caption rows. It also exercises both end stops, recentering and returning to the ordinary plate. The Snes9x PNG above has SHA256 `1c6cd9f2f7c1501fa47f4c095a51e9bcac977bf2a74218b687460272f66f3301` and shows the winch key one stop clockwise. Reproduce it with the `--turn-capture` option in the command above.
 
-Pressing X on the turntable forces blank, disables the scanline switch and restores Mode 1 before the kit begins a curator job. A diagnostic runs the signed PPU product 9 times minus 7 at this handoff and checks for minus 63 and the expected authored comparison. A planted build skips the handoff. The ownership check then records a conflict and refuses both the multiply and the caption. The playable backend serves authored notes. Running a live model during this transition is still a separate test.
+Pressing X on the turntable forces blank, disables the scanline switch and restores Mode 1 before the kit begins a curator job. A diagnostic runs the signed PPU product 9 times minus 7 at this handoff and checks for minus 63 and the expected authored comparison. A planted build skips the handoff. The ownership check then records a conflict and refuses both the multiply and the caption. The default cartridge serves authored notes. The opt-in edition also tests the turntable handoff during a real model turn.
+
+## Opt-in stock transformer curator
+
+![Live curator line on the inspected winch key](screens/ferry-live-curator.png)
+
+With the pinned `models/stories260K.bin` and `models/tok512.bin` present, the live edition builds a 512 KiB FastROM at `build/ferry-chest-live.sfc`. The 32 KiB authored edition builds to `build/ferry-chest.sfc`. Both use a plain cartridge with 2 KiB of battery SRAM. The live edition stores the same int8 model and uses the same five native inference layers as the terminal. No accelerator, external execution or network connection is involved in play.
+
+```sh
+"$cli" build --target museum --model-on
+"$cli" museum-check --model-on --core "$core" --capture build/ferry-live-curator.png
+"$cli" museum-check --fixture-model --core "$core"
+```
+
+Inspect the lantern and key, or the bell and key. On either inspection view, X requests a live comparison. The turntable restores Mode 1 before inference begins. The thinking screen accepts B to cancel. L on the ordinary inspection plate requests the authored comparison. With only one object inspected, X asks the player to inspect a matching pair. The game owns the clue, inspected-object mask and claim decision throughout.
+
+The live turn generates two vocabulary tokens. The five-layer transformer reads the prompt `gull` or `cuts`, scores all 512 vocabulary rows and chooses the higher-scoring allowed first word (`I` or `we`). It feeds that token back through all five layers before choosing `saw` or `named`. The renderer appends the verified evidence as `THE GULL` or `THE TWIN CUTS`. This is a small constrained language task. The case file retains the authored note separately; the live tokens last for the turn.
+
+| Inspected pair | Native input token IDs | Q9 scores for I / we | Q9 scores for saw / named | Generated IDs |
+| --- | --- | --- | --- | --- |
+| Lantern and key | 1, 298, 425, 306 | 1390 / 3008 | 1057 / 807 | 382, 394 |
+| Bell and key | 1, 280, 323, 419 | 2129 / 5708 | 959 / 425 | 382, 394 |
+
+Mesen-S and Snes9x ran identical live ROM `ed760df878f2d2e2310ca07285e5daad8e53ab105f648aa6262e6d0268d01147`. Both prompts produced the same two model words, **WE SAW**, with different logits. For each turn the emulator matched the integer reference on the two emitted IDs, four candidate scores, all 512 final logits and all five layers' KV records at every used position. It checked the printed line, cancellation, the missing-pair refusal and the independent solve. `--fixture-model` exercises the same link and replay using deterministic synthetic weights for environments without the checkpoint. `--turn-capture` remains part of the default authored replay.
+
+The Snes9x capture of the first live comparison has PNG SHA256 `c7dce42e073a1b4cbe6eddace7ef823815d09be9b499fc57a5eff8bf4d7ba9f4`.
 
 ## Reading the case file after a restart
 

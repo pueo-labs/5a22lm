@@ -99,6 +99,7 @@ jobs:
           "$cli" console-bench --suite picture --prompt "a little sailboat at dusk" --core "$core" --capture "$RUNNER_TEMP/picture-letters.png"
           "$cli" console-bench --suite stage --core "$core" --capture "$RUNNER_TEMP/vanishing-act.png"
           "$cli" museum-check --core "$core" --capture "$RUNNER_TEMP/ferry-chest.png" --turn-capture "$RUNNER_TEMP/ferry-turntable.png"
+          "$cli" museum-check --fixture-model --core "$core"
           cmp "$RUNNER_TEMP/ferry-chest.png" docs/screens/ferry-chest.png
           cmp "$RUNNER_TEMP/ferry-turntable.png" docs/screens/ferry-turntable.png
           cmp "$RUNNER_TEMP/picture-letters.png" docs/screens/picture-letters.png

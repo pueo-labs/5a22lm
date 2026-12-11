@@ -12,6 +12,9 @@ use crate::{
 };
 use std::{fs, path::Path};
 
+#[path = "museum_live.rs"]
+pub(crate) mod museum_live;
+
 const MARKER: &[u8] = b"5A22LM-PROJECTIONS\0";
 
 #[derive(Clone, Copy, PartialEq)]
