@@ -314,7 +314,7 @@ impl BoardProfile {
         if &layout[..5] != b"T4SR\x01" {
             return Err(format!("{name}: missing or unsupported save layout descriptor at $00:FF90"));
         }
-        let (mode, size) = if matches!(self, Self::Museum | Self::Turtle) && rom.len() == 512 * 1024
+        let (mode, size) = if matches!(self, Self::Museum | Self::Turtle | Self::Intermission) && rom.len() == 512 * 1024
         {
             (0x30, 9)
         } else {
@@ -1005,7 +1005,7 @@ mod tests {
                 fix_lorom_checksum(&mut wrong).unwrap();
                 assert!(profile.verify(&wrong).unwrap_err().contains(why), "field {field:04X}");
             }
-            if matches!(profile, BoardProfile::Turtle) {
+            if matches!(profile, BoardProfile::Turtle | BoardProfile::Intermission) {
                 let mut live = rom.clone();
                 live.resize(512 * 1024, 0xff);
                 live[LOROM_HEADER + 0x17] = 9;
