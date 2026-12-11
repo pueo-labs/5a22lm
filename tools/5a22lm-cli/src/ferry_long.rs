@@ -86,6 +86,30 @@ fn verify(r: &emu::EmuRun, expected: &Reference, route: u16) -> Result<(), Strin
     Ok(())
 }
 
+// The dock shows the two filed pieces and all sixteen new draws in full.
+fn verify_dock(
+    r: &emu::EmuRun,
+    expected: &Reference,
+    tok: &crate::ref_model::Tokenizer,
+) -> Result<Vec<String>, String> {
+    if r.wram.get(0x3740) != Some(&7) {
+        return Err("long route left the dock before its copy was read".into());
+    }
+    let frame = emu::crop_black(r.frame.as_ref().ok_or("missing long dock frame")?);
+    crate::scene_tiles::verify_caption(&frame, 18, "RADIO COPY")?;
+    let lines = radio_lines(&radio_pieces(tok, &expected.decisions[2..]));
+    let shown: usize = lines.iter().map(String::len).sum();
+    let total: usize = radio_pieces(tok, &expected.decisions[2..])
+        .iter()
+        .map(String::len)
+        .sum();
+    if shown + lines.len() < total {
+        return Err(format!("long radio copy is cut off: {lines:?}"));
+    }
+    verify_radio_copy(&frame, &lines)?;
+    Ok(lines)
+}
+
 pub(super) fn check(
     core: &Path,
     rom: &[u8],
@@ -122,20 +146,22 @@ pub(super) fn check(
     let first = emu::drive_battery_until(core, rom, (0x3740, 11), 4500, resume, &mut battery)?;
     let visible = emu::drive_battery(core, rom, first.frames + 5, resume, &mut battery)?;
     let view = emu::crop_black(visible.frame.as_ref().ok_or("missing radio reply menu")?);
+    // A lone space is named. Every other piece is quoted, so a leading
+    // space stays visible, and sits indented on its own row.
     let piece_name = |id| {
         let text = String::from_utf8(lettering(&tok.decode(0, id))).unwrap();
         if text == " " {
-            "SPACE".to_string()
+            "    SPACE".to_string()
         } else {
-            text
+            format!("    \"{}\"", text.chars().take(22).collect::<String>())
         }
     };
     for (row, text) in [
         (14, "SEND YOUR RADIO REPLY".to_string()),
         (16, "A   SEND SAMPLED PIECE".to_string()),
-        (17, piece_name(accepted.proposed)),
+        (18, piece_name(accepted.proposed)),
         (20, "X   SEND OTHER PIECE".to_string()),
-        (21, piece_name(accepted.other)),
+        (22, piece_name(accepted.other)),
     ] {
         crate::scene_tiles::verify_caption(&view, row, &text)?;
     }
@@ -169,6 +195,7 @@ pub(super) fn check(
         return Err("live and power-off filings differ".into());
     }
     let mut finishes = Vec::new();
+    let mut copies = Vec::new();
     for (key, oracle) in [(1 << 8, &accepted), (1 << 9, &switched)] {
         let answer = first.frames + 12;
         let run = emu::drive_battery_until(
@@ -186,6 +213,21 @@ pub(super) fn check(
             &mut battery,
         )?;
         verify(&run, oracle, 1)?;
+        // The dock page is drawn during the field that set it. Read it later.
+        let shown = emu::drive_battery(
+            core,
+            rom,
+            run.frames + 5,
+            |f| {
+                if (answer..answer + 8).contains(&f) {
+                    key
+                } else {
+                    resume(f)
+                }
+            },
+            &mut saved.clone(),
+        )?;
+        copies.push(verify_dock(&shown, oracle, tok)?.join(" / "));
         if battery != saved {
             return Err("radio choice changed the filed route".into());
         }
@@ -195,7 +237,7 @@ pub(super) fn check(
         crate::scene_tiles::publish_capture(&view, &out)?;
     }
     Ok(format!(
-        "stock long Ferry Post {}: 16 subsequent IDs {:?}, states {:?}, first A {} / X {}, switched IDs {:?}, 6800 KV bytes and 512 final logits on each path; first controllable reply field {}, uninterrupted dock {}, restored docks {:?}; ROM {}",
+        "stock long Ferry Post {}: 16 subsequent IDs {:?}, states {:?}, first A {} / X {}, switched IDs {:?}, 6800 KV bytes and 512 final logits on each path; first controllable reply field {}, uninterrupted dock {}, restored docks {:?}, dock copy A {:?} / X {:?}; ROM {}",
         core.display(),
         &accepted.decisions[SPLIT..],
         &accepted.states[SPLIT..],
@@ -205,6 +247,8 @@ pub(super) fn check(
         first.frames,
         fresh.frames,
         finishes,
+        copies[0],
+        copies[1],
         sfc::sha256_hex(rom)
     ))
 }

@@ -138,6 +138,16 @@ impl Script {
             .copied()
             .unwrap_or(0)
     }
+    // Row 24 after this script: PICK and the selected character from column
+    // 2, then the status from column 14.
+    fn pick_row(&self, status: &str) -> String {
+        let pick = if self.cursor == 26 {
+            "SPACE".to_string()
+        } else {
+            char::from(b'A' + self.cursor).to_string()
+        };
+        format!("PICK {pick:<7}{status}")
+    }
     fn edge(&self) -> u32 {
         50 + 4 * self.keys.len() as u32
     }
@@ -185,16 +195,17 @@ fn run_word(
         onsets.push(start as usize + tick.checked_sub(first).ok_or("unordered phoneme events")?);
     }
     let quiet = emu::crop_black(&audio.views.last().ok_or("missing workshop screen")?.1);
-    scene_tiles::verify_caption(&quiet, 24, text)?;
-    scene_tiles::verify_caption(
-        &quiet,
-        25,
-        if unknown > 0 {
-            "UNSUPPORTED LETTER PAUSED"
-        } else {
-            "READY"
-        },
-    )?;
+    // A full editor reports it once speech ends. Row 25 stays blank.
+    let status = if unknown > 0 {
+        "UNKNOWN LETTER"
+    } else if text.len() == 20 {
+        "TEXT FULL"
+    } else {
+        "READY"
+    };
+    scene_tiles::verify_caption(&quiet, 24, &script.pick_row(status))?;
+    scene_tiles::verify_caption(&quiet, 25, "")?;
+    scene_tiles::verify_caption(&quiet, 26, text)?;
     Ok((audio, onsets))
 }
 
@@ -204,6 +215,7 @@ pub(crate) fn pronounce(repo: &Path, args: &[String]) -> Result<String, String> 
     let rom = image(repo, &data)?;
     let mut entered = Script::new();
     entered.type_text("SOUP MOO");
+    let speaking = entered.pick_row("SPEAKING");
     let (audio, starts) = run_word(&core, &rom, entered, "SOUP MOO", &[4, 2, 3, 5, 0, 2], 1, 0)?;
     super::unit(&audio, starts[1] + 4, starts[1] + 11, 2)?;
     super::unit(&audio, starts[4] + 3, starts[4] + 8, 0)?;
@@ -220,8 +232,9 @@ pub(crate) fn pronounce(repo: &Path, args: &[String]) -> Result<String, String> 
         sound::publish_wav(&audio, &path)?;
     }
     let view = portrait::verify(&audio.views[0].1, 2)?;
-    scene_tiles::verify_caption(&view, 24, "SOUP MOO")?;
-    scene_tiles::verify_caption(&view, 25, "SPEAKING")?;
+    scene_tiles::verify_caption(&view, 24, &speaking)?;
+    scene_tiles::verify_caption(&view, 25, "")?;
+    scene_tiles::verify_caption(&view, 26, "SOUP MOO")?;
     if let Some(path) = flag_path(args, "--screenshot") {
         scene_tiles::publish_capture(&view, &path)?;
     }

@@ -17,8 +17,11 @@ REJECTED = $7e3742
 TARGET = $7e3744
 SHEET = $7e3746
 COLUMNS = $7e3748
+; VRAM word address of the current radio copy row.
 LETTER = $7e374a
 WORD_INDEX = $7e374c
+; The bank-zero VBlank handler advances this byte while the ferry is at sea.
+TICK = $7e3756
 LONG_IDS = $7e3000
 LIVE_IDS = $7e1f50
 SAVE = $700000
@@ -320,47 +323,66 @@ delivered:
 .ifdef FERRY_LONG
     cmp #10
     bne :+
-    ldy #17*32+2
+    ; Each piece sits on its own row under its action, set in quotes.
+    ldy #18*32+6
     sty VMADD
     lda f:$7e3750
     jsr display_piece
-    ldy #21*32+2
+    ldy #22*32+6
     sty VMADD
     lda f:$7e3752
     jsr display_piece
-    bra @visible
+    jmp @visible
 :
 .endif
     cmp #6
     bne @visible
-    ldy #22*32+2
+    ; Radio copy wraps at whole words over rows 20, 22, 24 and 26.
+    ldy #20*32+2
     sty VMADD
+    tya
+    sta f:LETTER
     lda #0
     sta f:COLUMNS
     lda #4
     sta f:WORD_INDEX
 @word:
     lda f:WORD_INDEX
-    tax
-.ifdef FERRY_LONG
-    lda f:LONG_IDS,x
-.else
-    lda f:LIVE_IDS,x
-.endif
-    asl a
-    tax
-    lda a:pieces,x
-    tax
+    jsr piece_text_at
+    lda a:0,x
+    and #$ff
+    beq @next
+    cmp #' '
+    bne @piece
+    lda f:COLUMNS
+    beq @skip_space
+    jsr word_width
+    clc
+    adc f:COLUMNS
+    cmp #29
+    bcc @piece
+    jsr newline
+    bcs @visible
+@skip_space:
+    inx
 @piece:
     lda a:0,x
     and #$ff
     beq @next
+    pha
+    lda f:COLUMNS
+    cmp #28
+    bcc @room
+    jsr newline
+    bcc @room
+    pla
+    bra @visible
+@room:
+    pla
     jsr glyph
     lda f:COLUMNS
     inc a
     sta f:COLUMNS
-    cmp #28
-    bcs @visible
     inx
     bra @piece
 @next:
@@ -368,11 +390,7 @@ delivered:
     inc a
     inc a
     sta f:WORD_INDEX
-.ifdef FERRY_LONG
-    cmp #40
-.else
-    cmp #12
-.endif
+    cmp #RADIO_END
     bcc @word
 @visible:
     sep #$20
@@ -384,6 +402,106 @@ delivered:
     lda f:SHEET
     inc a
     sta f:PAGE
+    ; At sea the bank-zero VBlank handler walks the radio dots. Every
+    ; other sheet leaves NMI off. The handler never touches a multiplier.
+    cmp #2
+    beq @sea
+    cmp #6
+    bne @still
+@sea:
+    sep #$20
+    .a8
+    lda #0
+    sta f:TICK
+    lda a:$4210
+    lda #$81
+    sta NMITIMEN
+    rep #$20
+    .a16
+@still:
+    rts
+.endproc
+
+; The long reply shows 18 radio IDs at word offsets 4 to 38, the short one 4.
+RADIO_END = 12 + 28 * .defined(FERRY_LONG)
+
+; X points at the lettered text of the radio ID at WORD_INDEX in A.
+.proc piece_text_at
+    .a16
+    .i16
+    tax
+.ifdef FERRY_LONG
+    lda f:LONG_IDS,x
+.else
+    lda f:LIVE_IDS,x
+.endif
+    asl a
+    tax
+    lda a:pieces,x
+    tax
+    rts
+.endproc
+
+; Width of the word that starts at X, counting its leading space and any
+; later pieces until the next piece that starts with a space.
+.proc word_width
+    .a16
+    .i16
+    phx
+    ldy #0
+@own:
+    lda a:0,x
+    and #$ff
+    beq @later
+    iny
+    inx
+    bra @own
+@later:
+    lda f:WORD_INDEX
+@following:
+    inc a
+    inc a
+    cmp #RADIO_END
+    bcs @done
+    pha
+    jsr piece_text_at
+    lda a:0,x
+    and #$ff
+    beq @empty
+    cmp #' '
+    beq @stop
+@count:
+    iny
+    inx
+    lda a:0,x
+    and #$ff
+    bne @count
+@empty:
+    pla
+    bra @following
+@stop:
+    pla
+@done:
+    tya
+    plx
+    rts
+.endproc
+
+; Move to the next copy row. Carry set means the copy area is full.
+.proc newline
+    .a16
+    .i16
+    lda f:LETTER
+    clc
+    adc #64
+    cmp #26*32+3
+    bcs @full
+    sta f:LETTER
+    sta VMADD
+    lda #0
+    sta f:COLUMNS
+    clc
+@full:
     rts
 .endproc
 
@@ -397,18 +515,26 @@ delivered:
     tax
     lda a:0,x
     cmp #32
-    bne :+
+    bne @quoted
+    ; A lone space is named rather than quoted.
     ldx #space_name
-:
-    ldy #28
-@letter:
+    ldy #5
+    bra letters
+@quoted:
+    lda #'"'
+    jsr glyph
+    ldy #22
+    jsr letters
+    lda #'"'
+    jmp glyph
+letters:
     lda a:0,x
     and #$ff
     beq @done
     jsr glyph
     inx
     dey
-    bne @letter
+    bne letters
 @done:
     rts
 space_name: .asciiz "SPACE"
@@ -418,16 +544,30 @@ space_name: .asciiz "SPACE"
 .proc glyph
     .a16
     cmp #'A'
-    bcc @space
+    bcc @mark
     sec
     sbc #'A'-1
     sta VMDATAL
     rts
+@mark:
+    ; Tiles 27 and 28 follow the capitals: a quote mark and a radio dot.
+    cmp #'"'
+    bne @dot
+    lda #QUOTE_TILE
+    bra @put
+@dot:
+    cmp #'.'
+    bne @space
+    lda #DOT_TILE
+    bra @put
 @space:
     lda #0
+@put:
     sta VMDATAL
     rts
 .endproc
+QUOTE_TILE = 27
+DOT_TILE = 28
 
 sheets: .word take, outbound, correction, filing, resume, sailing, choose, closed, posted, back
 .ifdef FERRY_LONG
@@ -479,6 +619,8 @@ closed: .asciiz "WEST PIER IS CLOSED"
 posted: .asciiz "EAST PIER POST OFFICE"
     .asciiz "MAIL DELIVERED"
     .asciiz "RECEIPT ON FILE"
+    .asciiz "VOYAGE COMPLETE"
+    .asciiz "SAFE TO POWER OFF"
     .byte 0
 back: .asciiz "CARD LEFT ON FILE"
     .asciiz "THE MAIL BAG STAYS ABOARD"

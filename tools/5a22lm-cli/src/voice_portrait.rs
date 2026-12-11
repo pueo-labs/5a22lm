@@ -128,16 +128,22 @@ fn art_mode(workshop: bool, japanese: bool) -> (Vec<u8>, usize) {
         }
     }
     label(&mut canvas, 23, "CAPE ORION", 5);
-    label(&mut canvas, 155, "FIELD RECORDER", 5);
+    // Titles start on scanline 9 and the two control lines sit on rows 21
+    // to 23, clear of the frame, so every label stays inside the 8-pixel
+    // CRT margin. Map rows 24 to 26 belong to the cartridge's own text.
     if japanese {
-        label(&mut canvas, 3, "JAPANESE TIMING", 5);
-        label(&mut canvas, 168, "LEFT RIGHT  SELECT    B STOP", 5);
-        label(&mut canvas, 211, "A PHONE ONLY     X PHRASE EDGE", 5);
+        label(&mut canvas, 155, "FIELD RECORDER", 5);
+        label(&mut canvas, 9, "JAPANESE TIMING", 5);
+        label(&mut canvas, 170, "LEFT RIGHT  SELECT    B STOP", 5);
+        label(&mut canvas, 180, "A PHONE ONLY     X PHRASE EDGE", 5);
     } else if workshop {
-        label(&mut canvas, 3, "VOICE WORKSHOP", 5);
-        label(&mut canvas, 176, "PAD LETTER   A ADD   Y ERASE", 5);
-        label(&mut canvas, 208, "X SPEAK   B STOP   START CLEAR", 5);
+        // The recorder's plate lists the letters it can sound.
+        label(&mut canvas, 155, "LETTERS M A P S U OO", 5);
+        label(&mut canvas, 9, "VOICE WORKSHOP", 5);
+        label(&mut canvas, 170, "PAD LETTER   A ADD   Y ERASE", 5);
+        label(&mut canvas, 180, "X SPEAK   B STOP   START CLEAR", 5);
     } else {
+        label(&mut canvas, 155, "FIELD RECORDER", 5);
         label(&mut canvas, 185, "A  MA MOO     X  MOO MA", 5);
         label(&mut canvas, 201, "B  STOP", 4);
     }

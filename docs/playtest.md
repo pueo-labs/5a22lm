@@ -218,7 +218,9 @@ Images 30 and 31. Type a two- or three-letter order and the model proposes one o
 
 Images 32 and 33. Carry a mail bag across the harbor while the model writes the radio chatter. A battery route card lets you power off at sea.
 
-**Controls:** A takes the bag and files the correction. Start sails on and resumes from the desk. B at sea cancels to the desk. At the dock, A delivers to the East Pier and X tries the closed West Pier. Image 33 adds a choice of radio piece: A keeps the sample and X sends the alternative.
+**Controls:** A takes the bag and files the correction. Start sails on and resumes from the desk. B at sea cancels to the desk. At the dock, A delivers to the East Pier and X tries the closed West Pier. Image 33 adds a choice of radio piece: A keeps the sample and X sends the alternative. Each piece is shown in quotes on its own row, so a leading space stays visible. A piece that is only a space reads SPACE.
+
+**What you see:** at sea, dots after RECEIVING HARBOR RADIO step about four times a second while the model works. The dock prints the whole radio copy, wrapped at word breaks over up to four rows. After delivery the screen says VOYAGE COMPLETE and SAFE TO POWER OFF. Nothing further happens on that screen, and later boots show the same receipt.
 
 **Try this:** file the correction and power off at SAFE TO POWER OFF. Resume and cancel once at sea. Try the West Pier, then deliver east. Power off and check the receipt. Erase the save to play again.
 
@@ -226,9 +228,11 @@ Images 32 and 33. Carry a mail bag across the harbor while the model writes the 
 
 ## Voice Workshop
 
-Image 34. Type a short phrase and the field recorder speaks the sounds it knows: M, AH, OO, P and S.
+Image 34. Type a short phrase and the field recorder speaks the sounds it knows: M, AH, OO, P and S. The plate under the portrait lists the letters that make them: M, A, P, S, and U or OO.
 
 **Controls:** D-pad Left and Right step through letters, and Up and Down jump five. A adds a letter, Y erases one and Start clears. X speaks and B stops.
+
+**What you see:** PICK shows the selected letter, with the status beside it: READY, SPEAKING, UNKNOWN LETTER when the text has a letter it cannot say (it rests there instead), or TEXT FULL at the 20-letter limit. The typed text is on the bottom row.
 
 **Try this:** speak SOUP. Stop it partway. Type `SOUP MOO`. Type a letter it cannot say.
 
@@ -238,7 +242,7 @@ Image 34. Type a short phrase and the field recorder speaks the sounds it knows:
 
 Image 35. A portrait speaks two syllable orders from three shared sound units, and its mouth follows the audio processor.
 
-**Controls:** A plays one order, X the other, and B stops. The screen has no text.
+**Controls:** A plays one order, X the other, and B stops. The screen shows CAPE ORION, FIELD RECORDER and the legend "A MA MOO X MOO MA" and "B STOP".
 
 **Try this:** compare A and X, then stop one during the first vowel. Watch whether the mouth closes when the sound stops.
 
@@ -250,11 +254,13 @@ Image 36 plays ASA, SAMA and MAMA with two timing policies. This kit builds the 
 
 **Controls:** D-pad Left and Right choose the reading. A plays per-phone timing, X plays phrase-edge timing and B stops.
 
+**What you see:** the kana and caption of the selected reading, and a status of PLAYING PHONE ONLY or PLAYING PHRASE EDGE while the reading sounds. It returns to READY when the reading ends or B stops it.
+
 **Battery** none. **Waits** none.
 
 ## Station sound diagnostic
 
-Image 37. A native SPC700 stereo check. The screen stays black on purpose.
+Image 37. A native SPC700 stereo check. The screen lists the three controls and a gold status row: TONE OFF, TONE LOW or TONE HIGH. If the sound chip never answers, the status reads NO SOUND CHIP REPLY.
 
 **Controls:** A plays a low tone, X a higher tone and B mutes.
 

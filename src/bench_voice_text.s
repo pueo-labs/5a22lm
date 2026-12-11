@@ -22,6 +22,7 @@ OLD_LENGTH = $0318
 OLD_PLAYING = $031a
 OLD_UNKNOWN = $031c
 DIRTY = $031e
+WIDTH = $0360
 TIMES = $0370
 HUD = $0400
 TEXT = $0320
@@ -383,10 +384,11 @@ singles: .word 'M','A','U','P','S',' '
     lda a:DIRTY
     beq @done
     stz a:DIRTY
-    ; Set the two VRAM word-address bytes for row 23 of map page $20.
-    lda #<(23*32)
+    ; Set the two VRAM word-address bytes for row 24 of map page $20.
+    ; The HUD covers rows 24 to 26. Row 25 stays blank between its lines.
+    lda #<(24*32)
     sta VMADD
-    lda #$20+>(23*32)
+    lda #$20+>(24*32)
     sta VMADD+1
     lda #1
     sta a:$4300
@@ -436,7 +438,8 @@ singles: .word 'M','A','U','P','S',' '
 .proc line
     .a16
     .i16
-    ; Fill one fixed field, clearing any previous longer message.
+    ; Fill one field of A cells, clearing any previous longer message.
+    sta a:WIDTH
     ldy #0
 @copy:
     lda a:0,x
@@ -447,7 +450,7 @@ singles: .word 'M','A','U','P','S',' '
     iny
     bra @copy
 @pad:
-    cpy #28
+    cpy a:WIDTH
     bcs @done
     lda #FONT
     jsr put
@@ -486,9 +489,12 @@ singles: .word 'M','A','U','P','S',' '
     sta a:OLD_UNKNOWN
     lda #1
     sta a:DIRTY
+    ; Row 24: PICK and the selected character in columns 2 to 13, then a
+    ; 16-cell status from column 14. Row 26: the typed text.
     lda #4
     sta a:WRITE
     ldx #pick
+    lda #12
     jsr line
     lda #14
     sta a:WRITE
@@ -504,12 +510,28 @@ singles: .word 'M','A','U','P','S',' '
     inx
     dey
     bne @space
-    bra @text
+    bra @status
 @one:
     jsr letter
     jsr glyph
-@text:
-    lda #68
+@status:
+    lda #28
+    sta a:WRITE
+    ldx #unknown
+    lda a:UNKNOWN
+    bne @finish
+    ldx #speaking
+    lda a:PLAYING
+    bne @finish
+    ldx #full
+    lda a:LENGTH
+    cmp #CAP
+    bcs @finish
+    ldx #ready
+@finish:
+    lda #16
+    jsr line
+    lda #132
     sta a:WRITE
     ldx #0
 @chars:
@@ -521,31 +543,20 @@ singles: .word 'M','A','U','P','S',' '
     bra @chars
 @blank:
     cpx #CAP
-    bcs @status
+    bcs @done
     lda #FONT
     jsr put
     inx
     bra @blank
-@status:
-    lda #132
-    sta a:WRITE
-    ldx #ready
-    lda a:UNKNOWN
-    beq :+
-    ldx #unknown
-    bra @finish
-:
-    lda a:PLAYING
-    beq @finish
-    ldx #speaking
-@finish:
-    jmp line
+@done:
+    rts
 .endproc
 pick: .asciiz "PICK"
 space: .byte "SPACE"
 ready: .asciiz "READY"
 speaking: .asciiz "SPEAKING"
-unknown: .asciiz "UNSUPPORTED LETTER PAUSED"
+unknown: .asciiz "UNKNOWN LETTER"
+full: .asciiz "TEXT FULL"
 rti_stub: rti
 .include "station_audio.inc"
 .include "voice_portrait.inc"
