@@ -570,6 +570,10 @@ Run `attention-replay --cutoffs <mode> --emu` for each row. These are host bus-m
 
 At two keys the probability test costs 1152 model clocks across eight heads. At 256 keys it saves 45269504. Lowering the gap cutoff from 16 to 9 changes none of these counts. Both gap variants still perform the same immediate comparison. Other layers and prompts may take different branches. The game keeps both exact cutoffs.
 
+The complete FastROM Cape Orion receiver gave the same eight T1/T2 IDs (CRC F8AC) in four Snes9x replays, including a repeat while playing the flash challenge. With both cutoffs or probability alone, the first piece, first complete word followed by a space, and final replay frame were 648, 2457 and 5011. With the gap cutoff alone or neither, the same milestones were 649, 2478 and 5076. These are frames counted from this scripted game boot. To reproduce the alternatives, build from separate source copies, prefix `src/bench_projection.s` with `STUDY_ALWAYS_DIVIDE = 1` to disable the probability check or `STUDY_GAP_SIXTEEN = 1` to restore the old gap, then run `midnight-check --model-on --fastrom --core <core>` in each.
+
+The packed-cache reads in `load_replay_slot` occur before either cutoff. For each visited slot and head the assembly reads eight K bytes, eight V bytes and four scale bytes. Consequently the cutoff changes arithmetic and downstream scratch accesses while these 20 packed-cache reads remain fixed. This is a source count for that routine only.
+
 ### Teacher-forced quality by retained context
 
 The Rust host `eval --corpus <path>` accepts the pinned validation text
@@ -711,4 +715,4 @@ The beam has 128 timing phases. The initial seed repeats that phase in both byte
 
 ## Native picture decoder
 
-Picture Letters hashes each lowercased ASCII byte (other UTF-8 bytes pass through) with its predecessor using `((3 * previous) XOR current) AND 63`. Bucket zero also contributes one intercept term. A prompt of at most 64 bytes gives 1 to 65 terms. Each of 384 output bits uses a signed int8 weight row and the sign test `sum >= 0`. The ROM stores weights biased by 128. The largest unsigned sum is 16575 and the bias threshold is at most 8320, both exact in 16 bits. Deduplicating identical 64-byte rows preserves the sign and both bits of every cell. Each pair selects one of the four SNES palette entries. [Model lab](model-lab.md#picture-letters)
+Picture Letters hashes each lowercased ASCII byte (other UTF-8 bytes pass through) with its predecessor using `((3 * previous) XOR current) AND 63`. Bucket zero also contributes one intercept term. A prompt of at most 64 bytes gives 1 to 65 terms. Each of 384 output bits uses a signed int8 weight row and the sign test `sum >= 0`. The ROM stores weights biased by 128. The largest unsigned sum is 16575 and the bias threshold is at most 8320, both exact in 16 bits. Deduplicating identical 64-byte rows preserves the sign and both bits of every cell. Each pair selects one of the four SNES palette entries. One additional 64-byte signed row uses the same features, accumulator bounds and sign test to select the whole four-color CGRAM palette. The second palette costs eight ROM bytes. Each print writes eight color bytes. [Model lab](model-lab.md#picture-letters)

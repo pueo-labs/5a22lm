@@ -14,6 +14,7 @@ DEST = $2c
 LAST_PAD = $30
 CURSOR = $32
 LENGTH = $34
+COOL = $36
 DRAFT = $0700
 FEATURES = $0400
 CELLS = $0500
@@ -102,6 +103,8 @@ MAP = $0800
     lda a:DEST
     cmp #PICTURE_ROWS
     bne @predict
+    jsr dot                  ; Next row selects the four CGRAM inks.
+    sta a:COOL
     ldx #0
     stz a:DEST
 @cell:
@@ -189,11 +192,15 @@ MAP = $0800
     stz BG1VOFS
     stz CGADD
     ldx #0
+    lda a:COOL
+    beq @colors
+    ldx #8
 @colors:
     lda palette,x
     sta CGDATA
     inx
-    cpx #8
+    txa
+    and #7
     bne @colors
     lda #$80
     sta VMAIN
@@ -426,6 +433,7 @@ labels:
 .endproc
 rti_stub: rti
 palette: .word $571c,$3e5b,$35ac,$18c7
+.word $732c,$6627,$48e5,$2463
 patterns:
 .repeat 4,C
     .repeat 8
@@ -436,6 +444,7 @@ patterns:
 prompt: .res 65
 slots: .res 384
 weights: .res PICTURE_ROWS*64
+lighting: .res 64
 font: .res 432
 .byte 0
 .segment "HEADER"

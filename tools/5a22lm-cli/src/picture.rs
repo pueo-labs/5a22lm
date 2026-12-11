@@ -20,6 +20,41 @@ fn score(row: &[i8], input: &[usize]) -> i16 {
     input.iter().map(|&i| i16::from(row[i])).sum()
 }
 
+// The two labels select complete, original SNES CGRAM palettes.
+const INKS: [[u16; 4]; 2] = [
+    [0x571c, 0x3e5b, 0x35ac, 0x18c7],
+    [0x732c, 0x6627, 0x48e5, 0x2463],
+];
+
+fn fit_lighting() -> [i8; 64] {
+    let mut row = [0i8; 64];
+    for _ in 0..32 {
+        let mut misses = 0;
+        for subject in ["a ferry", "the forest", "a cottage", "a bird"] {
+            for (light, cool) in [
+                ("at dawn", false),
+                ("in sunlight", false),
+                ("in amber light", false),
+                ("at dusk", true),
+                ("in moonlight", true),
+                ("in blue light", true),
+            ] {
+                let input = features(&format!("{subject} {light}"));
+                if (score(&row, &input) >= 0) != cool {
+                    for id in input {
+                        row[id] = row[id].saturating_add(if cool { 1 } else { -1 });
+                    }
+                    misses += 1;
+                }
+            }
+        }
+        if misses == 0 {
+            break;
+        }
+    }
+    row
+}
+
 fn fit() -> Result<Vec<i8>, String> {
     let mut samples = Vec::new();
     for print in PRINTS.trim().split("\n\n") {
@@ -104,7 +139,11 @@ fn image(repo: &Path, prompt: &str, weights: &[i8]) -> Result<Vec<u8>, String> {
     {
         *to = (i16::from(from) + 128) as u8;
     }
-    let font_offset = at + 65 + slots.len() + rows.len() * 64;
+    let lighting_offset = at + 65 + slots.len() + rows.len() * 64;
+    for (to, weight) in rom[lighting_offset..].iter_mut().zip(fit_lighting()) {
+        *to = (i16::from(weight) + 128) as u8;
+    }
+    let font_offset = lighting_offset + 64;
     for (index, glyph) in scene_tiles::lettering().iter().enumerate() {
         rom[font_offset + index * 16..font_offset + (index + 1) * 16].copy_from_slice(glyph);
     }
@@ -163,7 +202,11 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
     }
     let font = scene_tiles::lettering();
     let hint = b"START EDIT";
-    let colors = [0x571cu16, 0x3e5b, 0x35ac, 0x18c7];
+    let cool = |text| u8::from(score(&fit_lighting(), &features(text)) >= 0);
+    if edited.wram.get(0x36) != Some(&cool("B")) || result.wram.get(0x36) != Some(&cool(&prompt)) {
+        return Err("native lighting differs from host".into());
+    }
+    let colors = INKS[usize::from(cool(&prompt))];
     for y in 0..224 {
         for x in 0..256 {
             let ink = if (16..208).contains(&y) {
@@ -316,6 +359,22 @@ pub(crate) fn study() -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lighting_transfers_to_held_out_subjects() {
+        let row = fit_lighting();
+        for subject in ["a bell", "my sailboat", "the moth"] {
+            for (light, expected) in [
+                ("at dawn", false),
+                ("at dusk", true),
+                ("in sunlight", false),
+                ("in moonlight", true),
+            ] {
+                let prompt = format!("{subject} {light}");
+                assert_eq!(score(&row, &features(&prompt)) >= 0, expected, "{prompt}");
+            }
+        }
+    }
+
     #[test]
     fn fits_original_prints_and_uses_prompt_content() {
         let weights = fit().unwrap();

@@ -80,6 +80,8 @@ Run `picture-study` to compare the integer image model with its cheapest competi
 
 The final two subjects have no training drawing. The learned model beat the blank sheet but never beat retrieval on these six prompts. The next data collection should systematically vary shape, color, part placement and composition across independently drawn families. Keep these exposed prompts as regressions and create fresh held-out families for future selection. [Unseen drawings](../test/painter/unseen.txt)
 
+Picture Letters also learns a lighting choice directly from text. A separate 64-byte classifier selects one of two original four-color CGRAM palettes. It trains on 24 captions pairing four subjects with six lighting phrases. Change only the light in `a bell at dawn` and `a bell at dusk` to try it. The host test holds out the subjects bell, sailboat and moth and checks both members of six such pairs. This tests reuse of familiar lighting phrases with new subjects. Recognizing the subject itself and placing local colors within a scene are separate challenges.
+
 ## The Vanishing Act
 
 ```sh
