@@ -953,6 +953,9 @@ enum AttentionExperiment<'a> {
     Pair(&'a mut paired_heads::Replay),
 }
 
+#[path = "student_gradient.rs"]
+pub(crate) mod student_gradient;
+
 #[path = "paired_heads.rs"]
 pub(crate) mod paired_heads;
 

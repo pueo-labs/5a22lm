@@ -335,3 +335,20 @@ The 64-pattern dictionary gained 602 correct pixels over solid inks and recovere
 Add `--shape-palettes` to keep 16 solid patterns and fit 48 two-ink shapes from the stage. The encoder selects seven ordered color pairs from the target room; this gives it access to the intended colors, which a future text model would need to predict. The PPU applies tile flips and palette-bank selection. It uses the same 2048 pattern bytes and 1024 map bytes as the 64-pattern comparison, with 224 additional bytes of palette storage and startup transfer.
 
 On the same room, the shape-and-palette version reproduced **26230/32768** source pixels and **96/512** complete tiles. Both emulators matched the reconstructed 256 by 128 scene at every pixel. The measured improvement is 3571 pixels and 30 tiles on this room. It supports testing a caption decoder with separate shape and palette outputs. It is still a one-room reconstruction result.
+
+## Check gradients on the stock training shape
+
+With the pinned stock checkpoint in `models/`, run `student-gradient` before changing the trainer. It checks the real five-layer float path and all six next-token losses for the seven IDs `1 410 447 343 269 410 447`. The first three IDs form the prompt. Only the last four targets contribute to the completion objective. The mean loss is 0.88755338 nats. Changing the sixth ID preserves all four earlier target losses exactly.
+
+The independent reference used CPU float64 PyTorch autograd, full-sequence causal attention, grouped key/value heads and the checkpoint's adjacent-pair rotary encoding. It detached a copy of the tied embedding for the output head, differentiated the mean completion loss, then summed both contributions to recover the shared-weight derivative. The Rust check perturbs the shipping float reference by 0.001 on each side of each selected scalar and divides by the actual representable spacing.
+
+| Scalar in the stock checkpoint | Centered difference | Independent derivative |
+| --- | ---: | ---: |
+| Token 410, channel 15, input only | -0.061307 | -0.061762 |
+| Same scalar, output only | 0.660442 | 0.660431 |
+| Same scalar, tied | 0.599137 | 0.598670 |
+| First layer attention norm, channel 34 | 0.088846 | 0.088887 |
+| First layer query, row 47 column 18 | 0.185746 | 0.185136 |
+| First layer FFN down projection, row 36 column 66 | 0.849552 | 0.849055 |
+
+The test allows 0.002 absolute gradient error and 0.00003 nats per token. The fixture deliberately uses token 410 twice as input and once as a scored target. Its input and output derivatives have opposite signs, so losing either path is observable. These selected coordinates have measurable gradients on this fixture. Passing the check qualifies this loss and these derivative controls; a full optimizer and training-quality evaluation remain separate. [Rust gradient checks](../tools/5a22lm-cli/src/student_gradient.rs)
