@@ -139,7 +139,12 @@ fn postcard(weights: &[i8], prompt: &str) -> Vec<u8> {
     let left = decode(weights, &subject[..at]);
     let right = decode(weights, &subject[at + 5..]);
     let mut cells = Vec::with_capacity(CELLS);
-    for (a, b) in left.chunks_exact(16).zip(right.chunks_exact(16)) {
+    for (a, b) in left
+        .as_chunks::<16>()
+        .0
+        .iter()
+        .zip(right.as_chunks::<16>().0)
+    {
         cells.extend_from_slice(&a[4..12]);
         cells.extend_from_slice(&b[4..12]);
     }
@@ -545,7 +550,7 @@ mod tests {
         let ab = postcard(&w, "a sailboat and a pine tree at dusk");
         let ba = postcard(&w, "A PINE TREE AND A SAILBOAT at dawn");
         assert_ne!(ab, ba);
-        for (a, b) in ab.chunks_exact(16).zip(ba.chunks_exact(16)) {
+        for (a, b) in ab.as_chunks::<16>().0.iter().zip(ba.as_chunks::<16>().0) {
             assert_eq!(a[..8], b[8..]);
             assert_eq!(a[8..], b[..8]);
         }
