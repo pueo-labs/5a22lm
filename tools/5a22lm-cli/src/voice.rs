@@ -178,7 +178,9 @@ fn playback(
 // variation independently of the gain applied by each emulator mixer.
 fn envelope_match(pcm: &[u8], audio: &emu::AudioTrace, play: usize) -> Option<f64> {
     let mut reference: Vec<f64> = pcm
-        .chunks_exact(800)
+        .as_chunks::<800>()
+        .0
+        .iter()
         .map(|window| {
             let energy: f64 = window
                 .as_chunks::<2>()
