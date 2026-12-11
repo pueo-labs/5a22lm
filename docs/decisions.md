@@ -23,6 +23,8 @@ Each call is made from the research in [research.md](research.md) and [math.md](
 **Call:** The baseline stays on `stories260K`. The SNES "bigger model" upgrade is context (256 positions planned, against 84), not a bigger checkpoint. `stories15M` is documented as infeasible under the principles. A co-designed ternary model is a later, separately named track.
 **Why:** `stories15M` needs about 8.13 MB of int4 ROM against a 6 MB commercial maximum, 864 KiB of KV against 128 KiB of WRAM, and minutes per token ([math](math.md) section 8). A co-designed ternary model is reported to be about 2x faster per MAC on the SNES ([reported], [elya-snes](https://github.com/Scottcjn/elya-snes)) but it is a different project: training, a custom vocabulary and a 20-token context in the report we found. **Decision for the owner:** whether the ternary track belongs in this repo or its own.
 
+The maintainer opened a separately named stock-fit model maker. Corpus preparation, host training and candidate cartridge replays belong in that lane. Every candidate is identified by digest and compared against the published reference. [Model lab](model-lab.md)
+
 ## D5. Coprocessors: none in the baseline; SA-1 opt-in later; Super FX out
 
 **Call:** Baseline: stock 5A22, no enhancement chip. SA-1 is allowed as a separate track (`5a22lm-sa1`, same repository, its own ROM) after the reproducible stock emulator baseline in Wave 6, because its code is still 65816 assembly. Super FX, DSP-1 and the other fixed-function chips are out of scope.

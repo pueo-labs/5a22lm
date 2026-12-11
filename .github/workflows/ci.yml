@@ -85,3 +85,6 @@ jobs:
 
       - name: Verify title, kernels and controller-to-text inference in Snes9x
         run: tools/5a22lm-cli/target/release/5a22lm-cli snes9x-check --core "$HOME/.local/libretro/snes9x_libretro.so"
+
+      - name: Compare native picture inference and the displayed pixels with the Rust decoder
+        run: tools/5a22lm-cli/target/release/5a22lm-cli console-bench --suite picture --prompt "a little sailboat" --core "$HOME/.local/libretro/snes9x_libretro.so"

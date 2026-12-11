@@ -433,6 +433,15 @@ const PAYLOADS: [&str; 5] = [
     "luts.bin",
 ];
 
+/// An experiment must identify both the exact checkpoint and the stock vocabulary.
+pub(crate) fn convert_candidate(model: &Path, tok: &Path, out: &Path, expected: &str) -> Result<ConvertSummary, String> {
+    let meta = convert_stock(model, tok, out, true, false)?;
+    if meta.model_sha256 != expected || meta.tok_sha256 != EXPECTED_TOK_SHA256 {
+        return Err("candidate model or stock tokenizer SHA-256 mismatch".into());
+    }
+    Ok(meta)
+}
+
 pub fn convert_stock(
     model_path: &Path,
     tok_path: &Path,

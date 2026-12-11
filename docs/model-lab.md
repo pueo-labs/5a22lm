@@ -1,0 +1,68 @@
+# Model lab and console bench
+
+Start with a question the game can answer. Does changing a fact change the reply? Can the cartridge reproduce the same decision after reboot? Does a volunteer react to a different cue? The bench uses the existing converter, assembly and emulator replays. The local Rust CLI installs no model service.
+
+## Run the bench
+
+Build the release CLI and install the stock model and tokenizer as described in the [README](../README.md). From the repository root:
+
+```sh
+cli=tools/5a22lm-cli/target/release/5a22lm-cli
+core=/usr/lib/libretro/snes9x_libretro.so
+"$cli" console-bench --suite dialogue
+"$cli" console-bench --suite inference --mapping fast --count 6 --emu
+"$cli" console-bench --suite actions --core "$core"
+"$cli" console-bench --suite controller --core "$core"
+"$cli" console-bench --suite saves --core "$core"
+"$cli" console-bench --suite audio --core "$core"
+```
+
+| Suite | Evidence |
+| --- | --- |
+| Dialogue | Host integer reference. Four public paired fact swaps, per-side mean log-likelihood margin, actual greedy reply and token IDs. Correct on a pair requires strictly preferring the matching answer in both directions. |
+| Inference | Native ROM compared with the integer reference on layer CRCs, KV and final logits. Add `--emu` to run the installed independent cores. |
+| Actions | Action Desk on the chosen core. Exercise the fast first-token choice, phrase fallback, player confirmation and next observation. |
+| Controller | Eight lifecycle cases at two direct-page addresses on the chosen core. |
+| Saves | Standalone Cape Orion controller, rendered scene, filing, reboot and interrupted writes. |
+| Audio | Controller events, SPC700 acknowledgement and stereo pitch and silence windows. |
+
+Dialogue uses a pinned 512-piece tokenizer, a cold cache per prompt, 24 tokens including BOS for the prompt and 12 including EOS for the reply. The receipt identifies the checkpoint, tokenizer and fixture by SHA-256. These are public development probes. The stock checkpoint preferred both matching replies on **0/4** pairs. Its continuations often introduced a character instead of answering. The complete native Action Desk is a separate way to use the model when a game needs a decision.
+
+## Refine a stock-shaped candidate
+
+```sh
+"$cli" student-refine --out build/student-fit-1.bin
+candidate=$(sha256sum build/student-fit-1.bin | cut -d' ' -f1)
+"$cli" console-bench --suite dialogue --model build/student-fit-1.bin --model-sha256 "$candidate"
+"$cli" console-bench --suite inference --model build/student-fit-1.bin --model-sha256 "$candidate" --mapping fast --emu --prompt Red --count 6
+"$cli" student-refine --model build/student-fit-1.bin --model-sha256 "$candidate" --out build/student-fit-2.bin
+```
+
+Each iteration varies one scalar across the 64 existing final norm gains, converts each candidate and measures completion-token plus EOS loss on the integer path. It picks the training winner, compares that winner with its parent on separate development examples, and writes a new file only for a strict development improvement. Architecture, on-cart operations, cache and packed table sizes are identical. The files under [test/dialogue](../test/dialogue) contain the original public prompts. Four training and three development prompts make this a wiring experiment.
+
+Starting from stock, nine successive candidates reduced development loss from 6.883347 to 4.652398 nats per target. The tenth search retained its parent. All nine still scored **0/4** fact pairs. Flattening an overconfident distribution can improve loss without teaching a single new fact. Leave the stock model in the game. Candidate one's native six-position FastROM test matched three generated IDs and 2040 KV bytes in both Mesen-S and Snes9x, CRC 24C2. The next training experiment needs distinct scenario families, supervised completion targets and a sealed blind set.
+
+## Prepare TinyStories warmup data
+
+Use a permitted local UTF-8 shard of complete records from the training split, ending at a literal `<|endoftext|>`. The command accepts up to 1 MiB per shard and 16384 bytes per story. Supply the upstream dataset commit and the SHA-256 of the exact shard. Only the stock tokenizer is supported.
+
+```sh
+"$cli" student-warmup --input "$shard" --revision "$dataset_commit" --sha256 "$shard_hash" --out build/warmup.tsv
+```
+
+The first output row identifies the format, training split, source, revision, shard hash and tokenizer. Each subsequent row contains the zero-based story and window indices followed by token IDs. A window holds at most 64 IDs. Neighbors overlap by one input token so every causal transition, including EOS, is scored once. Stories never share context. Training examples from this source cannot establish a stock model's independent dialogue quality.
+
+A bounded read of bytes 0 through 65535 of the pinned V2 GPT-4 training file gave 64729 bytes through the final complete delimiter. Shard SHA-256 `000954fd1e27a10833dd7d3d1266852843018df698e63b298be290cb121e2cde` produced 81 stories, 535 sequences and 31121 training targets. Output SHA-256 was `f8e70ac00f71fb7e8022933b6feef745255b297b7993ce66f8264a21063cf054`. The source card names CDLA-Sharing-1.0. [TinyStories card and data revision](https://huggingface.co/datasets/roneneldan/TinyStories/blob/f54c09fd23315a6f9c86f9dc80f725de7d8f9c64/README.md)
+
+The same bounded inspection of NVIDIA's response-length-control JSONL yielded nine complete conversation records and 30 assistant turns. Visible answers and reasoning occupy separate fields. A future brevity experiment must extract only permitted visible answers, retokenize to the actual display budget and count rejects. The calibration above used original fixtures. Review the pinned card and upstream terms before adopting this data. [NVIDIA dataset card](https://huggingface.co/datasets/nvidia/Nemotron-SFT-Instruction-Following-Chat-v4/blob/53cb67a8ecb33dc445f9f3a2d23460d02ec7c3c6/README.md)
+
+## Picture Letters
+
+Give the cartridge a short prompt. Rust fits a small image model from 16 original captions and four original prints, then stores the prompt and model in a 32 KiB LoROM. At boot the 65816 encodes the prompt, runs the learned decoder and writes the picture to the PPU. The build accepts up to 64 UTF-8 bytes. This version bakes the prompt into the cartridge. A controller editor, richer color, finer detail and a substantially larger training set are upcoming work. [Picture Letters production plan](https://github.com/pueo-labs/tokens4snes/issues/7)
+
+```sh
+"$cli" build --target picture --prompt "a little sailboat" --out build/picture.sfc
+"$cli" console-bench --suite picture --prompt "a little sailboat" --core "$core" --capture build/first-print.png
+```
+
+The model predicts two palette-index bits at each of 16 by 12 positions. A signed perceptron learns each bit from byte-pair features. Identical weight rows share a single on-cart score. The renderer enlarges each cell to 16 by 16 screen pixels. Mesen-S and Snes9x matched the host's 192 cells and their placement across 57344 pixels for the sailboat, a French prompt, an unfamiliar scene and a maximum-length input. This verifies inference and rendering. Recognizing novel subjects is an open quality test. [Original drawings and captions](../test/painter/prints.txt)

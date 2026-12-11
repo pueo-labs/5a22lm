@@ -11,8 +11,8 @@
 
 ## Non-goals
 
-- Training, fine-tuning, distillation or "quantization-aware" retraining. Those would make it a different project.
-- A chat assistant. It writes tiny stories, slowly, and that is the point.
+- Changing the published reference checkpoint. The opt-in [model lab](docs/model-lab.md) trains separately identified stock-fit candidates.
+- Claims of general conversational competence without a held-out dialogue evaluation.
 - Speed records. A model designed for the console can be faster (elya-snes reports several tokens per second with a custom ternary model); `5a22lm` optimizes only within the constraint of an unmodified open checkpoint.
 - Any compute in the cartridge beyond its memory and mapping logic, in the baseline.
 - Emulator-only shortcuts that would not run on hardware (relying on emulator RAM sizes, unbuilt mappings or timing that real boards do not have).

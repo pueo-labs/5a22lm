@@ -1782,7 +1782,8 @@ fn sequence_case(
         crate::flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
     let tok =
         crate::flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
-    convert::convert_stock(&model, &tok, dir.path(), false, false)?;
+    let expected = crate::flag_value(args,"--model-sha256").unwrap_or_else(||sfc::EXPECTED_MODEL_SHA256.into());
+    let receipt = convert::convert_candidate(&model, &tok, dir.path(), &expected)?;
     let pack = layout::from_tables(dir.path())?;
     let tokenizer = crate::ref_model::Tokenizer::load(&dir.path().join("tokenizer.bin"))?;
     let prompt = if let Some((text, _, _)) = replay {
@@ -1835,7 +1836,7 @@ fn sequence_case(
     }
     let cache = reference.pack_prefix_kv(usize::from(count))?;
     let blob = if resident {
-        crate::prefix::scene_blob(&prompt, reference.pack_prefix_kv(prompt.len())?, sfc::EXPECTED_MODEL_SHA256)?
+        crate::prefix::scene_blob(&prompt, reference.pack_prefix_kv(prompt.len())?, &receipt.model_sha256)?
     } else {
         Vec::new()
     };
@@ -1854,7 +1855,7 @@ fn sequence_case(
                     tokenizer: &tokenizer,
                 }
             } else if resident {
-                ForwardMode::Resident { positions: count, prompt: &prompt, blob: &blob, model_sha: sfc::EXPECTED_MODEL_SHA256, night: None }
+                ForwardMode::Resident { positions: count, prompt: &prompt, blob: &blob, model_sha: &receipt.model_sha256, night: None }
             } else if scene.is_some() {
                 ForwardMode::SceneCold { positions: count, prompt: &prompt }
             } else {

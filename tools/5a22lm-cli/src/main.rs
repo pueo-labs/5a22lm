@@ -39,6 +39,9 @@ mod scanbench;
 mod scene_tiles;
 mod sfc;
 mod stress;
+mod student;
+mod picture;
+mod console_bench;
 mod sound;
 mod t0;
 mod tokbench;
@@ -88,6 +91,9 @@ fn dispatch() -> Result<(), String> {
             let core = flag_path(&args, "--core").ok_or("notice-check needs --core")?;
             finish("notice-check",json,notice::verify(&repo,&core,flag_path(&args,"--capture").as_deref()))
         }
+        "console-bench" => finish("console-bench", json, console_bench::run(&repo, &args)),
+        "student-refine" => finish("student-refine", json, student::refine(&repo, &args)),
+        "student-warmup" => finish("student-warmup", json, student::prepare(&repo, &args)),
         "radio-study" => finish("radio-study", json, radio::study(&repo, &args)),
         "midnight-check" => {
             let core = flag_path(&args, "--core").unwrap_or_else(|| PathBuf::from("/usr/lib/libretro/snes9x_libretro.so"));
@@ -180,6 +186,7 @@ fn check_hash(
 
 fn cmd_build(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
     let target = flag_value(args, "--target").unwrap_or_else(|| "blank".to_string());
+    if target == "picture" { return finish("build",json,picture::run(repo,args,false)); }
     if target == "station-sound" { return finish("build",json,sound::build(repo,args)); }
     if target == "action-desk" { return finish("build",json,projection::action_desk(repo,args,false)); }
     if target == "notice-board" { return finish("build",json,notice::build(repo,args)); }
@@ -532,6 +539,7 @@ VERBS:
             past 2 MiB is rejected. A text symlink is rejected and not followed.
             A text fifo is rejected and not opened.
   build     --target terminal [--count 6..256] [--fastrom] [--dry] [--out <file.sfc>] [--force] [--dry-run]
+  build     --target picture --prompt <text> [--out <file.sfc>] [--force]
   build     --target action-desk|notice-board|station-sound [--out <file.sfc>] [--force] [--dry-run]
   build     --target midnight [--language en|ja] [--model-on [--fastrom]] [--out <file.sfc>] [--force] [--dry-run]
   build     --target blank [--out <file.sfc>] [--force] [--dry-run] [--json]
@@ -584,6 +592,10 @@ VERBS:
             real controller sequences with the on-cartridge tokenizer (6 to 256 positions).
   snes9x-check --core <libretro.so> [--json]
             Cold boot the title, reject a swapped title and verify scalar kernel outputs.
+  console-bench --suite dialogue|inference|picture|actions|controller|saves|audio [--core <libretro.so>] [--json]
+  student-refine --out <candidate.bin> [--model <parent> --model-sha256 <hash>]
+  student-warmup --input <shard> --revision <dataset-commit> --sha256 <shard-hash> --out <path> [--json]
+      Prepare complete TinyStories training records for a 64-token stock student.
   radio-study [--prompt <text>] [--tokens 1..32] [--model <path>] [--tokenizer <path>] [--json]
   midnight-check [--language en|ja] [--model-on [--fastrom]] [--core <libretro.so>] [--capture <file.png|file.ppm>] [--json]
   sound-check --core <libretro.so> [--capture <file.wav>]

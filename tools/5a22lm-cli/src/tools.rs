@@ -409,7 +409,7 @@ fn best_phrase(
     best_index(&scores)
 }
 
-fn mean_logp(
+pub(crate) fn mean_logp(
     model: &mut IntTransformer,
     snap: &crate::ref_model::KvSnapshot,
     base_logits: &[i16],

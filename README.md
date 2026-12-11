@@ -10,6 +10,10 @@ The live game fits the published TinyStories `stories260K` checkpoint, quantized
 
 Native 256 by 224 frames captured after controller input in Mesen-S. [Capture recipes](docs/verification.md#playable-scene-captures) · [Japanese cartridge and capture](docs/verification.md#japanese-midnight-signal)
 
+Compare dialogue, legal actions, inference, saves, controller behavior and audio in the [console bench and model lab](docs/model-lab.md). The lab includes an offline TinyStories corpus preparer and a repeatable stock-fit model experiment.
+
+**Picture Letters** is a second, experimental cartridge. Give it a short prompt at build time and its own image model draws a four-ink print on the console. [Build a picture cartridge](docs/model-lab.md#picture-letters)
+
 ## Build your first cartridge
 
 From the repository root, use stable Rust with Cargo and the cc65 V2.19 assemblers `ca65` and `ld65` on your path. The authored night watch builds offline once the toolchain and Rust crate sources are available.
