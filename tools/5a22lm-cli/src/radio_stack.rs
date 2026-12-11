@@ -96,14 +96,15 @@ pub(crate) fn radio_stack(repo: &Path, args: &[String], core: &Path) -> Result<S
         )?;
         let picture = emu::crop_black(early.frame.as_ref().ok_or("missing filing frame")?);
         language.check(&picture, 17, "RAW ENTRY KEPT")?;
-        if early.wram[0x300] != 5
-            || early.wram[0x1540..0x1546] != [4, 0, 0, 0, 0, 0]
+        let filing_wram = early.wram_prefix(0x1546)?;
+        if filing_wram[0x300] != 5
+            || filing_wram[0x1540..0x1546] != [4, 0, 0, 0, 0, 0]
             || save[..8] != [0x4e, 0x4c, 1, 0, 1, 0, 2, 0]
             || save[32..].iter().any(|&b| b != 0xff)
         {
             return Err("radio stack route did not cancel and file the raw entry".into());
         }
-        filed.push(early.wram[0x100..0x200].to_vec());
+        filed.push(filing_wram[0x100..0x200].to_vec());
     }
     let [(frame, crc, a), (other_frame, other_crc, b)] = completed.as_slice() else {
         return Err("missing stack replay".into());

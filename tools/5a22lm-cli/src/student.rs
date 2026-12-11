@@ -225,7 +225,18 @@ fn paired_loss_gradient(differences: &[Vec<f64>], gains: &[f64], gradient: &mut 
 
 const GAIN_UPDATES: usize = 24;
 
+fn valid_gain(gain: f64) -> bool {
+    // The deployed checkpoint stores these channels as finite float32.
+    (gain as f32).is_finite()
+}
+
 fn save_gain_state(out: &Path, identity: &str, step: usize, gains: &[f64]) -> Result<(), String> {
+    if !(1..GAIN_UPDATES).contains(&step)
+        || gains.len() != crate::convert::DIM
+        || !gains.iter().copied().all(valid_gain)
+    {
+        return Err("invalid optimizer state for publication".into());
+    }
     let mut state = format!("{identity}\n{step}\n");
     for gain in gains {
         writeln!(state, "{:016x}", gain.to_bits()).unwrap();
@@ -260,7 +271,7 @@ fn load_gain_state(path: &Path, identity: &str) -> Result<(usize, Vec<f64>), Str
                 .ok()
                 .filter(|_| s.len() == 16)
                 .map(f64::from_bits)
-                .filter(|g| g.is_finite())
+                .filter(|&g| valid_gain(g))
                 .ok_or("invalid saved gain")
         })
         .collect::<Result<_, _>>()?;
@@ -415,6 +426,9 @@ fn train_gains(
         let (_, _, grad) = objective(&gains);
         for (g, d) in gains.iter_mut().zip(grad) {
             *g -= 0.15 * d;
+            if !valid_gain(*g) {
+                return Err("gain update exceeds the finite checkpoint range".into());
+            }
         }
     }
     if pause.is_some() {
@@ -513,6 +527,27 @@ mod tests {
                 .unwrap_err()
                 .contains("checksum")
         );
+    }
+
+    #[test]
+    fn invalid_channels_are_neither_published_nor_resumed_with_a_valid_checksum() {
+        let dir = crate::scratch::Scratch::new("gain-range").unwrap();
+        let out = dir.path().join("paused");
+        let input = dir.path().join("resumed");
+        for invalid in [f64::NAN, f64::INFINITY, f64::MAX, -f64::MAX] {
+            let mut gains = vec![1.0; crate::convert::DIM];
+            gains[0] = invalid;
+            assert!(save_gain_state(&out, "same", 1, &gains).is_err());
+            assert!(!out.exists());
+            let mut body = String::from("same\n1\n");
+            for g in gains {
+                writeln!(body, "{:016x}", g.to_bits()).unwrap();
+            }
+            let hash = sfc::sha256_hex(body.as_bytes());
+            writeln!(body, "{hash}").unwrap();
+            std::fs::write(&input, body).unwrap();
+            assert!(load_gain_state(&input, "same").unwrap_err().contains("gain"));
+        }
     }
 
     #[test]
