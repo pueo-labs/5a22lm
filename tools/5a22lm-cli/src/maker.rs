@@ -2,6 +2,9 @@
 use crate::{flag_path, notice, rombuild, sfc};
 use std::{fs, path::Path};
 
+#[path = "notice_player.rs"]
+mod notice_player;
+
 const FILES: &[(&str, &[u8])] = &[
     (
         "cfg/lorom32.cfg",
@@ -137,6 +140,25 @@ pub(crate) fn run(args: &[String]) -> Result<String, String> {
         let out = flag_path(args, "--out").ok_or("expected --out <new plan file>")?;
         return crate::lineage::write(&source, &out);
     }
+    if args.get(1).is_some_and(|s| s == "self-test") {
+        let core = flag_path(args, "--core").ok_or("expected --core <libretro library>")?;
+        let snapshot = crate::emu::CoreSnapshot::new(&core)?;
+        return check(&crate::repo_flag(args)?, &snapshot.path);
+    }
+    if args.get(1).is_some_and(|s| s == "play") {
+        let core = flag_path(args, "--core").ok_or("expected --core <libretro library>")?;
+        let file = flag_path(args, "--rom").ok_or("expected --rom <Notice Board cartridge>")?;
+        let goal = crate::flag_value(args, "--goal").unwrap_or_else(|| "return-kettle".to_owned());
+        let goal = notice_player::goal(&goal)?;
+        let rom = sfc::read_capped(&file, 512 * 1024)?;
+        sfc::preflight(&rom)?;
+        let snapshot = crate::emu::CoreSnapshot::new(&core)?;
+        let replay = notice_player::play(&snapshot.path, &rom, goal)?;
+        return Ok(format!(
+            "Screen player, ROM SHA256 {}, core SHA256 {}\n{replay}",
+            sfc::sha256_hex(&rom), snapshot.sha256
+        ));
+    }
     let project = flag_path(args, "--project").ok_or("expected --project <directory>")?;
     match args.get(1).map(String::as_str) {
         Some("scaffold") => scaffold(&project),
@@ -160,10 +182,11 @@ pub(crate) fn run(args: &[String]) -> Result<String, String> {
             let paths = scenes.map(|(frame, name)| (frame, scratch.path().join(name)));
             let captures = paths.each_ref().map(|(frame, path)| (*frame, path.as_path()));
             let result = notice::verify_image(&project, &snapshot.path, &captures, &rom)?;
+            let player = notice_player::play(&snapshot.path, &rom, notice_player::Goal::Return)?;
             let schedule = verify_mode7_schedule(&project, scratch.path(), &snapshot.path)?;
             let core_hash = &snapshot.sha256;
             let mut receipt = format!(
-                "{result}\n{schedule}\nCore SHA256 {core_hash}\nPad A 10-14, Right 25-29, A 40-44, Right 55-59, A 70-74, B 85-89. All other frames released.\nAuthoritative clue bits 0,1,3. Ending filed at frame 80. Folded at frame 100. Foreign posting denied.\n",
+                "{result}\n{schedule}\nScreen player\n{player}Core SHA256 {core_hash}\nPad A 10-14, Right 25-29, A 40-44, Right 55-59, A 70-74, B 85-89. All other frames released.\nAuthoritative clue bits 0,1,3. Ending filed at frame 80. Folded at frame 100. Foreign posting denied.\n",
             );
             let live = if stock || fixture {
                 let runtime = crate::repo_flag(args)?;
@@ -176,6 +199,10 @@ pub(crate) fn run(args: &[String]) -> Result<String, String> {
                 let picture = sfc::read_capped(&frame, 1024 * 1024)?;
                 let source = if fixture { "synthetic" } else { "pinned stock" };
                 receipt.push_str(&format!("Live model: {source}. {result}\n"));
+                for goal in [notice_player::Goal::KettleRumor, notice_player::Goal::LampRumor, notice_player::Goal::Fold] {
+                    receipt.push_str("Live screen player\n");
+                    receipt.push_str(&notice_player::play(&snapshot.path, &rom, goal)?);
+                }
                 receipt.push_str(&format!("Live kettle rumor.png SHA256 {}\n", sfc::sha256_hex(&picture)));
                 Some((rom, picture))
             } else { None };
@@ -198,7 +225,7 @@ pub(crate) fn run(args: &[String]) -> Result<String, String> {
             })?;
             Ok(receipt)
         }
-        _ => Err("expected game-maker scaffold, verify or lineage".into()),
+        _ => Err("expected game-maker scaffold, verify, play, self-test or lineage".into()),
     }
 }
 
@@ -252,9 +279,31 @@ pub(crate) fn check(repo: &Path, core: &Path) -> Result<String, String> {
     if receipts[0] != receipts[1] {
         return Err("edited replay was not reproducible".into());
     }
+    let original = fs::read_to_string(&source).map_err(|e| e.to_string())?;
+    // An edited, held-out opening starts on Mira, so the screen player
+    // must actually navigate rather than replay the normal button trace.
+    let moved = original.replacen("    stz z:BOARD", "    lda #2\n    sta z:BOARD", 1);
+    if moved == original {
+        return Err("could not move the opening posting".into());
+    }
+    rombuild::publish_file(&source, moved.as_bytes(), true)?;
+    let held_out = notice::image(&project, false)?;
+    for goal in [notice_player::Goal::Return, notice_player::Goal::Lamp] {
+        let played = notice_player::play(core, &held_out, goal)?;
+        let first = played.lines().next().unwrap_or_default();
+        let direction = if goal == notice_player::Goal::Return { "pad Right" } else { "pad Left" };
+        if !first.starts_with("field 8 posting 3") || !first.ends_with(direction)
+            || !played.contains("observed passage 2: KETTLE FOUND BY THE WINDOW.")
+            || played.contains("observed passage 1:") != (goal == notice_player::Goal::Return) {
+            return Err(format!("screen player failed on the held-out opening: {played}"));
+        }
+    }
+    match notice_player::play(core, &notice::image(&project, true)?, notice_player::Goal::Lamp) {
+        Err(reason) if reason.contains("refused the lookup") => {}
+        other => return Err(format!("screen player accepted a refused posting: {other:?}")),
+    }
     // A single-button walkthrough still passes if A takes precedence over B.
     // Plant that regression in this disposable scaffold and require the mixed route to catch it.
-    let original = fs::read_to_string(&source).map_err(|e| e.to_string())?;
     let changed = original.replace("    bit #$8000\n    bne @back", "    bit #$0080\n    bne @read\n    bit #$8000\n    bne @back");
     if original == changed {
         return Err("could not plant the notice pad priority regression".into());
@@ -276,7 +325,7 @@ pub(crate) fn check(repo: &Path, core: &Path) -> Result<String, String> {
         other => return Err(format!("notice graph missed the one-clue return: {other:?}")),
     }
     Ok(format!(
-        "Fresh scaffold, stale caption, pad priority and one-clue return rejection, and two edited replays passed. {}",
+        "Fresh scaffold, stale caption, pad priority, one-clue return rejection, two edited replays, and screen-only goals from a relocated opening with a refused lookup passed. {}",
         receipts[0]
     ))
 }

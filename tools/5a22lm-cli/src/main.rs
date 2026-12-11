@@ -727,6 +727,8 @@ VERBS:
   tile-spans --setup <clocks> --cell <clocks> --dirty <sorted cells in one row>
   game-maker lineage --source <sibling game directory> --out <new plan file>
   game-maker scaffold --project <new-directory>
+  game-maker self-test --core <libretro.so>
+  game-maker play --rom <notice.sfc> --core <libretro.so> [--goal return-kettle | read-lamp | kettle-rumor | lamp-rumor | fold-rumor]
   game-maker verify --project <directory> --core <libretro.so> --out <new-directory> [--model-on | --fixture-model] [--repo-root <runtime-checkout>]
   notice-check [--model-on|--fixture-model] --core <libretro.so> [--capture <file.png|file.ppm>] [--json]
             Check the village postings, evidence, ending and original room pixels.

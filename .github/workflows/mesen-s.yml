@@ -100,3 +100,16 @@ jobs:
           for name in notices cape-orion cape-orion-ja voice-portrait; do
             cmp "$RUNNER_TEMP/$name.png" "docs/screens/$name.png"
           done
+
+      - name: Play an edited game from its public screen
+        run: |
+          prefix="$HOME/.local/tokens4snes-verification"
+          export PATH="$prefix/bin:$PATH"
+          core="$prefix/mesen-s_libretro.so"
+          cli="$GITHUB_WORKSPACE/tools/5a22lm-cli/target/release/5a22lm-cli"
+          "$cli" game-maker self-test --core "$core"
+          cd "$RUNNER_TEMP"
+          "$cli" game-maker scaffold --project edited-village
+          sed -i 's/MIRA LOST A COPPER KETTLE/MIRA NEEDS HER COPPER KETTLE/' edited-village/examples/notice_board/notice.s edited-village/test/notice/captions.txt
+          "$cli" game-maker verify --project edited-village --repo-root "$GITHUB_WORKSPACE" --core "$core" --fixture-model --out village-receipt
+          "$cli" rom-check village-receipt/notice-live.sfc

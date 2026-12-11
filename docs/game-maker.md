@@ -60,3 +60,31 @@ For example, Second Shift's plan keeps the sixteen-bar take and its player-selec
 The [game design field guide](model-game-design.md) covers grounded lines, bounded creative suggestions and intermissions. The same workflow is available as an optional [repository-local maker skill](../skills/5a22lm-game-maker/SKILL.md).
 
 For another backend, follow the [65816 kit guide](kit-guide.md) for prompt-bank addressing, fragment ownership and cancellation during a step.
+
+## Play a generated cartridge from its screen
+
+The host can play a generated Notice Board by reading the SNES framebuffer and pressing the same buttons a person uses. Supply the cartridge itself. The player's observation callback receives a completed field number and a framebuffer. It reads the selected posting, passage and ending in the game's own tile font. The driver delivers controller input on subsequent fields. It takes no project source, reference captions, WRAM observations, network calls or model services. Arcade Learning Environment likewise documents RGB observations and identifies a fixed action sequence as a confound in deterministic games. Here a changed starting scene and changed clue exercise that distinction on the native SNES game. [ALE observations and stochasticity](https://ale.farama.org/environments/#observation-space) · [Player source](../tools/5a22lm-cli/src/notice_player.rs)
+
+```sh
+"$CLI" game-maker play --rom my-receipt/notice.sfc --core "$core" --goal read-lamp
+"$CLI" game-maker play --rom my-receipt/notice.sfc --core "$core" --goal return-kettle
+"$CLI" game-maker play --rom live-receipt/notice-live.sfc --core "$core" --goal kettle-rumor
+"$CLI" game-maker play --rom live-receipt/notice-live.sfc --core "$core" --goal lamp-rumor
+"$CLI" game-maker play --rom live-receipt/notice-live.sfc --core "$core" --goal fold-rumor
+"$CLI" game-maker self-test --core "$core"
+```
+
+Use the receipt directory from your own `verify` command. Each play starts with fresh context. The goal determines which public passages to keep. Reading the lamp retains just its lookup. Returning the kettle retains the two clue passages, then requires the visible ending. Asking for a rumor retains Mira's passage and the specified kettle or lamp clue, then presses X. Only an observed change after a read is accepted as evidence. The policy rejects an unknown glyph, a refused posting or a missing transition. Text received from the game is treated as a quotation. The receipt lists the observed passages, source numbers and actual button choices on a particular ROM and core digest.
+
+On the cartridge the live backend separately checks whether the player met Mira and read the selected clue. Those evidence bits select the bounded stock prompt. The model chooses two words, and game code owns the suffix and the ending. The host player has only its current goal, quote-by-posting evidence and the latest visible response. Each quote is at most 28 glyphs. Screens seen while waiting are discarded and the repeated wait message is logged once. Neither the model nor the host player can award a clue. [Live stock prompt and cancellation contract](kit-guide.md#play-a-live-notice-board-rumor)
+
+To add the same check to another game, identify the displayed evidence and a legal action the player can choose because of it. Decode only those HUD regions inside a policy that accepts a completed framebuffer. Return the next observation interval, issue a short controller pulse and require a later visible acknowledgement. Test a starting position that forces a different first action, a changed fact that must appear in the receipt, and a refusal that cannot count as completion. On this template the maker self-test starts at Mira, changes the lamp clue to `KETTLE FOUND BY THE WINDOW.`, and plants a non-existent lamp source. The return and lamp goals pick different first directions from the same screen. The earlier general game checks still use WRAM to validate implementation invariants independently of this player. [General screen feedback driver](../tools/5a22lm-cli/src/emu.rs) · [Maker regression scenarios](../tools/5a22lm-cli/src/maker.rs)
+
+On the edited scaffold, the player's lamp evidence was `KETTLE FOUND BY THE WINDOW.`. The cartridge still uses its two built-in model prompts for the kettle and lamp source IDs. Editing this displayed fact alone therefore changes the player's evidence but leaves the tokenized prompt unchanged. In the synthetic cartridge the model selected WE SAW for the kettle and WE HAD for the lamp. The pinned model selected WE HAD for both. Only the speaker and verb are model outputs. The source-specific ending of each line is authored.
+
+| Edited cartridge | Kettle rumor observed | Lamp rumor observed | Fold observed |
+| --- | ---: | ---: | ---: |
+| Synthetic 512 KiB FastROM, `1df218f5770e09c144448dd91b56e5899603fbfa4a6f96c4e33d4d5d537a7103` | Field 1,520 | Field 1,552 | Field 56 |
+| Stock 512 KiB FastROM, `327049a6510c197f9dfdb276a27ba1b0b8bc1291a7ec832c42b1483966e7e0a5` | Field 6,384 | Field 5,744 | Field 56 |
+
+The player issued X at field 40 and saw the waiting message at field 48. It checked every 32 fields while waiting for the model and every eight fields during navigation or cancellation. These are the first *sampled* fields with those screens. The separate native replay verifies exact token IDs, KV and logits. The authored-only player completed the two-clue return at field 48. [Notice Board model replay](kit-guide.md#play-a-live-notice-board-rumor)

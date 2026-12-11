@@ -2215,7 +2215,20 @@ pub(crate) fn drive_pad_checkpoints(
     drive_with_budget(core, rom, None, budget, false, Some(buttons)).map(|_| ())
 }
 
+/// A feedback player sees the completed field and can send an ordinary
+/// controller mask on subsequent fields. No RAM, ROM or emulator handle
+/// is passed to its observation callback. None ends the replay.
+type ScreenObserver<'a> = &'a mut dyn FnMut(u32, &EmuFrame) -> Result<Option<u32>, String>;
+
+pub(crate) fn drive_screen_player(
+    core: &Path, rom: &[u8], max_fields: u32, buttons: impl Fn(u32) -> u16,
+    observe: ScreenObserver<'_>,
+) -> Result<(), String> {
+    drive_with_budget(core, rom, None, Budget::ScreenPlayer(max_fields, observe), false, Some(buttons)).map(|_| ())
+}
+
 enum Budget<'a> {
+    ScreenPlayer(u32, ScreenObserver<'a>),
     PadCheckpoints {
         last: u32,
         remaining: &'a [u32],
@@ -2449,12 +2462,13 @@ fn run_loaded(
     }
     let max_frames = match budget {
         Budget::Battery(frames, _) | Budget::Audio(frames, ..) | Budget::Observed(frames, _) => frames,
-        Budget::PadCheckpoints { last, .. } => last,
+        Budget::PadCheckpoints { last, .. } | Budget::ScreenPlayer(last, _) => last,
         Budget::ColdTitle(_) => 8,
         Budget::Frames(n) => n,
         Budget::Sequence(n) => u32::from(n) * 6 * STAGE_FRAMES,
         Budget::Terminal(n, _) => u32::from(n) * 6 * STAGE_FRAMES + 56,
     };
+    let mut next_screen = 8u32;
     let mut inspector_start: Option<u32> = None;
     let mut previous_stage = 0;
     let mut stage_frame = 0;
@@ -2472,6 +2486,14 @@ fn run_loaded(
         }
         unsafe { (loaded.fns.run)() };
         frames += 1;
+        if let Budget::ScreenPlayer(_, observer) = &mut budget && frames == next_screen {
+            let view = finish(frames, Vec::new());
+            match observer(frames, view.frame.as_ref().ok_or("missing player framebuffer")?)? {
+                None => return Ok(view),
+                Some(0) => return Err("screen observation interval must be positive".into()),
+                Some(delay) => next_screen = frames.checked_add(delay).ok_or("screen observation overflow")?,
+            }
+        }
         if let Budget::PadCheckpoints { remaining, wram_prefix, observe, .. } = &mut budget
             && remaining.first() == Some(&frames)
         {
@@ -2536,6 +2558,9 @@ fn run_loaded(
                 Err(err) => return Err(err),
             }
         }
+    }
+    if matches!(budget, Budget::ScreenPlayer(..)) {
+        return Err(format!("screen player exhausted its {max_frames}-field budget"));
     }
     if done.is_some() {
         return Err(format!(
