@@ -105,5 +105,8 @@ jobs:
       - name: Check native playback of a quantized four-part audio envelope
         run: tools/5a22lm-cli/target/release/5a22lm-cli console-bench --suite voice --core "$HOME/.local/libretro/snes9x_libretro.so"
 
+      - name: Replay both native syllable orders and interrupt playback
+        run: tools/5a22lm-cli/target/release/5a22lm-cli voice-compose --core "$HOME/.local/libretro/snes9x_libretro.so"
+
       - name: Verify the native tile and palette dictionary on an unseen room
         run: tools/5a22lm-cli/target/release/5a22lm-cli picture-codebook --shape-palettes --core "$HOME/.local/libretro/snes9x_libretro.so"

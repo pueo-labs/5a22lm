@@ -261,3 +261,7 @@ mod tests {
         assert_eq!(block(&[0; 16]), ([0; 9], 0));
     }
 }
+
+#[path = "voice_units.rs"]
+mod units;
+pub(crate) use units::compose;

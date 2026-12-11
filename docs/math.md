@@ -724,3 +724,5 @@ The filter-zero control tries BRR range values 0 through 12 for each block of 16
 
 
 The Japanese duration study converts 100 ns HTK intervals to 64 Hz timer ticks (156250 timestamp units each), rounded to the nearest tick and clamped to [1,255]. Counts are accumulated only on training utterances. On ties the lower median wins. The packed lookup key is twice the phone ID plus the phrase-edge bit, in [0,127]. The fallback uses ID zero. Held-out absolute errors compare tick predictions with the original unrounded annotation times. [Timing model and controls](voice-and-portrait.md#a-learned-timing-model-on-the-cartridge)
+
+The native compositional voice diagnostic uses three 64-sample loops at 8 kHz. Each four-block BRR loop occupies 36 bytes. The integer source amplitude is bounded by 80 x 256 = 20480 before BRR encoding. Playback reuses the same 108 sample bytes for both orders. [Audio measurements](voice-and-portrait.md)

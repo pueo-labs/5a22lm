@@ -34,6 +34,17 @@ pub(crate) fn assemble(text: &str) -> Result<Vec<u8>, String> {
             ("clrp", None) if operands.is_empty() => code.push(0x20),
             ("setc", None) if operands.is_empty() => code.push(0x80),
             ("sbc", Some(("a", dp))) => code.extend([0xa4, byte(dp)?]),
+            ("inc", None) => code.extend([0xab, byte(operands)?]),
+            ("mov", Some(("x", dp))) => code.extend([0xf8, byte(dp)?]),
+            ("mov", Some(("a", indexed))) if indexed.ends_with("+x") => {
+                let address = indexed
+                    .strip_suffix("+x")
+                    .and_then(|s| s.strip_prefix('$'))
+                    .and_then(|s| u16::from_str_radix(s, 16).ok())
+                    .ok_or_else(|| format!("invalid SPC indexed address: {indexed}"))?;
+                code.push(0xf5);
+                code.extend(address.to_le_bytes());
+            }
             ("mov", Some(("a", dp))) => code.extend([0xe4, byte(dp)?]),
             ("mov", Some((dp, "a"))) => code.extend([0xc4, byte(dp)?]),
             ("mov", Some((dp, imm))) if imm.starts_with('#') => {
