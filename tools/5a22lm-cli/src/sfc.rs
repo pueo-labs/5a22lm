@@ -287,6 +287,7 @@ pub enum BoardProfile {
     Midnight(MidnightBoard),
     PictureLetters,
     Intermission,
+    Nowhere,
     VanishingAct,
     Museum,
     Turtle,
@@ -301,6 +302,7 @@ impl BoardProfile {
                 midnight_board(rom, board)?;
                 return Ok("Midnight Signal board matches the selected profile with 32 KiB battery SRAM".into());
             }
+            Self::Nowhere => ("Super Nowhere AM", b"SUPER NOWHERE AM     ", 9, 1, 32, 25, &[0][..]),
             Self::Intermission => ("Intermission Club", b"INTERMISSION CLUB    ", 6, 1, 16, 9, &[0][..]),
             Self::Turtle => ("Super TURTLE", b"SUPER TURTLE         ", 5, 1, 16, 12, &[0][..]),
             Self::Museum => ("The Ferry Chest", b"THE FERRY CHEST      ", 3, 1, 8, 8, &[0][..]),
@@ -976,6 +978,7 @@ mod tests {
     #[test]
     fn game_boards_check_rechecksummed_substitutions_and_legacy_images() {
         for (profile, title, kind, ram_size, stride, used, starts) in [
+            (BoardProfile::Nowhere, b"SUPER NOWHERE AM     ", 9, 1, 32u16, 25u16, &[0u16][..]),
             (BoardProfile::Intermission, b"INTERMISSION CLUB    ", 6, 1, 16u16, 9u16, &[0u16][..]),
             (BoardProfile::Turtle, b"SUPER TURTLE         ", 5, 1, 16u16, 12u16, &[0u16][..]),
             (BoardProfile::Museum, b"THE FERRY CHEST      ", 3, 1, 8u16, 8u16, &[0u16][..]),

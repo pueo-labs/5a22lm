@@ -286,10 +286,11 @@ fn cmd_rom_check(args: &[String], json: bool) -> Result<(), String> {
                     return Err("choose one canonical table directory".into());
                 }
             }
-            "--midnight-live" | "--midnight-tape" | "--midnight-fast" | "--picture-letters" | "--vanishing-act" | "--museum" | "--museum-hdma" | "--turtle" | "--intermission" => {
+            "--midnight-live" | "--midnight-tape" | "--midnight-fast" | "--picture-letters" | "--vanishing-act" | "--museum" | "--museum-hdma" | "--turtle" | "--intermission" | "--nowhere" => {
                 museum_hdma = arg == "--museum-hdma";
                 let profile = match arg.as_str() {
                     "--museum" | "--museum-hdma" => sfc::BoardProfile::Museum,
+                    "--nowhere" => sfc::BoardProfile::Nowhere,
                     "--intermission" => sfc::BoardProfile::Intermission,
                     "--turtle" => sfc::BoardProfile::Turtle,
                     "--picture-letters" => sfc::BoardProfile::PictureLetters,
@@ -638,7 +639,7 @@ VERBS:
   build     --target blank [--out <file.sfc>] [--force] [--dry-run] [--json]
             Assemble the blank SlowROM LoROM and patch its checksum.
   build     --target turtle [--model-on | --fixture-model] [--out <file.sfc>]
-  rom-check <file.sfc> [--packed-tables <dir>] [--midnight-live | --midnight-fast | --midnight-tape | --picture-letters | --vanishing-act | --museum | --museum-hdma | --turtle | --intermission] [--json]
+  rom-check <file.sfc> [--packed-tables <dir>] [--midnight-live | --midnight-fast | --midnight-tape | --picture-letters | --vanishing-act | --museum | --museum-hdma | --turtle | --intermission | --nowhere] [--json]
             Check LoROM geometry, header, checksum, and the SEI/CLC/XCE reset.
             The fourth byte must be CLD.
             The stock map byte is $20 or $30. A low nibble of 0 is not enough.
