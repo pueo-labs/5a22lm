@@ -63,3 +63,23 @@ core=/usr/lib/libretro/snes9x_libretro.so
 ```
 
 The first two commands read the same eight ABI cases at D=$0600 and D=$1200. Additional native assertions check cancellation inside the backend, an oversize return, arithmetic overflow and the word immediately beyond the state block. The Notice Board replay also places two different evidence bytes at the same 16-bit address in different WRAM banks. Reading the requested bank must reproduce the ordinary verified screen. [Shared cases](../test/abi/lifecycle-v1.txt) · [65816 diagnostic](../src/bench_lifecycle.s)
+
+## Protect a fragment queued for the next scene
+
+The Fragment Card example isolates the period after a consumer has called `rt_get_fragment` but before its VBlank DMA. Once a game copies a fragment into its own queue, the game owns that copy. A kit cancellation cannot retract it. The example holds a two-byte tilemap entry for twelve service ticks to make that interval easy to replay with a controller. It uses a 64 KiB stock board without SRAM, a caller in bank $00 and a kit/backend in bank $01. Its FastROM variant calls through banks $80 and $81 and records both live program banks. [Runnable consumer](../examples/fragment_card/card.s)
+
+1. A asks the backend for the scene's tile. The backend reads the admitted prompt and writes one word. The caller takes the fragment once, then copies it into its own stable two-byte staging buffer together with the scene identifier and job epoch.
+2. B cancels the first job and enters scene two. This diagnostic deliberately cycles through 255 admissions, leaving an active job whose epoch has wrapped back to 1. The earlier ticket is still pending.
+3. Immediately before the channel-one VRAM transfer, the consumer compares both the saved scene and saved epoch with the current values. The expired ticket increments the discard count and leaves the tile blank. A asks for the current scene's tile, which uploads once and appears in gold.
+
+In this two-scene example the scene identifier changes only once. Games that reuse scene identifiers should flush the display queue on teardown or keep a generation that cannot repeat while a ticket survives. The before/after control in the source is `OMIT_SCENE_CHECK`. Both variants use the same kit and game input. Removing the scene comparison lets the stale red tile reach the screen even though the epoch comparison succeeds.
+
+```sh
+"$cli" build --target fragment-card --out build/fragment-card.sfc
+"$cli" build --target fragment-card --fastrom --out build/fragment-card-fast.sfc
+"$cli" lifecycle --core "$core" --capture build/fragment-card.png
+```
+
+In a controller replay on Snes9x and Mesen-S, the FastROM checked cartridge was `7a84021e0cb491a0705f054b73d724524afabbd1e8aebecbb07a9bb77f697fb0` and its SlowROM counterpart was `19047627698c86ef448eb3d66c58ab74eb95da833739ea946f1699754f9de1e1`. The verifier examines every rendered field from 8 through 58. At field 21, the old and current epochs both read 1 and the scene IDs differ. At field 36 the checked cart has issued zero transfers and rejected one ticket. The planted control has issued one transfer and its tile is red. At field 58 the checked cart has issued exactly one transfer and all 64 gold pixels belong to the new tile. The screenshot is the final Mesen-S field. This replay exercises controller input on either side of a deferred transfer. Input cannot be serviced during the hardware DMA itself.
+
+![Verified gold fragment tile on the SNES backdrop](screens/fragment-card.png)

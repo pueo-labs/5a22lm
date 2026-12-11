@@ -146,6 +146,7 @@ jobs:
           "$cli" notice-check --fixture-model --core "$core"
           "$cli" layout --sliced --fixture-model --core "$core"
           "$cli" mac-check --bus-split --fixture-model --core "$core"
+          "$cli" lifecycle --core "$core"
           "$cli" mac-check --row-costs --fixture-model --core "$core"
           "$cli" audit --native-names --core "$core"
           "$cli" voice-duration --listen --fixture --core "$core" --screenshot "$RUNNER_TEMP/kana-timing.png"

@@ -132,7 +132,7 @@ fn dispatch() -> Result<(), String> {
             if args.iter().any(|s| s == "--cutoffs" || s == "--fastrom") { return Err("receiver options --fastrom and --cutoffs require --model-on".into()); }
             finish("midnight-check", json, midnight::verify(&repo, &core, midnight::Language::parse(&args)?, flag_path(&args, "--capture").as_deref()))
         }
-        "lifecycle" => finish("lifecycle", json, lifecycle::check(&repo,flag_path(&args,"--core").as_deref())),
+        "lifecycle" => finish("lifecycle", json, lifecycle::check_with_capture(&repo,flag_path(&args,"--core").as_deref(),flag_path(&args,"--capture").as_deref())),
         "eval" => finish("eval", json, corpus_eval::run(&repo, &args)),
         "voice-pronounce" => finish("voice-pronounce", json, voice::pronounce(&repo, &args)),
         "voice-compose" => finish("voice-compose",json,voice::compose(&repo, &args)),
@@ -228,6 +228,7 @@ fn check_hash(
 
 fn cmd_build(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
     let target = flag_value(args, "--target").unwrap_or_else(|| "blank".to_string());
+    if target == "fragment-card" { return finish("build", json, lifecycle::build_card(repo, args)); }
     if target == "pulse-deck" { return finish("build", json, pulse::run(repo, args, false)); }
     if target == "intermission-club" { return finish("build", json, club::run(repo, args, false)); }
     if target == "good-measure" { return finish("build", json, measure::run(repo, args, false)); }
@@ -245,7 +246,7 @@ fn cmd_build(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
     if target == "terminal" { return finish("build", json, projection::build_terminal(repo, args)); }
     if target != "blank" {
         return Err(format!(
-            "unknown build target '{target}', expected blank, terminal, midnight, action-desk, comet-dispatch, good-measure, intermission-club, pulse-deck, museum, notice-board, turtle, picture, signal-voice, station-sound, voice-workshop or vanishing-act"
+            "unknown build target '{target}', expected blank, fragment-card, terminal, midnight, action-desk, comet-dispatch, good-measure, intermission-club, pulse-deck, museum, notice-board, turtle, picture, signal-voice, station-sound, voice-workshop or vanishing-act"
         ));
     }
     let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/blank.sfc"));
@@ -618,6 +619,7 @@ VERBS:
   build     --target picture --prompt <text> [--prints <training.txt>] [--ordered-features] [--turntable] [--out <file.sfc>] [--force]
   build     --target vanishing-act [--volunteer learned|attentive|distracted] [--out <file.sfc>] [--force]
   build     --target action-desk|good-measure|museum|notice-board|signal-voice|station-sound|voice-workshop [--out <file.sfc>] [--force] [--dry-run]
+  build     --target fragment-card [--fastrom] [--out <file.sfc>] [--force] [--dry-run]
   build     --target pulse-deck [--out <file.sfc>] [--force] [--dry-run]
   pulse-check --core <libretro.so> [--capture <deck.png>] [--wav <performance.wav>]
   build     --target intermission-club [--out <file.sfc>] [--force]
@@ -723,7 +725,7 @@ VERBS:
   game-maker verify --project <directory> --core <libretro.so> --out <new-directory> [--model-on | --fixture-model] [--repo-root <runtime-checkout>]
   notice-check [--model-on|--fixture-model] --core <libretro.so> [--capture <file.png|file.ppm>] [--json]
             Check the village postings, evidence, ending and original room pixels.
-  lifecycle [--core <libretro.so>] [--json]
+  lifecycle [--core <libretro.so> [--capture <new.png>]] [--json]
             Run the shared ABI fixture at two WRAM direct pages.
   eval --corpus <path> [--model <path> --model-sha256 <hex>] [--stock-context] [--tiny1m <pinned-model.bin> [--raw-stories] | --samplers] [--window full|64|112|144|256] [--sinks 0|4] [--json]
             Score the 300 frozen validation excerpts with float and integer arithmetic.
