@@ -138,6 +138,15 @@ unknown: .asciiz "NO SUCH POSTING"
     inx
     cpx #32
     bne @palette
+.ifdef PICTURE_BANKS
+    ldx #0
+@extra_colors:
+    lda extra_colors,x
+    sta a:$2122
+    inx
+    cpx #224
+    bne @extra_colors
+.endif
     lda #1
     sta a:$4300
     lda #$18
@@ -507,6 +516,9 @@ rti_stub: rti
 colors: .res 32
 room_map: .res 1024
 tiles: .res 8192
+.ifdef PICTURE_BANKS
+extra_colors: .res 224
+.endif
 .segment "HEADER"
 .byte "VILLAGE NOTICE BOARD "
 .byte $20,0,5,0,1,0,0

@@ -109,4 +109,8 @@ The host fits native patterns to the eight stage views and holds out the entire 
 | 32 patterns, 1024 bytes | 22174 | 66 |
 | 64 patterns, 2048 bytes | 22659 | 66 |
 
-The 64-pattern dictionary gained 602 correct pixels over solid inks and recovered no additional complete tile. Both independent emulators reproduced every pixel of the resulting approximation. The two scenes assign colors to different palette indices. Next compare shape tokens with separately selected palette banks, and train on more than one scene family before freezing the representation.
+The 64-pattern dictionary gained 602 correct pixels over solid inks and recovered no additional complete tile. Both independent emulators reproduced every pixel of the resulting approximation. The two scenes assign colors to different palette indices. This motivated a second experiment with palette banks.
+
+Add `--shape-palettes` to keep 16 solid patterns and fit 48 two-ink shapes from the stage. The encoder selects seven ordered color pairs from the target room; this gives it access to the intended colors, which a future text model would need to predict. The PPU applies tile flips and palette-bank selection. It uses the same 2048 pattern bytes and 1024 map bytes as the 64-pattern comparison, with 224 additional bytes of palette storage and startup transfer.
+
+On the same room, the shape-and-palette version reproduced **26230/32768** source pixels and **96/512** complete tiles. Both emulators matched the reconstructed 256 by 128 scene at every pixel. The measured improvement is 3571 pixels and 30 tiles on this room. It supports testing a caption decoder with separate shape and palette outputs. It is still a one-room reconstruction result.

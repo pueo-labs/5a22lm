@@ -597,7 +597,7 @@ VERBS:
             real controller sequences with the on-cartridge tokenizer (6 to 256 positions).
   snes9x-check --core <libretro.so> [--json]
             Cold boot the title, reject a swapped title and verify scalar kernel outputs.
-  picture-codebook [--out <preview.sfc>] [--force]   Fit native 4bpp patches and measure held-out reconstruction.
+  picture-codebook [--shape-palettes] [--out <preview.sfc>] [--core <libretro.so>] [--capture <preview.png>] [--force]   Fit native 4bpp patches and measure held-out reconstruction.
   picture-study   Compare held-out original prints against retrieval and paper controls.
   console-bench --suite dialogue|inference|picture|stage|actions|controller|saves|audio [--core <libretro.so>] [--json]
   student-refine --out <candidate.bin> [--model <parent> --model-sha256 <hash>]

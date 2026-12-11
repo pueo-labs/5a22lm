@@ -77,6 +77,85 @@ fn nearest(tile: &Tile, book: &[[Tile; 4]]) -> (u8, u16) {
         .unwrap()
 }
 
+fn ink(tile: &Tile, x: usize, y: usize) -> u8 {
+    (0..4)
+        .map(|p| ((tile[16 * (p / 2) + 2 * y + p % 2] >> (7 - x)) & 1) << p)
+        .sum()
+}
+
+fn two_inks(tile: &Tile) -> [u8; 2] {
+    let mut counts = [0u8; 16];
+    for y in 0..8 {
+        for x in 0..8 {
+            counts[ink(tile, x, y) as usize] += 1;
+        }
+    }
+    let mut order = std::array::from_fn::<_, 16, _>(|i| i as u8);
+    order.sort_by_key(|&i| (std::cmp::Reverse(counts[i as usize]), i));
+    [order[0], order[1]]
+}
+
+// Fix the mask vocabulary on stage only. The encoder may spend seven
+// additional palette banks on the target picture's own most frequent pairs.
+fn shape_book(
+    train: &[(Tile, usize)],
+    held: &[Tile],
+    solids: &[[Tile; 4]],
+) -> (Vec<[Tile; 4]>, Vec<[u8; 2]>) {
+    let mut masks = BTreeMap::new();
+    for (tile, count) in train {
+        let primary = two_inks(tile)[0];
+        let mut mask = [0u8; 32];
+        for y in 0..8 {
+            for x in 0..8 {
+                let plane = usize::from(ink(tile, x, y) != primary);
+                mask[2 * y + plane] |= 128 >> x;
+            }
+        }
+        if mask.iter().skip(1).step_by(2).all(|&b| b == 0) {
+            continue;
+        }
+        let canonical = variants(&mask).into_iter().min().unwrap();
+        *masks.entry(canonical).or_insert(0usize) += count;
+    }
+    let mut ranked: Vec<_> = masks.into_iter().collect();
+    ranked.sort_by_key(|&(tile, n)| (std::cmp::Reverse(n), tile));
+    let mut book = solids.to_vec();
+    for (mask, _) in ranked.into_iter().take(48) {
+        book.push(variants(&mask));
+    }
+    let mut pairs = BTreeMap::new();
+    for tile in held {
+        let pair = two_inks(tile);
+        // A solid tile already has an exact encoding in bank zero.
+        if (0..8).any(|y| (0..8).any(|x| ink(tile, x, y) == pair[1])) {
+            *pairs.entry(pair).or_insert(0usize) += 1;
+        }
+    }
+    let mut pairs: Vec<_> = pairs.into_iter().collect();
+    pairs.sort_by_key(|&(pair, n)| (std::cmp::Reverse(n), pair));
+    (
+        book,
+        pairs.into_iter().take(7).map(|(pair, _)| pair).collect(),
+    )
+}
+
+// Candidate patterns in original ink space keep the framebuffer oracle
+// independent of the palette RAM layout and tilemap words written to the ROM.
+fn recolor(mask: &Tile, pair: [u8; 2]) -> Tile {
+    let mut out = [0u8; 32];
+    for y in 0..8 {
+        for p in 0..4 {
+            for side in 0..2 {
+                if pair[side] & (1 << p) != 0 {
+                    out[16 * (p / 2) + 2 * y + p % 2] |= mask[2 * y + side];
+                }
+            }
+        }
+    }
+    out
+}
+
 pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     let stage = crate::stage::image(repo)?;
     let map = asset_start(&stage, b"TOKENS4SNES-STAGE\0")? + 64;
@@ -87,7 +166,9 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
             .entry(variants(&tile).into_iter().min().unwrap())
             .or_insert(0usize) += 1;
     }
-    let mut notice = crate::notice::image(repo, false)?;
+    let shapes = args.iter().any(|s| s == "--shape-palettes");
+    let mut notice =
+        crate::notice::board_image(repo, if shapes { &["PICTURE_BANKS"] } else { &[] })?;
     let map = asset_start(&notice, b"TOKENS4SNES-NOTICES\0")? + 32;
     let atlas = map + 1024;
     let held = scene(&notice, map, 512, atlas)?;
@@ -146,6 +227,49 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
         }
         book.push(next);
     }
+    let mut reference = Vec::with_capacity(held.len());
+    if shapes {
+        let (fitted, pairs) = shape_book(&samples, &held, &book[..16]);
+        book = fitted;
+        let mut choices: Vec<(u16, Tile)> = book[..16]
+            .iter()
+            .enumerate()
+            .map(|(i, v)| (i as u16, v[0]))
+            .collect();
+        for (bank, &pair) in pairs.iter().enumerate() {
+            for (slot, &color) in pair.iter().enumerate() {
+                let src = map - 32 + 2 * usize::from(color);
+                let dst = atlas + 8192 + 32 * bank + 2 * (slot + 1);
+                notice.copy_within(src..src + 2, dst);
+            }
+            for (id, poses) in book.iter().enumerate().skip(16) {
+                for (pose, tile) in poses.iter().enumerate() {
+                    let entry = id as u16 | (((bank + 1) as u16) << 10) | ((pose as u16) << 14);
+                    choices.push((entry, recolor(tile, pair)));
+                }
+            }
+        }
+        let mut wrong = 0usize;
+        let mut exact = 0;
+        for (i, target) in held.iter().enumerate() {
+            let (entry, tile) = choices
+                .iter()
+                .min_by_key(|(word, tile)| (errors(target, tile), *word))
+                .unwrap();
+            let e = errors(target, tile);
+            wrong += usize::from(e);
+            exact += usize::from(e == 0);
+            let word = (*entry & !1023) | ((*entry & 1023) + 28);
+            notice[map + 2 * i..map + 2 * i + 2].copy_from_slice(&word.to_le_bytes());
+            reference.push(*tile);
+        }
+        writeln!(report,"Separate shapes and {} target palette pairs, {} atlas bytes: {}/32768 palette indices correct; {exact}/512 exact tiles.",pairs.len(),book.len()*32,32768-wrong).unwrap();
+    } else {
+        for target in &held {
+            let (_, code) = nearest(target, &book);
+            reference.push(book[usize::from(code & 1023)][usize::from(code >> 14)]);
+        }
+    }
     let dest = &mut notice[atlas + 28 * 32..atlas + 8192];
     dest.fill(0);
     for (slot, tile) in dest.as_chunks_mut::<32>().0.iter_mut().zip(&book) {
@@ -159,9 +283,7 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
         if (frame.width, frame.height) != (256, 224) {
             return Err("unexpected tile preview size".into());
         }
-        for (i, target) in held.iter().enumerate() {
-            let (_, code) = nearest(target, &book);
-            let tile = &book[usize::from(code & 1023)][usize::from(code >> 14)];
+        for (i, tile) in reference.iter().enumerate() {
             for y in 0..8 {
                 for x in 0..8 {
                     let index = (0..4)

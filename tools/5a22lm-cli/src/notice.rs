@@ -119,7 +119,7 @@ pub(crate) fn image(repo: &Path, bad: bool) -> Result<Vec<u8>, String> {
     board_image(repo, defs)
 }
 
-fn board_image(repo: &Path, defs: &[&str]) -> Result<Vec<u8>, String> {
+pub(crate) fn board_image(repo: &Path, defs: &[&str]) -> Result<Vec<u8>, String> {
     let mut rom = rombuild::diagnostic(repo, "examples/notice_board/notice.s", defs, MARKER)?;
     let at = rom
         .windows(MARKER.len())
