@@ -26,6 +26,55 @@ fn new_directory(path: &Path) -> Result<(), String> {
     fs::create_dir(path).map_err(|e| format!("create fresh directory {}: {e}", path.display()))
 }
 
+// Publish on the same volume without replacing any existing name, including
+// an empty directory created by another process during this verification.
+#[cfg(any(target_os = "linux", target_vendor = "apple"))]
+fn rename_new_directory(staged: &Path, out: &Path) -> std::io::Result<()> {
+    use std::ffi::{CString, c_char, c_int, c_uint};
+    use std::os::unix::ffi::OsStrExt;
+    let old = CString::new(staged.as_os_str().as_bytes())?;
+    let new = CString::new(out.as_os_str().as_bytes())?;
+
+    #[cfg(target_os = "linux")]
+    let result = {
+        unsafe extern "C" {
+            fn renameat2(old_dir: c_int, old: *const c_char, new_dir: c_int, new: *const c_char, flags: c_uint) -> c_int;
+        }
+        const AT_FDCWD: c_int = -100;
+        const RENAME_NOREPLACE: c_uint = 1;
+        // Both C strings are valid throughout the call.
+        unsafe { renameat2(AT_FDCWD, old.as_ptr(), AT_FDCWD, new.as_ptr(), RENAME_NOREPLACE) }
+    };
+    #[cfg(target_vendor = "apple")]
+    let result = {
+        unsafe extern "C" {
+            fn renamex_np(old: *const c_char, new: *const c_char, flags: c_uint) -> c_int;
+        }
+        const RENAME_EXCL: c_uint = 4;
+        // Both C strings are valid throughout the call.
+        unsafe { renamex_np(old.as_ptr(), new.as_ptr(), RENAME_EXCL) }
+    };
+    if result == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
+#[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
+fn rename_new_directory(staged: &Path, out: &Path) -> std::io::Result<()> {
+    // Reserve the destination exclusively, then replace our own empty
+    // directory. A crash between the two calls leaves an empty reservation.
+    fs::create_dir(out)?;
+    fs::rename(staged, out)
+}
+
+fn publish_receipt(out: &Path, write_contents: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+    let parent = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let scratch = crate::scratch::Scratch::in_dir(parent, "maker-receipt")?;
+    let staged = scratch.path().join("bundle");
+    new_directory(&staged)?;
+    write_contents(&staged)?;
+    rename_new_directory(&staged, out)
+        .map_err(|e| format!("publish fresh receipt directory {}: {e}", out.display()))
+}
+
 fn scaffold(project: &Path) -> Result<String, String> {
     new_directory(project)?;
     for (relative, contents) in FILES {
@@ -108,12 +157,13 @@ pub(crate) fn run(args: &[String]) -> Result<String, String> {
                 receipt.push_str(&format!("Frame {frame} {name} SHA256 {}\n", sfc::sha256_hex(&bytes)));
                 images.push((name, bytes));
             }
-            new_directory(&out)?;
-            rombuild::publish_file(&out.join("notice.sfc"), &rom, false)?;
-            for (name, bytes) in images {
-                rombuild::publish_file(&out.join(name), &bytes, false)?;
-            }
-            rombuild::publish_file(&out.join("receipt.txt"), receipt.as_bytes(), false)?;
+            publish_receipt(&out, |staged| {
+                fs::write(staged.join("notice.sfc"), &rom).map_err(|e| e.to_string())?;
+                for (name, bytes) in images {
+                    fs::write(staged.join(name), bytes).map_err(|e| e.to_string())?;
+                }
+                fs::write(staged.join("receipt.txt"), receipt.as_bytes()).map_err(|e| e.to_string())
+            })?;
             Ok(receipt)
         }
         _ => Err("expected game-maker scaffold, verify or lineage".into()),
@@ -197,4 +247,60 @@ pub(crate) fn check(repo: &Path, core: &Path) -> Result<String, String> {
         "Fresh scaffold, stale caption, pad priority and one-clue return rejection, and two edited replays passed. {}",
         receipts[0]
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn concurrent_receipt_publishers_return_one_complete_winner() {
+        let temp = crate::scratch::Scratch::new("maker-race-test").unwrap();
+        let out = temp.path().join("receipt");
+        let ready = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let start = |id: u8| {
+                let ready = &ready;
+                let out = &out;
+                scope.spawn(move || publish_receipt(out, |stage| {
+                    fs::write(stage.join("notice.sfc"), [id]).map_err(|e| e.to_string())?;
+                    fs::write(stage.join("receipt.txt"), [id]).map_err(|e| e.to_string())?;
+                    ready.wait();
+                    Ok(())
+                }))
+            };
+            let first = start(1);
+            let second = start(2);
+            let results = [first.join().unwrap(), second.join().unwrap()];
+            assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+            let expected = if results[0].is_ok() { 1 } else { 2 };
+            for name in ["notice.sfc", "receipt.txt"] {
+                assert_eq!(fs::read(out.join(name)).unwrap(), [expected]);
+            }
+        });
+    }
+
+    #[test]
+    fn receipt_publication_is_retryable_and_preserves_existing_destinations() {
+        let temp = crate::scratch::Scratch::new("maker-publish-test").unwrap();
+        let out = temp.path().join("receipt");
+        assert!(publish_receipt(&out, |stage| {
+            fs::write(stage.join("notice.sfc"), b"partial").unwrap();
+            Err("disk full".into())
+        }).is_err());
+        assert!(!out.exists());
+        let publish = || publish_receipt(&out, |stage| {
+            fs::write(stage.join("receipt.txt"), b"complete").map_err(|e| e.to_string())
+        });
+        publish().unwrap();
+        assert!(publish().is_err());
+        assert_eq!(fs::read(out.join("receipt.txt")).unwrap(), b"complete");
+        let empty = temp.path().join("existing");
+        fs::create_dir(&empty).unwrap();
+        assert!(publish_receipt(&empty, |_| Ok(())).is_err());
+        let unrelated = empty.join("notes");
+        fs::write(&unrelated, b"keep").unwrap();
+        assert!(publish_receipt(&empty, |_| Ok(())).is_err());
+        assert_eq!(fs::read(unrelated).unwrap(), b"keep");
+    }
 }
