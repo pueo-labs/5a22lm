@@ -930,6 +930,14 @@ pub struct ProjectionInput {
     pub saturated: usize,
 }
 
+enum AttentionExperiment<'a> {
+    Mass(&'a mut crate::attention_mass::Study),
+    Pair(&'a mut paired_heads::Replay),
+}
+
+#[path = "paired_heads.rs"]
+pub(crate) mod paired_heads;
+
 pub struct IntTransformer {
     pub sq256: Vec<u16>,
     pub rsqrt: Vec<u16>,
@@ -1458,11 +1466,16 @@ impl IntTransformer {
     }
 
     pub(crate) fn forward_mass(&mut self, token: usize, pos: usize, study: &mut crate::attention_mass::Study) -> Vec<i16> {
-        self.forward_inner(token,pos,false,None,None,Some(study))
+        self.forward_inner(token,pos,false,None,None,Some(AttentionExperiment::Mass(study)))
     }
 
     fn forward_inner(&mut self, token: usize, pos: usize, skip_logits: bool,
-        mut inputs: Option<&mut [ProjectionInput; 2]>, mut residuals: Option<&mut Vec<i16>>, mut study: Option<&mut crate::attention_mass::Study>) -> Vec<i16> {
+        mut inputs: Option<&mut [ProjectionInput; 2]>, mut residuals: Option<&mut Vec<i16>>, experiment: Option<AttentionExperiment<'_>>) -> Vec<i16> {
+        let (mut study, mut pairing) = match experiment {
+            Some(AttentionExperiment::Mass(s)) => (Some(s), None),
+            Some(AttentionExperiment::Pair(p)) => (None, Some(p)),
+            None => (None, None),
+        };
         let stride = self.v_cache_m.len() / N_LAYERS;
         assert!(pos < stride, "position {pos} exceeds cache capacity {stride}");
         let keys = self.window.keys(pos);
@@ -1524,81 +1537,94 @@ impl IntTransformer {
             }
             let mut att_out_q11 = [0_i16; DIM];
             let before_heads = self.other_sat;
-            let mut min_ev = 255_u8;
-            for t in keys.clone() {
-                let ts = l * stride + t;
-                if self.v_cache_m[ts] != 0 && self.v_cache_e[ts] < min_ev {
-                    min_ev = self.v_cache_e[ts];
-                }
-            }
-            self.set_fixup_kind(FIX_QK);
-            let metering = self.fixup.borrow().is_some();
-            for h in 0..8 {
-                let kvh = (h >> 1) * 8;
-                let qh_off = h * 8;
-                let mut scores_q6 = Vec::with_capacity(pos + 1);
+            if let Some(probe) = pairing.as_deref_mut().filter(|p| p.paired) {
+                let (mix, clips) = probe.layer(self, l, keys.clone(), (&q_q, mq, eq));
+                att_out_q11 = mix;
+                self.other_sat += clips;
+            } else {
+                let mut min_ev = 255_u8;
                 for t in keys.clone() {
                     let ts = l * stride + t;
-                    let mkt = self.k_cache_m[ts] as i64;
-                    if mq == 0 || mkt == 0 {
-                        if metering {
-                            self.record_fixup_zeros(8);
-                        }
-                        scores_q6.push(0);
-                        continue;
+                    if self.v_cache_m[ts] != 0 && self.v_cache_e[ts] < min_ev {
+                        min_ev = self.v_cache_e[ts];
                     }
-                    if metering {
-                        let mut qs = [0_i8; 8];
-                        let mut ks = [0_i8; 8];
-                        qs.copy_from_slice(&q_q[qh_off..qh_off + 8]);
-                        let kbase = ts * 32 + kvh;
-                        ks.copy_from_slice(&self.k_cache_q[kbase..kbase + 8]);
-                        let true_fx = crate::mac::true_product_fixups(&qs, &ks);
-                        let latch_fx = crate::mac::latch_chain_fixups(&qs, &ks);
-                        self.note_fixup(8, true_fx, latch_fx, || format!("head {h} pos {t}"));
-                    }
-                    let ekt = self.k_cache_e[ts];
-                    let mut dot = 0_i64;
-                    let kbase = ts * 32 + kvh;
-                    for d in 0..8 {
-                        dot += (q_q[qh_off + d] as i64) * (self.k_cache_q[kbase + d] as i64);
-                    }
-                    scores_q6.push(qk_score_q6(
-                        dot,
-                        mq,
-                        eq,
-                        self.k_cache_m[ts],
-                        ekt,
-                        &mut self.other_sat,
-                    ));
                 }
-                let probs = self.softmax_u8(&scores_q6);
-                let alternative = study.as_deref_mut().and_then(|s| s.alternatives(&scores_q6,&self.exp_lut,&probs,l,h));
-                if min_ev < 255 {
-                    let mut acc_v = [0_i64; 8];
-                    for (index, (t, &p_u8)) in keys.clone().zip(&probs).enumerate() {
-                        let pt = alternative.as_ref().map_or(i64::from(p_u8), |wide| i64::from(wide[index]));
+                self.set_fixup_kind(FIX_QK);
+                let metering = self.fixup.borrow().is_some();
+                for h in 0..8 {
+                    let prior_clips = self.other_sat;
+                    let kvh = (h >> 1) * 8;
+                    let qh_off = h * 8;
+                    let mut scores_q6 = Vec::with_capacity(pos + 1);
+                    for t in keys.clone() {
                         let ts = l * stride + t;
-                        let pw = av_pw(pt, self.v_cache_m[ts], self.v_cache_e[ts], min_ev);
-                        if let Some(s) = study.as_deref_mut() {
-                            s.observe_term(l,pt,self.v_cache_m[ts],self.v_cache_e[ts],min_ev,pw);
-                        }
-                        if pw == 0 {
+                        let mkt = self.k_cache_m[ts] as i64;
+                        if mq == 0 || mkt == 0 {
+                            if metering {
+                                self.record_fixup_zeros(8);
+                            }
+                            scores_q6.push(0);
                             continue;
                         }
-                        let vbase = ts * 32 + kvh;
+                        if metering {
+                            let mut qs = [0_i8; 8];
+                            let mut ks = [0_i8; 8];
+                            qs.copy_from_slice(&q_q[qh_off..qh_off + 8]);
+                            let kbase = ts * 32 + kvh;
+                            ks.copy_from_slice(&self.k_cache_q[kbase..kbase + 8]);
+                            let true_fx = crate::mac::true_product_fixups(&qs, &ks);
+                            let latch_fx = crate::mac::latch_chain_fixups(&qs, &ks);
+                            self.note_fixup(8, true_fx, latch_fx, || format!("head {h} pos {t}"));
+                        }
+                        let ekt = self.k_cache_e[ts];
+                        let mut dot = 0_i64;
+                        let kbase = ts * 32 + kvh;
                         for d in 0..8 {
-                            acc_v[d] += pw * (self.v_cache_q[vbase + d] as i64);
+                            dot += (q_q[qh_off + d] as i64) * (self.k_cache_q[kbase + d] as i64);
+                        }
+                        scores_q6.push(qk_score_q6(
+                            dot,
+                            mq,
+                            eq,
+                            self.k_cache_m[ts],
+                            ekt,
+                            &mut self.other_sat,
+                        ));
+                    }
+                    let probs = self.softmax_u8(&scores_q6);
+                    let alternative = study.as_deref_mut().and_then(|s| s.alternatives(&scores_q6,&self.exp_lut,&probs,l,h));
+                    if min_ev < 255 {
+                        let mut acc_v = [0_i64; 8];
+                        for (index, (t, &p_u8)) in keys.clone().zip(&probs).enumerate() {
+                            let pt = alternative.as_ref().map_or(i64::from(p_u8), |wide| i64::from(wide[index]));
+                            let ts = l * stride + t;
+                            let pw = av_pw(pt, self.v_cache_m[ts], self.v_cache_e[ts], min_ev);
+                            if let Some(s) = study.as_deref_mut() {
+                                s.observe_term(l,pt,self.v_cache_m[ts],self.v_cache_e[ts],min_ev,pw);
+                            }
+                            if pw == 0 {
+                                continue;
+                            }
+                            let vbase = ts * 32 + kvh;
+                            for d in 0..8 {
+                                acc_v[d] += pw * (self.v_cache_q[vbase + d] as i64);
+                            }
+                        }
+                        let extra_bits = if let Some(s) = study.as_deref_mut() {
+                            s.observe_acc(&acc_v);
+                            s.fraction_bits()
+                        } else { 0 };
+                        let sh_v = i32::from(min_ev) - Q_RES + extra_bits;
+                        for d in 0..8 {
+                            att_out_q11[qh_off + d] =
+                                clamp_i16(rshift_round_signed(acc_v[d], sh_v), &mut self.other_sat);
                         }
                     }
-                    let extra_bits = if let Some(s) = study.as_deref_mut() {
-                        s.observe_acc(&acc_v);
-                        s.fraction_bits()
-                    } else { 0 };
-                    let sh_v = i32::from(min_ev) - Q_RES + extra_bits;
-                    for d in 0..8 {
-                        att_out_q11[qh_off + d] =
-                            clamp_i16(rshift_round_signed(acc_v[d], sh_v), &mut self.other_sat);
+                    if let Some(probe) = pairing.as_deref_mut() {
+                        probe.heads.push(paired_heads::Record {
+                            scores: scores_q6, probs, lanes: att_out_q11[qh_off..qh_off+8].try_into().unwrap(),
+                            clips: self.other_sat - prior_clips,
+                        });
                     }
                 }
             }

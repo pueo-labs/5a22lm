@@ -127,6 +127,7 @@ fn dispatch() -> Result<(), String> {
         "qwen-fit" => finish("qwen-fit", json, flag_path(&args, "--input").ok_or_else(|| "missing --input directory".to_string()).and_then(|dir| qwen_fit::study(&dir))),
         "rope-study" => finish("rope-study", json, mathbench::rope_study()),
         "index-read" => finish("index-read", json, emu::index_read(&repo)),
+        "paired-heads" => finish("paired-heads", json, ref_model::paired_heads::run(&repo, &args)),
         "attention-replay" => finish("attention-replay", json, attnbench::checkpoint(&repo, &args)),
         "sequence" => finish("sequence", json, projection::sequence(&repo, &args)),
         "first-token" => finish("first-token", json, projection::first_token(&repo, &args)),
@@ -286,7 +287,9 @@ fn cmd_rom_check(args: &[String], json: bool) -> Result<(), String> {
         notes.push(evidence);
     }
     if museum_hdma {
+        notes.retain(|note| !note.starts_with("HDMA tables are not checked"));
         notes.push(museum_hdma::verify(&bytes)?);
+        notes.push("Other HDMA channels and runtime reconfiguration remain unchecked.".into());
     }
     let mut detail = format_report(&report, path);
     for note in notes {
@@ -675,6 +678,7 @@ VERBS:
             Check the exact three-product rotation on the converter Q14 tables.
   index-read [--json]
             Compare same-page and crossing indexed WRAM reads in two emulators.
+  paired-heads [--json]  Compare serial and paired stock attention on the host.
   attention-replay [--cutoffs both|probability|gap|neither] [--model <path>] [--tokenizer <path>] [--emu] [--json]
             Compare eight heads over resident checkpoint records at 1, 50 and 255.
   first-token [--model <path>] [--tokenizer <path>] [--tools-only] [--emu] [--json]
