@@ -550,6 +550,29 @@ production cartridge keeps nearest-byte rounding. Both alternatives are
 host experiments. Cartridge timing, held-out retention, and the effect on
 individual value-mix channels remain open under #46.
 
+#### Held-out effect of probability rounding
+
+Run `mass-study --corpus test/corpus/tinystories-validation.txt` with the
+[shared validation fixture](https://github.com/pueo-labs/ricohlm/blob/main/test/corpus/tinystories-validation.txt)
+at the supplied path and the pinned stock inputs. The loader verifies fixture
+SHA256 `8be04e94de0435810c751e86ab8fe9e1566144da600446a3383316bfb57796ab`.
+Of the 300 excerpts, 296 fit in full. Each arithmetic mode received the
+same 65,241 teacher-forced targets covering 139,756 UTF-8 bytes, with a
+fresh cache and BOS for each excerpt and no EOS target.
+
+| Host integer mode | Bits per byte | Float top-one matches | Excerpts beating stock loss | Peak absolute AV sum |
+| --- | ---: | ---: | ---: | ---: |
+| Nearest byte, shipped | 0.82118727 | 62,290 | Reference | 32,004 |
+| Exact-mass byte | 0.82060785 | 62,282 | 158 of 296 | 32,258 |
+| Wider probability | 0.82041529 | 62,498 | 164 of 296 | 8,247,976 |
+
+The wider mode reduced average loss by 0.000772 bits per byte and matched
+208 additional float decisions. Its observed peak fits the wider bound
+above. Exact-mass rounding improved average loss slightly while losing
+eight float agreements. Neither experiment measures recall of a game clue,
+dialogue quality or the 5A22 cost of the wider sum. Stock cartridges retain
+nearest-byte rounding pending those comparisons.
+
 The cartridge computes the softmax numerator as
 `(w << 8) - w + floor(Z/2)` in two words. For at most 256 keys,
 `w <= 65535`, `Z <= 16776960`, and the numerator is at most
