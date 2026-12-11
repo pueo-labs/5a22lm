@@ -302,18 +302,30 @@ For a proposed row schedule, use `tile-spans --setup 48 --cell 16 --dirty 1,2,6,
 
 ### Playable scene captures
 
-The README shows the actual emulator framebuffer at frame 48 of each authored route. Both were recorded from the Mesen-S libretro core with SHA256 `019a4ff2cd8d8c5284dc707934f6663d04ca674030ab0e54ae4adab8526739d7`. The CLI removes overscan and writes lossless native-size RGB. The images contain the cartridge's original generated tiles, font and captions. They need no model or external artwork.
+The first README gallery shows frame 48 of each authored route on Mesen-S (core SHA256 `019a4ff2cd8d8c5284dc707934f6663d04ca674030ab0e54ae4adab8526739d7`). The second gallery shows the opening Picture Letters print and frame 162 of the stage rehearsal in Snes9x. The CLI removes overscan and writes native 256 by 224 RGB. Different cores expand the five-bit colors differently. Use the specified core for exact PNG comparison. All five captures use the project's own art and need no external model.
+
+| Screenshot | Cartridge SHA256 |
+| --- | --- |
+| English watch | `ba2404d9d7e5eed7bc9ddd82873316e2456018b1f0c6f2922a678b734e7308d6` |
+| Japanese watch | `12ebe64b3c10c0f2d6b643469306ce704767ebf77739cae5f1685ed84761caa8` |
+| Village notices | `cecbaa730f00da08d15baeab0be9e085ff4c6c743ec0a40ab81a5d5f49a0fe50` |
+| Sailboat at dusk | `b501d6b1b81409be85cf0a5a21f10ad7706cb7d545165c60ae99a05796628f64` |
+| Curtain call | `60fbf457c52a8a78b7a48ec604d9791d3299bdcae9915e84ea6c41d66f0f770c` |
 
 ```sh
 cli=tools/5a22lm-cli/target/release/5a22lm-cli
 core=/usr/lib/libretro/mesen-s_libretro.so
-"$cli" midnight-check --core "$core" --capture build/cape-orion-frame.png
-"$cli" notice-check --core "$core" --capture build/notice-frame.png
-cmp docs/screens/cape-orion.png build/cape-orion-frame.png
-cmp docs/screens/notices.png build/notice-frame.png
+snes9x=/usr/lib/libretro/snes9x_libretro.so
+shots=$(mktemp -d)
+"$cli" midnight-check --core "$core" --capture "$shots/cape-orion.png"
+"$cli" midnight-check --language ja --core "$core" --capture "$shots/cape-orion-ja.png"
+"$cli" notice-check --core "$core" --capture "$shots/notices.png"
+"$cli" console-bench --suite picture --prompt "a little sailboat at dusk" --core "$snes9x" --capture "$shots/picture-letters.png"
+"$cli" console-bench --suite stage --core "$snes9x" --capture "$shots/vanishing-act.png"
+for frame in "$shots"/*.png; do cmp "$frame" "docs/screens/${frame##*/}" || exit 1; done
 ```
 
-For the English Cape Orion capture recorded when the gulls were introduced the ROM SHA256 is `1bce820e41615c9f79e340df623b66b65eacf3473fa0313c5a5d1f930781c251`. The notice cartridge digest and transfer measurements are above. The capture destination must be new. Use the same core for byte-identical RGB; replay logic tolerates native five-bit color expansion differences between cores.
+The four boot and pad diagnostics are generated with `A22LM_SHOT_DIR="$shots" "$cli" emu`. Their checked-in PNGs are compressed differently and match the new captures pixel for pixel. The [terminal inspector](#terminal-cache-inspector) uses the real model and a separate cancel-and-edit replay.
 
 The full FastROM two-prompt controller replay (`sequence --live-pad --count 256 --mapping fast`) completed on both cores with one ROM, SHA256 `dca4fecc994dc1743694ade73979437804b1da78069874720e40ca5cf79a364d`. AS encoded as 1,410,447,437 and first displayed “ar” by frame 2075 after Start at 110. QQ encoded as 1,410,473,473 and first displayed “u” by frame 2049 after Start at 80. Both cores matched the full scrolled framebuffer, 253 generated IDs and all 87040 final KV bytes for each prompt. The cancel-and-replace AQ route above has its own cartridge digest.
 
@@ -352,7 +364,7 @@ Before flashing a local build, run `rom-check build/midnight-live.sfc --midnight
 
 ### Midnight Signal on FastROM
 
-Use `build --target midnight --model-on --fastrom` for a local FastROM board and `rom-check build/midnight-live-fast.sfc --midnight-fast` to verify its declaration. The SlowROM build remains the default. Both use 512 KiB ROM and 32 KiB battery SRAM. Reset enables MEMSEL before jumping to the upper-bank copy of the scene. The model uses the FastROM instruction and weight mappings. A physical FastROM board needs ROM rated for 120 ns access or faster. [SNES memory access timing](https://github.com/RigleGit/snes-specs/blob/main/snesmemory.md)
+Use `build --target midnight --model-on --fastrom` for a local FastROM board and `rom-check build/midnight-live-fast.sfc --midnight-fast` to verify its declaration. The SlowROM build remains the default. Both use 512 KiB ROM and 32 KiB battery SRAM. Reset enables MEMSEL before jumping to the upper-bank copy of the scene. For the stock linker profile, preflight requires the last direct reset transfer to land at $8000 through $FFFF in banks $80 through $FF, with MEMSEL already enabled. A later enable after a returned call cannot qualify that earlier fetch. Assets or code using board-specific lower-half mirrors would need their own mapping evidence. [LoROM memory map](https://snes.nesdev.org/wiki/Memory_map) The model uses the FastROM instruction and weight mappings. A physical FastROM board needs ROM rated for 120 ns access or faster. [SNES memory access timing](https://github.com/RigleGit/snes-specs/blob/main/snesmemory.md)
 
 Mesen-S and Snes9x each ran the FastROM image `57a12a901f0b4d302436b7a47c1d0bb51d0b90620519c0eaf408ea1009a0be9c`. Both produced the same eight token IDs and T1/T2 CRC `F8AC` at frame 5005. With X first pressed at frame 55, the FastROM wait was 4950 frames versus 5948 for SlowROM, a 16.8 percent reduction. All four filing routes, the battery reboots, beam, audio and cancellation checks passed on both cores. Repeat with `midnight-check --model-on --fastrom --core <libretro.so>`.
 
@@ -382,7 +394,7 @@ Add `--language ja` to the Midnight Signal build and replay commands. The title,
 
 Both Mesen-S and Snes9x replayed the routes. The eight-token T1/T2 CRC is `F8AC` for both live images. The SlowROM line finishes at frame 6009 and the FastROM line at 5011. The replay checks kana shapes in the framebuffer, clue and ending in WRAM, and equality of all 32 KiB of battery data for each filing across receiver modes and languages. The physical-console run remains a separate follow-up.
 
-[Japanese watch log at frame 48](screens/cape-orion-ja.png) was refreshed on Mesen-S using the tape image with the animated gulls, SHA-256 `dcd122dcf455cbcb370e689d8e5553fc390684520220eae961d3a57827039096`. Reproduce with `midnight-check --language ja --core /usr/lib/libretro/mesen-s_libretro.so --capture build/cape-orion-ja.png`.
+[Japanese watch log at frame 48](screens/cape-orion-ja.png) matches the current tape image in the [capture table](#playable-scene-captures) on Mesen-S. Reproduce with `midnight-check --language ja --core /usr/lib/libretro/mesen-s_libretro.so --capture build/cape-orion-ja.png`.
 
 ### Interrupting the logbook writer
 

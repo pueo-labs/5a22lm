@@ -92,8 +92,14 @@ jobs:
             tools/5a22lm-cli/target/release/5a22lm-cli console-bench --suite picture --prompt "$prompt" --core "$HOME/.local/libretro/snes9x_libretro.so"
           done
 
-      - name: Replay the stage rehearsal and verify the native bell
-        run: tools/5a22lm-cli/target/release/5a22lm-cli console-bench --suite stage --core "$HOME/.local/libretro/snes9x_libretro.so"
+      - name: Check the published picture and curtain call against native frames
+        run: |
+          cli=tools/5a22lm-cli/target/release/5a22lm-cli
+          core="$HOME/.local/libretro/snes9x_libretro.so"
+          "$cli" console-bench --suite picture --prompt "a little sailboat at dusk" --core "$core" --capture "$RUNNER_TEMP/picture-letters.png"
+          "$cli" console-bench --suite stage --core "$core" --capture "$RUNNER_TEMP/vanishing-act.png"
+          cmp "$RUNNER_TEMP/picture-letters.png" docs/screens/picture-letters.png
+          cmp "$RUNNER_TEMP/vanishing-act.png" docs/screens/vanishing-act.png
 
       - name: Verify the native tile and palette dictionary on an unseen room
         run: tools/5a22lm-cli/target/release/5a22lm-cli picture-codebook --shape-palettes --core "$HOME/.local/libretro/snes9x_libretro.so"

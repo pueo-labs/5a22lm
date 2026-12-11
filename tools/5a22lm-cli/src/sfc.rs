@@ -214,8 +214,8 @@ pub fn inspect(rom: &[u8]) -> Result<SfcReport, String> {
 /// counts when the previous instruction is `LDA #` with bit 0 set. The
 /// accumulator is not tracked through any other instruction. The last
 /// straight-line write to `$420D` is the one that counts. `STZ`, a
-/// read-modify-write, or a long store clears it. `JML` and `JSL` count only
-/// as opcodes, and only into bank `$80-$FF`. A `JML` ends the path. So do
+/// read-modify-write, or a long store to a system-bank mirror clears it. `JML` and `JSL` count only
+/// as opcodes, after enabling MEMSEL, into the stock linker window `$80-$FF:8000-FFFF`. A `JML` ends the path. So do
 /// `JMP`, `BRA`, `BRL`, a conditional branch, `RTS`, `RTL`, `BRK`, `COP`,
 /// `STP`, and an indirect jump. The flags are not tracked, and the target
 /// is not followed. A `JSL` returns, so the walk continues. An RTI opcode
@@ -281,7 +281,22 @@ fn check_fastrom_claim(rom: &[u8], fastrom: bool) -> Result<(), String> {
     let reset = u16::from_le_bytes([rom[0x7FFC], rom[0x7FFD]]);
     let start = (reset - 0x8000) as usize;
     let end = (start + RESET_WINDOW).min(rom.len());
-    let (memsel, high) = fastrom_path(&rom[start..end]);
+    let (memsel, transfer) = fastrom_path(&rom[start..end]);
+    if let Some((bank, address, enabled)) = transfer
+        && bank >= 0x80
+    {
+        if address < 0x8000 {
+            return Err(format!(
+                "FastROM reset transfer to ${bank:02X}:${address:04X} is outside the stock linker's upper LoROM window; use ${bank:02X}:8000-FFFF"
+            ));
+        }
+        if memsel && !enabled {
+            return Err(format!(
+                "FastROM reset transfer to ${bank:02X}:${address:04X} precedes MEMSEL enable at $420D"
+            ));
+        }
+    }
+    let high = transfer.is_some_and(|(bank, _, _)| bank >= 0x80);
     if memsel && high {
         return Ok(());
     }
@@ -304,14 +319,14 @@ fn check_fastrom_claim(rom: &[u8], fastrom: bool) -> Result<(), String> {
 /// returns, so the walk continues and the later bank byte wins.
 /// `STA $420D` is opcode `$8D` only, and only when the previous instruction
 /// was `LDA #` with bit 0 set. A later `STZ`, read-modify-write, indexed
-/// store, or bank-0 long store clears that claim. The accumulator is not
+/// store, or long store to a system-bank mirror clears that claim. The accumulator is not
 /// tracked further.
-fn fastrom_path(path: &[u8]) -> (bool, bool) {
+fn fastrom_path(path: &[u8]) -> (bool, Option<(u8, u16, bool)>) {
     let mut i = 0;
     let mut m16 = false;
     let mut x16 = false;
     let mut memsel = false;
-    let mut high = false;
+    let mut transfer = None;
     let mut loaded_bit0 = false;
     while i < path.len() {
         let op = path[i];
@@ -331,16 +346,16 @@ fn fastrom_path(path: &[u8]) -> (bool, bool) {
             0
         };
         // STZ, read-modify-write, and indexed absolute stores clear the bit.
-        // A bank-0 long store does too. writes_abs is true for STA absolute,
+        // A long store to a system-bank mirror does too. writes_abs is true for STA absolute,
         // which is handled first so a known immediate is not cleared here.
         let clears = abs == 0x420D
-            && (writes_abs(op) || (matches!(op, 0x8F | 0x9F) && path[i + 3] == 0));
+            && (writes_abs(op) || (matches!(op, 0x8F | 0x9F) && path[i + 3] & 0x40 == 0));
         if op == 0x8D && abs == 0x420D {
             memsel = loaded_bit0;
         } else if clears {
             memsel = false;
         } else if matches!(op, 0x22 | 0x5C) {
-            high = path[i + 3] >= 0x80;
+            transfer = Some((path[i + 3], abs, memsel));
         }
         // The low byte of A is what a 16-bit store writes to $420D first.
         loaded_bit0 = op == 0xA9 && (path[i + 1] & 1) == 1;
@@ -352,7 +367,7 @@ fn fastrom_path(path: &[u8]) -> (bool, bool) {
             break;
         }
     }
-    (memsel, high)
+    (memsel, transfer)
 }
 
 /// Opcodes after which the next byte in the window may not be fetched.
@@ -1145,6 +1160,21 @@ mod tests {
                 assert_eq!(notes.len(), 3);
             }
         }
+    }
+
+    #[test]
+    fn fastrom_requires_a_rom_window_and_memsel_at_transfer() {
+        for op in [0x22, 0x5c] {
+            for (bank, hi, lo) in [(0x80, 0x01, 0xff), (0xbf, 0x42, 0x0d), (0xf0, 0x00, 0x00)] {
+                let rom = rom_with_fastrom_plant(&[0xa9, 1, 0x8d, 0x0d, 0x42, op, lo, hi, bank, 0x40]);
+                let err = preflight(&rom).unwrap_err();
+                assert!(err.contains(&format!("${bank:02X}:${hi:02X}{lo:02X}")), "{err}");
+            }
+        }
+        let late = rom_with_fastrom_plant(&[0x22, 0, 0x80, 0x80, 0xa9, 1, 0x8d, 0x0d, 0x42, 0x40]);
+        assert!(preflight(&late).unwrap_err().contains("precedes MEMSEL"));
+        let mirrored = rom_with_fastrom_plant(&[0xa9, 1, 0x8d, 0x0d, 0x42, 0xa9, 0, 0x8f, 0x0d, 0x42, 0xbf, 0x5c, 0, 0x80, 0x80, 0x40]);
+        assert!(preflight(&mirrored).unwrap_err().contains("no STA"));
     }
 
     #[test]

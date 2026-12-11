@@ -16,6 +16,12 @@ Compare dialogue, legal actions, inference, saves, controller behavior and audio
 
 **The Vanishing Act** uses a 32-byte decision policy. Distract a volunteer, swap three stage props while their eyes are elsewhere and take a bow. [Build and play the stage rehearsal](docs/model-lab.md#the-vanishing-act)
 
+| Picture Letters, "a little sailboat at dusk" | The Vanishing Act, curtain call |
+| --- | --- |
+| ![Four-ink blue sailboat print with the Start Edit prompt](docs/screens/picture-letters.png) | ![Volunteer at center stage after three reveals, with Select Encore in the footer](docs/screens/vanishing-act.png) |
+
+Both frames come from stock 32 KiB cartridges. CI replays them in Snes9x and compares the screenshots byte for byte. [Capture recipes and ROM hashes](docs/verification.md#playable-scene-captures)
+
 ## Build your first cartridge
 
 From the repository root, use stable Rust with Cargo and the cc65 V2.19 assemblers `ca65` and `ld65` on your path. The authored night watch builds offline once the toolchain and Rust crate sources are available.
