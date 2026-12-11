@@ -59,8 +59,8 @@ Priority: P0 is shared infrastructure, P1 starts first, P5 starts last. "Ready" 
 | --- | --- | --- | --- | --- | --- |
 | [#39](https://github.com/pueo-labs/tokens4snes/issues/39) | Model maker | Rust `model` verbs (recipe, fit, data, train, quant, eval, pack, verify), multithreaded CPU trainer with QAT and distillation | P0 | none | Ready. The existing stock-shape trainer (`student-warmup`, `student-train`, `student-refine`) is the starting point. |
 | [#71](https://github.com/pueo-labs/tokens4snes/issues/71) | GPU training | Burn and CubeCL backends as optional cargo features; the Windows RTX 4090 runbook | P0 | #39 trainer for the runbook commands | Ready for the feature scaffolding and CI compile checks. Runbook commands blocked on #39. |
-| none yet | Kernel receipts (H1, H2) | Measured cost of a T0-exact ternary group-of-3 row kernel, a static-scale attention head and a recurrent channel update | P0 | none | Ready. Go or no-go for every ternary model on the console. No issue exists yet; open one before starting. |
-| none yet | Sealed eval sets | The owner's 22 picture prompts as `test/painter`, generated caption strata, 60 paired-fact families, a recall probe, a recent-concepts list | P0 | none | Ready. No issue exists yet; open one before starting. |
+| [#87](https://github.com/pueo-labs/tokens4snes/issues/87) | Kernel receipts (H1, H2) | Measured cost of a T0-exact ternary group-of-3 row kernel, a static-scale attention head and a recurrent channel update | P0 | none | Ready. Go or no-go for every ternary model on the console. |
+| [#88](https://github.com/pueo-labs/tokens4snes/issues/88) | Sealed eval sets | The owner's 22 picture prompts as `test/painter`, generated caption strata, 60 paired-fact families, a recall probe, a recent-concepts list | P0 | none | Ready. The 22-prompt set is not in `test/` yet; the owner supplies it. |
 | [#73](https://github.com/pueo-labs/tokens4snes/issues/73) | Fast picture planner | Caption to complete scene plan in one pass, for the composer | P1 | composer (PR #84), #39, sealed caption sets; kernel receipts for the cartridge build | Ready on the host: data pipeline, baseline, sealed sets. Cartridge build blocked on PR #84 and the kernel receipts. |
 | [#75](https://github.com/pueo-labs/tokens4snes/issues/75) | Picture critic | Score a scene against its caption, name the worst problem | P1 | #73 plan format; composer (PR #84) | Ready for the exact checklist critic (no training). Learned critic blocked on #73. |
 | [#77](https://github.com/pueo-labs/tokens4snes/issues/77) | Speech front end | Words to phones, stress and timing for the SPC700 voice | P2 | none | Ready: lexicon coverage test (speech H5) and the Japanese timing refit without JSUT. |
@@ -75,7 +75,7 @@ Related issues: rights manifest and release gate #49, save slots #82, picture ca
 
 ## Recommended order
 
-1. **Shared infrastructure, in parallel.** Kernel receipts H1 and H2, the sealed eval sets, the #39 trainer and verbs, and the #71 GPU features. The receipts are the cheapest information in the whole plan and every ternary model depends on them. If the ternary kernel measures above about 80 clocks per weight, the ternary track stops (spec section 8).
+1. **Shared infrastructure, in parallel.** Kernel receipts H1 and H2 (#87), the sealed eval sets (#88), the #39 trainer and verbs, and the #71 GPU features. The receipts are the cheapest information in the whole plan and every ternary model depends on them. If the ternary kernel measures above about 80 clocks per weight, the ternary track stops (spec section 8).
 2. **#73 fast picture planner first.** Reasons:
    - The cartridge composer in PR #84 reads one of eight fixed captions with a keyword planner. It needs this planner to accept typed captions.
    - It is not autoregressive, so it needs no language-model speed breakthrough. Estimated 0.4 to 1.5 s per pass (estimate, no parity tier).
@@ -133,6 +133,7 @@ Weights and ROMs are never committed. Name them by SHA-256 and hand them over th
 - Data preference: project-made, then CC0 or public domain, then CC BY. No NC, ND, SA or GPL material in the ROM.
 - Teachers: Apache-2.0 only (Olmo 3, Qwen3.5 small). No Llama, Gemma or paid APIs.
 - Commercial game screenshots are local reference only.
+- Quick Draw strokes approved as a drawing prior (CC BY, attribution, #49 manifest), for the shape-program writer (#74) and as concept frequency for the planner (#73).
 - Japanese (#80):
   - Drop JSUT entirely and refit the Japanese timing table from permitted sources.
   - No owner-made Japanese recordings. Japanese speech uses permitted sources only: the Kokoro Speech Dataset (public domain) as the main voice, Common Voice JA (CC0) for coverage, and the ITA corpus (Unlicense) for prompt text.
@@ -141,7 +142,6 @@ Weights and ROMs are never committed. Name them by SHA-256 and hand them over th
 
 ## Open owner decisions
 
-- **Quick Draw stroke data** (#73, #74): frequency only, as now, or also stroke data as a prior for the shape-program writer?
 - **Teacher runtime** (#39): a Rust inference crate such as candle, or teacher data generated outside the repository and imported with a manifest?
 - **Dataset hosting** (#39, #71): where to publish synthetic datasets and searched recipes, so a laptop user can train without the search.
 - **Optional, not needed for the plan:** paid human raters for studies (volunteers are the default), and native-speaker review of Japanese output (#80).
