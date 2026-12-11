@@ -6,7 +6,7 @@ fn level(nibble: i32, shift: u8) -> i32 {
     ((nibble << shift) >> 1) * 2
 }
 
-fn block(samples: &[i16]) -> ([u8; 9], u64) {
+pub(crate) fn block(samples: &[i16]) -> ([u8; 9], u64) {
     let mut best = ([0; 9], u64::MAX);
     for shift in 0..=12 {
         let mut bytes = [0; 9];
@@ -265,4 +265,5 @@ mod tests {
 #[path = "voice_units.rs"]
 mod units;
 pub(crate) use units::text::{build_text, pronounce};
+pub(crate) use units::timing;
 pub(crate) use units::{build, compose};

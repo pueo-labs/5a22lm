@@ -6,8 +6,11 @@ use super::{
 };
 use crate::scene_tiles;
 
-fn bank() -> Result<Vec<u8>, String> {
-    let mut data = sound::assemble(include_str!("../../../src/audio/voice_text.spcasm"))?;
+pub(super) fn bank() -> Result<Vec<u8>, String> {
+    let mut data = sound::assemble(concat!(
+        include_str!("../../../src/audio/voice_init.spcasm"),
+        include_str!("../../../src/audio/voice_text.spcasm")
+    ))?;
     if data.len() > DIRECTORY {
         return Err("voice workshop driver crosses DSP directory".into());
     }

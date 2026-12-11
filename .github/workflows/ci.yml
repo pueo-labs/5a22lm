@@ -103,6 +103,13 @@ jobs:
           "$cli" museum-check --core "$core" --capture "$RUNNER_TEMP/ferry-chest.png" --turn-capture "$RUNNER_TEMP/ferry-turntable.png"
           "$cli" console-bench --suite comet --core "$core" --capture "$RUNNER_TEMP/comet-dispatch.png"
           cmp "$RUNNER_TEMP/comet-dispatch.png" docs/screens/comet-dispatch.png
+          "$cli" console-bench --suite measure --core "$core" --capture "$RUNNER_TEMP/measure-studio.png" --yard-capture "$RUNNER_TEMP/measure-yard.png" --rest-capture "$RUNNER_TEMP/measure-rest.png" --wav "$RUNNER_TEMP/measure-session.wav"
+          cmp "$RUNNER_TEMP/measure-studio.png" docs/screens/measure-studio.png
+          cmp "$RUNNER_TEMP/measure-yard.png" docs/screens/measure-yard.png
+          cmp "$RUNNER_TEMP/measure-rest.png" docs/screens/measure-rest.png
+          cmp "$RUNNER_TEMP/measure-session.wav" docs/audio/measure-session.wav
+          "$cli" voice-duration --listen --fixture --core "$core" --screenshot "$RUNNER_TEMP/kana-timing.png"
+          cmp "$RUNNER_TEMP/kana-timing.png" docs/screens/kana-timing.png
           "$cli" console-bench --suite comet --fixture-model --core "$core"
           "$cli" museum-check --fixture-model --core "$core"
           cmp "$RUNNER_TEMP/ferry-chest.png" docs/screens/ferry-chest.png

@@ -5,6 +5,11 @@ use std::collections::BTreeMap;
 pub(super) const MARKER: &[u8] = b"VOICE-ART\0";
 const W: usize = 256;
 const H: usize = 224;
+pub(super) const KANA: [[u8; 8]; 3] = [
+    [0x10, 0x7c, 0x10, 0x3e, 0x55, 0x69, 0x32, 0x0c],
+    [0x10, 0x10, 0x7e, 0x08, 0x0c, 0x20, 0x20, 0x1c],
+    [0x08, 0x7e, 0x08, 0x3c, 0x08, 0x38, 0x4e, 0x30],
+];
 const FACE: [&str; 24] = [
     "        hhhhhhhh        ",
     "      hhgggggggghh      ",
@@ -80,6 +85,14 @@ pub(super) fn art() -> (Vec<u8>, usize) {
 }
 
 pub(super) fn art_for(workshop: bool) -> (Vec<u8>, usize) {
+    art_mode(workshop, false)
+}
+
+pub(super) fn listening_art() -> (Vec<u8>, usize) {
+    art_mode(true, true)
+}
+
+fn art_mode(workshop: bool, japanese: bool) -> (Vec<u8>, usize) {
     let mut canvas = vec![0; W * H];
     for y in 40..168usize {
         for x in 40..216usize {
@@ -116,7 +129,11 @@ pub(super) fn art_for(workshop: bool) -> (Vec<u8>, usize) {
     }
     label(&mut canvas, 23, "CAPE ORION", 5);
     label(&mut canvas, 155, "FIELD RECORDER", 5);
-    if workshop {
+    if japanese {
+        label(&mut canvas, 3, "JAPANESE TIMING", 5);
+        label(&mut canvas, 168, "LEFT RIGHT  SELECT    B STOP", 5);
+        label(&mut canvas, 211, "A PHONE ONLY     X PHRASE EDGE", 5);
+    } else if workshop {
         label(&mut canvas, 3, "VOICE WORKSHOP", 5);
         label(&mut canvas, 176, "PAD LETTER   A ADD   Y ERASE", 5);
         label(&mut canvas, 208, "X SPEAK   B STOP   START CLEAR", 5);
@@ -151,6 +168,17 @@ pub(super) fn art_for(workshop: bool) -> (Vec<u8>, usize) {
     if workshop {
         // Dedicated glyphs use the portrait's light ink (palette entry 5).
         for glyph in scene_tiles::lettering() {
+            patterns.extend(glyph);
+            patterns.extend(glyph);
+        }
+    }
+    if japanese {
+        // Original eight-pixel hiragana glyphs for a, sa and ma.
+        for rows in KANA {
+            let mut glyph = [0u8; 16];
+            for (i, row) in rows.into_iter().enumerate() {
+                glyph[2 * i] = row;
+            }
             patterns.extend(glyph);
             patterns.extend(glyph);
         }

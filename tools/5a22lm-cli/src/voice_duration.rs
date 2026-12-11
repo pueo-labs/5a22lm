@@ -17,10 +17,13 @@ fn median(hist: &Counts) -> Option<u8> {
         .map(|i| i as u8)
 }
 
+#[path = "voice_listen.rs"]
+mod listen;
+
 fn visit(
     dir: &Path,
     train: bool,
-    mut phone: impl FnMut(&str, bool, u32) -> Result<(), String>,
+    mut phone: impl FnMut(&str, &str, u32) -> Result<(), String>,
 ) -> Result<(), String> {
     for id in 1..=5000 {
         if train == (id % 5 == 0) {
@@ -56,7 +59,7 @@ fn visit(
                 return Err("invalid phone symbol".into());
             }
             if !matches!(name, "sil" | "pau") {
-                phone(name, matches!(next, "sil" | "pau"), end - start)?;
+                phone(name, next, end - start)?;
             }
         }
     }
@@ -64,11 +67,15 @@ fn visit(
 }
 
 pub(crate) fn study(repo: &Path, args: &[String]) -> Result<String, String> {
+    if args.iter().any(|s| s == "--listen") {
+        return listen::run(repo, args);
+    }
     let dir = flag_path(args, "--labels")
         .ok_or("voice-duration needs --labels <JSUT BASIC5000 lab directory>")?;
     let mut all = [0; 256];
     let mut classes: BTreeMap<String, [Counts; 2]> = BTreeMap::new();
-    visit(&dir, true, |name, end, duration| {
+    visit(&dir, true, |name, next, duration| {
+        let end = matches!(next, "sil" | "pau");
         let ticks =
             ((u64::from(duration) + u64::from(TICK) / 2) / u64::from(TICK)).clamp(1, 255) as usize;
         all[ticks] += 1;
@@ -95,7 +102,8 @@ pub(crate) fn study(repo: &Path, args: &[String]) -> Result<String, String> {
     let mut n = 0u32;
     let mut unknown = 0u32;
     let mut probe = Vec::new();
-    visit(&dir, false, |name, end, duration| {
+    visit(&dir, false, |name, next, duration| {
+        let end = matches!(next, "sil" | "pau");
         let id = ids.get(name).copied().unwrap_or(0);
         unknown += u32::from(id == 0);
         let key = 2 * id + usize::from(end);

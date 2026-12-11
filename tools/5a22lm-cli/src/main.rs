@@ -26,6 +26,7 @@ mod museum_hdma;
 mod night_ja;
 mod notice;
 mod maker;
+mod measure;
 mod layout;
 mod lifecycle;
 mod lineage;
@@ -206,6 +207,7 @@ fn check_hash(
 
 fn cmd_build(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
     let target = flag_value(args, "--target").unwrap_or_else(|| "blank".to_string());
+    if target == "good-measure" { return finish("build", json, measure::run(repo, args, false)); }
     if target == "voice-workshop" { return finish("build", json, voice::build_text(repo, args)); }
     if target == "signal-voice" { return finish("build", json, voice::build(repo, args)); }
     if target == "comet-dispatch" { return finish("build", json, comet::run(repo, args, false)); }
@@ -219,7 +221,7 @@ fn cmd_build(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
     if target == "terminal" { return finish("build", json, projection::build_terminal(repo, args)); }
     if target != "blank" {
         return Err(format!(
-            "unknown build target '{target}', expected blank, terminal, midnight, action-desk, comet-dispatch, museum, notice-board, picture, signal-voice, station-sound, voice-workshop or vanishing-act"
+            "unknown build target '{target}', expected blank, terminal, midnight, action-desk, comet-dispatch, good-measure, museum, notice-board, picture, signal-voice, station-sound, voice-workshop or vanishing-act"
         ));
     }
     let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/blank.sfc"));
@@ -589,7 +591,7 @@ VERBS:
   build     --target terminal [--count 6..256] [--fastrom] [--dry] [--out <file.sfc>] [--force] [--dry-run]
   build     --target picture --prompt <text> [--out <file.sfc>] [--force]
   build     --target vanishing-act [--volunteer learned|attentive|distracted] [--out <file.sfc>] [--force]
-  build     --target action-desk|museum|notice-board|signal-voice|station-sound|voice-workshop [--out <file.sfc>] [--force] [--dry-run]
+  build     --target action-desk|good-measure|museum|notice-board|signal-voice|station-sound|voice-workshop [--out <file.sfc>] [--force] [--dry-run]
   build     --target comet-dispatch [--model-on] [--out <file.sfc>] [--force] [--dry-run]
   build     --target midnight [--language en|ja] [--model-on [--fastrom] [--cutoffs both|probability|gap|neither]] [--out <file.sfc>] [--force] [--dry-run]
   build     --target blank [--out <file.sfc>] [--force] [--dry-run] [--json]
@@ -651,15 +653,17 @@ VERBS:
   voice-pronounce --core <libretro.so> [--capture <new.wav>] [--screenshot <new.png>]
             Replay the interactive pronunciation workshop.
   voice-compose   --core <libretro.so> [--out <new.sfc>] [--capture <new.wav>] [--screenshot <new.png>]
+  voice-duration  --listen (--labels <JSUT BASIC5000 lab directory> | --fixture) [--out <new.sfc>] [--core <libretro.so>]
   voice-duration  --labels <JSUT BASIC5000 lab directory> [--core <libretro.so>]
   voice-study     --pcm <mono.s16le> --rate <8000|12000|16000> [--core <libretro.so> [--capture <new.wav>]]
                   Measure a speech clip in native filter-zero BRR blocks.
   picture-study   Compare held-out original prints against retrieval and paper controls.
-  console-bench --suite dialogue|inference|picture|comet|stage|stage-policies|mac-nmi|radio-stack|radio-phases|radio-prefix|voice|actions|controller|saves|audio [--core <libretro.so>] [--json]
+  console-bench --suite dialogue|inference|picture|comet|measure|stage|stage-policies|mac-nmi|radio-stack|radio-phases|radio-prefix|voice|actions|controller|saves|audio [--core <libretro.so>] [--json]
   student-refine [--per-channel | --fact-contrast] [--pause-after <1..23> | --keep-trial] [--resume <state>] --out <candidate.bin> [--model <parent> --model-sha256 <hash>]
   student-warmup --input <shard> --revision <dataset-commit> --sha256 <shard-hash> --out <path> [--json]
       Prepare complete TinyStories training records for a 64-token stock student.
   radio-study [--prompt <text>] [--tokens 1..32] [--model <path>] [--tokenizer <path>] [--json]
+  console-bench --suite measure --core <libretro.so> [--capture <studio.png>] [--yard-capture <yard.png>] [--rest-capture <rest.png>] [--wav <session.wav>]
   console-bench --suite comet --core <libretro.so> [--model-on|--fixture-model] [--capture <new.png>]
   museum-check --core <libretro.so> [--model-on] [--capture <new.png>] [--turn-capture <new.png>]
   midnight-check [--language en|ja] [--model-on [--fastrom] [--cutoffs both|probability|gap|neither]] [--core <libretro.so>] [--capture <file.png|file.ppm>] [--json]

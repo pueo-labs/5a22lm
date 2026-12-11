@@ -28,6 +28,7 @@ core=/usr/lib/libretro/snes9x_libretro.so
 | Voice | `console-bench --suite voice --core <core>` checks a known four-part volume contour through the native sampler. [Speech clip experiment](voice-and-portrait.md#recorded-speech-through-the-cartridge) |
 | MAC interrupt | `console-bench --suite mac-nmi --core <core>` interrupts the real terminal and radio handlers between multiplier operand writes. Register, stack and wrong-latch controls run on the chosen core. |
 | Audio | Controller events, SPC700 acknowledgement and stereo pitch and silence windows. |
+| Measure | Replay a studio take and outdoor performance. Check nine pitches, rests, note spacing, stereo placement, sleep and return using the rendered stereo samples. |
 
 Dialogue uses a pinned 512-piece tokenizer, a cold cache per prompt, 24 tokens including BOS for the prompt and 12 including EOS for the reply. The receipt identifies the checkpoint, tokenizer and fixture by SHA-256. These are public development probes. The stock checkpoint preferred both matching replies on **0/4** pairs. Its continuations often introduced a character instead of answering. The [longer fact test](math.md#held-out-effect-of-probability-rounding) repeats these probes near 128 and 240 prompt positions under three attention arithmetic modes. The complete native Action Desk is a separate way to use the model when a game needs a decision.
 

@@ -10,7 +10,7 @@ pub(crate) const CASES: &str = include_str!("../../../test/dialogue/fact-pairs.t
 
 pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     let suite = flag_value(args, "--suite").ok_or(
-        "choose --suite dialogue, inference, picture, comet, stage, stage-policies, mac-nmi, radio-stack, radio-phases, actions, controller, saves, voice or audio",
+        "choose --suite dialogue, inference, picture, comet, measure, stage, stage-policies, mac-nmi, radio-stack, radio-phases, radio-prefix, actions, controller, saves, voice or audio",
     )?;
     if !matches!(suite.as_str(), "inference" | "dialogue")
         && args
@@ -23,6 +23,9 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     }
     if suite == "dialogue" && args.iter().any(|a| a == "--core" || a == "--tokenizer") {
         return Err("dialogue uses the stock tokenizer and host integer reference".into());
+    }
+    if suite == "measure" {
+        return crate::measure::run(repo, args, true);
     }
     if suite == "comet" {
         return crate::comet::run(repo, args, true);

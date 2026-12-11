@@ -1,6 +1,6 @@
 # A speaking portrait for a stock cartridge
 
-Cape Orion already generates a line, prints it and plays a tuning cue concurrently with inference. The next experiment is to make the receiver operator speak the words and turn their mouth toward the microphone. Start with the actual decoded line "loud noise." It has a sustained vowel, a stop, a nasal, a diphthong and a final hiss. A hard-coded recording of this line is a useful listening control. Success on another sentence assembled from the same units is the first evidence of synthesis. The live receiver plays cues. Two independent stock voice cartridges now exercise reusable sounds and mouth animation, and Voice Workshop accepts controller-entered words. [Receiver verification](verification.md#native-stereo-controller-diagnostic) · [Speech issue](https://github.com/pueo-labs/tokens4snes/issues/8)
+Cape Orion already generates a line, prints it and plays a tuning cue concurrently with inference. The next experiment is to make the receiver operator speak the words and turn their mouth toward the microphone. Start with the actual decoded line "loud noise." It has a sustained vowel, a stop, a nasal, a diphthong and a final hiss. A hard-coded recording of this line is a useful listening control. Success on another sentence assembled from the same units is the first evidence of synthesis. The live receiver plays cues. Voice Workshop accepts controller-entered English words, and a Japanese listening cartridge compares two timing policies on the same original sound units. [Receiver verification](verification.md#native-stereo-controller-diagnostic) · [Speech issue](https://github.com/pueo-labs/tokens4snes/issues/8)
 
 ## What the model should predict
 
@@ -54,7 +54,7 @@ Utterance 0000 used 16064 uploaded bytes including program, directory and paddin
 
 `build --target signal-voice` produces the stock 32 KiB LoROM at `build/signal-voice.sfc` using the assembler and Rust CLI. To verify the same cartridge and capture its stereo output, run `voice-compose --core <libretro.so> --capture build/voice-ma-moo.wav`. On a controller, A selects M-AH followed by M-OO, X reverses the two syllables, and B stops playback. The 65816 sends one command per button edge. The SPC700 reads the selected unit list and keys voice zero using its 64 Hz timer. Each nasal lasts 10 ticks and each vowel lasts 18. The current diagnostic displays an original field recorder operator. Add `--screenshot build/voice-portrait.png` to save the native 256 by 224 frame during the first AH-like unit.
 
-The uploaded bank is 400 bytes including driver, directory, lists and padding. Its three original 8 kHz, 64-sample periodic waveforms occupy 108 BRR bytes in total. The nasal emphasizes the 125 Hz fundamental. The AH-like and OO-like units emphasize 750 and 375 Hz respectively. Both orders point to the same three samples. These are fixed synthetic units and fixed durations. The Japanese duration predictor remains a separate experiment. [SPC700 instruction reference](https://snes.nesdev.org/wiki/SPC-700_instruction_set)
+The uploaded bank is 400 bytes including driver, directory, lists and padding. Its three original 8 kHz, 64-sample periodic waveforms occupy 108 BRR bytes in total. The nasal emphasizes the 125 Hz fundamental. The AH-like and OO-like units emphasize 750 and 375 Hz respectively. Both orders point to the same three samples. These are fixed synthetic units and fixed durations. The Japanese listening cartridge below fits durations to a separate Japanese phone inventory. [SPC700 instruction reference](https://snes.nesdev.org/wiki/SPC-700_instruction_set)
 
 Mesen-S and Snes9x ran portrait ROM `6c2ad1917463e74b5ef6013910d3c4e7f8385dd383485e70958960b69164d045`. In each channel, each scheduled unit's target band had at least twice the amplitude of either competing band within the measured window. Both orders played to completion. A third play was interrupted during its first vowel and stayed silent for the remaining word positions. Negative controls reject a wrong expected vowel and a muted channel. The next listening test is blinded identification against an original recorded reference and a deliberately swapped word. Voice Workshop below adds word input and a plosive. Concurrent playback with the model remains open.
 
@@ -76,7 +76,37 @@ The workshop reuses the portrait cartridge's three voiced BRR units. Its S-like 
 
 Run `voice-pronounce --core <libretro.so> --capture build/workshop.wav --screenshot build/workshop.png` to reproduce the typed **SOUP MOO** capture. Snes9x and Mesen-S ran ROM SHA256 `9b2f0825639212e33bb87838ac31d29d09188873b7374a693d2680f47bc62c11`. The controller replay also types and edits SOME PAP Z, tests the dictionary boundary in SOUPA, submits an isolated P, fills the editor past its limit and cancels the opening word during its hiss. It reads the printed caption and status, compares queued sounds with the expected pronunciation and checks stereo PCM for vowel bands, sustained frication, a bounded release and silence. On the isolated P, the first stereo sample above 100 PCM counts occurred 20.4 ms after the sampled pad frame on Snes9x and 20.3 ms on Mesen-S. The Snes9x screenshot above has SHA256 `35e2e8a3a56ca8a12fc6e6960ee28d86a85c34939534bf893db99c7b2fa67422`.
 
-These five sounds are a synthetic English pilot. The vowels approximate broad categories and the workshop has no stress, coarticulation or learned prosody. The checks establish that a typed spelling produced the scheduled sounds in both channels. Blinded human transcription, free-running receiver text and Japanese text pronunciation remain open.
+These five sounds are a synthetic English pilot. The vowels approximate broad categories and the workshop has no stress, coarticulation or learned prosody. The checks establish that a typed spelling produced the scheduled sounds in both channels. Blinded human transcription, free-running receiver text and general Japanese text pronunciation remain open.
+
+## Japanese timing listening cartridge
+
+![Choosing the phrase-edge timing for the Japanese reading sama](screens/kana-timing.png)
+
+Use Left and Right to choose あさ (asa, morning), さま (sama, an honorific), or まま (mama, as is). A plays the selected reading with one learned duration per phone. X plays the same reading with a separately learned duration for a phrase-final vowel. B stops. The kana, transliteration and gloss stay on screen while the recorder speaks. The comparison changes timing alone. Both buttons use the same original synthetic BRR samples, pitch, volume, phoneme order and portrait.
+
+The host fits durations only from Japanese contexts the three readings use. It includes /m/ or /s/ before /a/, and /a/ before /m/, /s/, a pause or the end of the utterance. With the pinned BASIC5000 labels, 11,058 training phones and 2,723 held-out phones meet those criteria. The 4,000/1,000 utterance split is the same as the broader duration study above. In order of /m/ before /a/, internal /a/, /s/ before /a/, and final /a/, the training counts were 1,964, 2,969, 1,900 and 4,225. Held-out counts were 502, 721, 495 and 1,005. Each estimate is a training median rounded to a legal 64 Hz timer tick.
+
+| Policy | Held-out mean absolute duration error |
+| --- | ---: |
+| One fitted duration for every sound | 29.194 ms |
+| One fitted duration for each phone (A button) | 28.088 ms |
+| Per-phone baseline with a fixed 1.5x phrase-final vowel, rounded up | 21.676 ms |
+| Fitted internal and phrase-final vowel durations (X button) | 18.913 ms |
+
+The phone-only table is `5, 4, 6, 4` ticks. The phrase-edge table is `5, 3, 6, 7` ticks. The SPC700 reads these eight bytes as it starts each phone and advances on its own timer. Its step acknowledgment carries the sample ID and duration back to the 65816. The complete upload uses 544 audio RAM bytes, including 216 bytes for the three BRR units. The held-out errors measure duration against automatic alignments. The corpus supplies manual phonetic/prosodic information and Julius-estimated timestamps, as described by the annotators. Listener transcription, pitch accent, long vowels, gemination and reading arbitrary Japanese text remain open. [JSUT label design and contributor credits](https://github.com/sarulab-speech/jsut-label/tree/1978271ca6212e1ea742da8f149160f5679e8971) · [Underlying sources and license terms](https://github.com/sarulab-speech/jsut-label/blob/1978271ca6212e1ea742da8f149160f5679e8971/LICENCE.txt)
+
+Build the playable ROM from local labels or verify both timing policies in an emulator. The optional WAV plays SAMA first with per-phone timing and then with phrase-edge timing. CI supplies a separate synthetic duration table through `--fixture`.
+
+```sh
+cli=tools/5a22lm-cli/target/release/5a22lm-cli
+"$cli" voice-duration --listen --labels "$labels" --out build/kana-timing.sfc
+"$cli" voice-duration --listen --labels "$labels" --core "$core" --capture build/kana-comparison.wav
+"$cli" voice-duration --listen --fixture --core "$core" --screenshot build/kana-timing.png
+```
+
+Mesen-S and Snes9x both ran the fitted 32 KiB LoROM `c53a39edbfae3b8f780530fe03a105a83d5c6e60ccf2c212f6933aa4ad70f99d` and fixture ROM `35eaa3c192a06f6602271a9102be2459fea4fd26173e6068e92290adf31ae64f`. The replay checked all six reading/policy combinations, including kana pixels, native sound IDs, timer values, voiced and noise bands in both channels, and return to silence after cancellation. In both cores the measured active stereo spans were 214.0/245.2 ms for ASA, 292.0/323.2 ms for SAMA and 276.3/307.6 ms for MAMA, with phone-only/phrase-edge timing respectively. An active span runs from the first to the last sample exceeding 32 PCM counts in the measured channel. It excludes key-on and release time below that threshold. The Snes9x screenshot above has SHA256 `13360a260a1bac2c0810d2f63704ff4456fb592412d33a339317b7342e5f3086`. The fitted and fixture cartridges produce the same selected idle frame.
+
+For comparison of independently fitted runs, the CLI hashes each retained event as its one-byte context ID followed by its four-byte little-endian duration in 100 ns units. The training event stream has SHA256 `712198cf25ff60ef92051b7da94755d127b083b5985c972bc3d019363b6bf525`. The held-out stream has SHA256 `3b367357a91026a2d1f1aba05c11036de0577e6f6fa92ba5442e16d3ff36442f`.
 
 ## Make the graphics part of the performance
 

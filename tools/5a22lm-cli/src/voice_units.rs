@@ -6,6 +6,8 @@ use super::{Path, block, emu, flag_path, rombuild, sfc, sound};
 mod portrait;
 #[path = "voice_text.rs"]
 pub(super) mod text;
+#[path = "voice_timing.rs"]
+pub(crate) mod timing;
 
 const START: usize = 0x0200;
 const DIRECTORY: usize = 0x0300 - START;

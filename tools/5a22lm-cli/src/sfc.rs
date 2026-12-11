@@ -123,10 +123,15 @@ pub fn inspect(rom: &[u8]) -> Result<SfcReport, String> {
     check_geometry(rom)?;
     let hdr = LOROM_HEADER;
     let title_bytes = &rom[hdr..hdr + 21];
-    if !title_bytes.iter().all(|b| b.is_ascii()) {
-        return Err("header title is not ASCII".to_string());
+    // Older builders may pad the fixed-width title with NULs or spaces.
+    // Discard padding before checking text that is printed by rom-check.
+    let title_end = title_bytes.iter().rposition(|&b| b != b' ' && b != 0)
+        .map_or(0, |i| i + 1);
+    let title_bytes = &title_bytes[..title_end];
+    if !title_bytes.iter().all(|b| (0x20..=0x7e).contains(b)) {
+        return Err("header title contains a non-printable or non-ASCII byte".to_string());
     }
-    let title = String::from_utf8_lossy(title_bytes).trim_end().to_string();
+    let title = String::from_utf8_lossy(title_bytes).into_owned();
     if title.is_empty() {
         return Err("header title is empty".to_string());
     }
@@ -856,6 +861,22 @@ mod tests {
         rom[LOROM_HEADER + 0x18] = 0;
         fix_lorom_checksum(&mut rom).unwrap();
         rom
+    }
+
+    #[test]
+    fn printed_titles_handle_padding_and_reject_embedded_controls() {
+        let mut rom = base_rom();
+        rom[LOROM_HEADER + 6..LOROM_HEADER + 21].fill(0);
+        fix_lorom_checksum(&mut rom).unwrap();
+        assert_eq!(inspect(&rom).unwrap().title, "5A22LM");
+        for byte in [0, 9, 10, 27, 127, 128] {
+            rom[LOROM_HEADER + 2] = byte;
+            fix_lorom_checksum(&mut rom).unwrap();
+            assert!(inspect(&rom).unwrap_err().contains("header title"));
+        }
+        rom[LOROM_HEADER..LOROM_HEADER + 6].fill(b' ');
+        fix_lorom_checksum(&mut rom).unwrap();
+        assert!(inspect(&rom).unwrap_err().contains("empty"));
     }
 
     #[test]
