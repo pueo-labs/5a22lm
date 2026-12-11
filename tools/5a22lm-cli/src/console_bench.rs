@@ -10,7 +10,7 @@ pub(crate) const CASES: &str = include_str!("../../../test/dialogue/fact-pairs.t
 
 pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     let suite = flag_value(args, "--suite").ok_or(
-        "choose --suite dialogue, inference, picture, comet, measure, stage, stage-policies, mac-nmi, radio-stack, radio-phases, radio-prefix, actions, controller, saves, voice or audio",
+        "choose --suite dialogue, inference, picture, comet, measure, turtle, stage, stage-policies, mac-nmi, radio-stack, radio-phases, radio-prefix, actions, controller, saves, voice or audio",
     )?;
     if !matches!(suite.as_str(), "inference" | "dialogue")
         && args
@@ -29,6 +29,9 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     }
     if suite == "comet" {
         return crate::comet::run(repo, args, true);
+    }
+    if suite == "turtle" {
+        return crate::turtle::run(repo, args, true);
     }
     if suite == "stage" {
         return crate::stage::run(repo, args, true);

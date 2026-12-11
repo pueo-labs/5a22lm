@@ -133,6 +133,17 @@ pub(crate) fn diagnostic_with_include(
     marker: &[u8],
     generated: Option<(&str, &str)>,
 ) -> Result<Vec<u8>, String> {
+    diagnostic_layout(repo, source, defines, marker, generated, "cfg/lorom32.cfg")
+}
+
+pub(crate) fn diagnostic_layout(
+    repo: &Path,
+    source: &str,
+    defines: &[&str],
+    marker: &[u8],
+    generated: Option<(&str, &str)>,
+    config: &str,
+) -> Result<Vec<u8>, String> {
     let ca65 = crate::audit::find_tool("ca65")?;
     let ld65 = crate::audit::find_tool("ld65")?;
     let temp = crate::scratch::Scratch::new("diagnostic")?;
@@ -143,7 +154,7 @@ pub(crate) fn diagnostic_with_include(
     let src_s = src.to_str().ok_or("source path is not UTF-8")?;
     let obj_s = obj.to_str().ok_or("object path is not UTF-8")?;
     let cfg_s = repo
-        .join("cfg/lorom32.cfg")
+        .join(config)
         .to_str()
         .ok_or("cfg path is not UTF-8")?
         .to_string();

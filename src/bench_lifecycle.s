@@ -2,9 +2,23 @@
 .smart
 .segment "CODE"
 RT_FRAGMENT_CAP = 8
+.ifdef BANKED_KIT
+RT_LONG_CALLS = 1
+.segment "KIT"
+.endif
 .include "story_runtime.inc"
 .proc rt_advance
     .a16
+.ifdef BANKED_KIT
+    ; Record the actual backend program bank while leaving DBR at the caller.
+    sep #$20
+    .a8
+    phk
+    pla
+    sta a:$0022
+    rep #$20
+    .a16
+.endif
     lda a:$0020
     beq @normal
     cmp #1
@@ -25,6 +39,15 @@ RT_FRAGMENT_CAP = 8
     clc
     rts
 .endproc
+
+.segment "CODE"
+.macro call_kit routine
+.ifdef BANKED_KIT
+    jsl .ident(.concat(.string(routine), "_long"))
+.else
+    jsr routine
+.endif
+.endmacro
 
 .macro capture
     ldx a:$0018
@@ -65,24 +88,24 @@ RT_FRAGMENT_CAP = 8
     lda #$babe
     sta z:$1c
     stz z:RT_STATE
-    jsr rt_begin_job
+    call_kit rt_begin_job
     carry_result
     capture
     lda z:RT_STATE
     capture
     lda #1
-    jsr rt_init
+    call_kit rt_init
     stz z:RT_PROMPT_LEN
     lda #2
     sta z:RT_OUTPUT_LIMIT
-    jsr rt_begin_job
+    call_kit rt_begin_job
     carry_result
     capture
     lda z:RT_STATE
     capture
     lda #255
     sta z:RT_PROMPT_LEN
-    jsr rt_begin_job
+    call_kit rt_begin_job
     carry_result
     capture
     lda z:RT_STATE
@@ -92,12 +115,12 @@ RT_FRAGMENT_CAP = 8
     lda #$1234
     sta z:RT_PROMPT_ADDR
     stz z:RT_PROMPT_BANK
-    jsr rt_begin_job
+    call_kit rt_begin_job
     carry_result
     capture
     stz z:RT_PROMPT_ADDR
     stz z:RT_PROMPT_LEN
-    jsr rt_begin_job
+    call_kit rt_begin_job
     carry_result
     capture
     lda z:RT_ACTIVE_ADDR
@@ -107,20 +130,20 @@ RT_FRAGMENT_CAP = 8
     capture
     lda z:RT_STATE
     capture
-    jsr rt_step
+    call_kit rt_step
     lda #9
-    jsr rt_get_fragment
+    call_kit rt_get_fragment
     capture
     lda z:RT_EPOCH
-    jsr rt_get_fragment
+    call_kit rt_get_fragment
     capture
     lda z:RT_EPOCH
-    jsr rt_get_fragment
+    call_kit rt_get_fragment
     capture
-    jsr rt_step
-    jsr rt_cancel
+    call_kit rt_step
+    call_kit rt_cancel
     lda z:RT_EPOCH
-    jsr rt_get_fragment
+    call_kit rt_get_fragment
     capture
     lda #1
     sta z:RT_PROMPT_LEN
@@ -128,13 +151,13 @@ RT_FRAGMENT_CAP = 8
     sta z:RT_OUTPUT_LIMIT
     ldy #255
 @wrap:
-    jsr rt_begin_job
+    call_kit rt_begin_job
     bcc :+
     jmp @fail
 :
     dey
     beq @wrapped
-    jsr rt_cancel
+    call_kit rt_cancel
     bra @wrap
 @wrapped:
     lda z:RT_EPOCH
@@ -143,12 +166,12 @@ RT_FRAGMENT_CAP = 8
     capture
     ; The new caller must not consume a previous epoch after wrap.
     lda #255
-    jsr rt_get_fragment
+    call_kit rt_get_fragment
     bne @fail
     ; A cancellation delivered inside the backend invalidates that fragment.
     lda #1
     sta a:$0020
-    jsr rt_step
+    call_kit rt_step
     cmp #RT_CANCELLED
     bne @fail
     lda z:RT_FRAGMENT_LEN
@@ -156,11 +179,11 @@ RT_FRAGMENT_CAP = 8
     lda z:RT_GENERATED
     bne @fail
     ; Cancellation also wins if the abandoned result reports a bad length.
-    jsr rt_begin_job
+    call_kit rt_begin_job
     bcs @fail
     lda #3
     sta a:$0020
-    jsr rt_step
+    call_kit rt_step
     cmp #RT_CANCELLED
     bne @fail
     lda z:RT_GENERATED
@@ -170,18 +193,18 @@ RT_FRAGMENT_CAP = 8
     ; An addition wrapping at 65536 must never pass the 256-token admission.
     lda #$ffff
     sta z:RT_PROMPT_LEN
-    jsr rt_begin_job
+    call_kit rt_begin_job
     bcc @fail
     cmp #4
     bne @fail
     lda #1
     sta z:RT_PROMPT_LEN
     sta z:RT_OUTPUT_LIMIT
-    jsr rt_begin_job
+    call_kit rt_begin_job
     bcs @fail
     lda #2
     sta a:$0020
-    jsr rt_step
+    call_kit rt_step
     cmp #RT_ERROR
     bne @fail
     lda z:RT_FRAGMENT_LEN
@@ -202,7 +225,11 @@ rti_stub: rti
 .byte "TOKENS4SNES-LIFECYCLE",0
 .segment "HEADER"
 .byte "STORY RUNTIME ABI    "
+.ifdef BANKED_KIT
+.byte $20,$00,$06,$00,$01,$00,$00
+.else
 .byte $20,$00,$05,$00,$01,$00,$00
+.endif
 .word 0,0
 .segment "VECTORS"
 .word 0,0,rti_stub,rti_stub,rti_stub,rti_stub,0,rti_stub

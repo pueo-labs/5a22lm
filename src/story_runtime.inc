@@ -201,3 +201,19 @@ RT_ERROR = 7
 @cancel:
     jmp rt_cancel
 .endproc
+
+; A caller in a different program bank may opt into these five long entries.
+; The backend and controller still share one bank. JSR/RTL preserves the
+; ordinary return registers and flags, including the admission carry.
+.ifdef RT_LONG_CALLS
+.macro rt_long_entry entry, routine
+entry:
+    jsr routine
+    rtl
+.endmacro
+rt_long_entry rt_init_long, rt_init
+rt_long_entry rt_begin_job_long, rt_begin_job
+rt_long_entry rt_step_long, rt_step
+rt_long_entry rt_get_fragment_long, rt_get_fragment
+rt_long_entry rt_cancel_long, rt_cancel
+.endif

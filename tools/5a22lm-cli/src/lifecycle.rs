@@ -77,6 +77,19 @@ pub(crate) fn check(repo: &Path, core: Option<&Path>) -> Result<String, String> 
         compare(&wram)?;
         reports.push(format!("D=${page:04X} {}", sfc::sha256_hex(&rom)));
     }
+    if let Some(core) = core {
+        let rom = rombuild::diagnostic_layout(
+            repo, "bench_lifecycle.s", &["ALT_PAGE", "BANKED_KIT"], b"TOKENS4SNES-LIFECYCLE\0",
+            None, "cfg/lifecycle64.cfg",
+        )?;
+        sfc::preflight(&rom)?;
+        let run = emu::drive(core, &rom, Some((0x10, 1)), 12, false, None)?;
+        compare(&run.wram)?;
+        if run.wram.get(0x22) != Some(&1) {
+            return Err("lifecycle backend did not execute in program bank 01".into());
+        }
+        reports.push(format!("cross-bank JSL, D=$1200 PBR=$01 {}", sfc::sha256_hex(&rom)));
+    }
     Ok(format!(
         "8 lifecycle cases match with two direct pages: {}",
         reports.join(", ")

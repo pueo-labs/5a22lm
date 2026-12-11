@@ -69,7 +69,7 @@ Super upgrades: DMA for text and display copies, 256-position context, and a rea
 
 The stock machine has three memories and one signed multiplier, and each one already has a job. ROM is the library: weights, lookup tables, the tokenizer, frozen prefixes, and code. WRAM is the working set: a small desk plus the KV array. SRAM is the notebook: token ids, the state card, and authored game state. The multiplier is free only while the picture leaves it alone. A token takes seconds ([math.md](math.md) section 4, [estimate]), so the 60 Hz frame is the cursor and the pad. The model runs in the gaps the picture does not need.
 
-Section 2 and issue #28 choose how many 32 KiB windows the library uses. This section is the contract a 512 KiB packing and a 2 MiB packing both satisfy. The converter keeps returning logical tables until the packer exists (D18). When the packer exists, it returns a bank and an address, and the code reaches the next matrix with `JML` or `JSL`.
+Section 2 and issue #28 choose how many 32 KiB windows the library uses. This section is the contract a 512 KiB packing and a 2 MiB packing both satisfy. The converter writes logical tables (D18). The compact packer assigns a bank and address to each range. The terminal and radio builds check the packed bytes against the same tables.
 
 ### 6.1 One bank, three windows
 

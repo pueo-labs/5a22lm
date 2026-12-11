@@ -6,6 +6,10 @@ The stock kit separates a game's decisions from the work that produces text. A g
 
 Define `RT_FRAGMENT_CAP` in bytes before including `story_runtime.inc` in your code bank. Supply a same-bank routine named `rt_advance`. Call the public routines with JSR in native mode with 16-bit A, X and Y. Select an aligned direct page in low WRAM and reserve its first 28 bytes. The Notice Board sets D to $1200, reserves 28 bytes at $1100 for the fragment and places its game variables at D+$40 and above. Use absolute addressing for hardware registers when D is relocated.
 
+If the game and kit occupy different program banks, define `RT_LONG_CALLS = 1` before the include. Call `rt_init_long`, `rt_begin_job_long`, `rt_step_long`, `rt_get_fragment_long` and `rt_cancel_long` with JSL. Put the controller and its `rt_advance` backend in the same LoROM bank. The five optional entries use 20 bytes in total. They preserve the same arguments, carry and return values, and leave the caller's data bank in place.
+
+The 64 KiB lifecycle cartridge runs the caller in bank $00, the kit in bank $01, and the same eight cases with D=$1200. The backend records its live program bank alongside the case results. Snes9x and Mesen-S reproduced the cases and read $01 on ROM `bfcccc839c9a1763ed6f21920cea098c3399d8051b31cbd23b4ecc23da2fb9f6`. The two single-bank versions remain available for the Rust 65816 core. [Linker map](../cfg/lifecycle64.cfg) · [Test caller and backend](../src/bench_lifecycle.s)
+
 | Call | Game action | Result |
 | --- | --- | --- |
 | `rt_init` | Pass 1 in A after the backend is ready. | State becomes READY. Another value puts it in ERROR. |

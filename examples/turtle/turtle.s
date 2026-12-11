@@ -1,0 +1,612 @@
+; One walk around a small pond. The west and east shores join.
+.p816
+.smart
+.include "hw.inc"
+.segment "CODE"
+LAST_PAD=$30
+MAP=$0800
+POS=$40
+ROUTE=$42
+FRAME=$44
+DRAFT=$46
+DAY=$48
+HISTORY=$50
+SLOT=$56
+STATUS=$58
+PAGE=$5a
+EPOCH=$5c
+COOLDOWN=$5e
+STEPS=$60
+ADDRESS=$62
+TRACE_N=$64
+FACE=$66
+HELD=$68
+HISTORY_VIEW=$6a
+CALL_LEFT=$6c
+CALL_ROUTE=$6e
+ARRIVAL=$70
+.proc reset
+    sei
+    clc
+    xce
+    cld
+    rep #$30
+    .a16
+    .i16
+    ldx #$01ff
+    txs
+    phk
+    plb
+    lda #0
+    tcd
+    ldx #ARRIVAL
+@clear:
+    stz a:0,x
+    dex
+    dex
+    bpl @clear
+    lda #24
+    sta a:POS
+    jsr read_journal
+    sep #$20
+    .a8
+    lda #$8f
+    sta INIDISP
+    stz NMITIMEN
+    stz HDMAEN
+    stz MOSAIC
+    stz SETINI
+    stz CGWSEL
+    stz CGADSUB
+    stz TS
+    jsr install_station_audio
+    sta a:EPOCH
+    lda #1
+    sta BGMODE
+    lda #$13
+    sta TM
+    lda #$11
+    sta BG12NBA
+    stz BG1SC
+    lda #4
+    sta BG2SC
+    stz BG1HOFS
+    stz BG1HOFS
+    lda #255
+    sta BG1VOFS
+    stz BG1VOFS
+    stz BG2HOFS
+    stz BG2HOFS
+    lda #255
+    sta BG2VOFS
+    stz BG2VOFS
+    lda #2
+    sta a:$2101
+    lda #$80
+    sta VMAIN
+    ldx #$1000
+    stx VMADD
+    ldx #tiles
+    ldy #20480
+    jsr transfer
+    ldx #$4000
+    stx VMADD
+    ldx #shell
+    ldy #704
+    jsr transfer
+    ldx #0
+    stx VMADD
+    ldx #2048
+@blank:
+    stz VMDATAL
+    stz VMDATAL+1
+    dex
+    bne @blank
+    ldx #$0400+7*32
+    stx VMADD
+    ldy #704
+    ldx #water_map
+    jsr transfer
+    stz a:$2102
+    stz a:$2103
+    ldx #128
+@hide:
+    stz a:$2104
+    lda #240
+    sta a:$2104
+    stz a:$2104
+    stz a:$2104
+    dex
+    bne @hide
+    lda #10
+    sta a:$2104
+    ldx #31
+@high:
+    stz a:$2104
+    dex
+    bne @high
+    jsr season
+    rep #$20
+    .a16
+    jsr ui
+    jsr sprite
+    sep #$20
+    .a8
+    lda #15
+    sta INIDISP
+    lda #1
+    sta NMITIMEN
+@loop:
+    jsr pad_edge
+    .a16
+    sta a:HELD
+    inc a:FRAME
+    sep #$20
+    .a8
+    lda a:FRAME
+    lsr
+    lsr
+    lsr
+    sta BG2HOFS
+    stz BG2HOFS
+    rep #$20
+    .a16
+    jsr echo
+    lda a:HELD
+    bit #$1000
+    beq @buttons
+    lda a:DRAFT
+    beq @buttons
+    jsr enter_next
+    bra @draw
+@buttons:
+    lda a:HELD
+    bit #$2000
+    beq @discard
+    lda a:HISTORY_VIEW
+    inc a
+    and #3
+    sta a:HISTORY_VIEW
+    lda a:STATUS
+    cmp #3
+    beq :+
+    stz a:HISTORY_VIEW
+:
+    lda #3
+    sta a:STATUS
+    bra @draw
+@discard:
+    bit #$8000
+    beq @observe
+    stz a:DRAFT
+    lda #2
+    sta a:STATUS
+    bra @draw
+@observe:
+    bit #$0080
+    beq @walk
+    jsr observe
+@draw:
+    jsr ui
+@walk:
+    lda a:POS
+    cmp #41
+    bcc @fork
+    cmp #215
+    bcc @horizontal
+@fork:
+    lda a:LAST_PAD
+    and #$0c00
+    cmp #$0800
+    beq @upper
+    cmp #$0400
+    bne @horizontal
+    lda #1
+    bra @route
+@upper:
+    lda #0
+@route:
+    sta a:ROUTE
+@horizontal:
+    lda a:COOLDOWN
+    beq @move
+    dec a:COOLDOWN
+    bra @body
+@move:
+    lda a:LAST_PAD
+    and #$0300
+    cmp #$0200
+    beq @left
+    cmp #$0100
+    bne @body
+    stz a:FACE
+    lda a:POS
+    cmp #232
+    bcs @body
+    inc a
+    inc a
+    bra @step
+@left:
+    lda #$40
+    sta a:FACE
+    lda a:POS
+    cmp #24
+    bcc @body
+    beq @body
+    dec a
+    dec a
+@step:
+    sta a:POS
+    cmp #54
+    bcc :+
+    cmp #200
+    bcs :+
+    lda a:ROUTE
+    sta a:ARRIVAL
+:
+    inc a:STEPS
+    lda #1
+    sta a:COOLDOWN
+@body:
+    jsr sprite
+    jmp @loop
+.endproc
+.proc sprite
+    .a16
+    lda a:POS
+    tax
+    lda a:ROUTE
+    beq :+
+    txa
+    clc
+    adc #256
+    tax
+:
+    sep #$20
+    .a8
+    stz a:$2102
+    stz a:$2103
+    lda a:POS
+    sec
+    sbc #8
+    sta a:$2104
+    lda shoreline,x
+    sec
+    sbc #12
+    sta a:$2104
+    lda a:LAST_PAD+1
+    and #3
+    cmp #3
+    beq @idle
+    cmp #0
+    beq @idle
+    lda a:FRAME
+    and #8
+    lsr
+    bra @pose
+@idle:
+    lda #0
+@pose:
+    sta a:$2104
+    lda a:FACE
+    ora #$30
+    sta a:$2104
+    lda #207
+    sta a:$2104
+    lda a:DRAFT
+    cmp #4
+    bcc @hide_bird
+    lda a:POS
+    cmp #200
+    bcc @hide_bird
+    lda a:HISTORY
+    cmp #4
+    bcc @hide_bird
+    lda #79
+    bra @bird
+@hide_bird:
+    lda #240
+@bird:
+    sta a:$2104
+    lda #2
+    sta a:$2104
+    lda #$30
+    sta a:$2104
+    ; Explicit high-table address after the matching two low-table objects.
+    ; Keep both size bits paired with their current positions each VBlank.
+    stz a:$2102
+    lda #1
+    sta a:$2103
+    lda #10
+    sta a:$2104
+    stz a:$2104
+    stz a:$2102
+    stz a:$2103
+    rep #$20
+    .a16
+    rts
+.endproc
+.proc observe
+    .a16
+    lda a:POS
+    cmp #54
+    bcs @middle
+    lda #1
+    bra @found
+@middle:
+    cmp #200
+    bcs @east
+    lda a:ROUTE
+    clc
+    adc #2
+    bra @found
+@east:
+    lda a:ARRIVAL
+    clc
+    adc #4
+@found:
+    sta a:DRAFT
+    lda #1
+    sta a:STATUS
+    sep #$20
+    .a8
+    lda a:EPOCH
+    beq @done
+    cmp a:$2140
+    bne @done
+    lda #18
+    sta a:CALL_LEFT
+    lda a:ROUTE
+    ldx a:DRAFT
+    cpx #4
+    bcc :+
+    lda a:ARRIVAL
+:
+    sta a:CALL_ROUTE
+    inc a
+    sta a:$2141
+    inc a:EPOCH
+    lda a:EPOCH
+    sta a:$2140
+@done:
+    rep #$20
+    .a16
+    rts
+.endproc
+.proc echo
+    .a16
+    lda a:CALL_LEFT
+    beq @done
+    dec a:CALL_LEFT
+    lda a:CALL_LEFT
+    beq @silent
+    cmp #9
+    bne @done
+    lda a:CALL_ROUTE
+    eor #1
+    inc a
+    bra @send
+@silent:
+    lda #0
+@send:
+    sep #$20
+    .a8
+    sta a:$2141
+    inc a:EPOCH
+    lda a:EPOCH
+    sta a:$2140
+    rep #$20
+    .a16
+@done:
+    rts
+.endproc
+.proc enter_next
+    .a16
+    jsr write_journal
+    stz a:DRAFT
+    stz a:STATUS
+    stz a:ROUTE
+    stz a:FACE
+    stz a:HISTORY_VIEW
+    stz a:ARRIVAL
+    lda #24
+    sta a:POS
+    sep #$20
+    .a8
+    lda #$8f
+    sta INIDISP
+    jsr season
+    rep #$20
+    .a16
+    rts
+.endproc
+.proc transfer
+    .a8
+    lda #1
+    sta a:$4300
+    lda #$18
+    sta a:$4301
+    stx a:$4302
+    stz a:$4304
+    sty a:$4305
+    lda #1
+    sta a:$420b
+    rts
+.endproc
+.proc season
+    .a8
+    stz CGADD
+    ldx #0
+    lda a:DAY
+    and #1
+    beq :+
+    ldx #32
+:
+    ldy #32
+@palette:
+    lda palettes,x
+    sta CGDATA
+    inx
+    dey
+    bne @palette
+    lda #128
+    sta CGADD
+    ldx #0
+@turtle:
+    lda shell_palette,x
+    sta CGDATA
+    inx
+    cpx #32
+    bne @turtle
+    ldx #0
+    stx VMADD
+    ldx #scene
+    lda a:DAY
+    and #1
+    beq :+
+    ldx #scene+1216
+:
+    ldy #1216
+    jsr transfer
+    rts
+.endproc
+.proc ui
+    .a16
+    lda #20*32+2
+    sta VMADD
+    ldx #spring
+    lda a:DAY
+    and #1
+    beq :+
+    ldx #autumn
+:
+    jsr line
+    lda #22*32+2
+    sta VMADD
+    lda a:STATUS
+    beq @arrive
+    cmp #3
+    beq @journal
+    cmp #2
+    beq @discard
+    lda a:DRAFT
+    cmp #4
+    bcc @describe
+    lda a:HISTORY
+    and #255
+    cmp #4
+    beq @old_sedge
+    cmp #5
+    beq @old_leaf
+    lda a:DRAFT
+@describe:
+    asl
+    tax
+    lda phrases,x
+    tax
+    bra @caption
+@old_sedge:
+    ldx #from_reeds
+    bra @caption
+@old_leaf:
+    ldx #from_leaves
+    bra @caption
+@journal:
+    ldx a:HISTORY_VIEW
+    lda a:HISTORY,x
+    and #255
+    bra @describe
+@discard:
+    ldx #erased
+    bra @caption
+@arrive:
+    ldx #walk
+@caption:
+    jsr line
+    lda #24*32+2
+    sta VMADD
+    ldx #controls
+    lda a:DRAFT
+    beq :+
+    ldx #save
+:
+    jsr line
+    lda #26*32+2
+    sta VMADD
+    ldx #directions
+    lda a:STATUS
+    cmp #3
+    bne :+
+    ldx #page
+:
+    jsr line
+    sep #$20
+    .a8
+    lda #15
+    sta INIDISP
+    rep #$20
+    .a16
+    rts
+.endproc
+.proc line
+    .a16
+    ldy #28
+@ch:
+    lda a:0,x
+    and #255
+    beq @pad
+    inx
+    cmp #32
+    bne :+
+    lda #64
+:
+    sec
+    sbc #64
+    sta VMDATAL
+    dey
+    bne @ch
+    rts
+@pad:
+    lda #0
+@blanks:
+    sta VMDATAL
+    dey
+    bne @blanks
+    rts
+.endproc
+.include "journal.inc"
+.include "pad_map.inc"
+.include "station_audio.inc"
+spring: .asciiz "SUPER TURTLE   SPRING DAWN"
+autumn: .asciiz "SUPER TURTLE   AUTUMN DAWN"
+walk: .asciiz "TWO PATHS MEET AT THE LOG"
+controls: .asciiz "A LISTEN   SELECT JOURNAL"
+directions: .asciiz "WALK LR   UP REEDS DOWN LOW"
+save: .asciiz "START KEEP AND REST   B UNDO"
+page: .asciiz "SELECT OLDER    A LISTEN"
+erased: .asciiz "THE UNSAVED LINE FLOATS AWAY"
+from_reeds: .asciiz "LAST TIME THROUGH THE REEDS"
+from_leaves: .asciiz "LAST TIME BY THE CLOVER PATH"
+empty: .asciiz "THIS PAGE IS STILL EMPTY"
+west: .asciiz "A WILLOW BRUSHED THE BANK"
+reed: .asciiz "WIND BENT THE REEDS"
+clover: .asciiz "CLOVER LINED THE LOW PATH"
+reed_log: .asciiz "FROM THE REEDS TO THE LOG"
+clover_log: .asciiz "FROM THE CLOVER TO THE LOG"
+phrases: .addr empty,west,reed,clover,reed_log,clover_log
+rti_stub: rti
+.byte "POND-DAWN-ASSETS",0
+palettes: .res 64
+shell_palette: .res 32
+shoreline: .res 512
+shell: .res 704
+water_map: .res 704
+scene: .res 2432
+tiles: .res 20480
+.segment "HEADER"
+.byte "SUPER TURTLE         "
+.byte $20,2,5,1,1,0,0
+.word 0,0
+.segment "VECTORS"
+.word 0,0,rti_stub,rti_stub,rti_stub,rti_stub,0,rti_stub
+.word 0,0,rti_stub,0,rti_stub,rti_stub,reset,rti_stub
