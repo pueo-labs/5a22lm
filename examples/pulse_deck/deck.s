@@ -18,6 +18,7 @@ ROW=$46
 BASE=$48
 READ_STEP=$4a
 READ_MODE=$4c
+REWIND=$4e
 TRACE=$1000
 
 .proc reset
@@ -34,7 +35,7 @@ TRACE=$1000
     plb
     lda #0
     tcd
-    ldx #BASE
+    ldx #REWIND
 @clear:
     stz a:$00,x
     dex
@@ -122,6 +123,10 @@ TRACE=$1000
     cmp a:READ_STEP
     bne @buttons
     sta a:STEP
+    cmp #0
+    bne :+
+    stz a:REWIND              ; a queued restart has reached bar one
+:
     lda a:READ_MODE
     sta a:ACTIVE
     jsr log_step
@@ -186,6 +191,7 @@ TRACE=$1000
     beq @send
     lda #1
     sta a:RESTART
+    sta a:REWIND              ; QUEUED stays lit until bar one sounds
 @send:
     sep #$20
     .a8
@@ -317,7 +323,11 @@ TRACE=$1000
     stx VMADD
     lda a:WANT
     cmp a:ACTIVE
+    bne @queued
+    lda a:REWIND
+    and #$ff
     beq @matched
+@queued:
     lda #2
     bra @lamp
 @matched:

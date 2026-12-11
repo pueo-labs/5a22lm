@@ -233,7 +233,7 @@ pub(super) fn check(
                     0
                 };
                 let (run, audio) =
-                    emu::drive_audio_views(&core, rom, edit + 195, pad, &[edit + 32])?;
+                    emu::drive_audio_views(&core, rom, edit + 195, pad, &[edit - 4, edit + 32])?;
                 let ram = run.wram_prefix(0x640)?;
                 let word = |i: usize| u16::from_le_bytes([ram[i], ram[i + 1]]);
                 let proposed = model.decision(&source, answer, policy);
@@ -270,7 +270,18 @@ pub(super) fn check(
                     ..Default::default()
                 };
                 super::listen::verify_at(&trimmed, &score, &[false], 12.0 / 64.0)?;
-                let screen = emu::crop_black(&audio.views[0].1);
+                // With the notebook open after the take, both footer rows
+                // show the edit keys and the way to finish.
+                let desk = emu::crop_black(&audio.views[0].1);
+                scene_tiles::verify_caption(
+                    &desk,
+                    22,
+                    ["FITTED   Y COMPARE", "CONTOUR RULE   Y COMPARE", "AUTHORED   Y COMPARE"][policy],
+                )?;
+                scene_tiles::verify_caption(&desk, 25, "LEFT SPACE   RIGHT ANSWER")?;
+                scene_tiles::verify_caption(&desk, 26, "A KEEP   B TRY ANOTHER")?;
+                let screen = emu::crop_black(&audio.views[1].1);
+                scene_tiles::verify_caption(&screen, 26, "")?;
                 let label = match proposed {
                     0 => "LEFT THE ENDING OPEN",
                     4 => "BASS ANSWERS ON G",

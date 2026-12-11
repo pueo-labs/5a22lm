@@ -253,6 +253,15 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
         };
         scene_tiles::verify_caption(&picture, 20, title)?;
         scene_tiles::verify_caption(&picture, 22, caption)?;
+        let footer = match f {
+            55 | 75 => "X NOTEBOOK   START REST",
+            245 => "A KEEP   B TRY ANOTHER",
+            255 => "A PLAY THE YARD   B CULL",
+            310 => "X NOTEBOOK   START REST",
+            _ => "A PLAY AGAIN   B GO HOME",
+        };
+        scene_tiles::verify_caption(&picture, 25, footer)?;
+        scene_tiles::verify_caption(&picture, 26, "")?;
         // Compare every scenery pixel independently of the assembled tilemap.
         let yard = *f >= 310;
         let matching = [false, true].iter().any(|&strum| {
@@ -365,11 +374,17 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
         22,
         "ONE KEEPER FOR TONIGHT",
     )?;
-    let idle = emu::drive_pad(&core, &rom, None, 520, |_| 0)?;
+    // An unattended studio holds the A or B choice after one take. It never
+    // replays on its own, and the room stays quiet while it waits.
+    let (idle, waiting) = emu::drive_audio_views(&core, &rom, 520, |_| 0, &[515])?;
     let w = idle.wram_prefix(0x68)?;
-    if w[0x40] != 0 || w[0x44] != 0 || w[0x64] != 2 {
-        return Err("unattended studio failed to repeat its riff with a rest".into());
+    if w[0x40] != 0 || w[0x44] != 0 || w[0x48] != 0 || w[0x56] != 1 || w[0x64] != 1 {
+        return Err(format!("unattended studio did not hold its choice: {:02x?}", &w[0x40..0x68]));
     }
+    let held = emu::crop_black(&waiting.views[0].1);
+    scene_tiles::verify_caption(&held, 22, "LET THE LAST NOTE SETTLE")?;
+    scene_tiles::verify_caption(&held, 25, "A KEEP   B TRY ANOTHER")?;
+    sound::verify_windows(&waiting, &[(330, 515, 0)])?;
     let encore = |f| match f {
         195 | 202 | 398 => A,
         _ => 0,

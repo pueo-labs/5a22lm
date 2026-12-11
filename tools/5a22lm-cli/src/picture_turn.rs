@@ -210,16 +210,7 @@ pub(super) fn check(
             &emu::crop_black(surfaced.frame.as_ref().ok_or("missing restored editor")?),
             None,
             u8::from(score(&fit_lighting(), &features("B")) >= 0),
-            &[
-                (4, 2, b"PICTURE LETTERS"),
-                (8, 2, b"YOUR PROMPT"),
-                (10, 0, b"B"),
-                (15, 2, b"LETTER"),
-                (15, 10, b"A"),
-                (18, 2, b"LEFT RIGHT   CHOOSE LETTER"),
-                (20, 2, b"A WRITE   B ERASE"),
-                (22, 2, b"SELECT CLEAR   START PRINT"),
-            ],
+            &super::editor_labels(b"B", None),
         )?;
         let edited = emu::drive_battery(core, cart, 156, editor, &mut sram)?;
         let w = edited.wram_prefix(0x800)?;

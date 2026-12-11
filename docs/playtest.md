@@ -151,22 +151,22 @@ Images 20 and 21. A small image model on the console draws a four-ink print from
 
 | Screen | Buttons |
 | --- | --- |
-| Print | Start edits the caption. X saves a postcard. Y opens the gallery. Image 21: A shows the print on the turntable. |
-| Editor | D-pad Left and Right choose a letter. A adds it. B deletes. Select clears. Start prints a caption that is not empty. |
-| Gallery | R shows older cards and L newer ones. B leaves. Image 21: A shows the card on the turntable. |
+| Print | Start edits the caption. X saves a postcard, and the top line says POSTCARD SAVED. X again on the same print says ALREADY SAVED and files nothing. Y opens the gallery, or says GALLERY EMPTY. Image 21: A shows the print on the turntable. |
+| Editor | D-pad Left and Right choose a letter. A adds it. B deletes. Select clears. Start prints. Start or B on an empty caption shows THE CAPTION IS EMPTY. |
+| Gallery | The caption is on top, and the bottom line reads, for example, TWO OF THREE. R shows older cards and L newer ones. B leaves. Image 21: A shows the card on the turntable. |
 | Turntable | D-pad Left and Right rotate. B returns. Start edits that card's caption. |
 
 **Try this:** print `A BELL AT DAWN`, then `A BELL AT DUSK`. Print `A SAILBOAT AND A PINE TREE AT DUSK`, then swap the two subjects. Save four postcards, power off and open the gallery.
 
-**Battery** 2 KiB: the three newest postcards. **Waits** none. Check whether the caption at the left edge is cut off on your TV.
+**Battery** 2 KiB: the three newest postcards. **Waits** none. All text starts two tiles in from the left edge. Check whether the top or bottom line is cut off on your TV. The gallery shows up to 28 letters of a long caption.
 
 ## Super Pulse Deck
 
 Images 22 and 23. Night Ferry loops on a four-voice groovebox. Changes land on the next downbeat.
 
-**Controls:** X pins or unpins the bass. A queues the answer and B the original. D-pad Left queues House and Right queues Break. Start restarts at bar one. The lamps show QUEUED, ANSWER, HOUSE, BREAK and PIN.
+**Controls:** X pins or unpins the bass. A queues the answer and B the original. D-pad Left queues House and Right queues Break. Start restarts at bar one on the next downbeat. The lamps show QUEUED, ANSWER, HOUSE, BREAK and PIN. QUEUED also stays lit from Start until bar one sounds.
 
-**Try this:** pin the bass, queue the answer, then cancel it with B before the downbeat. Switch grooves. Image 23: listen for the glass echo on the right.
+**Try this:** pin the bass, queue the answer, then cancel it with B before the downbeat. Switch grooves. Press Start and watch QUEUED until the downbeat. Image 23 reads GLASS ECHO under the title: listen for the glass echo on the right.
 
 **Battery** none. **Waits** none.
 
@@ -174,7 +174,7 @@ Images 22 and 23. Night Ferry loops on a four-voice groovebox. Changes land on t
 
 Image 24. A sixteen-bar house set over a pixel river. Decide whether the kick comes back with the hook at bar nine or two bars later.
 
-**Controls:** A plays the early return. B plays the late return. Start replays the current take. X stops.
+**Controls:** A plays the early return. B plays the late return. The screen names the take, EARLY RETURN or LATE RETURN, beside THE RIVER ROOM. Start replays the current take. Before a take is chosen, Start shows PRESS A OR B FIRST. X stops.
 
 **Try this:** play both takes and compare the return. Restart one in the middle.
 
@@ -184,11 +184,11 @@ Image 24. A sixteen-bar house set over a pixel river. Decide whether the kick co
 
 Images 25 and 26. A guitarist chooses a take in the studio and plays it for the family outdoors.
 
-**Controls:** Start rests or wakes. X opens the notebook while a take plays. After a take: A keeps it, B culls it and plays the other riff. With a keeper, A goes outside. Outside, A plays again and B goes home. Image 26, after a take with the notebook open: Y chooses FITTED, CONTOUR RULE or AUTHORED, Left leaves space and Right answers.
+**Controls:** Start rests or wakes. X opens the notebook while a take plays. After a take: A keeps it, B culls it and plays the other riff. The choice waits for you. With a keeper, A goes outside. Outside, A plays again and B goes home. Image 26, after a take with the notebook open: Y chooses FITTED, CONTOUR RULE or AUTHORED, Left leaves space and Right answers. The bottom line still shows A KEEP and B TRY ANOTHER.
 
 **Try this:** cull the first take, keep the second, play it outdoors, then go home. Image 26: audition all three bass choices.
 
-**Battery** none. **Waits** none. You have about two seconds after a take ends before it replays.
+**Battery** none. **Waits** none. After a take ends, nothing replays until you choose. To hear the same take again, press Start twice.
 
 ## Super story terminal
 

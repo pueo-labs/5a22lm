@@ -1,5 +1,5 @@
 //! Replay gallery controls on one cartridge and power-cycle its actual SRAM.
-use super::{Path, check_view, check_display, emu, features, fit_lighting, postcard, score};
+use super::{Path, check_display, check_status, check_view, emu, features, fit_lighting, postcard, score};
 const PAGE: usize = 1024;
 const BODY: usize = 4 + 3 * 258;
 const NEXT: u16 = 1 << 11;
@@ -52,23 +52,38 @@ fn check(
     if let Some((index, count)) = position {
         let numbers = ["ONE", "TWO", "THREE"];
         let label = format!(
-            "CARD {} OF {}",
+            "{} OF {}  L R  B BACK",
             numbers[usize::from(index)],
             numbers[usize::from(count - 1)]
         );
+        let caption = shown_caption(text.as_bytes());
         check_display(
             &frame,
             &cells,
             cool,
-            &[
-                (0, 0, text.as_bytes()),
-                (26, 1, b"L NEWER  R OLDER  B RETURN"),
-                (27, 1, label.as_bytes()),
-            ],
+            &[(1, 2, caption), (26, 2, label.as_bytes())],
         )
     } else {
         check_view(&frame, &cells, cool, turn)
     }
+}
+
+/// A caption longer than the 28 safe columns stops at its last space that
+/// fits, or after 28 letters when it has none.
+fn shown_caption(text: &[u8]) -> &[u8] {
+    if text.len() <= 28 {
+        return text;
+    }
+    let cut = (1..=28).rev().find(|&i| text[i] == b' ').unwrap_or(28);
+    &text[..cut]
+}
+
+fn status(run: &emu::EmuRun, weights: &super::ShapeModel, text: &str, line: &[u8]) -> Result<(), String> {
+    let cells = postcard(weights, text);
+    let cool = u8::from(score(&fit_lighting(), &features(text)) >= 0);
+    let frame = emu::crop_black(run.frame.as_ref().ok_or("missing postcard frame")?);
+    check_status(&frame, &cells, cool, Some(line))
+        .map_err(|e| format!("{} status: {e}", String::from_utf8_lossy(line)))
 }
 
 fn verify_record(page: &[u8], seq: u16, prompts: &[&str], weights: &super::ShapeModel) -> Result<(), String> {
@@ -104,8 +119,18 @@ pub(super) fn gallery_replay(
     turn: bool,
 ) -> Result<(), String> {
     let mut battery = vec![0xff; 2 * PAGE];
-    play(core, rom, &mut battery, 70, &[(20, SAVE)])?;
+    let empty = play(core, rom, &mut battery, 70, &[(20, OPEN)])?;
+    status(&empty, weights, prompt, b"GALLERY EMPTY")?;
+    let saved = play(core, rom, &mut battery, 70, &[(20, SAVE)])?;
     verify_record(&battery, 1, &[prompt], weights)?;
+    status(&saved, weights, prompt, b"POSTCARD SAVED")?;
+    // A second X on the same print files nothing and says so.
+    let filed = battery.clone();
+    let repeat = play(core, rom, &mut battery, 70, &[(20, SAVE)])?;
+    if battery != filed {
+        return Err("saving the newest postcard again changed the battery".into());
+    }
+    status(&repeat, weights, prompt, b"ALREADY SAVED")?;
     let first = play(core, rom, &mut battery, 78, &[(24, OPEN)])?;
     check(&first, weights, prompt, Some((0, 1)), turn)?;
     // Each fresh boot types a single letter, prints and saves it. The
@@ -189,4 +214,20 @@ pub(super) fn gallery_replay(
         check(&loaded, weights, "B", Some((0, 3)), turn)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shown_caption;
+
+    #[test]
+    fn long_captions_stop_at_a_word_inside_the_safe_columns() {
+        assert_eq!(shown_caption(b"a bell at dawn"), b"a bell at dawn");
+        assert_eq!(
+            shown_caption(b"a sailboat and a pine tree at dusk"),
+            b"a sailboat and a pine tree"
+        );
+        assert_eq!(shown_caption(&[b'A'; 40]), &[b'A'; 28]);
+        assert_eq!(shown_caption(&[b'A'; 28]).len(), 28);
+    }
 }
