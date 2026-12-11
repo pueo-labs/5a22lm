@@ -252,7 +252,11 @@ fn verify_pad_mix(core: &Path, rom: &[u8], captions: &[&str]) -> Result<(), Stri
     let mut seen = 0;
     let mut filed = false;
     let mut open = false;
-    for (index, &mask) in presses.iter().enumerate() {
+    let fields: Vec<u32> = (0..presses.len()).map(|index| 16 + index as u32 * 8).collect();
+    let mut masks = presses.iter();
+    emu::drive_pad_checkpoints(core, rom, |f| replay_press(&presses, f), &fields, 0x1249, |run| {
+        let frame = run.frames;
+        let &mask = masks.next().ok_or("unexpected extra pad checkpoint")?;
         if mask & B != 0 {
             open = false;
         } else if mask & (LEFT | RIGHT) != 0 {
@@ -266,8 +270,6 @@ fn verify_pad_mix(core: &Path, rom: &[u8], captions: &[&str]) -> Result<(), Stri
                 seen |= 1 << focus;
             }
         }
-        let frame = 10 + index as u32 * 8 + 6;
-        let run = emu::drive_pad(core, rom, None, frame, |f| replay_press(&presses, f))?;
         let image = emu::crop_black(run.frame.as_ref().ok_or("missing mixed pad screen")?);
         let context = |why: String| format!("notice pad seed {SEED:04X}, frame {frame}, mask {mask:03X}: {why}");
         let wram = run.wram_prefix(0x1249)?;
@@ -278,6 +280,10 @@ fn verify_pad_mix(core: &Path, rom: &[u8], captions: &[&str]) -> Result<(), Stri
                             (23, if filed { captions[3] } else { "" })] {
             crate::scene_tiles::verify_caption(&image, row, text).map_err(context)?;
         }
+        Ok(())
+    })?;
+    if masks.next().is_some() {
+        return Err("missing mixed pad checkpoint".into());
     }
     Ok(())
 }

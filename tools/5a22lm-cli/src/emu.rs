@@ -2183,7 +2183,27 @@ pub(crate) fn drive_observed(
     drive_with_budget(core, rom, Some((0x10, 1)), Budget::Observed(12000, observe), false, Some(buttons))
 }
 
+/// Observe completed fields in order during one uninterrupted controller replay.
+/// Only the requested WRAM prefix and the current framebuffer are copied.
+pub(crate) fn drive_pad_checkpoints(
+    core: &Path, rom: &[u8], buttons: impl Fn(u32) -> u16, fields: &[u32],
+    wram_prefix: usize, mut observe: impl FnMut(&EmuRun) -> Result<(), String>,
+) -> Result<(), String> {
+    let &last = fields.last().ok_or("empty pad checkpoint list")?;
+    if fields[0] == 0 || fields.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err("pad checkpoint fields must increase from a positive field".into());
+    }
+    let budget = Budget::PadCheckpoints { last, remaining: fields, wram_prefix, observe: &mut observe };
+    drive_with_budget(core, rom, None, budget, false, Some(buttons)).map(|_| ())
+}
+
 enum Budget<'a> {
+    PadCheckpoints {
+        last: u32,
+        remaining: &'a [u32],
+        wram_prefix: usize,
+        observe: &'a mut dyn FnMut(&EmuRun) -> Result<(), String>,
+    },
     Observed(u32, FrameObserver<'a>),
     ColdTitle(&'static str),
     Terminal(u16, &'a mut Vec<EmuRun>),
@@ -2411,6 +2431,7 @@ fn run_loaded(
     }
     let max_frames = match budget {
         Budget::Battery(frames, _) | Budget::Audio(frames, ..) | Budget::Observed(frames, _) => frames,
+        Budget::PadCheckpoints { last, .. } => last,
         Budget::ColdTitle(_) => 8,
         Budget::Frames(n) => n,
         Budget::Sequence(n) => u32::from(n) * 6 * STAGE_FRAMES,
@@ -2433,6 +2454,18 @@ fn run_loaded(
         }
         unsafe { (loaded.fns.run)() };
         frames += 1;
+        if let Budget::PadCheckpoints { remaining, wram_prefix, observe, .. } = &mut budget
+            && remaining.first() == Some(&frames)
+        {
+            // Match drive_pad's final view when the core exposes no WRAM.
+            // Callers retain the checkpoint field and report the missing bytes.
+            let wram = with_wram(loaded, |bytes| bytes[..bytes.len().min(*wram_prefix)].to_vec())
+                .unwrap_or_default();
+            let view = finish(frames, wram);
+            observe(&view)?;
+            *remaining = &remaining[1..];
+            if remaining.is_empty() { return Ok(view); }
+        }
         if let Budget::Observed(_, observe) = &mut budget {
             with_wram(loaded, |ram| observe(frames, ram))??;
         }
