@@ -1,7 +1,7 @@
 //! Playable text-to-unit workshop. The native cartridge owns editing,
 //! dictionary matching, grapheme scanning, and the acknowledged sound queue.
 use super::{
-    DIRECTORY, MARKER, Path, START, block, emu, fill_slot, flag_path, portrait, rombuild, sfc,
+    DIRECTORY, MARKER, Path, START, emu, encode, fill_slot, flag_path, portrait, rombuild, sfc,
     sound,
 };
 use crate::scene_tiles;
@@ -31,9 +31,8 @@ pub(super) fn bank() -> Result<Vec<u8>, String> {
         // P has a 20 ms closure, a 24 ms decaying release and a silent END
         // block. S loops a high-pass noise period for the full event.
         let samples = if id == 3 { 368 } else { 256 };
-        for start in (0..samples).step_by(16) {
-            let pcm: [i16; 16] = std::array::from_fn(|i| {
-                let pos = start + i;
+        let pcm: Vec<i16> = (0..samples)
+            .map(|pos| {
                 noise = (noise >> 1) ^ (0xb400 & 0u16.wrapping_sub(noise & 1));
                 let sample = i32::from(noise as i16) / 4;
                 let high = sample - last;
@@ -41,17 +40,16 @@ pub(super) fn bank() -> Result<Vec<u8>, String> {
                 if id == 4 {
                     high as i16
                 } else if (160..352).contains(&pos) {
-                    (high * (352 - pos) as i32 / 192) as i16
+                    (high * (352 - pos) / 192) as i16
                 } else {
                     0
                 }
-            });
-            let (mut brr, _) = block(&pcm);
-            if start + 16 == samples {
-                brr[0] |= if id == 3 { 1 } else { 3 };
-            }
-            data.extend(brr);
-        }
+            })
+            .collect();
+        let (mut encoded, _, _) = encode(&pcm, id == 4);
+        let final_header = encoded.len() - 9;
+        encoded[final_header] |= if id == 3 { 1 } else { 3 };
+        data.extend(encoded);
     }
     data.resize(data.len().next_multiple_of(16), 0);
     Ok(data)

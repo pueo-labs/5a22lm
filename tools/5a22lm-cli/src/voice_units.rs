@@ -1,6 +1,6 @@
 //! Three 8 kHz voiced units share a 125 Hz source period. The SPC700 keys
 //! the same BRR directory entries in either order from its own timer.
-use super::{Path, block, emu, flag_path, rombuild, sfc, sound};
+use super::{Path, emu, encode, flag_path, rombuild, sfc, sound};
 
 #[path = "voice_portrait.rs"]
 mod portrait;
@@ -50,19 +50,15 @@ fn bank() -> Result<Vec<u8>, String> {
         let address = ((START + data.len()) as u16).to_le_bytes();
         let entry = DIRECTORY + id * 4;
         data[entry..entry + 4].copy_from_slice(&[address[0], address[1], address[0], address[1]]);
-        for offset in (0..64).step_by(16) {
-            let pcm: [i16; 16] = std::array::from_fn(|i| {
-                harmonics
-                    .iter()
-                    .map(|(h, amp)| sine((offset + i) * h) * amp)
-                    .sum::<i32>() as i16
-            });
-            let (mut bytes, _) = block(&pcm);
-            if offset == 48 {
-                bytes[0] |= 3; // END and LOOP back to the same full period.
-            }
-            data.extend(bytes);
-        }
+        let pcm: [i16; 64] = std::array::from_fn(|i| {
+            harmonics
+                .iter()
+                .map(|(h, amp)| sine(i * h) * amp)
+                .sum::<i32>() as i16
+        });
+        let (mut encoded, _, _) = encode(&pcm, true);
+        encoded[27] |= 3; // END and LOOP back to the same full period.
+        data.extend(encoded);
     }
     data.resize(data.len().next_multiple_of(16), 0);
     Ok(data)

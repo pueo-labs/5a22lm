@@ -44,6 +44,21 @@ The longest clip leaves only 1510 bytes of audio RAM at 8 kHz if loaded entire. 
 
 For reproduction, get items 6930-75918-0000 through 0002. The three preview SHA256 values in order were `9ce35224156f071ab58eb7feb8a5ceae600f6f9f353da2a6cbf797b6b1ac8a23`, `3dfad7eb0793eddd5040d04f1f2f3046ceeee39e0ec461794856a350e1bd728e` and `74ecfd628f49dca71995972c075fcc9904df804d49a4eb5b11fb712b3584f789`. For this experiment FFmpeg n9.1 converted each preview using `ffmpeg -i clip.flac -ac 1 -ar 8000 -f s16le clip.pcm`, repeated for the other two rates. The CLI itself reads bounded local PCM and uses no external audio library.
 
+### Preventing a full-scale interpolation pop
+
+Three adjacent decoded samples at -32,768 can wrap to a positive output during S-DSP Gaussian interpolation. The Snes9x DSP implementation narrows the sum of its first three weighted samples to signed 16 bits before adding the fourth. BRR block boundaries do not reset the interpolation history. [SNESdev BRR samples](https://snes.nesdev.org/wiki/BRR_samples#Gaussian_Interpolation) · [Snes9x DSP implementation at the CI revision](https://github.com/snes9xgit/snes9x/blob/921f9f7b83660eb44ad263022a57a4a029057c37/apu/bapu/dsp/SPC_DSP.cpp)
+
+After choosing the filter-zero block scales, the encoder checks the whole sample, including the return to the beginning for looped units. In each offending triple it moves the sample nearest -28,672 up one nibble. A tie goes to the latest sample. The SNR includes the quantization error of the adjusted PCM level. The three pinned recordings above, at all three rates, retained their exact BRR bytes. The signal-voice and Voice Workshop cartridges retained their original SHA256 values.
+
+Run `console-bench --suite voice --core <libretro.so>` to measure this effect in the emulator's captured output. The automated comparison plays the original and repaired encodings of one second at 8 kHz. On a -24,576 plateau, samples 14 through 16 of every 64-sample period drop to -32,768. All 125 triples cross a BRR boundary. The original encodes these levels with zero error. The guarded encoding changes 125 samples, occupies the same 4,509 bytes including END and measures 33.78 dB against the original PCM.
+
+| Native stereo capture, same interior window | Original maximum in each channel | Guarded maximum in each channel | Samples above +1,000 per channel, original / guarded |
+| --- | ---: | ---: | ---: |
+| Snes9x | +11,514 | -8,640 | 83 / 0 |
+| Mesen-S | -8,235 | -8,235 | 0 / 0 |
+
+The native gate requires both repaired channels to stay below -1,000 throughout that interior window. Snes9x reproduced the polarity reversal. The tested Mesen-S configuration did not exhibit it. The ordinary four-part amplitude control still has its original 22.91 dB SNR and 0.997 envelope correlation in both emulators. These are objective PCM measurements; intelligibility and a physical console audition remain separate.
+
 ### Recorded speech through the cartridge
 
 Add `--core <libretro.so> --capture build/speech-control.wav` for an 8 kHz input up to five seconds. The 65816 uploads a complete SPC700 program, DSP directory and BRR sample to audio RAM. A scripted A press plays the one-shot on voice zero; the driver acknowledges it. The capture is the emulator's stereo output. The host checks silence before and after the clip and reports both peaks.

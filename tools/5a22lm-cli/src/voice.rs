@@ -35,6 +35,45 @@ pub(crate) fn block(samples: &[i16]) -> ([u8; 9], u64) {
     best
 }
 
+/// Filter zero's only full negative level is nibble 8 at shift 12.
+/// Keep the chosen block scales. For each offending window change the
+/// source sample nearest the next legal level, preferring the latest on ties.
+fn encode(samples: &[i16], looped: bool) -> (Vec<u8>, u64, usize) {
+    let mut bytes = Vec::with_capacity(samples.len().div_ceil(16) * 9);
+    let mut error = 0;
+    for chunk in samples.chunks(16) {
+        let (b, e) = block(chunk);
+        bytes.extend(b);
+        error += e;
+    }
+    let mut changes = 0;
+    // The padding nibble is zero. A loop wrapping directly onto its first
+    // real sample needs two more windows for the seam.
+    let seam = if looped && !samples.is_empty() && samples.len().is_multiple_of(16) {
+        2
+    } else {
+        0
+    };
+    for i in 2..samples.len() + seam {
+        let indices = [i - 2, i - 1, i].map(|j| j % samples.len());
+        let full = |j: usize| {
+            let b = j / 16 * 9;
+            let shift = 4 * (1 - j % 2);
+            bytes[b] >> 4 == 12 && (bytes[b + 1 + j % 16 / 2] >> shift) & 15 == 8
+        };
+        if indices.into_iter().all(full) {
+            // For input x near -32768, moving to -28672 costs less as x
+            // approaches -28672. max_by_key resolves ties to the last item.
+            let j = indices.into_iter().max_by_key(|&j| samples[j]).unwrap();
+            let diff = i64::from(samples[j]) + 32768;
+            error += (4096 * (4096 - 2 * diff)) as u64;
+            bytes[j / 16 * 9 + 1 + j % 16 / 2] |= 1 << (4 * (1 - j % 2)); // nibble 8 -> 9
+            changes += 1;
+        }
+    }
+    (bytes, error, changes)
+}
+
 pub(crate) fn study(repo: &Path, args: &[String]) -> Result<String, String> {
     let path = flag_path(args, "--pcm")
         .ok_or("voice-study needs --pcm (mono signed 16-bit little-endian)")?;
@@ -58,19 +97,18 @@ fn analyze(
     pcm: &[u8],
     require_contour: bool,
 ) -> Result<String, String> {
-    let mut encoded = Vec::new();
-    let mut squared_error = 0u64;
-    let mut signal = 0u64;
-    for chunk in pcm.chunks(32) {
-        let mut samples = [0; 16];
-        for (slot, &pair) in samples.iter_mut().zip(chunk.as_chunks::<2>().0) {
-            *slot = i16::from_le_bytes(pair);
-            signal += i64::from(*slot).pow(2) as u64;
-        }
-        let (bytes, e) = block(&samples[..chunk.len() / 2]);
-        encoded.extend(bytes);
-        squared_error += e;
-    }
+    let samples: Vec<i16> = pcm
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .copied()
+        .map(i16::from_le_bytes)
+        .collect();
+    let signal = samples
+        .iter()
+        .map(|&s| i64::from(s).pow(2) as u64)
+        .sum::<u64>();
+    let (mut encoded, squared_error, changes) = encode(&samples, false);
     // Extra silent END block avoids truncating the final data block at key-off.
     encoded.extend([1, 0, 0, 0, 0, 0, 0, 0, 0]);
     let quality = if signal == 0 {
@@ -84,7 +122,7 @@ fn analyze(
         )
     };
     let mut result = format!(
-        "{rate} Hz, {} samples, {} BRR bytes including END, pitch ${:04X}, same-rate pre-interpolation SNR {quality}, PCM {}, BRR {}",
+        "{rate} Hz, {} samples, {} BRR bytes including END, pitch ${:04X}, {changes} Gaussian guard adjustments, same-rate pre-interpolation SNR {quality}, PCM {}, BRR {}",
         pcm.len() / 2,
         encoded.len(),
         rate * 4096 / 32000,
@@ -120,35 +158,7 @@ fn playback(
     capture: Option<&Path>,
     require_contour: bool,
 ) -> Result<String, String> {
-    const MARKER: &[u8] = b"TOKENS4SNES-AUDIO\0";
-    let size = (272 + encoded.len()).next_multiple_of(16);
-    let define = format!("APU_IMAGE_BYTES={size}");
-    let mut rom = rombuild::diagnostic(repo, "bench_sound.s", &[&define], MARKER)?;
-    sound::install(repo, &mut rom)?;
-    let start = rom
-        .windows(MARKER.len())
-        .position(|w| w == MARKER)
-        .ok_or("missing native audio slot")?
-        + MARKER.len()
-        + 272;
-    rom[start..start + encoded.len()].copy_from_slice(encoded);
-    sfc::fix_lorom_checksum(&mut rom)?;
-    sfc::preflight(&rom)?;
-    const PLAY: usize = 180;
-    let count = pcm.len() / 2;
-    let end = PLAY + (count * 61).div_ceil(8000) + 12;
-    let (run, audio) = emu::drive_audio(core, &rom, (end + 12) as u32, |f| {
-        if (PLAY as u32..PLAY as u32 + 4).contains(&f) {
-            1 << 8
-        } else {
-            0
-        }
-    })?;
-    if run.wram.get(0x14) != Some(&0xa5) || run.wram[0x17] != 1 || run.wram[0x15] != run.wram[0x16]
-    {
-        return Err("speech sample start was not acknowledged".into());
-    }
-    sound::verify_windows(&audio, &[(PLAY - 18, PLAY - 3, 0), (end, end + 8, 0)])?;
+    let (audio, size, rom_sha, end) = capture_control(repo, core, encoded, pcm.len() / 2)?;
     let active = &audio.samples[audio.ends[PLAY - 1]..audio.ends[end - 1]];
     let mut peaks = [0u16; 2];
     for pair in active {
@@ -168,9 +178,91 @@ fn playback(
     }
     Ok(format!(
         "\nNative one-shot: {size} uploaded ARAM bytes, stereo peaks {}/{}, silent before and after, 50 ms envelope correlation {envelope_text}, ROM {}",
-        peaks[0],
-        peaks[1],
-        sfc::sha256_hex(&rom)
+        peaks[0], peaks[1], rom_sha
+    ))
+}
+
+const PLAY: usize = 180;
+
+fn capture_control(
+    repo: &Path,
+    core: &Path,
+    encoded: &[u8],
+    count: usize,
+) -> Result<(emu::AudioTrace, usize, String, usize), String> {
+    const MARKER: &[u8] = b"TOKENS4SNES-AUDIO\0";
+    let size = (272 + encoded.len()).next_multiple_of(16);
+    let define = format!("APU_IMAGE_BYTES={size}");
+    let mut rom = rombuild::diagnostic(repo, "bench_sound.s", &[&define], MARKER)?;
+    sound::install(repo, &mut rom)?;
+    let start = rom
+        .windows(MARKER.len())
+        .position(|w| w == MARKER)
+        .ok_or("missing native audio slot")?
+        + MARKER.len()
+        + 272;
+    rom.get_mut(start..start + encoded.len())
+        .ok_or("native speech data exceeds its ROM slot")?
+        .copy_from_slice(encoded);
+    sfc::fix_lorom_checksum(&mut rom)?;
+    sfc::preflight(&rom)?;
+
+    let end = PLAY + (count * 61).div_ceil(8000) + 12;
+    let (run, audio) = emu::drive_audio(core, &rom, (end + 12) as u32, |f| {
+        if (PLAY as u32..PLAY as u32 + 4).contains(&f) {
+            1 << 8
+        } else {
+            0
+        }
+    })?;
+    if !matches!(run.wram.get(0x14..0x18),Some([0xa5,sent,ack,1]) if sent==ack) {
+        return Err("speech sample start was not acknowledged".into());
+    }
+    sound::verify_windows(&audio, &[(PLAY - 18, PLAY - 3, 0), (end, end + 8, 0)])?;
+    Ok((audio, size, sfc::sha256_hex(&rom), end))
+}
+
+/// Use a strictly negative plateau so a large positive output is measurable
+/// without aligning individual samples between different output resamplers.
+fn gaussian_control(repo: &Path, core: &Path) -> Result<String, String> {
+    let mut samples = vec![-24576i16; 8000];
+    for start in (14..samples.len() - 2).step_by(64) {
+        samples[start..start + 3].fill(i16::MIN);
+    }
+    // Raw blocks preserve the exact signed input and reproduce the old encoder.
+    let mut raw: Vec<u8> = samples.chunks(16).flat_map(|v| block(v).0).collect();
+    let (mut fixed, err, changes) = encode(&samples, false);
+    if changes != 125 || err != 125 * (4096u64.pow(2)) {
+        return Err("cross-block clamp accounting changed".into());
+    }
+    let mut report = Vec::new();
+    for (b, guarded) in [(&mut raw, false), (&mut fixed, true)] {
+        b.extend([1, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let (audio, _, _, _) = capture_control(repo, core, b, samples.len())?;
+        let active = &audio.samples[audio.ends[PLAY + 8]..audio.ends[PLAY + 48]];
+        let mut peaks = [i16::MIN; 2];
+        let mut counts = [0usize; 2];
+        for pair in active {
+            for ch in 0..2 {
+                peaks[ch] = peaks[ch].max(pair[ch]);
+                counts[ch] += usize::from(pair[ch] > 1000);
+            }
+        }
+        // Absolute gain and optional interpolation modes differ across cores.
+        // Require an audible negative plateau on both repaired channels.
+        if guarded && (active.is_empty() || peaks.iter().any(|&x| x >= -1000)) {
+            return Err(format!(
+                "Gaussian guarded negative plateau lost polarity: {peaks:?}"
+            ));
+        }
+        report.push(format!(
+            "{} max L/R {peaks:?}, samples above +1000 {counts:?}",
+            if guarded { "guarded" } else { "raw" }
+        ));
+    }
+    Ok(format!(
+        "\nGaussian three-sample control: 125 cross-block triples, {}.",
+        report.join("; ")
     ))
 }
 
@@ -240,12 +332,95 @@ pub(crate) fn native_control(repo: &Path, args: &[String]) -> Result<String, Str
         let value = if i % 40 < 20 { amp } else { -amp };
         pcm.extend(value.to_le_bytes());
     }
-    analyze(repo, args, 8000, &pcm, true)
+    let mut result = analyze(repo, args, 8000, &pcm, true)?;
+    if let Some(core) = flag_path(args, "--core") {
+        result.push_str(&gaussian_control(repo, &core)?);
+    }
+    Ok(result)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn decode(bytes: &[u8]) -> Vec<i16> {
+        bytes
+            .as_chunks::<9>()
+            .0
+            .iter()
+            .flat_map(|b| {
+                b[1..].iter().flat_map(move |&byte| {
+                    [byte >> 4, byte & 15].map(|n| {
+                        let signed = ((n << 4) as i8) >> 4;
+                        ((i32::from(signed) * (1 << (b[0] >> 4))) & !1) as i16
+                    })
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn guard_chooses_nearest_level_across_the_boundary_and_accounts_for_error() {
+        for first in [13, 14, 15, 16] {
+            for closest in 0..3 {
+                let mut source = [-24576; 32];
+                source[first..first + 3].fill(i16::MIN);
+                source[first + closest] = -30722;
+                let (bytes, sse, changes) = encode(&source, false);
+                let mut expected = source;
+                expected[first + closest] = -28672;
+                assert_eq!(decode(&bytes), expected);
+                assert_eq!(changes, 1);
+                assert_eq!(sse, (2050u64).pow(2));
+            }
+        }
+    }
+    #[test]
+    fn loop_guard_checks_both_wrapping_windows_and_padding() {
+        for run in [[30, 31, 0], [31, 0, 1]] {
+            let mut source = [-24576; 32];
+            for i in run {
+                source[i] = i16::MIN;
+            }
+            assert_eq!(encode(&source, false).2, 0);
+            let (bytes, _, changes) = encode(&source, true);
+            assert_eq!(changes, 1);
+            let pcm = decode(&bytes);
+            let wrap: Vec<_> = pcm.iter().cycle().take(34).copied().collect();
+            assert!(wrap.windows(3).all(|w| w != [i16::MIN; 3]));
+        }
+        let mut pcm = [-24576; 17];
+        pcm[15..].fill(i16::MIN);
+        pcm[0] = i16::MIN;
+        let (bytes, _, changes) = encode(&pcm, true);
+        assert_eq!(changes, 0);
+        assert_eq!(&decode(&bytes)[17..], &[0; 15]);
+    }
+    #[test]
+    fn unaffected_ranges_are_bit_identical_and_long_runs_decode_safely() {
+        for amplitude in [1, 8192, 16384, 28672] {
+            let pcm = [-amplitude; 32];
+            let (bytes, _, changes) = encode(&pcm, true);
+            assert_eq!(changes, 0);
+            assert_eq!(bytes, block(&pcm[..16]).0.repeat(2));
+        }
+        for n in [3, 15, 16, 17, 32, 33, 64] {
+            let pcm = vec![i16::MIN; n];
+            let (bytes, sse, _) = encode(&pcm, true);
+            let decoded = decode(&bytes);
+            let wrap: Vec<_> = decoded
+                .iter()
+                .cycle()
+                .take(decoded.len() + 2)
+                .copied()
+                .collect();
+            assert!(wrap.windows(3).all(|w| w != [i16::MIN; 3]));
+            let expected = decoded[..n]
+                .iter()
+                .map(|&v| (i64::from(v) - i64::from(i16::MIN)).pow(2) as u64)
+                .sum::<u64>();
+            assert_eq!(sse, expected);
+        }
+    }
     #[test]
     fn packed_nibbles_decode_to_the_measured_error() {
         let samples = [-32768, 32767, -9, 0, 35, 222, -3023, 16488, -1];
