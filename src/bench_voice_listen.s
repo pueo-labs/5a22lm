@@ -10,6 +10,7 @@ COUNT = $0304
 LAST = $0306
 CLOCK = $0308
 SEEN = $030a
+SOUNDING = $030c
 UNITS = $0320
 TICKS = $0330
 TIMES = $0340
@@ -35,6 +36,7 @@ KANA = FONT+27
     stz a:COUNT
     stz a:CLOCK
     stz a:SEEN
+    stz a:SOUNDING
     sep #$20
     .a8
     lda #$80
@@ -68,7 +70,15 @@ KANA = FONT+27
     beq @pad
     sta a:LAST
     cmp #$ff
+    bne @unit
+    ; The SPC700 publishes idle after the last phone or a stop. A reading
+    ; that was sounding has finished, so the status returns to READY.
+    lda a:SOUNDING
     beq @pad
+    stz a:SOUNDING
+    stz a:SEEN
+    bra @pad
+@unit:
     ldx a:COUNT
     cpx #4
     bcs @pad
@@ -116,6 +126,7 @@ KANA = FONT+27
     sta a:PICK
 @stop:
     stz a:POLICY
+    stz a:SOUNDING
     lda #0
     bra @send
 @play:
@@ -127,6 +138,7 @@ KANA = FONT+27
     beq @display
 @go:
     stx a:POLICY
+    stx a:SOUNDING
     stz a:COUNT
     lda #255
     sta a:LAST
@@ -160,12 +172,13 @@ KANA = FONT+27
 .proc display
     .a16
     .i16
-    ; Two adjacent kana at row 23. VMADD counts 16-bit words.
+    ; Row 24: two adjacent kana, a blank cell and the caption. Row 26: the
+    ; status. Row 25 stays blank. VMADD counts 16-bit words.
     sep #$20
     .a8
-    lda #<(23*32+2)
+    lda #<(24*32+2)
     sta VMADD
-    lda #$20+>(23*32+2)
+    lda #$20+>(24*32+2)
     sta VMADD+1
     rep #$20
     .a16
@@ -177,14 +190,6 @@ KANA = FONT+27
     sta VMDATAL
     lda kana+2,x
     sta VMDATAL
-    sep #$20
-    .a8
-    lda #<(24*32+2)
-    sta VMADD
-    lda #$20+>(24*32+2)
-    sta VMADD+1
-    rep #$20
-    .a16
     lda a:PICK
     asl
     tax
@@ -193,17 +198,22 @@ KANA = FONT+27
     jsr line
     sep #$20
     .a8
-    lda #<(25*32+2)
+    lda #<(26*32+2)
     sta VMADD
-    lda #$20+>(25*32+2)
+    lda #$20+>(26*32+2)
     sta VMADD+1
     rep #$20
     .a16
+    ldx #ready
+    lda a:SOUNDING
+    and #$ff
+    beq @status
     lda a:POLICY
     asl
     tax
     lda modes,x
     tax
+@status:
     jmp line
 .endproc
 
@@ -242,13 +252,14 @@ KANA = FONT+27
 
 kana: .word KANA,KANA+1,KANA+1,KANA+2,KANA+2,KANA+2
 captions: .word asa,sama,mama
-asa: .asciiz "ASA   MORNING"
-sama: .asciiz "SAMA  HONORIFIC"
-mama: .asciiz "MAMA  AS IS"
+; Each caption starts with the blank cell after the two kana.
+asa: .asciiz " ASA   MORNING"
+sama: .asciiz " SAMA  HONORIFIC"
+mama: .asciiz " MAMA  AS IS"
 modes: .word ready,phone,edge
 ready: .asciiz "READY"
-phone: .asciiz "PHONE ONLY"
-edge: .asciiz "PHRASE EDGE"
+phone: .asciiz "PLAYING PHONE ONLY"
+edge: .asciiz "PLAYING PHRASE EDGE"
 rti_stub: rti
 .include "station_audio.inc"
 .include "voice_portrait.inc"

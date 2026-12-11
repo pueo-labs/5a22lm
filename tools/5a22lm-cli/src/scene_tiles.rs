@@ -64,6 +64,10 @@ pub(crate) fn lettering() -> [[u8; 16]; 27] {
     font
 }
 
+/// Pixel rows of the period and the double quote that captions may use.
+pub(crate) const DOT_ROWS: [u8; 8] = [0, 0, 0, 0, 0, 0x60, 0x60, 0];
+pub(crate) const QUOTE_ROWS: [u8; 8] = [0x50, 0x50, 0x50, 0, 0, 0, 0, 0];
+
 pub(crate) fn verify_caption(
     frame: &crate::emu::RgbImage,
     row: usize,
@@ -79,7 +83,8 @@ pub(crate) fn verify_caption(
             let bits = match ch.copied().map(|c| c.to_ascii_uppercase()) {
                 Some(c @ b'A'..=b'Z') => glyphs[usize::from(c - b'A' + 1)][2 * y],
                 None | Some(b' ') => 0,
-                Some(b'.') => [0, 0, 0, 0, 0, 0x60, 0x60, 0][y],
+                Some(b'.') => DOT_ROWS[y],
+                Some(b'"') => QUOTE_ROWS[y],
                 _ => [0x70, 0x88, 0x08, 0x10, 0x20, 0, 0x20, 0][y],
             };
             let ink = bits & (0x80 >> (x % 8)) != 0;

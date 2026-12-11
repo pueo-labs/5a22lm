@@ -451,7 +451,7 @@ For each completed model decision, both cores matched the Rust integer reference
 
 ### Native stereo controller diagnostic
 
-Run `sound-check --core <libretro.so>`. Add `--capture build/station-cues.wav` to hear the checked stereo samples at the rate reported by the core. The 65816 uploads 281 bytes starting at audio RAM $0200, including a four-byte sample directory entry at $0300 and a nine-byte looping BRR sample at $0310. The SPC700 consumes a sequence number and a cue identifier. Held buttons produce one event per press. Both independent cores acknowledged three events on ROM `a6503a9810efde1d4de549edf932dbb9ecc90c3becb63283b4d0fb838cafbe4e`. Over 30-frame windows both stereo channels crossed zero in the positive direction 250 times after A and 374 after X. The initial and post-B windows were silent. Peak sample magnitude differed between Snes9x (4782) and Mesen-S (5040). The check allows for this output-level difference and compares pitch, signal presence, silence and acknowledgements.
+Run `sound-check --core <libretro.so>`. Add `--capture build/station-cues.wav` to hear the checked stereo samples at the rate reported by the core. The 65816 uploads 281 bytes starting at audio RAM $0200, including a four-byte sample directory entry at $0300 and a nine-byte looping BRR sample at $0310. The SPC700 consumes a sequence number and a cue identifier. Held buttons produce one event per press. Both independent cores acknowledged three events on ROM `1d243d301e40037dde0168deb55283bebc71ca48a992085bcb30c6c5bf0ea0de`. The screen is a Mode 0 legend in a slate field and cream ink: STATION SOUND CHECK, A LOW TONE, X HIGH TONE and B MUTE, with a gold TONE row. The check reads every legend row and the tone row at fields 20, 70, 120 and 175, which showed OFF, LOW, HIGH and OFF on both cores, and requires the tone row in a different ink from the title. Over 30-frame windows both stereo channels crossed zero in the positive direction 250 times after A and 374 after X. The initial and post-B windows were silent. Peak sample magnitude differed between Snes9x (4782) and Mesen-S (5040). The check allows for this output-level difference and compares pitch, signal presence, silence and acknowledgements.
 
 The diagnostic uses the console's IPL transfer protocol and one DSP voice. Game sequencing and sampled speech have separate acceptance checks. [SPC700 port and upload reference](https://wiki.superfamicom.org/spc700-reference)
 
@@ -654,18 +654,20 @@ The controller pulses begin at field 6. These are end-to-end diagnostic fields, 
 
 Build with `ferry-post` and open `build/ferry-post.sfc`. This separate stock-model game uses a 512 KiB FastROM board with 2 KiB of battery SRAM. A takes the mail bag for West Pier. The harbor sends a correction while the ferry receives a radio phrase. Press A to file the East Pier order. When the screen says **SAFE TO POWER OFF**, the cartridge has committed the corrected destination, processed and pending token IDs, and sampler state.
 
-Start sails on. After a power cycle, Start reopens the route and rebuilds the six-position radio context from the saved IDs. B leaves the card on file. B while receiving returns to the desk and drops the unfinished transmission. At the dock, X attempts the old West Pier and leaves the bag aboard. B returns from that refusal. A delivers at East Pier. Later boots redisplay the one filed receipt.
+Start sails on. After a power cycle, Start reopens the route and rebuilds the six-position radio context from the saved IDs. B leaves the card on file. B while receiving returns to the desk and drops the unfinished transmission. At the dock, X attempts the old West Pier and leaves the bag aboard. B returns from that refusal. A delivers at East Pier, and the receipt screen adds VOYAGE COMPLETE and SAFE TO POWER OFF. It accepts no further input. Later boots redisplay the one filed receipt.
+
+While the model runs at sea, zero to three dots after RECEIVING HARBOR RADIO advance one step every 16 fields. Only the sea pages enable NMI. The bank-zero handler acknowledges it, counts fields in WRAM and writes three tilemap cells with long addressing. It uses no direct page, data bank, kernel register or PPU multiply latch. Every other page turns NMI off before it draws.
 
 ![Ferry Post at the dock, with East and West pier controls and radio copy](screens/ferry-post.png)
 
-The Snes9x capture is field 3,275 after power-on. The controller pressed Start at field 12. The four radio pieces, 343, 269, 410 and 447, display as **MY AND A**. The last two were generated after restoring sampler state $7138. The game reads its destination from the validated route card. The model supplies the radio text and has no delivery authority.
+The Snes9x capture is field 3,275 after power-on. The controller pressed Start at field 12. The four radio pieces, 343, 269, 410 and 447, display as **MY AND A** under RADIO COPY. The dock wraps the copy at word breaks over rows 20, 22, 24 and 26. The last two were generated after restoring sampler state $7138. The game reads its destination from the validated route card. The model supplies the radio text and has no delivery authority.
 
-Run `ferry-check --core <libretro.so>` with the pinned checkpoint and tokenizer. Add `--capture <new.png>` to capture the dock. Both emulators used ROM SHA-256 `8baf2fa8052725a350a488dd913f9aba53522a47c216cc6446392e6d315a1c13`.
+Run `ferry-check --core <libretro.so>` with the pinned checkpoint and tokenizer. Add `--capture <new.png>` to capture the dock. Both emulators used ROM SHA-256 `e88e134f4e539365deec48e6fe3c75fd74dbe37ccb923254fda75faf6174f210`. The check also reads the sea dots at fields 1,200 and 1,216 of the restored trip and requires one step between them, and reads all five rows of the receipt screen before and after a reset.
 
 | T1/T2 six-position check | Native result |
 | --- | --- |
 | Fresh trip and trip resumed from SRAM | All 2,040 used KV bytes, four generated IDs and the final sampler match the integer reference. Both dock framebuffers match pixel for pixel. |
-| Dock ready from power-on | Snes9x and Mesen-S reach the dock at field 3,412 uninterrupted and field 3,229 on the second boot. The uninterrupted script waits until field 2,260 to sail. The restored script presses Start at field 12. These absolute fields include the scripted waits. |
+| Dock ready from power-on | Snes9x and Mesen-S reach the dock at field 3,413 uninterrupted and field 3,234 on the second boot. The sea-dot handler added one and five fields to these two waits. The uninterrupted script waits until field 2,260 to sail. The restored script presses Start at field 12. These absolute fields include the scripted waits. |
 | Cancel during a restored forward | A B press during fields 640 through 659 returns to the resume desk by field 700 with the battery unchanged. |
 | Stale destination | X at the dock displays the closed-pier refusal. The corrected destination and the saved record remain intact. A structurally paired West Pier state in the battery fails validation even with a previous delivery receipt present. |
 | Delivery ownership | After B returns to the dock, A files the East delivery. Another A and a reboot with A held leave all battery bytes unchanged. The next boot shows the receipt without starting another model turn. |
@@ -676,9 +678,9 @@ The game extends the [48-byte ID and sampler checkpoint](#cold-continuation-from
 
 Build `ferry-post --long-reply` and open `build/ferry-long.sfc`. File the corrected East Pier order as in the short game. After a power cycle, select Start on the sealed route card. The first new radio draw opens a choice. A sends the sampled piece. X sends the other piece from the same top-two classifier result. One LFSR draw is consumed on either choice. The new token becomes the input for the remaining fifteen draws. B can interrupt reception between pieces. The pier and delivery receipt remain game-owned.
 
-![Snes9x on the first controllable radio reply, offering a space or B](screens/ferry-radio.png)
+![Snes9x on the first controllable radio reply, offering a space or the quoted piece B](screens/ferry-radio.png)
 
-Run `ferry-check --long-reply --core <libretro.so>`. The capture is the actual reply menu five fields after it first became controllable. It shows sampled ID 410 as SPACE and alternative ID 368 as B. The screenshot can be reproduced with `--capture <new.png>`.
+Run `ferry-check --long-reply --core <libretro.so>`. The capture is the actual reply menu five fields after it first became controllable. It shows sampled ID 410 as SPACE and alternative ID 368 as " B" in quotes, each on its own row under its action. The screenshot can be reproduced with `--capture <new.png>`.
 
 | Choice at the first post-reset draw | Subsequent native token IDs, including the choice |
 | --- | --- |
@@ -687,9 +689,9 @@ Run `ferry-check --long-reply --core <libretro.so>`. The capture is the actual r
 
 The filing contains processed IDs 1, 410, 447 and 343, pending ID 269 and sampler state $7138. Four replayed positions and sixteen new draws produce 20 positions, all 6,800 canonical KV bytes, and 512 final Q9 logits. The harness checks each against the Rust integer reference, including all sixteen intermediate LFSR states. The uninterrupted A route and cold A route match. The cold X route changes the subsequent IDs and KV, matches its own reference, and preserves the filed battery bytes.
 
-Both Snes9x and Mesen-S matched the T1/T2 replay. Start is pressed at field 12 of the second boot. The first controllable reply appears at field 2,654. A reaches the dock at field 12,509 and X at 12,526. The uninterrupted A control reaches it at 12,693, including the scripted wait before sailing.
+Both Snes9x and Mesen-S matched the T1/T2 replay. Start is pressed at field 12 of the second boot. The first controllable reply appears at field 2,657. A reaches the dock at field 12,525 and X at 12,543. The uninterrupted A control reaches it at 12,706, including the scripted wait before sailing. Five fields after each restored route docks, the check reads the whole radio copy. A shows MY AND AMY WERE TWINS THEY / LIKED TO PLAY WITH on two rows. X shows MY AND BEN ARE PLAYING IN / THE PARK THEY WANT TO PLAY. Punctuation pieces print as spaces.
 
-The long game has its own replay identity and ROM SHA-256 `776cc08dbcd8067761db6abf13eba54e1b3b477d201ae55fe0cb70f8f31c8bcf`. Its battery still occupies 56 bytes on the 2 KiB board. The older six-position diagnostic retains its published hash.
+The long game has its own replay identity and ROM SHA-256 `8322b185744d88b011c5129fab1240a5efd9612233ece9008ecf64190fa8cf40`. Its battery still occupies 56 bytes on the 2 KiB board. The older six-position diagnostic retains its published hash.
 
 Both Ferry Post images run SEI, CLC, XCE and CLD before restoring bank zero with PHK and PLB, and restate bank zero after the save check, so `rom-check` proves their FastROM enable. The earlier images, `eab01645...` and `42d398c5...`, put PHK and PLB before CLD and failed that preflight. Their token IDs, fields and screenshots were unchanged by the fix on both cores.
 

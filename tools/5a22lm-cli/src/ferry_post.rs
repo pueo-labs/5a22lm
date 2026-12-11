@@ -18,6 +18,108 @@ fn lettering(text: &str) -> Vec<u8> {
         .collect()
 }
 
+/// Rows 20, 22, 24 and 26 of the dock, wrapped exactly as the 65816 does:
+/// a piece that starts with a space starts a word, a word that would pass
+/// column 28 moves to the next row without its space, and a longer run is
+/// cut at 28 columns. Copy past the fourth row is not shown.
+fn radio_lines(pieces: &[String]) -> Vec<String> {
+    const WIDTH: usize = 28;
+    const ROWS: usize = 4;
+    let mut lines = vec![String::new()];
+    'pieces: for (i, piece) in pieces.iter().enumerate() {
+        let text = piece.as_bytes();
+        let Some(&first) = text.first() else {
+            continue;
+        };
+        let mut skip = 0;
+        if first == b' ' {
+            let column = lines.last().map_or(0, String::len);
+            if column > 0 {
+                let mut width = text.len();
+                for later in &pieces[i + 1..] {
+                    match later.as_bytes().first() {
+                        None => continue,
+                        Some(b' ') => break,
+                        Some(_) => width += later.len(),
+                    }
+                }
+                if column + width > WIDTH {
+                    if lines.len() == ROWS {
+                        break;
+                    }
+                    lines.push(String::new());
+                }
+            }
+            if lines.last().is_some_and(String::is_empty) {
+                skip = 1;
+            }
+        }
+        for &ch in &text[skip..] {
+            if lines.last().map_or(0, String::len) == WIDTH {
+                if lines.len() == ROWS {
+                    break 'pieces;
+                }
+                lines.push(String::new());
+            }
+            if let Some(line) = lines.last_mut() {
+                line.push(char::from(ch));
+            }
+        }
+    }
+    lines.resize(ROWS, String::new());
+    lines
+}
+
+fn radio_pieces(tok: &crate::ref_model::Tokenizer, ids: &[usize]) -> Vec<String> {
+    ids.iter()
+        .map(|&id| {
+            if id == 1 || id == 2 {
+                String::new()
+            } else {
+                String::from_utf8(lettering(&tok.decode(0, id))).unwrap_or_default()
+            }
+        })
+        .collect()
+}
+
+fn verify_radio_copy(frame: &emu::RgbImage, lines: &[String]) -> Result<(), String> {
+    for (row, line) in [20, 22, 24, 26].into_iter().zip(lines) {
+        crate::scene_tiles::verify_caption(frame, row, line)?;
+    }
+    Ok(())
+}
+
+// The radio dots after RECEIVING HARBOR RADIO advance one step every 16
+// fields while the model runs. Two frames 16 fields apart must differ by
+// exactly one step, and nothing else on the row may change.
+fn verify_sea_dots(
+    core: &Path,
+    rom: &[u8],
+    battery: &[u8],
+    field: u32,
+    buttons: impl Fn(u32) -> u16 + Copy,
+    page: u8,
+) -> Result<[usize; 2], String> {
+    let mut seen = [0; 2];
+    for (slot, at) in seen.iter_mut().zip([field, field + 16]) {
+        let run = emu::drive_battery(core, rom, at, buttons, &mut battery.to_vec())?;
+        if run.wram.get(0x3740) != Some(&page) {
+            return Err(format!("expected sea page {page} at field {at}"));
+        }
+        let frame = emu::crop_black(run.frame.as_ref().ok_or("missing sea frame")?);
+        *slot = (0..4)
+            .find(|&n| {
+                let line = format!("RECEIVING HARBOR RADIO{}", ".".repeat(n));
+                crate::scene_tiles::verify_caption(&frame, 18, &line).is_ok()
+            })
+            .ok_or(format!("radio dots missing at field {at}"))?;
+    }
+    if seen[1] != (seen[0] + 1) % 4 {
+        return Err(format!("radio dots did not advance at sea: {seen:?}"));
+    }
+    Ok(seen)
+}
+
 fn install(
     repo: &Path,
     rom: &mut [u8],
@@ -137,11 +239,8 @@ pub(crate) fn run(repo: &Path, args: &[String], check: bool) -> Result<String, S
             ids.push(next);
         }
     }
-    let expected_line: String = ids
-        .iter()
-        .map(|&id| String::from_utf8(lettering(&tok.decode(0, id))).unwrap())
-        .collect();
-    let expected_line = expected_line.chars().take(28).collect::<String>();
+    let expected_lines = radio_lines(&radio_pieces(&tok, &ids));
+    let expected_line = expected_lines.join(" / ");
     let cache = model.pack_prefix_kv(6)?;
     let erased = vec![0xff; 2048];
     let mut battery = erased.clone();
@@ -244,16 +343,19 @@ pub(crate) fn run(repo: &Path, args: &[String], check: bool) -> Result<String, S
         {
             return Err("ferry radio continuation differs".into());
         }
-        page(
+        let frame = page(
             r,
             7,
             &[
                 (14, "CHOOSE YOUR PIER"),
                 (16, "A   EAST      X   WEST"),
-                (22, &expected_line),
+                (18, "RADIO COPY"),
             ],
-        )
+        )?;
+        verify_radio_copy(&frame, &expected_lines)?;
+        Ok(frame)
     };
+    let dots = verify_sea_dots(&core, &rom, &battery, 1200, resume, 6)?;
     let dock = emu::drive_battery(&core, &rom, 3275, resume, &mut battery)?;
     let visible = check_dock(&dock)?;
     if battery != saved {
@@ -310,11 +412,14 @@ pub(crate) fn run(repo: &Path, args: &[String], check: bool) -> Result<String, S
         },
         &mut battery,
     )?;
-    page(
-        &complete,
-        9,
-        &[(14, "EAST PIER POST OFFICE"), (16, "MAIL DELIVERED")],
-    )?;
+    let delivered_page = [
+        (14, "EAST PIER POST OFFICE"),
+        (16, "MAIL DELIVERED"),
+        (18, "RECEIPT ON FILE"),
+        (20, "VOYAGE COMPLETE"),
+        (22, "SAFE TO POWER OFF"),
+    ];
+    page(&complete, 9, &delivered_page)?;
     if word(&battery, 52) != 0xd17e
         || word(&battery, 54) != word(&battery, 46)
         || battery[..52] != saved[..52]
@@ -324,11 +429,7 @@ pub(crate) fn run(repo: &Path, args: &[String], check: bool) -> Result<String, S
     }
     let delivered = battery.clone();
     let reboot = emu::drive_battery(&core, &rom, 25, |_| 1 << 8, &mut battery)?;
-    page(
-        &reboot,
-        9,
-        &[(16, "MAIL DELIVERED"), (18, "RECEIPT ON FILE")],
-    )?;
+    page(&reboot, 9, &delivered_page)?;
     if battery != delivered {
         return Err("receiver duplicated a delivery after reset".into());
     }
@@ -358,7 +459,7 @@ pub(crate) fn run(repo: &Path, args: &[String], check: bool) -> Result<String, S
         crate::scene_tiles::publish_capture(&visible, &out)?;
     }
     Ok(format!(
-        "Ferry Post {} on {}, filed {:?}, radio {ids:?} = {expected_line:?}, 2040 KV bytes; dock ready at fields {} uninterrupted and {} on restart, dock pixels match, B cancels at sea, stale pier refused, East receipt survived reset",
+        "Ferry Post {} on {}, filed {:?}, radio {ids:?} = {expected_line:?}, 2040 KV bytes; dock ready at fields {} uninterrupted and {} on restart, dock pixels match, radio dots {dots:?} at fields 1200 and 1216, B cancels at sea, stale pier refused, East receipt survived reset",
         sfc::sha256_hex(&rom),
         core.display(),
         &inputs[..5],

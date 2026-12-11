@@ -123,6 +123,58 @@ MATRIX_INPUT = $0700
     rti
 .endproc
 
+.ifdef FERRY_CARD
+; Ferry Post at sea. Every 16 fields, show zero to three radio dots after
+; RECEIVING HARBOR RADIO on map row 18. Long addressing only: no direct
+; page, data bank, kernel register or PPU multiply latch is used.
+FERRY_TICK = $7e3756
+FERRY_PHASE = $7e3757
+.proc ferry_nmi
+    rep #$20
+    .a16
+    pha
+    sep #$20
+    .a8
+    lda f:$004210
+    lda f:FERRY_TICK
+    inc a
+    sta f:FERRY_TICK
+    and #$0f
+    bne @return
+    lda f:FERRY_TICK
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    and #3
+    sta f:FERRY_PHASE
+    lda #$80
+    sta f:$002115
+    rep #$20
+    .a16
+    lda #18*32+24
+    sta f:$002116
+    sep #$20
+    .a8
+    .repeat 3, dot
+    lda f:FERRY_PHASE
+    cmp #dot+1
+    lda #0
+    bcc :+
+    lda #28
+:
+    sta f:$002118
+    lda #0
+    sta f:$002119
+    .endrepeat
+@return:
+    rep #$20
+    .a16
+    pla
+    rti
+.endproc
+.endif
+
 .ifdef TIMED
 ; Native NMI. DBR selects a system bank on both reset paths. Preserve A and
 ; flags. The counter advances at VBlank (line 225 in this non-overscan ROM).
@@ -1092,6 +1144,8 @@ x2: .res 172, 0
 .word count_nmi
 .elseif .defined(TERMINAL_INPUT) .or .defined(NIGHT_ENTRY) .or .defined(SCENE_LIVE)
 .word terminal_nmi
+.elseif .defined(FERRY_CARD)
+.word ferry_nmi
 .else
 .word rti_stub
 .endif

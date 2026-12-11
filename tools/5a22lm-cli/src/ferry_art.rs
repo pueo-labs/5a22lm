@@ -64,7 +64,16 @@ pub(super) fn build() -> (Vec<u8>, Vec<u8>) {
     let mut data: Vec<_> = colors.into_iter().flat_map(u16::to_le_bytes).collect();
     let mut ids = BTreeMap::new();
     let mut tiles = Vec::new();
-    for glyph in scene_tiles::lettering() {
+    // Tiles 27 and 28 follow the capitals: a quote mark for radio pieces
+    // and the dot that the bank-zero VBlank handler walks while at sea.
+    let mut marks = [[0u8; 16]; 2];
+    for (y, row) in scene_tiles::QUOTE_ROWS.into_iter().enumerate() {
+        marks[0][2 * y] = row;
+    }
+    for (y, row) in scene_tiles::DOT_ROWS.into_iter().enumerate() {
+        marks[1][2 * y] = row;
+    }
+    for glyph in scene_tiles::lettering().into_iter().chain(marks) {
         let mut plane = [0u8; 32];
         plane[..16].copy_from_slice(&glyph);
         ids.insert(plane, (tiles.len() / 32) as u16);

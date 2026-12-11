@@ -112,11 +112,33 @@ pub(crate) fn install(repo: &Path, rom: &mut [u8]) -> Result<(), String> {
     apu[256..260].copy_from_slice(&[0x10, 0x03, 0x10, 0x03]);
     // Sixteen signed four-bit amplitudes, one original looping waveform.
     apu[272..281].copy_from_slice(&[0xb3, 0x03, 0x56, 0x76, 0x53, 0x0d, 0xba, 0x9a, 0xbd]);
+    // Only the station diagnostic has a legend. Its 2bpp capitals take one
+    // plane-0 byte per pixel row. Other cartridges share this sound image.
+    let Some(at) = rom
+        .windows(FONT_MARKER.len())
+        .position(|w| w == FONT_MARKER)
+        .map(|at| at + FONT_MARKER.len())
+    else {
+        return Ok(());
+    };
+    let font = rom.get_mut(at..at + 27 * 8).ok_or("truncated station font")?;
+    for (glyph, rows) in crate::scene_tiles::lettering()
+        .iter()
+        .zip(font.as_chunks_mut::<8>().0)
+    {
+        for (y, row) in rows.iter_mut().enumerate() {
+            *row = glyph[2 * y];
+        }
+    }
     Ok(())
 }
+const FONT_MARKER: &[u8] = b"STATION-FONT\0";
 
 pub(crate) fn image(repo: &Path) -> Result<Vec<u8>, String> {
     let mut rom = crate::rombuild::diagnostic(repo, "bench_sound.s", &[], MARKER)?;
+    if !rom.windows(FONT_MARKER.len()).any(|w| w == FONT_MARKER) {
+        return Err("missing station font slot".into());
+    }
     install(repo, &mut rom)?;
     crate::sfc::fix_lorom_checksum(&mut rom)?;
     crate::sfc::preflight(&rom)?;
@@ -141,7 +163,35 @@ pub(crate) fn check_capture(
     capture: Option<&Path>,
 ) -> Result<String, String> {
     let rom = image(repo)?;
-    let (run, audio) = crate::emu::drive_audio(core, &rom, 180, cue_buttons)?;
+    let (run, audio) =
+        crate::emu::drive_audio_views(core, &rom, 180, cue_buttons, &[20, 70, 120, 175])?;
+    // The legend stays put while the gold status row follows each press.
+    let mut shown = Vec::new();
+    for ((field, frame), state) in audio.views.iter().zip(["OFF", "LOW", "HIGH", "OFF"]) {
+        let view = crate::emu::crop_black(frame);
+        for (row, text) in [
+            (4, "STATION SOUND CHECK".to_string()),
+            (8, "A   LOW TONE".to_string()),
+            (10, "X   HIGH TONE".to_string()),
+            (12, "B   MUTE".to_string()),
+            (16, format!("TONE   {state}")),
+        ] {
+            crate::scene_tiles::verify_caption(&view, row, &text)
+                .map_err(|e| format!("station screen at field {field}: {e}"))?;
+        }
+        let ink = |row: usize| {
+            view.rgb[row * 8 * 256..(row * 8 + 8) * 256]
+                .iter()
+                .copied()
+                .find(|px| px[0] > 160)
+        };
+        if ink(16).is_none() || ink(16) == ink(4) || view.rgb[0] == [0, 0, 0] {
+            return Err(format!(
+                "station screen at field {field} lacks its field, ink and gold status colors"
+            ));
+        }
+        shown.push(state);
+    }
     if run.wram.get(0x14..0x18) != Some(&[0xa5, 29, 29, 0]) {
         return Err(format!(
             "audio boot/event acknowledgement differs: {:?}",
@@ -156,8 +206,9 @@ pub(crate) fn check_capture(
         publish_wav(&audio, path)?;
     }
     Ok(format!(
-        "Station cue {}: 281 ARAM bytes, three acknowledged pad events, stereo peak/positive crossings by frame interval: {}",
+        "Station cue {}: 281 ARAM bytes, three acknowledged pad events, tone rows {} at fields 20, 70, 120 and 175, stereo peak/positive crossings by frame interval: {}",
         crate::sfc::sha256_hex(&rom),
+        shown.join("/"),
         stats
     ))
 }

@@ -6,4 +6,4 @@ fba6a45b12c192f00a6d127ab2c4c636b8dfe27358ff38fe5387e55e4f0f5200  docs/audio/mea
 8e15e155e1ce0173674865252d3949ae93ef59683d141936f1df5440911720e3  docs/audio/pulse-deck.wav
 7e0141e93576a7ea12fa692cad000764c2b3a63808c77084f3cdeccefb7e8bd6  docs/audio/pulse-glass-echo.wav
 0fcdfcff67cfc6337dbb798c2c10915387b67ac2d389eeadc367f44e7fb75233  docs/audio/turtle-walk.wav
-4e55d5c0cfae9ed5516bf70402101dbed30e6267e90d1a8fe199091b0f968b3a  docs/audio/workshop-moo-pap.wav
+82f140e462adb79bef8499a06d4fe7dbab4c20964e6f80148a4f883cbfeec445  docs/audio/workshop-moo-pap.wav

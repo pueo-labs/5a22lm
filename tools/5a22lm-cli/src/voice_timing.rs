@@ -77,6 +77,35 @@ fn choose(frame: u32, word: usize) -> u16 {
     }
 }
 
+// Row 24 holds two kana in columns 2 and 3, then the caption from column 5.
+// Compare the kana pixels exactly, then the rest of the row as a caption.
+fn verify_reading(frame: &emu::RgbImage, word: usize, glyphs: &[usize]) -> Result<(), String> {
+    for (column, &id) in glyphs.iter().enumerate() {
+        for (y, bits) in portrait::KANA[id].iter().enumerate() {
+            for x in 0..8 {
+                let pixel = frame.rgb[(24 * 8 + y) * 256 + 16 + 8 * column + x];
+                if (pixel[0] > 160) != (bits & (0x80 >> x) != 0) {
+                    return Err(format!(
+                        "Japanese reading {} differs on screen",
+                        READINGS[word]
+                    ));
+                }
+            }
+        }
+    }
+    let mut rest = emu::RgbImage {
+        width: frame.width,
+        height: frame.height,
+        rgb: frame.rgb.clone(),
+    };
+    for y in 0..8 {
+        for x in 16..32 {
+            rest.rgb[(24 * 8 + y) * 256 + x] = [0, 0, 0];
+        }
+    }
+    scene_tiles::verify_caption(&rest, 24, &format!("   {}", NAMES[word]))
+}
+
 fn verify(
     core: &Path,
     rom: &[u8],
@@ -112,6 +141,8 @@ fn verify(
     // Reject input claiming durations that cannot be covered by this short
     // listening replay; native timing still allows the full 1..255 range.
     let end = start as u32 + sum + 32;
+    // One view while the first phones sound and one after the reading ends.
+    let sounding = start as u32 + 6;
     let (run, audio) = emu::drive_audio_views(
         core,
         rom,
@@ -123,7 +154,7 @@ fn verify(
                 choose(f, word)
             }
         },
-        &[end - 3],
+        &[sounding, end - 3],
     )?;
     let ram = run.wram_prefix(0x348)?;
     let n = expected.len();
@@ -141,22 +172,20 @@ fn verify(
             &ram[0x330..0x334]
         ));
     }
-    let still = portrait::verify(&audio.views[0].1, 3)?;
-    for (column, id) in glyphs.into_iter().enumerate() {
-        for (y, bits) in portrait::KANA[id].iter().enumerate() {
-            for x in 0..8 {
-                let pixel = still.rgb[(23 * 8 + y) * 256 + 16 + 8 * column + x];
-                if (pixel[0] > 160) != (bits & (0x80 >> x) != 0) {
-                    return Err(format!(
-                        "Japanese reading {} differs on screen",
-                        READINGS[word]
-                    ));
-                }
-            }
-        }
-    }
-    scene_tiles::verify_caption(&still, 24, NAMES[word])?;
-    scene_tiles::verify_caption(&still, 25, if edge { "PHRASE EDGE" } else { "PHONE ONLY" })?;
+    let playing = emu::crop_black(&audio.views[0].1);
+    verify_reading(&playing, word, &glyphs)?;
+    scene_tiles::verify_caption(
+        &playing,
+        26,
+        if edge {
+            "PLAYING PHRASE EDGE"
+        } else {
+            "PLAYING PHONE ONLY"
+        },
+    )?;
+    let still = portrait::verify(&audio.views[1].1, 3)?;
+    verify_reading(&still, word, &glyphs)?;
+    scene_tiles::verify_caption(&still, 26, "READY")?;
     let rate = audio.sample_rate;
     let base = audio.ends[start - 1];
     let mut elapsed = 0u32;
@@ -276,7 +305,8 @@ pub(crate) fn listen(repo: &Path, args: &[String], table: &[u8; 8]) -> Result<St
             )?;
             if let Some(path) = png {
                 let frame = portrait::verify(&comparison.views[0].1, 3)?;
-                scene_tiles::verify_caption(&frame, 24, NAMES[1])?;
+                verify_reading(&frame, 1, &[1, 2])?;
+                scene_tiles::verify_caption(&frame, 26, "READY")?;
                 scene_tiles::publish_capture(&frame, &path)?;
             }
             if let Some(path) = wav {
