@@ -43,6 +43,7 @@ MAP = $0800
     stz NMITIMEN
     stz HDMAEN
     stz a:$0010
+    jsr gallery_init
     ldx #0
     stx a:LAST_PAD
     stx a:CURSOR
@@ -134,6 +135,7 @@ MAP = $0800
     inx
     cpx #384
     bne @cell
+@display:
     ldx #0
 @clear:
     stz a:MAP,x
@@ -165,18 +167,11 @@ MAP = $0800
 @next:
     cpx #192
     bne @place
-    ldy #26*64+22
-    ldx #0
-@hint:
-    lda edit_hint,x
-    and #255
-    beq @hint_done
-    jsr put_letter
-    inx
-    bra @hint
-@hint_done:
+    jsr picture_controls
     sep #$20
     .a8
+    lda #$8f
+    sta INIDISP
     stz BGMODE
     stz BG1SC
     lda #1
@@ -235,8 +230,62 @@ MAP = $0800
 @view:
     jsr pad_edge
     .a16
+    ldx a:G_MODE
+    bne @browse
+    bit #$0040
+    beq @open
+    jsr gallery_save
+    jmp @display
+@open:
+    bit #$4000
+    beq @start_editor
+    lda a:G_DATA+3
+    and #255
+    beq @empty_gallery
+    ldx #1
+    stx a:G_MODE
+    stz a:G_INDEX
+@load_card:
+    jsr gallery_show
+    jmp @display
+@empty_gallery:
+    lda #2
+    sta a:G_TAG
+    jmp @display
+@browse:
+    bit #$8000
+    beq @older
+    stz a:G_MODE
+    stz a:G_TAG
+    sep #$20
+    .a8
+    jmp @render
+@older:
+    .a16
+    bit #$0010
+    beq @newer
+    lda a:G_INDEX
+    inc a
+    ; Read the resident count after masking the adjacent byte.
+    sta a:G_KEEP
+    lda a:G_DATA+3
+    and #255
+    cmp a:G_KEEP
+    beq @view
+    bcc @view
+    inc a:G_INDEX
+    bra @load_card
+@newer:
+    bit #$0020
+    beq @view
+    ldx a:G_INDEX
+    beq @view
+    dec a:G_INDEX
+    bra @load_card
+@start_editor:
     bit #$1000
     beq @view
+    stz a:G_TAG
     jsr paint_editor
 @edit:
     jsr pad_edge
@@ -389,7 +438,7 @@ MAP = $0800
 .endproc
 
 .include "pad_map.inc"
-edit_hint: .asciiz "START EDIT"
+.include "picture_gallery.inc"
 alphabet: .byte "ABCDEFGHIJKLMNOPQRSTUVWXYZ "
 space_name: .asciiz "SPACE"
 labels:
@@ -514,7 +563,7 @@ font: .res 432
 .byte 0
 .segment "HEADER"
 .byte "PICTURE LETTERS      "
-.byte $20,0,5,0,1,0,0
+.byte $20,2,5,1,1,0,0
 .word 0,0
 .segment "VECTORS"
 .word 0,0,rti_stub,rti_stub,rti_stub,rti_stub,0,rti_stub

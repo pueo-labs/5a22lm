@@ -12,13 +12,13 @@ Native 256 by 224 frames captured after controller input in Mesen-S. [Capture re
 
 Compare dialogue, legal actions, inference, saves, controller behavior and audio in the [console bench and model lab](docs/model-lab.md). The lab includes an offline TinyStories corpus preparer and a repeatable stock-fit model experiment.
 
-**Picture Letters** is a second, experimental cartridge. Give it a short opening prompt and its own image model draws a four-ink print on the console. End a prompt with “at dawn” or “at dusk” to change the paper and inks while keeping the drawing in place. Press Start to write another prompt with the controller. [Build a picture cartridge](docs/model-lab.md#picture-letters)
+**Picture Letters** is a second, experimental cartridge. Give it a short opening prompt and its own image model draws a four-ink print on the console. End a prompt with “at dawn” or “at dusk” to change the paper and inks while keeping the drawing in place. Press Start to edit the prompt, X to save a postcard and Y to browse the last three prints after a restart. [Build a picture cartridge](docs/model-lab.md#picture-letters)
 
 **The Vanishing Act** uses a 32-byte decision policy. Distract a volunteer, swap three stage props while their eyes are elsewhere and take a bow. The battery saves your best catch count for each volunteer. Try the same trick on an attentive or distracted volunteer to see which cues still work. [Build and play the stage rehearsal](docs/model-lab.md#the-vanishing-act)
 
 | Picture Letters, "a little sailboat at dusk" | The Vanishing Act, curtain call |
 | --- | --- |
-| ![Four-ink blue sailboat print with the Start Edit prompt](docs/screens/picture-letters.png) | ![Volunteer at center stage after three reveals, with Select Encore in the footer](docs/screens/vanishing-act.png) |
+| ![Four-ink blue sailboat with controls for editing, saving and opening the gallery](docs/screens/picture-letters.png) | ![Volunteer at center stage after three reveals, with Select Encore in the footer](docs/screens/vanishing-act.png) |
 
 Both frames come from stock 32 KiB cartridges. CI replays them in Snes9x and compares the screenshots byte for byte. [Capture recipes and ROM hashes](docs/verification.md#playable-scene-captures)
 

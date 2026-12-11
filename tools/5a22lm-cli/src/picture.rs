@@ -234,21 +234,48 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
             frame.width, frame.height
         ));
     }
-    let font = scene_tiles::lettering();
-    let hint = b"START EDIT";
     let cool = |text| u8::from(score(&fit_lighting(), &features(text)) >= 0);
     if edited.wram.get(0x36) != Some(&cool("B")) || result.wram.get(0x36) != Some(&cool(&prompt)) {
         return Err("native lighting differs from host".into());
     }
-    let colors = INKS[usize::from(cool(&prompt))];
+    check_display(&frame, &cells, cool(&prompt), &[(26, 1, VIEW_HINT)])?;
+    gallery_replay(&core, &rom, &weights, &prompt)?;
+    if let Some(path) = flag_path(args, "--capture") {
+        scene_tiles::publish_capture(&frame, &path)?;
+    }
+    Ok(format!(
+        "{}: {:?}, 192 predicted cells and all 57344 displayed pixels matched; three-card gallery, cold boot and interrupted-save recovery passed; ROM {}; cell SHA-256 {}",
+        core.display(),
+        prompt,
+        sfc::sha256_hex(&rom),
+        sfc::sha256_hex(&cells)
+    ))
+}
+
+const VIEW_HINT: &[u8] = b"START EDIT  X SAVE  Y GALLERY";
+
+fn check_display(
+    frame: &emu::RgbImage,
+    cells: &[u8],
+    cool: u8,
+    labels: &[(usize, usize, &[u8])],
+) -> Result<(), String> {
+    if (frame.width, frame.height) != (256, 224) || cells.len() != 192 {
+        return Err("invalid postcard dimensions".into());
+    }
+    let font = scene_tiles::lettering();
+    let colors = INKS[usize::from(cool)];
     for y in 0..224 {
         for x in 0..256 {
             let ink = if (16..208).contains(&y) {
                 cells[(y - 16) / 16 * 16 + x / 16]
-            } else if y / 8 == 26 && (11..21).contains(&(x / 8)) {
-                let ch = hint[x / 8 - 11];
+            } else if let Some(ch) = labels.iter().find_map(|(row, col, text)| {
+                let at = (y / 8 * 32 + x / 8).checked_sub(row * 32 + col)?;
+                text.get(at).copied()
+            }) {
+                let ch = ch.to_ascii_uppercase();
                 u8::from(
-                    ch != b' '
+                    ch.is_ascii_uppercase()
                         && font[(ch - b'A' + 1) as usize][(y % 8) * 2] & (128 >> (x % 8)) != 0,
                 ) * 3
             } else {
@@ -266,17 +293,12 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
             }
         }
     }
-    if let Some(path) = flag_path(args, "--capture") {
-        scene_tiles::publish_capture(&frame, &path)?;
-    }
-    Ok(format!(
-        "{}: {:?}, 192 predicted cells and all 57344 displayed pixels matched; ROM {}; cell SHA-256 {}",
-        core.display(),
-        prompt,
-        sfc::sha256_hex(&rom),
-        sfc::sha256_hex(&cells)
-    ))
+    Ok(())
 }
+
+#[path = "picture_gallery.rs"]
+mod gallery;
+use gallery::gallery_replay;
 
 /// Macro-average over the inks actually present, so matching paper alone
 /// cannot win a picture comparison by covering a large blank border.
