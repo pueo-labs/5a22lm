@@ -4,7 +4,8 @@ use crate::{ref_model::Tokenizer, scene_tiles};
 use std::path::Path;
 
 const MARKER: &[u8] = b"NOTICE-LIVE-PROMPTS\0";
-const PROMPTS: [&str; 2] = ["Mira and the kettle", "Mira and the lamp"];
+#[path = "notice_context.rs"]
+mod notice_context;
 const WORDS: [&str; 4] = ["I", "we", "saw", "had"];
 
 fn cartridge(
@@ -12,24 +13,16 @@ fn cartridge(
     project: &Path,
     dir: &Path,
     fixture: bool,
+    context: &[String; 2],
 ) -> Result<(Vec<u8>, scene_words::Words), String> {
-    let (pack, words, dispatch) = if fixture {
-        (
-            super::synthetic_pack(dir)?,
-            scene_words::Words {
-                prompts: [vec![1, 31], vec![1, 400]],
-                allowed: [359, 382, 394, 381],
-            },
-            [0, 7, 511, 200, 4],
-        )
+    let (pack, tok, dispatch) = if fixture {
+        (super::synthetic_pack(dir)?, notice_context::fixture_tokenizer(), [0, 7, 511, 200, 4])
     } else {
         let tok = Tokenizer::load(&dir.join("tokenizer.bin"))?;
-        (
-            layout::from_tables(dir)?,
-            scene_words::Words::from_labels(&tok, PROMPTS, WORDS)?,
-            crate::tools::dispatch_rows(&tok)?,
-        )
+        let dispatch = crate::tools::dispatch_rows(&tok)?;
+        (layout::from_tables(dir)?, tok, dispatch)
     };
+    let words = scene_words::Words::from_labels(&tok, [&context[0], &context[1]], WORDS)?;
     let mut game = crate::notice::board_image(project, &["NOTICE_GAME=1"])?;
     words.install_marked(&mut game, MARKER)?;
     let mut rom = forward_image(
@@ -65,7 +58,7 @@ fn cartridge(
 
 pub(crate) fn build(repo: &Path, args: &[String]) -> Result<Vec<u8>, String> {
     let dir = scene_words::tables(repo, args)?;
-    Ok(cartridge(repo, repo, dir.path(), false)?.0)
+    Ok(cartridge(repo, repo, dir.path(), false, &notice_context::read(repo)?)?.0)
 }
 
 pub(crate) fn check(repo: &Path, args: &[String], core: &Path) -> Result<String, String> {
@@ -86,7 +79,8 @@ pub(crate) fn check_project(
     } else {
         scene_words::tables(repo, args)?
     };
-    let (rom, words) = cartridge(repo, project, dir.path(), fixture)?;
+    let context = notice_context::read(project)?;
+    let (rom, words) = cartridge(repo, project, dir.path(), fixture, &context)?;
     let mut receipts = Vec::new();
     let mut late = 0;
     let mut capture = None;
@@ -155,6 +149,17 @@ pub(crate) fn check_project(
                 &ram[0x1200..0x121c]
             ));
         }
+        let admitted = u16::from_le_bytes([ram[0x1216], ram[0x1217]]);
+        let positions = u16::from_le_bytes([ram[0x3524], ram[0x3525]]);
+        if usize::from(admitted) != prompt.len() || positions != admitted + 1 {
+            return Err(format!("posting {} admitted {admitted} prompt IDs and {positions} model positions", pair + 1));
+        }
+        for (i, &id) in prompt.iter().enumerate() {
+            let start = 0x3540 + i * 2;
+            if ram[start..start + 2] != (id as u16).to_le_bytes() {
+                return Err(format!("native prompt for posting {} differs at token {i}", pair + 1));
+            }
+        }
         expected.verify(ram)?;
         let suffix = if pair == 0 {
             "THE KETTLE BY MIRA"
@@ -189,7 +194,7 @@ pub(crate) fn check_project(
         }
         receipts.push(format!(
             "{} {:?}, logits {:?}, IDs {:?}, {line}, frame {}",
-            if fixture { "fixture" } else { PROMPTS[pair] },
+            context[pair],
             prompt,
             expected.scores,
             expected.ids,
@@ -225,8 +230,9 @@ pub(crate) fn check_project(
         scene_tiles::publish_capture(&image, &out)?;
     }
     let receipt = format!(
-        "stock Notice Board {}, {}. B folded early and after the first prediction; A reopened the notice.",
+        "Notice Board {} on stock hardware profile, {}. {}. B folded early and after the first prediction. A reopened the notice.",
         sfc::sha256_hex(&rom),
+        if fixture { "synthetic test model" } else { "pinned stories260K" },
         receipts.join(" | ")
     );
     Ok((rom, receipt))

@@ -111,5 +111,7 @@ jobs:
           cd "$RUNNER_TEMP"
           "$cli" game-maker scaffold --project edited-village
           sed -i 's/MIRA LOST A COPPER KETTLE/MIRA NEEDS HER COPPER KETTLE/' edited-village/examples/notice_board/notice.s edited-village/test/notice/captions.txt
+          sed -i 's/Mira and the lamp/Mira at dusk/' edited-village/test/notice/rumor-context.txt
           "$cli" game-maker verify --project edited-village --repo-root "$GITHUB_WORKSPACE" --core "$core" --fixture-model --out village-receipt
+          grep -F 'Mira at dusk [' village-receipt/receipt.txt
           "$cli" rom-check village-receipt/notice-live.sfc

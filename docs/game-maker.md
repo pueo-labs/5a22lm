@@ -1,6 +1,6 @@
 # Make a Notice Board cartridge
 
-Stage the release build of `5a22lm-cli`, ca65 and ld65 on PATH, and a locally installed SNES libretro core. A shell variable named CLI below points to the executable. The starter includes all assembly, the linker map and five independently editable screen expectations. The CLI supplies the dusk room artwork. The cartridge fits one 32 KiB LoROM bank. The shared controller occupies 28 bytes at direct page $1200. The room uses 4bpp tiles, one tilemap and 16 colors. This scene uses the authored archive and needs no model files, credentials or connection.
+Stage the release build of `5a22lm-cli`, ca65 and ld65 on PATH, and a locally installed SNES libretro core. A shell variable named CLI below points to the executable. The starter includes all assembly, the linker map, two editable model context summaries and five independently editable screen expectations. The CLI supplies the dusk room artwork. The cartridge fits one 32 KiB LoROM bank. The shared controller occupies 28 bytes at direct page $1200. The room uses 4bpp tiles, one tilemap and 16 colors. This scene uses the authored archive and needs no model files, credentials or connection.
 
 ```sh
 CLI="$PWD/tools/5a22lm-cli/target/release/5a22lm-cli"
@@ -35,7 +35,7 @@ The scaffold includes the native rumor backend. The Rust CLI uses your project f
   --repo-root /path/to/tokens4snes --model-on --out live-replay
 ```
 
-Open `live-replay/notice-live.sfc` and `live-replay/rumor.png`. The bundle also contains the 32 KiB authored cartridge. The 512 KiB FastROM edition uses your edited postings and the same clue rules. Try changing the missing-kettle caption in both the assembly and the independent text expectations to `MIRA NEEDS HER COPPER KETTLE`. Cancelling a rumor with B and opening the posting again with A must show that new line. The verifier checks that exact recovery on the live image. It also checks the authored ending without inference, both model outputs against Rust, late cancellation after one word, and refusal of a false source. The receipt records the core, both cartridge hashes, the displayed rumor, the selected IDs and completion frames. The fixture uses synthetic weights and fixed diagnostic prompts. The stock edition uses the two original Mira prompts. Editing a caption changes the posting the player reads. With the example missing-kettle edit, both cores replayed FastROM `66ab550da1d25532b7e9002cc29e8a28c6a6be47d6be4e69e296d5c89875db54` and restored the edited caption after cancellation.
+Open `live-replay/notice-live.sfc` and `live-replay/rumor.png`. The bundle also contains the 32 KiB authored cartridge. The 512 KiB FastROM edition uses your edited postings and the same clue rules. Try changing the missing-kettle caption in both the assembly and the independent text expectations to `MIRA NEEDS HER COPPER KETTLE`. Cancelling a rumor with B and opening the posting again with A must show that new line. The verifier checks that exact recovery on the live image. It also checks the authored ending without inference, both model outputs against Rust, late cancellation after one word, and refusal of a false source. The receipt records the core, both cartridge hashes, the displayed rumor, the selected IDs and completion frames. Both editions tokenize the two project summaries. The stock edition uses its pinned vocabulary and the offline fixture uses a small diagnostic vocabulary. Editing a caption changes the posting the player reads. With the example missing-kettle edit, both cores replayed FastROM `66ab550da1d25532b7e9002cc29e8a28c6a6be47d6be4e69e296d5c89875db54` and restored the edited caption after cancellation.
 
 ## Check the Mode 7 schedule
 
@@ -66,12 +66,12 @@ For another backend, follow the [65816 kit guide](kit-guide.md) for prompt-bank 
 The host can play a generated Notice Board by reading the SNES framebuffer and pressing the same buttons a person uses. Supply the cartridge itself. The player's observation callback receives a completed field number and a framebuffer. It reads the selected posting, passage and ending in the game's own tile font. The driver delivers controller input on subsequent fields. It takes no project source, reference captions, WRAM observations, network calls or model services. Arcade Learning Environment likewise documents RGB observations and identifies a fixed action sequence as a confound in deterministic games. Here a changed starting scene and changed clue exercise that distinction on the native SNES game. [ALE observations and stochasticity](https://ale.farama.org/environments/#observation-space) · [Player source](../tools/5a22lm-cli/src/notice_player.rs)
 
 ```sh
-"$CLI" game-maker play --rom my-receipt/notice.sfc --core "$core" --goal read-lamp
-"$CLI" game-maker play --rom my-receipt/notice.sfc --core "$core" --goal return-kettle
-"$CLI" game-maker play --rom live-receipt/notice-live.sfc --core "$core" --goal kettle-rumor
-"$CLI" game-maker play --rom live-receipt/notice-live.sfc --core "$core" --goal lamp-rumor
-"$CLI" game-maker play --rom live-receipt/notice-live.sfc --core "$core" --goal fold-rumor
-"$CLI" game-maker self-test --core "$core"
+"$CLI" game-maker play --rom edited-replay/notice.sfc --core "$CORE" --goal read-lamp
+"$CLI" game-maker play --rom edited-replay/notice.sfc --core "$CORE" --goal return-kettle
+"$CLI" game-maker play --rom live-replay/notice-live.sfc --core "$CORE" --goal kettle-rumor
+"$CLI" game-maker play --rom live-replay/notice-live.sfc --core "$CORE" --goal lamp-rumor
+"$CLI" game-maker play --rom live-replay/notice-live.sfc --core "$CORE" --goal fold-rumor
+"$CLI" game-maker self-test --core "$CORE"
 ```
 
 Use the receipt directory from your own `verify` command. Each play starts with fresh context. The goal determines which public passages to keep. Reading the lamp retains just its lookup. Returning the kettle retains the two clue passages, then requires the visible ending. Asking for a rumor retains Mira's passage and the specified kettle or lamp clue, then presses X. Only an observed change after a read is accepted as evidence. The policy rejects an unknown glyph, a refused posting or a missing transition. Text received from the game is treated as a quotation. The receipt lists the observed passages, source numbers and actual button choices on a particular ROM and core digest.
@@ -80,7 +80,7 @@ On the cartridge the live backend separately checks whether the player met Mira 
 
 To add the same check to another game, identify the displayed evidence and a legal action the player can choose because of it. Decode only those HUD regions inside a policy that accepts a completed framebuffer. Return the next observation interval, issue a short controller pulse and require a later visible acknowledgement. Test a starting position that forces a different first action, a changed fact that must appear in the receipt, and a refusal that cannot count as completion. On this template the maker self-test starts at Mira, changes the lamp clue to `KETTLE FOUND BY THE WINDOW.`, and plants a non-existent lamp source. The return and lamp goals pick different first directions from the same screen. The earlier general game checks still use WRAM to validate implementation invariants independently of this player. [General screen feedback driver](../tools/5a22lm-cli/src/emu.rs) · [Maker regression scenarios](../tools/5a22lm-cli/src/maker.rs)
 
-On the edited scaffold, the player's lamp evidence was `KETTLE FOUND BY THE WINDOW.`. The cartridge still uses its two built-in model prompts for the kettle and lamp source IDs. Editing this displayed fact alone therefore changes the player's evidence but leaves the tokenized prompt unchanged. In the synthetic cartridge the model selected WE SAW for the kettle and WE HAD for the lamp. The pinned model selected WE HAD for both. Only the speaker and verb are model outputs. The source-specific ending of each line is authored.
+On the edited scaffold, the player's lamp evidence was `KETTLE FOUND BY THE WINDOW.`. That experiment used the two default model summaries for the kettle and lamp source IDs. Editing this displayed fact alone therefore changes the player's evidence but leaves the tokenized prompt unchanged. In the synthetic cartridge the model selected WE SAW for the kettle and WE HAD for the lamp. The pinned model selected WE HAD for both. Only the speaker and verb are model outputs. The source-specific ending of each line is authored.
 
 | Edited cartridge | Kettle rumor observed | Lamp rumor observed | Fold observed |
 | --- | ---: | ---: | ---: |
@@ -88,3 +88,21 @@ On the edited scaffold, the player's lamp evidence was `KETTLE FOUND BY THE WIND
 | Stock 512 KiB FastROM, `327049a6510c197f9dfdb276a27ba1b0b8bc1291a7ec832c42b1483966e7e0a5` | Field 6,384 | Field 5,744 | Field 56 |
 
 The player issued X at field 40 and saw the waiting message at field 48. It checked every 32 fields while waiting for the model and every eight fields during navigation or cancellation. These are the first *sampled* fields with those screens. The separate native replay verifies exact token IDs, KV and logits. The authored-only player completed the two-clue return at field 48. [Notice Board model replay](kit-guide.md#play-a-live-notice-board-rumor)
+
+## Edit the model context of a posting
+
+To change what the live model reads, edit `test/notice/rumor-context.txt` inside the generated project. The first line summarizes Mira and the kettle posting. The second summarizes Mira and the lamp. For example, keep `Mira and the kettle` on the first line and replace the second line with `Mira at dusk`. A player must still read Mira's posting and the selected clue before X can request a rumor. The game chooses the corresponding summary by its verified source ID. This edit only changes the live cartridge. [Default summaries](../test/notice/rumor-context.txt)
+
+Each summary is encoded at build time. The total file is at most 256 bytes and contains exactly two nonblank UTF-8 lines without control characters. The stock tokenizer must fit each summary into 15 IDs including BOS. The 16th position is reserved for feeding the generated speaker back to predict the verb. Shorten a rejected summary and retry. The fixture tokenizer uses the same BPE routine and its own tiny set of merges and byte pieces. An input can fit one tokenizer's budget and exceed the other's. An older scaffold missing this file receives the historical pair. A malformed existing file fails validation. [Context loader and boundary tests](../tools/5a22lm-cli/src/notice_context.rs)
+
+```sh
+"$CLI" game-maker verify --project my-village --core "$CORE" \
+  --repo-root /path/to/tokens4snes --model-on --out dusk-replay
+"$CLI" game-maker play --rom dusk-replay/notice-live.sfc --core "$CORE" --goal lamp-rumor
+```
+
+Compare the two prompt ID lists and four restricted classifier scores in `live-replay/receipt.txt` and `dusk-replay/receipt.txt`. The verifier checks every ID copied through the game's 24-bit descriptor, the five layers' KV, the final logits and the rendered result against Rust. All four legal speaker/verb combinations remain available. Changing context can change the scores while preserving the selected words.
+
+On the pinned checkpoint, changing the lamp summary from `Mira and the lamp` to `Mira at dusk` changed the input from 9 to 10 IDs including BOS. The native lamp candidate logits changed from `[616, 4987, 1612, 2619]` to `[1272, 2974, 1339, 1498]` in I, WE, SAW, HAD order. WE and HAD still won. The independent kettle prompt retained its original 10 IDs and scores `[1176, 5159, 1965, 2972]`. The edited 512 KiB stock cartridge is `e0e846cf507569845e15e808085c6286ea139dad2e1f182efa2fa61964f8d8d8`. Both summaries occupy the existing 34-byte descriptor slots, and the longest admitted prompt uses 30 bytes of the existing WRAM prompt area. The default summaries reproduce the published stock cartridge byte for byte.
+
+The native boundary replay used thirteen lowercase z characters in the fixture vocabulary. BOS, the leading space piece and the thirteen letter IDs filled all 15 prompt slots. Snes9x completed that generation with exact KV and logit parity. A fourteenth z produced 16 prompt IDs and verification refused the build before publishing a receipt directory.

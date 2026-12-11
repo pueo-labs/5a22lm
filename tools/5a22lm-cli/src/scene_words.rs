@@ -20,11 +20,13 @@ impl Words {
         choices: [&str; 4],
     ) -> Result<Self, String> {
         let prompts = inputs.map(|text| tok.encode(text, true, false));
-        if prompts
-            .iter()
-            .any(|p| p.len() > 15 || p.first() != Some(&1))
-        {
-            return Err("game prompt exceeds the short sequence budget".into());
+        for (i, ids) in prompts.iter().enumerate() {
+            if ids.len() > 15 || ids.first() != Some(&1) {
+                return Err(format!(
+                    "game prompt {} uses {} tokens, expected BOS and at most 15 tokens including BOS",
+                    i + 1, ids.len()
+                ));
+            }
         }
         let mut allowed = [0; 4];
         for (index, text) in choices.iter().enumerate() {

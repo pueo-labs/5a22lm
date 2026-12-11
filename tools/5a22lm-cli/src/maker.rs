@@ -20,6 +20,10 @@ const FILES: &[(&str, &[u8])] = &[
         include_bytes!("../../../examples/notice_board/notice.s"),
     ),
     (
+        "test/notice/rumor-context.txt",
+        include_bytes!("../../../test/notice/rumor-context.txt"),
+    ),
+    (
         "examples/notice_board/rumor.inc",
         include_bytes!("../../../examples/notice_board/rumor.inc"),
     ),
