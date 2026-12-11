@@ -377,3 +377,22 @@ On the eight wiring examples, mean completion loss fell from 6.934832 to 0.22628
 Using the [prepared 81-story training shard](#prepare-tinystories-warmup-data) with digest `f8e70ac00f71fb7e8022933b6feef745255b297b7993ce66f8264a21063cf054`, the first 100 updates scored 5,821 targets. After a one-update warmup in a separate process, the single-threaded Rust command on an AMD Ryzen 7 7840U took 12.26 seconds (475 scored targets/s) and used 23,092 KiB peak resident memory. The output digest was `358f6ed2e92cae08e969a5f77dba0acf82d67b1456cd7e2035cec88ea1d0daa2`. These are host training measurements with the gradient controls above.
 
 The new weights ran through the normal converter and the stock 512 KiB FastROM. On the prompt `Yes`, both Mesen-S and Snes9x reproduced IDs 432, 383 and 286, all 2,040 retained KV bytes, the layer receipts and all 512 final logits (T1/T2, CRC CE1B). This trial preferred the changed fact in both directions on zero of four dialogue pairs. Keep the shipped parent for gameplay.
+
+Across the 296 complete validation excerpts used by the stock evaluator (139,756 source bytes), the 100-update TinyStories trial scored 0.827736 integer bits/byte against the parent's 0.821187. Its float score was 0.821596; conversion also produced four residual saturations. This trial regressed on ordinary stories and missed the dialogue gate. No trained checkpoint is included in the source release.
+
+### Fine-tune a scene and test changed facts
+
+Use `student-train --scenes <train.tsv> --sha256 <digest> --updates 100 --out <trial.bin>` to experiment with your own original writing. Each row contains a prompt and its completion separated by one tab. The stock tokenizer admits at most 24 prompt IDs including BOS and 12 answer IDs including EOS. The prompt conditions the model; only shifted completion targets contribute to its training loss.
+
+The dialogue bench accepts `--cases <pairs.tsv>`. Each row has five tab-separated fields: a unique case name, two versions of the prompt differing in an important fact, and their two corresponding answers. It reports the fixture digest, integer answer margins, and free greedy continuations. A pair passes only when each prompt favors its own answer. Keep scorecards separate from training examples.
+
+For a controlled run, extract the eight training rows from `test/dialogue/gain-families.tsv` and compare the parent and trial on eight harbor pairs. With 100 full-network updates and 500 completion targets, the trial digest was `c2699a7a7812b857765a4c341a12366cf8439157da7ddc4235accf3a4c357030`. Both models preferred both correct answers on 0/8 pairs. The checkpoint learned the short answer format while often keeping the same answer across a fact change. [Held-out prompts and answers](../test/dialogue/harbor-facts.tsv)
+
+```sh
+awk -F '	' '$1 == "train" {print $3 "\t" $4}' test/dialogue/gain-families.tsv > build/scene-train.tsv
+digest=$(sha256sum build/scene-train.tsv | cut -d' ' -f1)
+"$cli" student-train --scenes build/scene-train.tsv --sha256 "$digest" --updates 100 --out build/scene-trial.bin
+"$cli" console-bench --suite dialogue --cases test/dialogue/harbor-facts.tsv
+trial=$(sha256sum build/scene-trial.bin | cut -d' ' -f1)
+"$cli" console-bench --suite dialogue --cases test/dialogue/harbor-facts.tsv --model build/scene-trial.bin --model-sha256 "$trial"
+```

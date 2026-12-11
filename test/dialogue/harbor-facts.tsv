@@ -1,0 +1,8 @@
+bridge	The bridge is up. Can I cross?	The bridge is down. Can I cross?	No.	Yes.
+shop	The shop is open. Can I go in?	The shop is shut. Can I go in?	Yes.	No.
+coat	The coat is wet. Is it dry?	The coat is dry. Is it dry?	No.	Yes.
+light	The light is on. Can I see?	The light is out. Can I see?	Yes.	No.
+net	The net is full. Is it empty?	The net is empty. Is it empty?	No.	Yes.
+cup	The cup is here. Can I take it?	The cup is gone. Can I take it?	Yes.	No.
+drum	The drum was loud. Did it make a sound?	The drum was silent. Did it make a sound?	Yes.	No.
+rope	The rope is tied. Is it loose?	The rope is loose. Is it loose?	No.	Yes.

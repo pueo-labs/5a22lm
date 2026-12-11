@@ -700,11 +700,12 @@ VERBS:
   picture-study   [--prints <training.txt> --held-out <evaluation.txt>] [--ordered-features] Compare held-out original prints against retrieval and paper controls.
   console-bench --suite dialogue|inference|picture|comet|measure|turtle|stage|stage-policies|mac-nmi|radio-stack|radio-phases|radio-prefix|voice|actions|controller|saves|audio [--core <libretro.so>] [--json]
   student-refine [--per-channel | --fact-contrast | --answer-rows] [--pause-after <1..23> | --keep-trial] [--resume <state>] --out <candidate.bin> [--model <parent> --model-sha256 <hash>]
-  student-train (--eight-rows | --warmup <file> --sha256 <digest>) --out <trial.bin|pause.t4state> [--updates <1..1000>] [--pause-after <step>] [--resume <state.t4state>]
+  student-train (--eight-rows | --warmup <file> | --scenes <file>) [--sha256 <digest>] --out <trial.bin|pause.t4state> [--updates <1..1000>] [--pause-after <step>] [--resume <state.t4state>]
   student-gradient [--json]  Check the stock training loss and tied vocabulary gradient.
   student-warmup --input <shard> --revision <dataset-commit> --sha256 <shard-hash> --out <path> [--json]
       Prepare complete TinyStories training records for a 64-token stock student.
   radio-study [--prompt <text>] [--tokens 1..32] [--model <path>] [--tokenizer <path>] [--json]
+  console-bench --suite dialogue [--cases <pairs.tsv>] [--model <checkpoint.bin> --model-sha256 <digest>]
   console-bench --suite picture --turntable --core <libretro.so> [--turn-capture <file.png>]
   console-bench --suite stage-policies --core <libretro.so> [--playset <fresh-directory>]
   console-bench --suite turtle --model-on|--fixture-model --core <libretro.so>

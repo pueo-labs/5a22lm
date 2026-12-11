@@ -81,19 +81,29 @@ fn dialogue(repo: &Path, args: &[String]) -> Result<String, String> {
     )?;
     let tok = Tokenizer::load(&scratch.path().join("tokenizer.bin"))?;
     let mut model = IntTransformer::load(scratch.path())?;
+    let custom;
+    let cases = if let Some(path) = flag_path(args,"--cases") {
+        custom = sfc::read_capped(&path, 1024*1024)?;
+        std::str::from_utf8(&custom).map_err(|_|"invalid dialogue case text")?
+    } else { CASES };
+    if cases.is_empty() || cases.lines().count() > 256 {return Err("expected 1 to 256 dialogue pairs".into());}
+    let mut names = std::collections::BTreeSet::new();
     let mut report = format!(
         "dialogue-v1 host integer reference; greedy; prompt cap 24 with BOS; reply cap 12 including EOS\nmodel {} tokenizer {} cases {}\n",
         meta.model_sha256,
         meta.tok_sha256,
-        sfc::sha256_hex(CASES.as_bytes())
+        sfc::sha256_hex(cases.as_bytes())
     );
     let mut both = 0;
     let mut total = 0;
-    for row in CASES.lines() {
+    for row in cases.lines() {
         let cols: Vec<_> = row.split('\t').collect();
         let [id, first, second, left, right] = cols.as_slice() else {
             return Err("invalid dialogue fixture".into());
         };
+        if !names.insert(*id) || cols.iter().any(|v| v.trim().is_empty() || v.len() > 512) || first==second || left==right {
+            return Err("empty, repeated or ambiguous dialogue pair".into());
+        }
         let replies = [
             tok.encode(left, false, true),
             tok.encode(right, false, true),

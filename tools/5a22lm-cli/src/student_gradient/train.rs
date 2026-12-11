@@ -62,6 +62,44 @@ fn examples(bytes: &[u8]) -> Result<Vec<Example>, String> {
     }
     Ok(rows)
 }
+fn scenes(repo: &Path, bytes: &[u8]) -> Result<Vec<Example>, String> {
+    let vocabulary = sfc::read_capped(&repo.join("models/tok512.bin"), convert::TOK_READ_CAP)?;
+    if sfc::sha256_hex(&vocabulary) != sfc::EXPECTED_TOK_SHA256 {
+        return Err("scene training requires the exact stock vocabulary".into());
+    }
+    let tok = crate::ref_model::Tokenizer::from_bytes(&vocabulary)?;
+    let mut rows = Vec::new();
+    for line in std::str::from_utf8(bytes)
+        .map_err(|_| "invalid scene text")?
+        .lines()
+    {
+        let (prompt, completion) = line
+            .split_once('\t')
+            .ok_or("expected prompt and completion")?;
+        if rows.len() >= 4096
+            || prompt.trim().is_empty()
+            || completion.trim().is_empty()
+            || completion.contains('\t')
+            || prompt.len() > 512
+            || completion.len() > 128
+        {
+            return Err("invalid scene example or corpus size".into());
+        }
+        let mut ids = tok.encode(prompt, true, false);
+        let first = ids.len();
+        let reply = tok.encode(completion, false, true);
+        if first > 24 || reply.len() > 12 {
+            return Err("scene exceeds the dialogue bench token budget".into());
+        }
+        ids.extend(reply);
+        rows.push((ids, first));
+    }
+    if rows.is_empty() {
+        return Err("empty scene corpus".into());
+    }
+    Ok(rows)
+}
+
 fn smoke_rows() -> Vec<Example> {
     SMOKE
         .lines()
@@ -116,17 +154,25 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
         return Err("expected 1 to 1000 updates and a valid pause boundary".into());
     }
     let smoke = args.iter().any(|v| v == "--eight-rows");
-    let (rows, hash) = match (smoke, flag_path(args, "--warmup")) {
-        (true, None) => (smoke_rows(), sfc::sha256_hex(SMOKE.as_bytes())),
-        (false, Some(p)) => {
-            let data = sfc::read_capped(&p, 8 * 1024 * 1024)?;
+    let warmup = flag_path(args, "--warmup");
+    let scene_file = flag_path(args, "--scenes");
+    let (rows, hash) = match (smoke, warmup, scene_file) {
+        (true, None, None) => (smoke_rows(), sfc::sha256_hex(SMOKE.as_bytes())),
+        (false, warmup, scenes_file) if warmup.is_some() != scenes_file.is_some() => {
+            let training_scenes = scenes_file.is_some();
+            let path = warmup.or(scenes_file).unwrap();
+            let data = sfc::read_capped(&path, 8 * 1024 * 1024)?;
             let hash = sfc::sha256_hex(&data);
             if flag_value(args, "--sha256").as_deref() != Some(&hash) {
-                return Err("prepared warmup SHA-256 differs".into());
+                return Err("training corpus SHA-256 differs".into());
             }
-            (examples(&data)?, hash)
+            if training_scenes {
+                (scenes(repo, &data)?, format!("scenes-v1/{hash}"))
+            } else {
+                (examples(&data)?, hash)
+            }
         }
-        _ => return Err("choose --eight-rows or --warmup <file> --sha256 <digest>".into()),
+        _ => return Err("choose --eight-rows, --warmup or --scenes".into()),
     };
     let out = flag_path(args, "--out").ok_or("missing --out")?;
     let ext = if stop < updates { "t4state" } else { "bin" };
@@ -208,7 +254,9 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     if let Some((start, before)) = initial {
         let (final_loss, after) = smoke_metrics(&raw, &rows)?;
         if stop == 100 && (after != 8 || (final_loss - 0.22628236657).abs() > 0.00001) {
-            return Err("eight-row update 100 differs from the independent optimizer receipt".into());
+            return Err(
+                "eight-row update 100 differs from the independent optimizer receipt".into(),
+            );
         }
         report.push_str(&format!(
             " Eight-row float loss {start:.8} -> {final_loss:.8}, correct {before}/8 -> {after}/8."
