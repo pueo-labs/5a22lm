@@ -48,6 +48,9 @@
     bne @label
     jsr draw_prompt
     jsr draw_keys
+.ifdef STATION_PLAY
+    jsr station_editor_hint
+.endif
 .ifndef ACTION_PANEL
     jsr draw_starter_panel
 .endif

@@ -429,6 +429,26 @@ The six-row indexed AS ROM SHA-256 was `9ac5d163cf152e7025521c189960c9aae98bd2c0
 
 The single-row head started and completed between the same two samples. A zero boundary count still includes 64 weight products and final rescaling. With all six rows, the indexed head covers 384 products versus 32,768 for the full head. Most of the four-position wait precedes the classifier. These are fixed-prompt station diagnostics. The player-confirmed Action Desk and its full-phrase fallback use their existing classifiers; there is no measured gameplay speed change. The model-free unit test also exercises nonadjacent IDs including vocabulary rows zero and 511.
 
+### Playable Station Shift
+
+Build the opt-in two-order cartridge with `build --target action-desk --station-policy indexed --out build/station-shift.sfc`. Choose `full` for the same closed policy using all 512 classifier rows, or `authored` for the station guide. Omitting the option opens the original phrase-scoring desk. All three Station Shift ROMs use the same keyboard, player controls, order checks and scoring.
+
+![Station Shift offering SEE for the call-sign order with a score of zero](screens/station-shift.png)
+
+Snes9x captured the indexed cartridge at field 2450, after SEE appeared at field 2141 and before the player tried to file it. ROM SHA-256 is `37d183eb12939a8f9d319866a9b74d1aa7719f5fabf3c61bb61e0f06da2aa68f`. The stock Snes9x replay compares this published frame pixel for pixel.
+
+Type **AS** and press Start to answer the call-sign order. Left and Right move through legal actions, A files the selected action, and B returns to the draft or interrupts inference. The first order requires SAY. Filing it awards one point and takes SAY off duty. Type **AQ** for the dial order and file HOLD to finish with two points. The panel shows its initial proposal separately from the player's selection. An incorrect legal choice displays “CHECK THE ORDER” and leaves the ledger alone. A direction pressed with A only moves the cursor. After the shift the board answers WAIT and permits no more filings.
+
+| Policy | AS proposal | AQ proposal after SAY leaves service | AS / AQ fields from Start to visible proposal | Correct proposals | Player score |
+| --- | --- | --- | ---: | ---: | ---: |
+| Full model head | SEE | HOLD | 1953 / 1955 | 1/2 | 2/2 |
+| Indexed model head | SEE | HOLD | 1911 / 1913 | 1/2 | 2/2 |
+| Authored guide | SAY | HOLD | 3 / 3 | 2/2 | 2/2 |
+
+Run `action-desk-check --station-policy indexed --core <libretro.so>` and repeat with `full` and `authored`. Add `--capture build/shift-proposal.png` to save the first verified proposal. Mesen-S and Snes9x each matched the two proposal screens, both filed actions, the score and final abstention. The controller first cancels AS and resubmits at field 230. It tries to file SEE, selects SAY with a simultaneous direction and A, confirms with a fresh A and holds it. On AQ, submitted at 2780, the cursor and classifier both exclude SAY. A fresh A files HOLD. The guide executes neither tokenizer nor inference on this route.
+
+For each completed model decision, both cores matched the Rust integer reference at T1 on all 1,280 layer residual words, all 1,360 KV bytes, every authorized Q9 logit and the resulting action ID. The indexed AS and AQ proposals each appeared 42 emulator fields before their full-head counterparts, about 0.7 seconds at 60 fields per second. The first model proposal still required player correction. These two authored orders demonstrate score parity and an actual controller-visible timing difference. The broader [held-out station evaluation](#held-out-station-orders-on-the-host) remains the usefulness test.
+
 ### Native stereo controller diagnostic
 
 Run `sound-check --core <libretro.so>`. Add `--capture build/station-cues.wav` to hear the checked stereo samples at the rate reported by the core. The 65816 uploads 281 bytes starting at audio RAM $0200, including a four-byte sample directory entry at $0300 and a nine-byte looping BRR sample at $0310. The SPC700 consumes a sequence number and a cue identifier. Held buttons produce one event per press. Both independent cores acknowledged three events on ROM `a6503a9810efde1d4de549edf932dbb9ecc90c3becb63283b4d0fb838cafbe4e`. Over 30-frame windows both stereo channels crossed zero in the positive direction 250 times after A and 374 after X. The initial and post-B windows were silent. Peak sample magnitude differed between Snes9x (4782) and Mesen-S (5040). The check allows for this output-level difference and compares pitch, signal presence, silence and acknowledgements.

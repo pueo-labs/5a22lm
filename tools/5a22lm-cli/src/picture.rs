@@ -186,7 +186,7 @@ fn pack_rows(weights: &[i8]) -> Result<(Vec<[i8; 64]>, Vec<u8>), String> {
     Ok((rows, slots))
 }
 
-fn image(repo: &Path, prompt: &str, weights: &ShapeModel) -> Result<Vec<u8>, String> {
+fn image(repo: &Path, prompt: &str, weights: &ShapeModel, turn: bool, probe: bool) -> Result<Vec<u8>, String> {
     if prompt.trim().is_empty() || prompt.len() > 64 || prompt.contains('\0') {
         return Err("picture needs a nonempty prompt up to 64 UTF-8 bytes".into());
     }
@@ -199,10 +199,14 @@ fn image(repo: &Path, prompt: &str, weights: &ShapeModel) -> Result<Vec<u8>, Str
         size.push_str(&format!(".byte {}, \"{}\"\n", suffix.len(), suffix));
     }
     size.push_str(".byte 0\n.endmacro\n");
+    let mut flags = Vec::new();
+    if weights.ordered { flags.push("ORDERED_SHAPE=1"); }
+    if turn { flags.push("POSTCARD_TURN=1"); }
+    if probe { flags.push("TURN_PROBE=1"); }
     let mut rom = rombuild::diagnostic_with_include(
         repo,
         "bench_picture.s",
-        if weights.ordered { &["ORDERED_SHAPE=1"] } else { &[] },
+        &flags,
         MARKER,
         Some(("picture_size.inc", &size)),
     )?;
@@ -245,7 +249,8 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
     };
     let prints = custom.as_deref().unwrap_or(PRINTS);
     let weights = fit_encoding(prints, false, args.iter().any(|a| a == "--ordered-features"))?;
-    let rom = image(repo, &prompt, &weights)?;
+    let turn = args.iter().any(|s| s == "--turntable");
+    let rom = image(repo, &prompt, &weights, turn, false)?;
     let training = sfc::sha256_hex(prints.as_bytes());
     if !bench {
         let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/picture.sfc"));
@@ -295,18 +300,31 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
     if edited.wram.get(0x36) != Some(&cool("B")) || result.wram.get(0x36) != Some(&cool(&prompt)) {
         return Err("native lighting differs from host".into());
     }
-    check_display(&frame, &cells, cool(&prompt), &[(26, 1, VIEW_HINT)])?;
-    gallery_replay(&core, &rom, &weights, &prompt)?;
+    check_view(&frame, &cells, cool(&prompt), turn)?;
+    gallery_replay(&core, &rom, &weights, &prompt, turn)?;
+    if turn {
+        turntable::check(repo, &core, &rom, &weights, &prompt, args)?;
+    }
     if let Some(path) = flag_path(args, "--capture") {
         scene_tiles::publish_capture(&frame, &path)?;
     }
+    let turn_receipt = if turn { "; five Mode 7 angles, input, restored editor and guarded multiplier passed" } else { "" };
     Ok(format!(
-        "{}: {:?}, 192 predicted cells and all 57344 displayed pixels matched; training SHA-256 {training}; three-card gallery, cold boot and interrupted-save recovery passed; ROM {}; cell SHA-256 {}",
+        "{}: {:?}, 192 predicted cells and all 57344 displayed pixels matched; training SHA-256 {training}; three-card gallery, cold boot and interrupted-save recovery passed; ROM {}; cell SHA-256 {}{turn_receipt}",
         core.display(),
         prompt,
         sfc::sha256_hex(&rom),
         sfc::sha256_hex(&cells)
     ))
+}
+
+#[path = "picture_turn.rs"]
+mod turntable;
+
+fn check_view(frame: &emu::RgbImage, cells: &[u8], cool: u8, turn: bool) -> Result<(), String> {
+    let mut labels = vec![(26, 1, VIEW_HINT)];
+    if turn { labels.push((27, 1, b"A POSTCARD TURNTABLE")); }
+    check_display(frame, cells, cool, &labels)
 }
 
 const VIEW_HINT: &[u8] = b"START EDIT  X SAVE  Y GALLERY";
@@ -317,14 +335,23 @@ fn check_display(
     cool: u8,
     labels: &[(usize, usize, &[u8])],
 ) -> Result<(), String> {
-    if (frame.width, frame.height) != (256, 224) || cells.len() != 192 {
+    check_layout(frame, Some(cells), cool, labels)
+}
+
+fn check_layout(
+    frame: &emu::RgbImage,
+    cells: Option<&[u8]>,
+    cool: u8,
+    labels: &[(usize, usize, &[u8])],
+) -> Result<(), String> {
+    if (frame.width, frame.height) != (256, 224) || cells.is_some_and(|c| c.len() != 192) {
         return Err("invalid postcard dimensions".into());
     }
     let font = scene_tiles::lettering();
     let colors = INKS[usize::from(cool)];
     for y in 0..224 {
         for x in 0..256 {
-            let ink = if (16..208).contains(&y) {
+            let ink = if let Some(cells) = cells && (16..208).contains(&y) {
                 cells[(y - 16) / 16 * 16 + x / 16]
             } else if let Some(ch) = labels.iter().find_map(|(row, col, text)| {
                 let at = (y / 8 * 32 + x / 8).checked_sub(row * 32 + col)?;

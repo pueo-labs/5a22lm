@@ -1,5 +1,5 @@
 //! Replay gallery controls on one cartridge and power-cycle its actual SRAM.
-use super::{Path, VIEW_HINT, check_display, emu, features, fit_lighting, postcard, score};
+use super::{Path, check_view, check_display, emu, features, fit_lighting, postcard, score};
 const PAGE: usize = 1024;
 const BODY: usize = 4 + 3 * 258;
 const NEXT: u16 = 1 << 11;
@@ -37,6 +37,7 @@ fn check(
     weights: &super::ShapeModel,
     text: &str,
     position: Option<(u8, u8)>,
+    turn: bool,
 ) -> Result<(), String> {
     let cells = postcard(weights, text);
     let cool = u8::from(score(&fit_lighting(), &features(text)) >= 0);
@@ -66,7 +67,7 @@ fn check(
             ],
         )
     } else {
-        check_display(&frame, &cells, cool, &[(26, 1, VIEW_HINT)])
+        check_view(&frame, &cells, cool, turn)
     }
 }
 
@@ -100,12 +101,13 @@ pub(super) fn gallery_replay(
     rom: &[u8],
     weights: &super::ShapeModel,
     prompt: &str,
+    turn: bool,
 ) -> Result<(), String> {
     let mut battery = vec![0xff; 2 * PAGE];
     play(core, rom, &mut battery, 70, &[(20, SAVE)])?;
     verify_record(&battery, 1, &[prompt], weights)?;
     let first = play(core, rom, &mut battery, 78, &[(24, OPEN)])?;
-    check(&first, weights, prompt, Some((0, 1)))?;
+    check(&first, weights, prompt, Some((0, 1)), turn)?;
     // Each fresh boot types a single letter, prints and saves it. The
     // opening print is unchanged by loading the battery.
     for (letter, page, seq) in [(0, PAGE, 2), (1, 0, 3), (2, PAGE, 4)] {
@@ -135,7 +137,7 @@ pub(super) fn gallery_replay(
         ),
     ] {
         let run = play(core, rom, &mut battery, 94, &keys)?;
-        check(&run, weights, text, Some((index, 3)))?;
+        check(&run, weights, text, Some((index, 3)), turn)?;
     }
     let closed = play(
         core,
@@ -144,7 +146,7 @@ pub(super) fn gallery_replay(
         85,
         &[(24, OPEN), (40, NEXT), (57, 1)],
     )?;
-    check(&closed, weights, prompt, None)?;
+    check(&closed, weights, prompt, None, turn)?;
     if battery != clean {
         return Err("gallery browsing modified battery".into());
     }
@@ -163,7 +165,7 @@ pub(super) fn gallery_replay(
     }
     let mut interrupted = interrupted.ok_or("missed native postcard save interruption")?;
     let recovered = play(core, rom, &mut interrupted, 76, &[(24, OPEN)])?;
-    check(&recovered, weights, "C", Some((0, 3)))?;
+    check(&recovered, weights, "C", Some((0, 3)), turn)?;
 
     // Images model a power loss after invalidation, and after copying a
     // prefix. The final marker is a single byte; either cut must select
@@ -184,7 +186,7 @@ pub(super) fn gallery_replay(
             }
         }
         let loaded = play(core, rom, &mut broken, 60, &[(24, OPEN)])?;
-        check(&loaded, weights, "B", Some((0, 3)))?;
+        check(&loaded, weights, "B", Some((0, 3)), turn)?;
     }
     Ok(())
 }

@@ -29,6 +29,7 @@ mod notice;
 mod turtle;
 mod maker;
 mod measure;
+mod pulse;
 mod layout;
 mod lifecycle;
 mod lineage;
@@ -133,6 +134,7 @@ fn dispatch() -> Result<(), String> {
         "eval" => finish("eval", json, corpus_eval::run(&repo, &args)),
         "voice-pronounce" => finish("voice-pronounce", json, voice::pronounce(&repo, &args)),
         "voice-compose" => finish("voice-compose",json,voice::compose(&repo, &args)),
+        "pulse-check" => finish("pulse-check",json,pulse::run(&repo,&args,true)),
         "voice-study" => finish("voice-study",json,voice::study(&repo, &args)),
         "voice-duration" => finish("voice-duration",json,voice_duration::study(&repo, &args)),
         "sound-check" => finish("sound-check",json,sound::check_capture(&repo,&flag_path(&args,"--core").ok_or("sound-check needs --core")?,flag_path(&args,"--capture").as_deref())),
@@ -223,6 +225,7 @@ fn check_hash(
 
 fn cmd_build(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
     let target = flag_value(args, "--target").unwrap_or_else(|| "blank".to_string());
+    if target == "pulse-deck" { return finish("build", json, pulse::run(repo, args, false)); }
     if target == "good-measure" { return finish("build", json, measure::run(repo, args, false)); }
     if target == "voice-workshop" { return finish("build", json, voice::build_text(repo, args)); }
     if target == "signal-voice" { return finish("build", json, voice::build(repo, args)); }
@@ -238,7 +241,7 @@ fn cmd_build(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
     if target == "terminal" { return finish("build", json, projection::build_terminal(repo, args)); }
     if target != "blank" {
         return Err(format!(
-            "unknown build target '{target}', expected blank, terminal, midnight, action-desk, comet-dispatch, good-measure, museum, notice-board, turtle, picture, signal-voice, station-sound, voice-workshop or vanishing-act"
+            "unknown build target '{target}', expected blank, terminal, midnight, action-desk, comet-dispatch, good-measure, pulse-deck, museum, notice-board, turtle, picture, signal-voice, station-sound, voice-workshop or vanishing-act"
         ));
     }
     let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/blank.sfc"));
@@ -607,9 +610,11 @@ VERBS:
             past 2 MiB is rejected. A text symlink is rejected and not followed.
             A text fifo is rejected and not opened.
   build     --target terminal [--count 6..256] [--fastrom] [--dry] [--out <file.sfc>] [--force] [--dry-run]
-  build     --target picture --prompt <text> [--prints <training.txt>] [--ordered-features] [--out <file.sfc>] [--force]
+  build     --target picture --prompt <text> [--prints <training.txt>] [--ordered-features] [--turntable] [--out <file.sfc>] [--force]
   build     --target vanishing-act [--volunteer learned|attentive|distracted] [--out <file.sfc>] [--force]
   build     --target action-desk|good-measure|museum|notice-board|signal-voice|station-sound|voice-workshop [--out <file.sfc>] [--force] [--dry-run]
+  build     --target pulse-deck [--out <file.sfc>] [--force] [--dry-run]
+  pulse-check --core <libretro.so> [--capture <deck.png>] [--wav <performance.wav>]
   build     --target good-measure [--composition] [--out <file.sfc>] [--force]
   build     --target comet-dispatch [--model-on] [--out <file.sfc>] [--force] [--dry-run]
   build     --target midnight [--language en|ja] [--model-on [--fastrom] [--cutoffs both|probability|gap|neither]] [--out <file.sfc>] [--force] [--dry-run]
@@ -686,6 +691,7 @@ VERBS:
   student-warmup --input <shard> --revision <dataset-commit> --sha256 <shard-hash> --out <path> [--json]
       Prepare complete TinyStories training records for a 64-token stock student.
   radio-study [--prompt <text>] [--tokens 1..32] [--model <path>] [--tokenizer <path>] [--json]
+  console-bench --suite picture --turntable --core <libretro.so> [--turn-capture <file.png>]
   console-bench --suite stage-policies --core <libretro.so> [--playset <fresh-directory>]
   console-bench --suite turtle --model-on|--fixture-model --core <libretro.so>
   console-bench --suite turtle --core <libretro.so> [--capture <spring.png>] [--return-capture <autumn.png>] [--dive-capture <wide.png>] [--close-capture <near.png>] [--wav <walk.wav>]
@@ -695,9 +701,10 @@ VERBS:
   museum-check --core <libretro.so> [--model-on] [--capture <new.png>] [--turn-capture <new.png>]
   midnight-check [--language en|ja] [--model-on [--fastrom] [--cutoffs both|probability|gap|neither]] [--core <libretro.so>] [--capture <file.png|file.ppm>] [--json]
   sound-check --core <libretro.so> [--capture <file.wav>]
+  build --target action-desk [--station-policy indexed|full|authored]
   station-head-check --core <libretro.so>
             Compare closed station rows with the full classifier on stock FastROM.
-  action-desk-check --core <libretro.so> [--capture <file.png|file.ppm>]
+  action-desk-check [--station-policy indexed|full|authored] --core <libretro.so> [--capture <file.png|file.ppm>]
   phrase-replay --core <libretro.so> [--prompt <text>]
   phrase-check [--core <libretro.so>]
   phrase-study [--core <libretro.so>] [--model <path>] [--tokenizer <path>]

@@ -4,6 +4,18 @@
 .smart
 .include "hw.inc"
 .include "picture_size.inc"
+.ifdef POSTCARD_TURN
+T_MODE = $52
+T_ANGLE = $54
+T_EDITOR = $56
+T_RENDERS = $58
+T_FIRST_MODE = $5a
+T_DENIED = $5c
+T_PROBES = $5e
+T_OAM = $64
+T_LEFT = $66
+T_TOP = $68
+.endif
 P = $20
 N = $22
 PREV = $24
@@ -45,6 +57,15 @@ MAP = $0800
     stz NMITIMEN
     stz HDMAEN
     stz a:$0010
+.ifdef POSTCARD_TURN
+    stz BGMODE
+    stz a:T_MODE
+    stz a:T_EDITOR
+    stz a:T_RENDERS
+    stz a:T_FIRST_MODE
+    stz a:T_DENIED
+    stz a:T_PROBES
+.endif
     jsr gallery_init
     ldx #0
     stx a:LAST_PAD
@@ -60,6 +81,15 @@ MAP = $0800
 @render:
     lda #$8f
     sta INIDISP
+.ifdef POSTCARD_TURN
+    jsr turn_compute_allowed
+    bcs :+
+    rep #$20
+    jmp @display
+:
+    .a8
+    inc a:T_RENDERS
+.endif
     stz a:PREV
     ldx #0
     stz a:FEATURES
@@ -74,9 +104,13 @@ MAP = $0800
 @byte:
     sta a:SUM
     lda a:PREV
+.ifdef TURN_PROBE
+    jsr turn_triple
+.else
     asl a
     clc
     adc a:PREV
+.endif
     eor a:SUM
     and #63
     sta a:FEATURES+1,x
@@ -136,6 +170,9 @@ MAP = $0800
     lda #$8f
     sta INIDISP
     stz BGMODE
+.ifdef POSTCARD_TURN
+    stz a:T_MODE
+.endif
     stz BG1SC
     lda #1
     sta BG12NBA
@@ -190,9 +227,25 @@ MAP = $0800
     lda #1
     sta a:$0010
     sta NMITIMEN
+.ifdef POSTCARD_TURN
+    lda a:T_EDITOR
+    beq @view
+    stz a:T_EDITOR
+    rep #$20
+    .a16
+    jsr paint_editor
+    jmp @edit
+.endif
 @view:
     jsr pad_edge
     .a16
+.ifdef POSTCARD_TURN
+    bit #$0080
+    beq :+
+    jsr enter_turn
+    jmp @display
+:
+.endif
     ldx a:G_MODE
     bne @browse
     bit #$0040
@@ -247,7 +300,13 @@ MAP = $0800
     bra @load_card
 @start_editor:
     bit #$1000
+.ifdef POSTCARD_TURN
+    bne :+
+    jmp @view
+:
+.else
     beq @view
+.endif
     stz a:G_TAG
     jsr paint_editor
 @edit:
@@ -484,6 +543,9 @@ MAP = $0800
 .include "picture_pair.inc"
 .include "pad_map.inc"
 .include "picture_gallery.inc"
+.ifdef POSTCARD_TURN
+.include "picture_turn.inc"
+.endif
 alphabet: .byte "ABCDEFGHIJKLMNOPQRSTUVWXYZ "
 space_name: .asciiz "SPACE"
 labels:

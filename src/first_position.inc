@@ -144,6 +144,8 @@ CLASS_WINNER = $1c00
     jsr rms64
 .ifdef STATION_ROWS
 .include "station_head.inc"
+.elseif .defined(STATION_PLAY)
+.include "station_play_head.inc"
 .else
 .ifdef TOOL_ONLY
     projection agent_weights, N_INPUT, 64, CLASS_RAW, TOOL_BANK, 5

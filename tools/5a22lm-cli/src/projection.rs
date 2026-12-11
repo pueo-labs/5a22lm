@@ -495,7 +495,10 @@ fn assemble(
             .ok_or_else(|| "projection path is not UTF-8".to_string())
     }
     let mut args = vec!["--cpu", "65816", "-I", path(&inc)?, "-o", path(&obj)?];
-    if matches!(startup, Startup::PadPhrases) {
+    if let Startup::Station(policy) = startup {
+        args.extend(["-D", "STATION_PLAY", "-D", policy.define()]);
+    }
+    if matches!(startup, Startup::PadPhrases | Startup::Station(_)) {
         if layer == Some(0) { args.extend(["-D", "ACTION_INPUT"]); }
         if layer == Some(4) { args.extend(["-D", "ACTION_UI"]); }
     }
@@ -506,7 +509,7 @@ fn assemble(
         if positions >= WIDE_DRAFT_POSITIONS { args.extend(["-D", "WIDE_DRAFT"]); }
         args.extend(["-D", "INSPECT_CACHE"]);
     }
-    if matches!(startup, Startup::Keyboard(_) | Startup::PadPhrases | Startup::Night(..)) {
+    if matches!(startup, Startup::Keyboard(_) | Startup::PadPhrases | Startup::Station(_) | Startup::Night(..)) {
         args.extend(["-D", "KEYBOARD_MODEL"]);
     }
     if let Startup::Night(_, flags, _) | Startup::CacheReplay(flags) = startup {
@@ -517,7 +520,7 @@ fn assemble(
         if layer == Some(0) { args.extend(["-D", "NIGHT_ENTRY"]); }
         if layer == Some(4) { args.extend(["-D", "NIGHT_OUTPUT"]); }
     }
-    if matches!(startup, Startup::Keyboard(_) | Startup::PadPhrases) && layer == Some(0) {
+    if matches!(startup, Startup::Keyboard(_) | Startup::PadPhrases | Startup::Station(_)) && layer == Some(0) {
         args.extend(["-D", "TERMINAL_INPUT"]);
     }
     if !matches!(startup, Startup::Cold | Startup::CacheReplay(_) | Startup::Dry) && layer == Some(4) {
@@ -729,6 +732,7 @@ enum Startup {
     Dry,
     Phrases,
     PadPhrases,
+    Station(station_play::Policy),
     Resident(usize),
     Night(usize, &'static [&'static str], bool),
     SceneCold,
@@ -746,7 +750,7 @@ struct RadioScript<'a> {
 enum ForwardMode<'a> {
     CacheReplay { positions: u16, prompt: &'a [usize], flags: &'static [&'static str] },
     First { tools_only: bool },
-    ActionDesk { tokenizer: &'a crate::ref_model::Tokenizer, actions: &'a [Vec<usize>;5] },
+    ActionDesk { policy: Option<station_play::Policy>, tokenizer: &'a crate::ref_model::Tokenizer, actions: &'a [Vec<usize>;5] },
     Phrases { positions: u16, prompt: &'a [usize], actions: &'a [Vec<usize>; 5] },
     Keyboard { dry: bool, positions: u16, tokenizer: &'a crate::ref_model::Tokenizer },
     Sequence { dry: bool, positions: u16, prompt: &'a [usize] },
@@ -843,6 +847,7 @@ fn forward_image(
         ForwardMode::CacheReplay { flags, .. } => Startup::CacheReplay(flags),
         ForwardMode::SceneCold { .. } => Startup::SceneCold,
         ForwardMode::Phrases { .. } => Startup::Phrases,
+        ForwardMode::ActionDesk { policy: Some(p), .. } => Startup::Station(p),
         ForwardMode::ActionDesk { .. } => Startup::PadPhrases,
         ForwardMode::Keyboard { dry, .. } => Startup::Keyboard(dry),
         ForwardMode::Sequence { dry: true, .. } => Startup::Dry,
@@ -854,6 +859,7 @@ fn forward_image(
         }
         let mut defines = vec!["LIVE_PAD", "LIVE_COMPOSE", "TERMINAL_INPUT"];
         if matches!(mode,ForwardMode::ActionDesk { .. }) { defines.push("ACTION_PANEL"); }
+        if let ForwardMode::ActionDesk { policy: Some(policy), .. } = mode { defines.extend(["STATION_PLAY", policy.define()]); }
         if positions > 16 {
             defines.push("LONG_TERMINAL");
         }
@@ -910,13 +916,14 @@ fn forward_image(
                 slot.copy_from_slice(&(id as u16).to_le_bytes());
             }
         }
-        if layer == 4 && let ForwardMode::Phrases { actions, .. } | ForwardMode::ActionDesk {actions, ..} = mode {
+        if layer == 4 && let ForwardMode::Phrases { actions, .. } | ForwardMode::ActionDesk {actions, policy: None, ..} = mode {
             if !fast || actions.iter().any(|a| a.len()!=6 || a.first()!=actions[0].first() || a.iter().any(|&id|id>=512)) { return Err("phrase bench requires FastROM and five six-piece legal candidates sharing the first piece".into()); }
             let marker=b"TOKENS4SNES-ACTION-SCORES\0";
             let at=code.windows(marker.len()).position(|w|w==marker).ok_or("missing phrase table")?+marker.len();
             let words=actions.iter().flatten().map(|&v|v as i16).chain(crate::phrase::table());
             for (dst, v) in code[at..at+950].as_chunks_mut::<2>().0.iter_mut().zip(words) { dst.copy_from_slice(&v.to_le_bytes()); }
         }
+        if layer == 4 && let ForwardMode::ActionDesk { policy: Some(_), .. } = mode { station_play::install_ids(&mut code, dispatch)?; }
         if layer == 4 {
             let row_offsets = len - MARKER.len() - 2 * dispatch.len();
             let scale_start = row_offsets - 2 * dispatch.len();
@@ -1606,6 +1613,7 @@ pub(crate) fn action_desk(repo: &Path, args: &[String], check: bool) -> Result<S
     convert::convert_stock(&model, &vocab, temp.path(), false, false)?;
     let pack = layout::from_tables(temp.path())?;
     let tok = crate::ref_model::Tokenizer::load(&temp.path().join("tokenizer.bin"))?;
+    let policy = station_play::policy(args)?;
     let rom = forward_image(
         repo,
         temp.path(),
@@ -1613,6 +1621,7 @@ pub(crate) fn action_desk(repo: &Path, args: &[String], check: bool) -> Result<S
         true,
         &crate::tools::dispatch_rows(&tok)?,
         ForwardMode::ActionDesk {
+            policy,
             tokenizer: &tok,
             actions: &crate::tools::phrase_ids(&tok),
         },
@@ -1620,6 +1629,7 @@ pub(crate) fn action_desk(repo: &Path, args: &[String], check: bool) -> Result<S
     sfc::preflight(&rom)?;
     if check {
         let core = flag_path(args, "--core").ok_or("action-desk-check needs --core")?;
+        if let Some(p) = policy { return station_play::check(repo, &core, &rom, p, temp.path(), &tok, flag_path(args, "--capture").as_deref()); }
         let mut receipts = Vec::new();
         for (buttons, confirm, at, prompt, route, name, id, observation) in [
             (
@@ -1777,6 +1787,8 @@ mod packed_attention;
 pub(crate) mod station_head;
 #[path = "terminal_starters.rs"]
 mod terminal_starters;
+#[path = "station_play.rs"]
+mod station_play;
 
 pub fn sequence(repo: &Path, args: &[String]) -> Result<String, String> {
     if args.iter().any(|s| s == "--cache-traffic") {
@@ -2282,7 +2294,8 @@ fn synthetic_terminal_rom(
 pub(crate) fn synthetic_phrase_editor(repo: &Path, core: &Path) -> Result<String, String> {
     let scratch = Scratch::new("synthetic-editor")?;
     let pack = synthetic_pack(scratch.path())?;
-    let (rom, _) = synthetic_terminal_rom(repo, scratch.path(), &pack)?;
+    let (rom, tok) = synthetic_terminal_rom(repo, scratch.path(), &pack)?;
+    station_play::synthetic_guide(repo, scratch.path(), &pack, &tok, core)?;
     let published = repo.join("docs/screens/terminal-phrase.png");
     terminal_starters::check_phrase(core, &rom, Some(&published))?;
     Ok(format!("Synthetic terminal {}: eight-cell controller route passed, cancelled draft matched the published Mesen-S framebuffer at field 338", sfc::sha256_hex(&rom)))
@@ -2293,6 +2306,7 @@ pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, Str
     let scratch = Scratch::new("synthetic-terminal")?;
     let pack = synthetic_pack(scratch.path())?;
     let (rom, tok) = synthetic_terminal_rom(repo, scratch.path(), &pack)?;
+    station_play::synthetic_guide(repo, scratch.path(), &pack, &tok, core)?;
     let dispatch = SYNTHETIC_DISPATCH;
     let prompt = tok.encode("AS", true, false);
     let mut model = IntTransformer::load(scratch.path())?;
@@ -2304,7 +2318,7 @@ pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, Str
     let legal=[ranked[511],ranked[0],ranked[1],ranked[2],ranked[3]];
     if crate::tools::rank_dispatch(&base,&legal)?.1 < crate::tools::HALF_NAT_Q9 {return Err("synthetic action desk needs a wide margin".into());}
     let actions=legal.map(|id|vec![400,id,17,7,399,300]);
-    let desk=forward_image(repo,scratch.path(),&pack,true,&legal,ForwardMode::ActionDesk{tokenizer:&tok,actions:&actions})?;
+    let desk=forward_image(repo,scratch.path(),&pack,true,&legal,ForwardMode::ActionDesk{policy:None,tokenizer:&tok,actions:&actions})?;
     sfc::preflight(&desk)?;
     terminal_starters::preview(core, &rom, false)?;
     terminal_starters::check_desk(core, &desk)?;

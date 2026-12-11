@@ -295,7 +295,12 @@ G_MAGIC = $a7
     beq @saved
     cmp #2
     beq @empty
+.ifdef POSTCARD_TURN
+    ldx #turn_hint
+    jmp gallery_text
+.else
     rts
+.endif
 @saved:
     ldx #saved_hint
     bra @label
@@ -355,6 +360,9 @@ G_MAGIC = $a7
 .endproc
 
 picture_hint: .asciiz "START EDIT  X SAVE  Y GALLERY"
+.ifdef POSTCARD_TURN
+turn_hint: .asciiz "A POSTCARD TURNTABLE"
+.endif
 saved_hint: .asciiz "POSTCARD SAVED"
 empty_hint: .asciiz "GALLERY EMPTY"
 browse_hint: .asciiz "L NEWER  R OLDER  B RETURN"

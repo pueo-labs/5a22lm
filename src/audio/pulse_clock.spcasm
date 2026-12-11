@@ -1,0 +1,83 @@
+; The SPC polls the mailbox independently of the 5A22. $01 and $02 are
+; staged voicing/restart; only a bar downbeat commits them.
+clrp
+call $0300
+mov $01,#$00
+mov $02,#$00
+mov $03,#$00
+mov $04,#$00
+mov $06,#$01
+mov $fa,#$7d
+mov $f1,#$01
+mov a,$f4
+mov $00,a
+mov $f4,a
+mov $f5,#$00
+mov $f6,#$ff
+mov $f7,#$a5
+poll:
+mov a,$f4
+cmp a,$00
+beq clock
+mov $0b,a
+mov a,$f4
+cmp a,$0b
+beq stable
+bra clock
+stable:
+mov $00,a
+mov a,$f5
+cmp a,#$08
+bcc valid
+bra ack
+valid:
+mov $01,a
+mov a,$f6
+cmp a,#$01
+beq restart
+bra ack
+restart:
+mov $02,#$01
+ack:
+mov a,$00
+mov $f4,a
+clock:
+mov a,$fd
+beq poll
+mov $07,a
+mov a,$06
+setc
+sbc a,$07
+bcc next
+beq next
+mov $06,a
+bra poll
+next:
+mov $06,#$08
+mov x,$03
+mov a,$0600+x
+cmp a,#$00
+beq play
+mov a,$01
+mov $04,a
+mov $f5,a
+mov a,$02
+cmp a,#$01
+beq rewind
+bra play
+rewind:
+mov $02,#$00
+mov $03,#$00
+play:
+mov x,$03
+call $0400
+mov a,$03
+mov $f6,a
+inc $03
+mov a,$03
+cmp a,#$80
+beq wrap
+bra poll
+wrap:
+mov $03,#$00
+bra poll

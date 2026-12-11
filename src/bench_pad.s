@@ -21,6 +21,9 @@
 .p816
 .smart
 .include "hw.inc"
+.ifdef STATION_PLAY
+.include "station_play_layout.inc"
+.endif
 
 PTR_A    = $0008
 COUNT    = $000C
@@ -63,7 +66,11 @@ ROW_N    = 3
 .ifdef TERMINAL_INPUT
     jmp reset
  .ifdef ACTION_PANEL
+ .ifdef STATION_PLAY
+    jmp station_panel
+ .else
     jmp show_action
+ .endif
  .else
     jmp show_result
     jmp inspect_controls
@@ -1016,6 +1023,12 @@ bench_main:
     sta a:$1f72,x
     bra @ascii
 @encode:
+.ifdef STATION_PLAY
+    jsr station_prepare
+    bcc :+
+    jmp station_panel
+:
+.endif
     jml f:$0f8000
 .else
     jsr apply
@@ -1193,6 +1206,9 @@ pad_fault:
 .ifdef TERMINAL_INPUT
 .ifdef ACTION_PANEL
 .include "action_panel.inc"
+.ifdef STATION_PLAY
+.include "station_play_panel.inc"
+.endif
 .endif
 .include "terminal_editor.inc"
 .include "terminal_output.inc"

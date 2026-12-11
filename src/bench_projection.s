@@ -4,6 +4,9 @@
 .p816
 .smart
 .include "hw.inc"
+.ifdef STATION_PLAY
+.include "station_play_layout.inc"
+.endif
 .ifdef WIDE_DRAFT
 .include "terminal_layout.inc"
 .endif
@@ -345,7 +348,13 @@ keep:
     iny
     sty a:$0018
     cpy #rows*3
+.if indexed && .defined(STATION_PLAY)
+    beq :+
+    jmp row
+:
+.else
     bne row
+.endif
 .ifdef BANKED
 .ifndef CALLER_STATE
     phk
@@ -488,6 +497,13 @@ night_entry:
 .endif
 .ifdef TERMINAL_INPUT
     stz a:$1f70
+.ifdef STATION_PLAY
+    lda #0
+    sta f:SHIFT_STAGE
+    sta f:SHIFT_FILINGS
+    sta f:SHIFT_FILINGS+2
+    sta f:SHIFT_MODEL_CALLS
+.endif
 edit_entry:
     rep #$30
     .a16

@@ -22,7 +22,7 @@ core=/usr/lib/libretro/snes9x_libretro.so
 | Dialogue | Host integer reference. Four public paired fact swaps, per-side mean log-likelihood margin, actual greedy reply and token IDs. Correct on a pair requires strictly preferring the matching answer in both directions. |
 | Inference | Native ROM compared with the integer reference on layer CRCs, KV and final logits. Add `--emu` to run the installed independent cores. |
 | Stage policies | Replay three identical opening tricks with the learned volunteer and two authored controls. Check gaze, catches and reveals on the chosen core. |
-| Actions | Action Desk on the chosen core. Exercise the fast first-token choice, phrase fallback, player confirmation and next observation. |
+| Actions | Action Desk on the chosen core. Exercise the fast first-token choice, phrase fallback, player confirmation and next observation. Add `--station-policy indexed`, `full` or `authored` for the [two-order Station Shift comparison](verification.md#playable-station-shift). |
 | Controller | Eight lifecycle cases at two direct-page addresses on the chosen core. |
 | Saves | Standalone Cape Orion controller, rendered scene, filing, reboot and interrupted writes. |
 | Voice | `console-bench --suite voice --core <core>` checks a known four-part volume contour through the native sampler. [Speech clip experiment](voice-and-portrait.md#recorded-speech-through-the-cartridge) |
@@ -210,6 +210,52 @@ The gatehouse study gives the same picture decoder six original drawings. Each h
 The last column gives retrieval access to the **correct target image** to select the best possible whole training drawing. All six predictions differed from every training drawing. Four beat even that whole-drawing upper bound. The pointed arch was harder, and changing the word order affected both of its outputs. A hand-written builder could also combine these particular pieces. The experiment demonstrates learned reuse on three held-out combinations in a controlled drawing family. Unfamiliar objects, layouts and open-ended image quality still need independent evaluation.
 
 Snes9x and Mesen-S checked all six prompt builds, including all predicted cells, 57,344 displayed pixels per frame and gallery recovery. The screenshot is from Snes9x on stock LoROM `7d31bd9ac75a062cc7db5e348009bb6a1e6ca6d001a685b7dbf462f40c728219`. Reproduce it with `console-bench --suite picture` using the same prints and prompt, plus `--core` and `--capture`.
+
+### A postcard on the turntable
+
+Press A on a finished print or an open gallery card to lay it on the studio
+table. Left and Right turn it through five angles. B puts it back where you
+found it. Start places that card's caption in the editor, including when
+you picked an older card from the gallery. A second Start submits your edit.
+Turning or editing a filed card leaves its saved image intact until you
+choose to save another print.
+
+![The learned blue sailboat print, turned on its paper mount above a dark studio table](screens/picture-turntable.png)
+
+```sh
+"$cli" build --target picture --turntable --out build/picture-turntable.sfc
+"$cli" console-bench --suite picture --turntable --core "$core" \
+  --turn-capture build/picture-turntable.png
+```
+
+The optional 32 KiB LoROM draws the current 192 predicted cells in their
+actual four inks. The CPU writes one tile ID per cell to Mode 7's low VRAM
+bytes. The high bytes hold eight 8 by 8 patterns for the table, paper, shadow
+and print. Sprites keep the title and controls upright while the PPU rotates
+the mounted card. Entering the view prepares VRAM during forced blank.
+Each turn changes only eight matrix register bytes during VBlank. The
+gallery uses the same two 1 KiB pages in the stock 2 KiB battery.
+[Mode 7 transform](https://snes.nesdev.org/wiki/Mode_7_transform) |
+[Native view and data](../src/picture_turn.inc)
+
+The regular editor and learned print use Mode 0. Start first restores that
+display, including its palette, glyphs and tilemap. The byte encoder then
+uses shifts and addition when the player submits. A separate diagnostic
+uses the PPU multiplier to perform the encoder's actual multiplication of
+the preceding byte by three. A deliberate request under Mode 7 is rejected
+before its first operand write. Submitted captions exercise that same
+operation after the Mode 0 restore, and their native cells and pixels
+match the ordinary cartridge.
+
+The sailboat turntable ROM has SHA-256
+`02821856d965baebfb4c670fc178d21f0f6249acfd09e2a5b69adc77e12485db`.
+The replay checks nine complete displayed frames against an independent
+fixed-point transform, including reversals, held input and both angular
+limits. Both emulator lineages reproduce the exact 15-bit SNES
+colors, including the wood grain and stationary lettering. A second sequence cold-boots a separately filed caption, inspects
+it without writing SRAM, opens its editor and repaints. The original gallery
+power-cut and corruption checks run on the turntable build as well.
+[Framebuffer and controller replay](../tools/5a22lm-cli/src/picture_turn.rs)
 
 ### Two subjects on one postcard
 
