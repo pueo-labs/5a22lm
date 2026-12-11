@@ -10,6 +10,20 @@ Train a small integer decision tree offline in Rust to select duration, a few pi
 
 Start with independently authored or recorded BRR units for consonant releases and vowel attacks, plus loopable vowel bodies. Let pitch and envelope vary across a vowel. Spend extra ROM on joins that listeners actually confuse. Compare a one-voice hard join against a two-voice overlap at the same sample budget; overlapping stops can make them harder to hear. A formant voice synthesized on the host is a useful low-storage control. DSP pitch shifts every spectral feature in a sample together, so large shifts can distort vowels. Keep pitch excursions modest and compare alternate units. [BRR format](https://snes.nesdev.org/wiki/BRR_samples) · [DSP pitch and envelopes](https://snes.nesdev.org/wiki/S-DSP_registers)
 
+### A learned timing model on the cartridge
+
+The Japanese pilot learns the duration of a sound in 64 Hz SPC700 timer ticks. It reads the BASIC5000 HTS labels from JSUT, excludes silence and pause intervals from the score, and holds out every fifth numbered utterance before fitting. Starting from the supplied phone identities and the following pause or silence marker, it compares three predictors. Each training median is rounded to a playable integer tick between 1 and 255. A missing context backs off to the median for that phone, then to the overall median. The fitted table has 64 phone slots and two contexts per slot. The lookup takes 128 bytes. The host's spelling-to-phone front end would have to supply the same features in a complete synthesizer. [JSUT annotations, revision and attribution](https://github.com/sarulab-speech/jsut-label/tree/1978271ca6212e1ea742da8f149160f5679e8971) · [Corpus terms](https://github.com/sarulab-speech/jsut-label/blob/1978271ca6212e1ea742da8f149160f5679e8971/LICENCE.txt)
+
+| Predictor | Mean absolute duration error on 59853 held-out phones |
+| --- | ---: |
+| One learned duration for all sounds | 23.850 ms |
+| One duration for each phone | 19.987 ms |
+| Phone plus a following pause or silence | 18.743 ms |
+
+There were 237967 training sounds in 4000 utterances, 1000 held-out utterances and 36 observed phone classes. All held-out classes occurred in training. The best table reduced absolute error by 5.107 ms per sound versus the constant control on this corpus. It uses phrase-edge information from the annotation. This is duration prediction for known phones from one corpus; it has not established text pronunciation, transfer to another voice, English timing or perceived speech quality.
+
+Supply the pinned repository's `labels/basic5000` directory to `voice-duration --labels <dir> --core <libretro.so>`. Mesen-S and Snes9x each executed the classifier on the first 256 held-out events and matched every predicted duration. Table SHA256 was `5bd5aa0bdf39ca9c5042b42e79c062c9f8d5450d629e89236b0cf5a2dba5e0b4`; diagnostic ROM SHA256 was `c90b4aad12dedf25e24d3aa41a9b75e6de975d048ed299630a303746cf79bb8d`. Only local labels are needed. This diagnostic returns durations in WRAM. The one-shot playback study below exercises the sound hardware separately.
+
 ## What fits
 
 The current station driver uploads 281 bytes to audio RAM. The SPC700 and DSP share 65536 bytes for program, working memory, sample directory, BRR and any echo buffer. A BRR block stores sixteen samples in nine bytes. One second at 8000, 12000 or 16000 samples per second therefore costs 4500, 6750 or 9000 bytes before a terminator. As an **illustrative inventory**, 32 attacks of 60 ms each at 8 kHz use 8640 bytes of payload. A further 128 transitions of 40 ms each cost 23040 bytes. At four bytes per directory entry and one extra nine-byte block per entry, the combined estimate is 33760 bytes before the driver, loops, queue or echo. That already exceeds one 32 KiB LoROM window. Try the attacks first; price a selected transition individually before adding it. Report ROM and audio RAM separately. Code, echo and graphics do not all occupy the same memory. [APU architecture](https://k0b3n4irb.github.io/opensnes/hardware_apu.html) · [Current audio layout](verification.md#native-stereo-controller-diagnostic)

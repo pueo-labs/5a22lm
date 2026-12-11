@@ -22,7 +22,7 @@ Compare dialogue, legal actions, inference, saves, controller behavior and audio
 
 Both frames come from stock 32 KiB cartridges. CI replays them in Snes9x and compares the screenshots byte for byte. [Capture recipes and ROM hashes](docs/verification.md#playable-scene-captures)
 
-The [speaking portrait research](docs/voice-and-portrait.md) measures recorded speech through the stock audio path and lays out a custom pronunciation, timing and mouth-animation experiment. The current game plays a tuning cue.
+The [speaking portrait research](docs/voice-and-portrait.md) measures recorded speech through the stock audio path and fits a 128-byte Japanese phoneme-duration model. Both emulators reproduced the learned timings. Pronunciation and mouth animation are the next experiments. The current game plays a tuning cue.
 
 ## Build your first cartridge
 
