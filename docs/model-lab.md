@@ -153,6 +153,16 @@ The build fits the signed cell classifiers on your computer and packs the distin
 
 The wharf model reproduced every cell for all six training captions. The Snes9x screenshot shows `lamp at the wharf` on ROM `6840f16c5f2085b4c1e1ebc68591f774d574b52176f7ff4f6f33bba731f3becc`. Compare a new subject or paraphrase with the intended drawing before drawing conclusions about recognition. The earlier held-out study still uses only the original four training prints.
 
+Run the same scoring rule against your own evaluation file:
+
+```sh
+"$cli" picture-study --prints test/painter/wharf.txt --held-out test/painter/wharf-eval.txt
+```
+
+The command verifies that the learned rows fit the cartridge index and compares the cartridge prediction, the nearest training drawing and blank paper on each caption. Repeated captions across splits are rejected, including ASCII case changes. An exact match to a training *drawing* is labeled so a new caption for a familiar subject can be distinguished from a new target image. On the two wharf paraphrases, the learned model and retrieval both scored 1.000 per-ink recall. On the new bell buoy drawing, both returned the pennant and scored 0.323 against blank paper at 0.250. The wharf weights give the maker control over familiar pictures. This test found no advantage over retrieval on an unfamiliar subject. [Evaluation captions and target drawings](../test/painter/wharf-eval.txt)
+
+For the next visual corpus, vary the named shape, the object receiving a color and the relative position independently. Preserve paired captions that change only one attribute. This follows the distinction between attribute binding and object relationships in T2I-CompBench. The four-ink fixture measures target-cell agreement locally and uses original drawings. [T2I-CompBench paper](https://proceedings.nips.cc/paper_files/paper/2023/hash/f8ad010cdd9143dbb0e9308c093aff24-Abstract-Datasets_and_Benchmarks.html)
+
 ### Two subjects on one postcard
 
 Enter `a sailboat and a pine tree at dusk`. The first interior “ and ” divides the subject text into two prompts. The 65816 runs the same 16 learned shape rows on each, takes the central eight columns from each 16 by 12 print, and places them side by side. The lighting head still sees the whole caption. Changing the subject order reverses the panels. The panel arrangement is an authored composition rule. Both subject drawings come from model inference. The extra picture workspace is 192 WRAM bytes. Cartridge size, weights and battery format stay the same.

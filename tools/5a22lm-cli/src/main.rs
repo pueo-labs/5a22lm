@@ -102,7 +102,7 @@ fn dispatch() -> Result<(), String> {
             finish("notice-check",json,notice::verify(&repo,&core,flag_path(&args,"--capture").as_deref()))
         }
         "picture-codebook" => finish("picture-codebook",json,picture_tiles::run(&repo,&args)),
-        "picture-study" => finish("picture-study",json,picture::study()),
+        "picture-study" => finish("picture-study",json,picture::evaluate(&args)),
         "console-bench" => finish("console-bench", json, console_bench::run(&repo, &args)),
         "student-refine" => finish("student-refine", json, student::refine(&repo, &args)),
         "student-warmup" => finish("student-warmup", json, student::prepare(&repo, &args)),
@@ -657,7 +657,7 @@ VERBS:
   voice-duration  --labels <JSUT BASIC5000 lab directory> [--core <libretro.so>]
   voice-study     --pcm <mono.s16le> --rate <8000|12000|16000> [--core <libretro.so> [--capture <new.wav>]]
                   Measure a speech clip in native filter-zero BRR blocks.
-  picture-study   Compare held-out original prints against retrieval and paper controls.
+  picture-study   [--prints <training.txt> --held-out <evaluation.txt>] Compare held-out original prints against retrieval and paper controls.
   console-bench --suite dialogue|inference|picture|comet|measure|stage|stage-policies|mac-nmi|radio-stack|radio-phases|radio-prefix|voice|actions|controller|saves|audio [--core <libretro.so>] [--json]
   student-refine [--per-channel | --fact-contrast] [--pause-after <1..23> | --keep-trial] [--resume <state>] --out <candidate.bin> [--model <parent> --model-sha256 <hash>]
   student-warmup --input <shard> --revision <dataset-commit> --sha256 <shard-hash> --out <path> [--json]

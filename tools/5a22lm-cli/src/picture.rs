@@ -80,21 +80,11 @@ fn fit_lighting() -> [i8; 64] {
 fn fit(prints: &str, augment: bool) -> Result<Vec<i8>, String> {
     let mut samples = Vec::new();
     let normalized = prints.replace("\r\n", "\n");
-    for print in normalized.trim_end().split("\n\n") {
-        let (captions, raster) = print.split_once('\n').ok_or("missing raster")?;
-        let cells = parse_grid(raster)?;
-        for prompt in captions.split('|') {
-            if prompt.trim().is_empty() || prompt.len() > 64 || prompt.chars().any(char::is_control) {
-                return Err("training captions need 1 to 64 UTF-8 bytes without control characters".into());
-            }
-            if samples.len() >= 256 {
-                return Err("picture trainer supports at most 256 caption samples".into());
-            }
-            samples.push((features(prompt), cells.clone()));
-            if augment {
-                for light in ["at dawn", "at dusk", "in sunlight", "in moonlight"] {
-                    samples.push((features(&format!("{prompt} {light}")), cells.clone()));
-                }
+    for (prompt, cells) in print_examples(&normalized)? {
+        samples.push((features(prompt), cells.clone()));
+        if augment {
+            for light in ["at dawn", "at dusk", "in sunlight", "in moonlight"] {
+                samples.push((features(&format!("{prompt} {light}")), cells.clone()));
             }
         }
     }
@@ -158,10 +148,7 @@ fn postcard(weights: &[i8], prompt: &str) -> Vec<u8> {
     cells
 }
 
-fn image(repo: &Path, prompt: &str, weights: &[i8]) -> Result<Vec<u8>, String> {
-    if prompt.trim().is_empty() || prompt.len() > 64 || prompt.contains('\0') {
-        return Err("picture needs a nonempty prompt up to 64 UTF-8 bytes".into());
-    }
+fn pack_rows(weights: &[i8]) -> Result<(Vec<[i8; 64]>, Vec<u8>), String> {
     let mut rows: Vec<[i8; 64]> = Vec::new();
     let mut slots = Vec::new();
     for row in weights.as_chunks::<64>().0 {
@@ -175,6 +162,14 @@ fn image(repo: &Path, prompt: &str, weights: &[i8]) -> Result<Vec<u8>, String> {
         slots
             .push(u8::try_from(index).map_err(|_| "picture exceeds 256 distinct classifier rows")?);
     }
+    Ok((rows, slots))
+}
+
+fn image(repo: &Path, prompt: &str, weights: &[i8]) -> Result<Vec<u8>, String> {
+    if prompt.trim().is_empty() || prompt.len() > 64 || prompt.contains('\0') {
+        return Err("picture needs a nonempty prompt up to 64 UTF-8 bytes".into());
+    }
+    let (rows, slots) = pack_rows(weights)?;
     let mut size = format!(
         "PICTURE_ROWS = {}\n.macro emit_light_suffixes\n",
         rows.len()
@@ -223,8 +218,7 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
     let prompt = flag_value(args, "--prompt").unwrap_or_else(|| "a little sailboat".into());
     let custom = if args.iter().any(|s| s == "--prints") {
         let path = flag_path(args, "--prints").ok_or("--prints needs a training file")?;
-        let bytes = sfc::read_capped(&path, 64 * 1024)?;
-        Some(String::from_utf8(bytes).map_err(|_| "picture training file must be UTF-8")?)
+        Some(read_prints(&path)?)
     } else {
         None
     };
@@ -377,6 +371,115 @@ fn parse_grid(text: &str) -> Result<Vec<u8>, String> {
         .collect()
 }
 
+fn retrieve<'a>(library: &'a [(&str, Vec<u8>)], caption: &str) -> &'a [u8] {
+    // Strong cheap control: retrieve an original print by cosine similarity
+    // of the same hashed text features. Earlier training examples break ties.
+    let counts = |sentence: &str| {
+        let mut bins = [0.0f64; 64];
+        for i in features(sentence) {
+            bins[i] += 1.0;
+        }
+        let norm = bins.iter().map(|v| v * v).sum::<f64>().sqrt();
+        bins.map(|v| v / norm)
+    };
+    let query = counts(caption);
+    let mut nearest = &library[0].1;
+    let mut best = f64::NEG_INFINITY;
+    for (text, grid) in library {
+        let similarity = query
+            .iter()
+            .zip(counts(text))
+            .map(|(a, b)| a * b)
+            .sum::<f64>();
+        if similarity > best {
+            best = similarity;
+            nearest = grid;
+        }
+    }
+    nearest
+}
+
+fn read_prints(path: &Path) -> Result<String, String> {
+    let bytes = sfc::read_capped(path, 64 * 1024)?;
+    String::from_utf8(bytes).map_err(|_| "picture file must be UTF-8".into())
+}
+
+fn print_examples(text: &str) -> Result<Vec<(&str, Vec<u8>)>, String> {
+    let mut examples = Vec::new();
+    for print in text.trim_end().split("\n\n") {
+        let (captions, raster) = print.split_once('\n').ok_or("missing raster")?;
+        let cells = parse_grid(raster)?;
+        for caption in captions.split('|') {
+            if caption.trim().is_empty()
+                || caption.len() > 64
+                || caption.chars().any(char::is_control)
+            {
+                return Err("captions need 1 to 64 UTF-8 bytes without control characters".into());
+            }
+            if examples.len() == 256 {
+                return Err("picture files support at most 256 caption samples".into());
+            }
+            examples.push((caption, cells.clone()));
+        }
+    }
+    Ok(examples)
+}
+
+fn compare_custom(train: &str, held: &str) -> Result<String, String> {
+    use std::collections::BTreeSet;
+    use std::fmt::Write;
+    let train_lf = train.replace("\r\n", "\n");
+    let held_lf = held.replace("\r\n", "\n");
+    let library = print_examples(&train_lf)?;
+    let probes = print_examples(&held_lf)?;
+    let mut seen: BTreeSet<_> = library
+        .iter()
+        .map(|(text, _)| text.to_ascii_lowercase())
+        .collect();
+    let weights = fit(train, false)?;
+    let (rows, _) = pack_rows(&weights)?;
+    let mut report = format!(
+        "Custom picture comparison, host integer; {} stock rows ({} weight bytes), training SHA-256 {}, evaluation SHA-256 {}.\n",
+        rows.len(),
+        rows.len() * 64,
+        sfc::sha256_hex(train.as_bytes()),
+        sfc::sha256_hex(held.as_bytes())
+    );
+    for (caption, target) in probes {
+        if !seen.insert(caption.to_ascii_lowercase()) {
+            return Err(format!(
+                "evaluation repeats a training or evaluation caption: {caption:?}"
+            ));
+        }
+        let known = library.iter().any(|(_, grid)| *grid == target);
+        let print = postcard(&weights, caption);
+        let nearest = retrieve(&library, caption);
+        writeln!(
+            report,
+            "{caption:?}, {} target: learned {:.3}, nearest {:.3}, paper {:.3}; cells {}",
+            if known { "training-image" } else { "new-image" },
+            ink_recall(&target, &print),
+            ink_recall(&target, nearest),
+            ink_recall(&target, &[0; CELLS]),
+            sfc::sha256_hex(&print)
+        )
+        .unwrap();
+    }
+    Ok(report)
+}
+
+pub(crate) fn evaluate(args: &[String]) -> Result<String, String> {
+    if !args
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "--prints" | "--held-out"))
+    {
+        return study();
+    }
+    let train = flag_path(args, "--prints").ok_or("custom study needs --prints")?;
+    let held = flag_path(args, "--held-out").ok_or("custom study needs --held-out")?;
+    compare_custom(&read_prints(&train)?, &read_prints(&held)?)
+}
+
 pub(crate) fn study() -> Result<String, String> {
     use std::fmt::Write;
     let trained = fit(PRINTS, false)?;
@@ -425,30 +528,7 @@ pub(crate) fn study() -> Result<String, String> {
     }
     let augmented = fit(PRINTS, true)?;
     for (group, caption, target) in cases {
-        // Strong cheap control: retrieve an original print by cosine similarity
-        // of the same hashed text features. Earlier training examples break ties.
-        let counts = |sentence: &str| {
-            let mut bins = [0.0f64; 64];
-            for i in features(sentence) {
-                bins[i] += 1.0;
-            }
-            let norm = bins.iter().map(|v| v * v).sum::<f64>().sqrt();
-            bins.map(|v| v / norm)
-        };
-        let query = counts(caption);
-        let mut nearest = &library[0].1;
-        let mut best = f64::NEG_INFINITY;
-        for (text, grid) in &library {
-            let similarity = query
-                .iter()
-                .zip(counts(text))
-                .map(|(a, b)| a * b)
-                .sum::<f64>();
-            if similarity > best {
-                best = similarity;
-                nearest = grid;
-            }
-        }
+        let nearest = retrieve(&library, caption);
         let generated = decode(&trained, caption);
         writeln!(
             report,
@@ -526,6 +606,35 @@ pub(crate) fn study() -> Result<String, String> {
 mod tests {
     use super::*;
     #[test]
+    fn the_last_picture_row_fits_the_cartridge_byte_index() {
+        let mut rows = vec![0i8; 257 * 64];
+        for (i, row) in rows.as_chunks_mut::<64>().0.iter_mut().enumerate() {
+            let [lo, hi] = (i as u16).to_le_bytes();
+            row[0] = lo as i8;
+            row[1] = hi as i8;
+        }
+        assert_eq!(pack_rows(&rows[..256 * 64]).unwrap().1.last(), Some(&255));
+        assert!(pack_rows(&rows).is_err());
+    }
+
+    #[test]
+    fn custom_study_separates_repeated_captions_from_familiar_drawings() {
+        let train = include_str!("../../../test/painter/wharf.txt");
+        let held = include_str!("../../../test/painter/wharf-eval.txt");
+        let report = compare_custom(train, held).unwrap();
+        assert_eq!(report.matches("training-image target").count(), 2);
+        assert_eq!(report.matches("new-image target").count(), 1);
+        assert!(
+            compare_custom(
+                train,
+                &held.replace("a lantern on the quay", "A HARBOR LANTERN")
+            )
+            .is_err()
+        );
+        assert!(compare_custom(train, &format!("{held}\n{held}")).is_err());
+    }
+
+    #[test]
     fn a_maker_can_train_two_new_prints_for_the_same_decoder() {
         let prints = include_str!("../../../test/painter/wharf.txt");
         let weights = fit(prints, false).unwrap();
@@ -537,8 +646,19 @@ mod tests {
                 assert_eq!(decode(&weights, prompt), expected, "{prompt}");
             }
         }
-        let grid = prints.split_once('\n').unwrap().1.split("\n\n").next().unwrap();
-        for captions in [String::new(), "lamp|".into(), "x".repeat(65), "a|".repeat(257)] {
+        let grid = prints
+            .split_once('\n')
+            .unwrap()
+            .1
+            .split("\n\n")
+            .next()
+            .unwrap();
+        for captions in [
+            String::new(),
+            "lamp|".into(),
+            "x".repeat(65),
+            "a|".repeat(257),
+        ] {
             assert!(fit(&format!("{captions}\n{grid}"), false).is_err());
         }
     }
