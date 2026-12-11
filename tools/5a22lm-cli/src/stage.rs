@@ -98,7 +98,9 @@ fn pixel(x: usize, y: usize, act: usize, gaze: usize) -> u8 {
             (103, 51)
         };
         if x.abs_diff(cx) < 4 && y.abs_diff(cy) < 5
-            || (cx - 4..cx + 5).contains(&x) && (cx + x) % 2 == 0 && (cy - 8..cy - 2).contains(&y)
+            || (cx - 4..cx + 5).contains(&x)
+                && (cx + x).is_multiple_of(2)
+                && (cy - 8..cy - 2).contains(&y)
             || x.abs_diff(cx - 5) < 2 && y.abs_diff(cy - 1) < 3
         {
             return 11;
