@@ -207,7 +207,7 @@ pub fn inspect(rom: &[u8]) -> Result<SfcReport, String> {
 /// jumps over. A conditional branch is read both ways. A call or an indirect
 /// jump is rejected, because that body is not in the window. A one-byte
 /// opcode at the last byte of the image is still classified, and the scan
-/// does not read past the file. M and X start 8-bit, and `REP` and `SEP`
+/// does not read past the file. The native NMI inherits any M/X width pair, and `REP` and `SEP`
 /// update them along each path. An indexed write is judged by its base
 /// address. The FastROM claim is the first 96 bytes at the reset
 /// vector, read as instructions. `STA $420D` is opcode `$8D` only, and it
@@ -443,7 +443,8 @@ fn check_nmi_latch(rom: &[u8]) -> Result<(), String> {
     // File offset, M width, X width. The FastROM walk stops at a branch
     // because a proof past it may not run. This walk follows, because a
     // store past it may.
-    let mut work = vec![(start, false, false)];
+    let incoming = |pc| [(pc, true, true), (pc, true, false), (pc, false, true), (pc, false, false)];
+    let mut work = Vec::from(incoming(start));
     let mut seen = vec![0u8; end - start];
     while let Some((i, m16, x16)) = work.pop() {
         if i >= end {
@@ -465,6 +466,13 @@ fn check_nmi_latch(rom: &[u8]) -> Result<(), String> {
         }
         if let Some(err) = nmi_store(rom, i, vec, m16, x16) {
             return Err(err);
+        }
+        if op == 0x28 { // PLP restores the interrupted or another saved status.
+            work.extend(incoming(i + len));
+            continue;
+        }
+        if op == 0xfb {
+            return Err(format!("NMI changes emulation mode at {}; width after XCE is not proven", bus_of_file(i)));
         }
         let mut next_m = m16;
         let mut next_x = x16;
@@ -988,6 +996,10 @@ mod tests {
         rom[0x7FEA] = 0x00;
         rom[0x7FEB] = 0x81;
         fix_lorom_checksum(&mut rom).unwrap();
+        // In native mode a wide immediate also consumes the apparent RTI.
+        assert!(preflight(&rom).is_err());
+        rom[0x103] = 0x40;
+        fix_lorom_checksum(&mut rom).unwrap();
         let notes = preflight(&rom).unwrap();
         assert_eq!(notes.len(), 3);
     }
@@ -1092,6 +1104,8 @@ mod tests {
     #[test]
     fn preflight_checks_both_store_bytes_and_register_mirrors() {
         for plant in [
+            &[0x8D, 0x1A, 0x21, 0x40][..],             // interrupted accumulator may be wide
+            &[0xE2, 0x20, 0x28, 0x8D, 0x1A, 0x21, 0x40], // PLP can widen it again
             &[0xC2, 0x20, 0x8D, 0x1A, 0x21, 0x40][..], // 16-bit STA
             &[0xC2, 0x10, 0x86, 0x1A, 0x40],           // 16-bit STX, D=$2100
             &[0x8F, 0x1B, 0x21, 0xBF, 0x40],           // high I/O mirror
@@ -1101,8 +1115,8 @@ mod tests {
             assert!(err.contains("$211B") && err.contains("$00:81"), "{err}");
         }
         for safe in [
-            &[0xC2, 0x10, 0x8D, 0x1A, 0x21, 0x40][..], // STA still narrow
-            &[0xC2, 0x20, 0x86, 0x1A, 0x40],           // STX still narrow
+            &[0xE2, 0x20, 0xC2, 0x10, 0x8D, 0x1A, 0x21, 0x40][..], // STA narrow
+            &[0xE2, 0x10, 0xC2, 0x20, 0x86, 0x1A, 0x40], // STX narrow
             &[0x8F, 0x1B, 0x21, 0xC0, 0x40],           // outside I/O mirrors
         ] {
             preflight(&rom_with_nmi(safe)).unwrap();
