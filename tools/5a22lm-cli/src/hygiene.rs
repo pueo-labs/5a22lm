@@ -13,6 +13,9 @@ const TEXT_CAP: usize = 2 * 1024 * 1024;
 pub fn run_hygiene(repo: &Path) -> Result<String, String> {
     let files = crate::audit::git_visible(repo)?;
     let mut errors = Vec::new();
+    if let Err(reason) = check_screens(repo, &files) {
+        errors.push(reason);
+    }
     for rel in &files {
         let ext = crate::audit::extension_key(rel);
         if forbidden_tracked(rel) || ext == "py" {
@@ -50,6 +53,38 @@ pub fn run_hygiene(repo: &Path) -> Result<String, String> {
         return Err(format!("hygiene failed:\n  {}", errors.join("\n  ")));
     }
     Ok(format!("hygiene passed ({} files)", files.len()))
+}
+
+/// Match the published inventory against the whole visible screen directory.
+fn check_screens(repo: &Path, files: &[String]) -> Result<(), String> {
+    const MANIFEST: &str = "docs/screenshot-sha256.txt";
+    let mut screens: Vec<_> = files
+        .iter()
+        .filter(|rel| rel.starts_with("docs/screens/"))
+        .collect();
+    screens.sort_unstable();
+    let mut actual = String::new();
+    for rel in screens {
+        let path = repo.join(rel);
+        if path.extension().and_then(|ext| ext.to_str()) != Some("png") {
+            return Err(format!("unexpected screenshot asset: {rel}"));
+        }
+        text_file_reason(&path).map_err(|reason| format!("{rel}: {reason}"))?;
+        let bytes = crate::sfc::read_capped(&path, TEXT_CAP)?;
+        use std::fmt::Write;
+        writeln!(actual, "{}  {rel}", crate::sfc::sha256_hex(&bytes)).unwrap();
+    }
+    if actual.is_empty() && !files.iter().any(|rel| rel == MANIFEST) {
+        return Ok(());
+    }
+    let path = repo.join(MANIFEST);
+    text_file_reason(&path).map_err(|reason| format!("{MANIFEST}: {reason}"))?;
+    if actual.as_bytes() != crate::sfc::read_capped(&path, TEXT_CAP)? {
+        return Err(format!(
+            "published screen inventory differs from {MANIFEST}"
+        ));
+    }
+    Ok(())
 }
 
 pub fn policy_hits(rel: &str, content: &str) -> Vec<String> {
@@ -126,6 +161,30 @@ fn is_emoji(ch: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn published_screens_require_an_exact_inventory() {
+        let root = crate::scratch::Scratch::new("screen-inventory").unwrap();
+        let root = root.path();
+        std::fs::create_dir_all(root.join("docs/screens")).unwrap();
+        let first = "docs/screens/first.png".to_owned();
+        let list = "docs/screenshot-sha256.txt".to_owned();
+        std::fs::write(root.join(&first), b"frame").unwrap();
+        let line = format!("{}  {first}\n", crate::sfc::sha256_hex(b"frame"));
+        std::fs::write(root.join(&list), line).unwrap();
+        let mut files = vec![first.clone(), list];
+        assert!(check_screens(root, &files).is_ok());
+        std::fs::write(root.join(&first), b"changed").unwrap();
+        assert!(check_screens(root, &files).is_err());
+        std::fs::write(root.join(&first), b"frame").unwrap();
+        let second = "docs/screens/unlisted.png".to_owned();
+        std::fs::write(root.join(&second), b"extra").unwrap();
+        files.push(second);
+        assert!(check_screens(root, &files).is_err());
+        files.remove(0);
+        files.pop();
+        assert!(check_screens(root, &files).is_err());
+    }
 
     #[test]
     fn policy_catches_the_writing_rules_and_the_runner_rules() {

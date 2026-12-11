@@ -332,6 +332,8 @@ The linker places a 14-byte versioned layout declaration at `$00:FF90`. It ident
 
 ### Playable scene captures
 
+The [published screen inventory](screenshot-sha256.txt) records the exact PNG bytes for the diagnostic and game captures. `hygiene` checks every visible file under `docs/screens/` against that inventory, including files awaiting commit. When adding or replacing a capture, review its source art and emulator frame, then run `LC_ALL=C sha256sum docs/screens/*.png > docs/screenshot-sha256.txt`. The Museum and speaking portrait each have a separate guide with their art sources, controls and replay. [Museum](ferry-chest.md) · [Voice and portrait](voice-and-portrait.md)
+
 The first README gallery shows frame 48 of each authored route on Mesen-S (core SHA256 `019a4ff2cd8d8c5284dc707934f6663d04ca674030ab0e54ae4adab8526739d7`). The second gallery shows the opening Picture Letters print and frame 162 of the stage rehearsal in Snes9x. The CLI removes overscan and writes native 256 by 224 RGB. Different cores expand the five-bit colors differently. Use the specified core for exact PNG comparison. All five captures use the project's own art and need no external model.
 
 | Screenshot | Cartridge SHA256 |
