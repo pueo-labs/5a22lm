@@ -21,6 +21,7 @@ core=/usr/lib/libretro/snes9x_libretro.so
 | --- | --- |
 | Dialogue | Host integer reference. Four public paired fact swaps, per-side mean log-likelihood margin, actual greedy reply and token IDs. Correct on a pair requires strictly preferring the matching answer in both directions. |
 | Inference | Native ROM compared with the integer reference on layer CRCs, KV and final logits. Add `--emu` to run the installed independent cores. |
+| Stage policies | Replay three identical opening tricks with the learned volunteer and two authored controls. Check gaze, catches and reveals on the chosen core. |
 | Actions | Action Desk on the chosen core. Exercise the fast first-token choice, phrase fallback, player confirmation and next observation. |
 | Controller | Eight lifecycle cases at two direct-page addresses on the chosen core. |
 | Saves | Standalone Cape Orion controller, rendered scene, filing, reboot and interrupted writes. |
@@ -96,6 +97,18 @@ Choose a wing with Left or Right. A raises a silk on that side. Y rings a handbe
 The SNES policy consumes five visible state bits: selected wing, previous gaze, silk or bell, whether the performer repeated a side, and whether the final volunteer is watching. The host fits a nearest-example classifier from 14 manually labeled rehearsal states in coordinates relative to the cued side. Each possible input becomes a single gaze byte in a 32-byte ROM table. The model receives the cue before a swap can be attempted. Only the authored state machine advances an act. A repeated silk draws a different response on the same wing, so blindly following the latest prop is observably different in play.
 
 The native replay asks for a swap too early, gets caught, recovers, completes three acts and starts an encore. It checks the stage framebuffer against the original art including pupils, props and their final reveal. The SPC700 plays a timed bell with a visual equivalent. Full production still includes distinct volunteer personalities, more trick choreography, encore saves and blind player comparison. [Production issue and additional concepts](https://github.com/pueo-labs/tokens4snes/issues/55)
+
+### Comparing the volunteers
+
+Run `console-bench --suite stage-policies --core <core>`. To play an authored comparison cartridge, build with `build --target vanishing-act --volunteer attentive --out build/attentive.sfc` or select `distracted` and another output path. The default is `learned`. Each cartridge uses the same input loop, timing, artwork, sound and rules. The 32-byte gaze table supplies the behavioral difference. The attentive volunteer follows either cue. The distracted volunteer follows a bell and holds their gaze through a silk cue.
+
+| Opening trick, followed by a swap at the left table | Learned | Attentive | Distracted |
+| --- | --- | --- | --- |
+| Raise the left silk twice | Reveal | Caught | Caught |
+| Raise the right silk | Reveal | Reveal | Caught |
+| Ring the right bell | Reveal | Reveal | Reveal |
+
+Each trace begins from reset. The final checkpoint compares the act, gaze, message and miss count. Mesen-S and Snes9x reproduced all nine outcomes. The bell gives every volunteer a common successful route. These directed tests establish behavioral differences. Player preference and the difficulty of a full show still need separate evaluation.
 
 ## Learning the picture format
 

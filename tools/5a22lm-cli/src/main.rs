@@ -545,7 +545,8 @@ VERBS:
             A text fifo is rejected and not opened.
   build     --target terminal [--count 6..256] [--fastrom] [--dry] [--out <file.sfc>] [--force] [--dry-run]
   build     --target picture --prompt <text> [--out <file.sfc>] [--force]
-  build     --target vanishing-act|action-desk|notice-board|station-sound [--out <file.sfc>] [--force] [--dry-run]
+  build     --target vanishing-act [--volunteer learned|attentive|distracted] [--out <file.sfc>] [--force]
+  build     --target action-desk|notice-board|station-sound [--out <file.sfc>] [--force] [--dry-run]
   build     --target midnight [--language en|ja] [--model-on [--fastrom]] [--out <file.sfc>] [--force] [--dry-run]
   build     --target blank [--out <file.sfc>] [--force] [--dry-run] [--json]
             Assemble the blank SlowROM LoROM and patch its checksum.
@@ -599,7 +600,7 @@ VERBS:
             Cold boot the title, reject a swapped title and verify scalar kernel outputs.
   picture-codebook [--shape-palettes] [--out <preview.sfc>] [--core <libretro.so>] [--capture <preview.png>] [--force]   Fit native 4bpp patches and measure held-out reconstruction.
   picture-study   Compare held-out original prints against retrieval and paper controls.
-  console-bench --suite dialogue|inference|picture|stage|actions|controller|saves|audio [--core <libretro.so>] [--json]
+  console-bench --suite dialogue|inference|picture|stage|stage-policies|actions|controller|saves|audio [--core <libretro.so>] [--json]
   student-refine --out <candidate.bin> [--model <parent> --model-sha256 <hash>]
   student-warmup --input <shard> --revision <dataset-commit> --sha256 <shard-hash> --out <path> [--json]
       Prepare complete TinyStories training records for a 64-token stock student.

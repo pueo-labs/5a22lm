@@ -157,7 +157,7 @@ fn recolor(mask: &Tile, pair: [u8; 2]) -> Tile {
 }
 
 pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
-    let stage = crate::stage::image(repo)?;
+    let stage = crate::stage::image(repo, crate::stage::Volunteer::Learned)?;
     let map = asset_start(&stage, b"TOKENS4SNES-STAGE\0")? + 64;
     let training = scene(&stage, map, 4096, map + 8192)?;
     let mut counts = BTreeMap::new();

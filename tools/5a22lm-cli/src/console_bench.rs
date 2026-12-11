@@ -10,7 +10,7 @@ const CASES: &str = include_str!("../../../test/dialogue/fact-pairs.tsv");
 
 pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     let suite = flag_value(args, "--suite").ok_or(
-        "choose --suite dialogue, inference, picture, actions, controller, saves or audio",
+        "choose --suite dialogue, inference, picture, stage, stage-policies, actions, controller, saves or audio",
     )?;
     if !matches!(suite.as_str(), "inference" | "dialogue")
         && args
@@ -41,6 +41,7 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     }
     let core = flag_path(args, "--core").ok_or("emulator suites require --core <libretro.so>")?;
     let detail = match suite.as_str() {
+        "stage-policies" => crate::stage::compare_volunteers(repo, &core)?,
         "actions" => crate::projection::action_desk(repo, args, true)?,
         "controller" => crate::lifecycle::check(repo, Some(&core))?,
         "saves" => {

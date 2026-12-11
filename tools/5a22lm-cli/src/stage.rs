@@ -1,6 +1,6 @@
 //! Three-act stage rehearsal. Only gaze is inferred. The game owns the reveal.
 use crate::{emu, flag_path, rombuild, scene_tiles, sfc};
-use std::{collections::BTreeMap, path::Path};
+use std::{collections::BTreeMap, fmt::Write, path::Path};
 
 const COLORS: [u16; 16] = [
     0x1083u16, 0x14a6, 0x10a9, 0x19cd, 0x2a53, 0x431d, 0x1910, 0x24ac, 0x2129, 0x39ae, 0x367b,
@@ -37,6 +37,32 @@ fn gaze(state: u8) -> u8 {
         .unwrap()
         .1;
     if follow { side } else { 1 - side }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Volunteer {
+    Learned,
+    Attentive,
+    Distracted,
+}
+
+impl Volunteer {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Learned => "learned",
+            Self::Attentive => "attentive",
+            Self::Distracted => "distracted",
+        }
+    }
+
+    fn gaze(self, state: u8) -> u8 {
+        match self {
+            Self::Learned => gaze(state),
+            Self::Attentive => state & 1,
+            Self::Distracted if state & 4 == 0 => state >> 1 & 1,
+            Self::Distracted => state & 1,
+        }
+    }
 }
 
 fn pixel(x: usize, y: usize, act: usize, gaze: usize) -> u8 {
@@ -151,7 +177,7 @@ fn pixel(x: usize, y: usize, act: usize, gaze: usize) -> u8 {
     if y > 99 { 8 } else { 1 }
 }
 
-pub(crate) fn image(repo: &Path) -> Result<Vec<u8>, String> {
+pub(crate) fn image(repo: &Path, volunteer: Volunteer) -> Result<Vec<u8>, String> {
     let mut rom = rombuild::diagnostic(repo, "examples/vanishing_act/stage.s", &[], MARKER)?;
     let at = rom
         .windows(MARKER.len())
@@ -159,7 +185,7 @@ pub(crate) fn image(repo: &Path) -> Result<Vec<u8>, String> {
         .ok_or("missing stage assets")?
         + MARKER.len();
     for state in 0..32 {
-        rom[at + state] = gaze(state as u8);
+        rom[at + state] = volunteer.gaze(state as u8);
     }
     let colors = COLORS;
     for (i, color) in colors.iter().enumerate() {
@@ -222,8 +248,71 @@ pub(crate) fn image(repo: &Path) -> Result<Vec<u8>, String> {
     Ok(rom)
 }
 
+pub(crate) fn compare_volunteers(repo: &Path, core: &Path) -> Result<String, String> {
+    let mut report = String::new();
+    // Every replay starts at the left table with the volunteer looking left.
+    // Each outcome is specified independently of the ROM policy compiler.
+    for (volunteer, reveals) in [
+        (Volunteer::Learned, [true, true, true]),
+        (Volunteer::Attentive, [false, true, true]),
+        (Volunteer::Distracted, [false, false, true]),
+    ] {
+        let rom = image(repo, volunteer)?;
+        for ((cue, buttons), reveal) in [
+            ("repeated left silk", [1 << 8, 1 << 8, 0, 1]),
+            ("right silk", [1 << 7, 1 << 8, 1 << 6, 1]),
+            ("right bell", [1 << 7, 1 << 1, 1 << 6, 1]),
+        ]
+        .into_iter()
+        .zip(reveals)
+        {
+            let run = emu::drive_pad(core, &rom, None, 66, |frame| {
+                let Some(t) = frame.checked_sub(12) else {
+                    return 0;
+                };
+                if t % 12 < 4 {
+                    buttons.get((t / 12) as usize).copied().unwrap_or(0)
+                } else {
+                    0
+                }
+            })?;
+            let observed = (
+                run.wram[0x40],
+                run.wram[0x44],
+                run.wram[0x4a],
+                run.wram[0x4c],
+            );
+            let expected = if reveal { (1, 1, 3, 0) } else { (0, 0, 2, 1) };
+            if observed != expected {
+                return Err(format!(
+                    "{} / {cue}: expected {expected:?}, got {observed:?}",
+                    volunteer.name()
+                ));
+            }
+            writeln!(
+                report,
+                "{} / {cue}: {}",
+                volunteer.name(),
+                if reveal { "revealed" } else { "caught" }
+            )
+            .unwrap();
+        }
+    }
+    Ok(report)
+}
+
 pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, String> {
-    let rom = image(repo)?;
+    let volunteer = match args.iter().position(|s| s == "--volunteer") {
+        None => Volunteer::Learned,
+        Some(_) if bench => return Err("use the stage-policies suite to compare volunteers".into()),
+        Some(i) => match args.get(i + 1).map(String::as_str) {
+            Some("learned") => Volunteer::Learned,
+            Some("attentive") => Volunteer::Attentive,
+            Some("distracted") => Volunteer::Distracted,
+            _ => return Err("choose --volunteer learned, attentive or distracted".into()),
+        },
+    };
+    let rom = image(repo, volunteer)?;
     if !bench {
         let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/vanishing-act.sfc"));
         if out.extension().and_then(|s| s.to_str()) != Some("sfc") {

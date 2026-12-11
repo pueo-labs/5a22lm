@@ -100,6 +100,7 @@ jobs:
           "$cli" console-bench --suite stage --core "$core" --capture "$RUNNER_TEMP/vanishing-act.png"
           cmp "$RUNNER_TEMP/picture-letters.png" docs/screens/picture-letters.png
           cmp "$RUNNER_TEMP/vanishing-act.png" docs/screens/vanishing-act.png
+          "$cli" console-bench --suite stage-policies --core "$core"
 
       - name: Verify the native tile and palette dictionary on an unseen room
         run: tools/5a22lm-cli/target/release/5a22lm-cli picture-codebook --shape-palettes --core "$HOME/.local/libretro/snes9x_libretro.so"
