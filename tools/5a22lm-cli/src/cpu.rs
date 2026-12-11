@@ -113,8 +113,8 @@ impl Cpu {
     }
 
     fn run_inner(rom: &[u8], opts: &RunOptions, trace: bool, stages: u16, seed: Option<&CacheReplay<'_>>) -> Result<Cpu, String> {
-        if !matches!(rom.len(), 32768 | 524288) {
-            return Err(format!("bench ROM is {} bytes, expected 32768 or 524288", rom.len()));
+        if !matches!(rom.len(), 32768 | 524288 | 2097152) {
+            return Err(format!("bench ROM is {} bytes, expected 32768, 524288 or 2097152", rom.len()));
         }
         let mut cpu = Cpu {
             rom: rom.to_vec(),

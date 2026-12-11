@@ -2,6 +2,9 @@
 use crate::{convert, flag_path, scratch::Scratch, sfc};
 use std::{collections::BTreeMap, fmt::Write, path::Path};
 
+#[path = "sliced_layout.rs"]
+mod sliced;
+
 const BANK: usize = 32 * 1024;
 const BANKS: usize = 16;
 
@@ -60,6 +63,9 @@ impl Packed {
 }
 
 pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
+    if args.iter().any(|a| a == "--sliced") {
+        return sliced::compare(repo, args);
+    }
     let temp = Scratch::new("layout")?;
     let model = flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
     let tok = flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));

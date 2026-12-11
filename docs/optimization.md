@@ -17,12 +17,12 @@ Checked again on Dec 9, 2026 against the SNESdev pages for [Timing](https://snes
 
 ## 2. Where each byte lives
 
-The cartridge these rules describe is [architecture.md](architecture.md) section 6. Rules 8 and 9 stay as written until issues #28 and #29.
+The cartridge these rules describe is [architecture.md](architecture.md) section 6. D19 and D20 record the stock choices for rules 8 and 9.
 
 6. Run the inner loop from FastROM: header speed bit set, `MEMSEL` (`$420D`) set, code linked in banks `$80` and up. Opcode fetch is then 6 master clocks. [source] SNESdev Timing.
 7. Stream weights from that same FastROM. Do not stage a matrix in WRAM. WRAM is 8 master clocks per byte no matter what `MEMSEL` says. [source] SNESdev Timing. ROM size is not the constraint. Operand movement is. [reported] elya-snes, and [math.md](math.md) section 2.
 8. During the stock compact weight projections set D to $2100, use direct-page operands for the PPU multiplier and keep the activation copy and accumulator in absolute low WRAM. DBR selects the LoROM weight bank with a low mirror and I/O. Preserve the caller's D and DBR when calling from a display routine. A native NMI must leave D, DBR, A, X, Y and the interrupted widths intact. The terminal handler uses long system and WRAM operands and leaves D and DBR untouched. A handler that changes them must save and restore them. RTI restores the interrupted processor status. Other kernels, including cached attention, set their own direct page at their documented boundaries. [Decision and scratch allocation](decisions.md#d19-direct-page-for-stock-compact-projections).
-9. Set the data bank to the weight bank for the duration of a matrix. One matrix stays inside one 32 KiB LoROM bank, and no weight row crosses a bank edge. [decision](decisions.md) D2.
+9. Set the data bank to the weight bank for the duration of a matrix. One matrix stays inside one 32 KiB LoROM bank, and no weight row crosses a bank edge. Each scale block also fits a window and may have its own bank. The 2 MiB research board interleaves rows across banks. [Measured layout decision](decisions.md#d20-keep-the-512-kib-compact-layout-for-stock-stories260k).
 10. Bulk copies that are not WRAM-to-WRAM use DMA, one byte per 8 master clocks. DMA cannot move WRAM to WRAM. Use `MVN` for those, and keep them off the token path. [source] fullsnes. A 32 KiB DMA is about 12 ms. [derived] [research.md](research.md) section 2.4.
 
 ## 3. The inner loop

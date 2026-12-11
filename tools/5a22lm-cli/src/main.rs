@@ -657,6 +657,7 @@ VERBS:
             Rows are at most 4. One attention head at positions 1, 50, and 255
             must match too. This does not choose the packed-ROM multiply form
             or a ROM bank map.
+  layout    --sliced --core <libretro.so> [--fixture-model]
   layout    [--model <path>] [--tokenizer <path>] [--json]
             Dry-run a compact bank map and compare every payload with canonical-v1.
   pad-live  Verify auto-joypad transitions on the rendered screen with local emulators.

@@ -105,9 +105,9 @@ The maintainer opened a separately named stock-fit model maker. Corpus preparati
 
 **Stock-cartridge decision (Dec 10).** The maintainer prioritized working inference on a stock SNES and cartridge. Ship the verified stories260K int8 LoROM. Keep tiny1m and tinyqwen2m as research candidates. A proposed replacement must show its exact ROM, WRAM and cartridge SRAM use for the context it actually offers, then run a controller-to-output replay on that board profile and match the host integer reference. Record the wait to a useful reply in that replay. The existing emulator checks can establish these software results while a physical test is pending.
 
-The weight converter emits logical tensors independently of either layout. The 512 KiB, 16-bank LoROM now runs the checkpoint in both the terminal and the radio. D19 selects direct page `$2100` for their matrix kernels. Issues #22 and #28 still compare measured cost against alternative layouts before choosing a final packing policy. [Compact memory map](architecture.md#2-rom-allocation-512-kib-lorom-16-x-32-kib-banks)
+The weight converter emits logical tensors independently of either layout. The 512 KiB, 16-bank LoROM now runs the checkpoint in both the terminal and the radio. D19 selects direct page `$2100` for their matrix kernels. D20 selects the compact packing for this checkpoint. [Compact memory map](architecture.md#2-rom-allocation-512-kib-lorom-16-x-32-kib-banks)
 
-**Amendment (Dec 9, 2026):** `mac-check` matched the integer dot product, which was the gate in front of any table. `convert` now writes canonical-v1 logical tables: signed row-major int8, a per-row scale, norm gains, the tokenizer, and the LUTs ([math.md](math.md) section 2.1). It does not place those bytes in a ROM bank. The bank packer still waits on #28 and #29.
+**Amendment (Dec 9, 2026):** `mac-check` matched the integer dot product, which was the gate in front of any table. `convert` now writes canonical-v1 logical tables: signed row-major int8, a per-row scale, norm gains, the tokenizer, and the LUTs ([math.md](math.md) section 2.1). It does not place those bytes in a ROM bank. D19 and D20 below record the subsequent direct-page and placement decisions.
 
 **Why:** Packing weights into 512 KiB banks, or into the 2 MiB bank-sliced map in the research doc, before one assembled row matches the integer dot product would freeze the wrong layout. A larger checkpoint before that measurement would do the same on a board the games cannot use yet. The logical tables can exist before that choice, because a later packer is the only step that freezes a map.
 
@@ -210,3 +210,11 @@ Each address is the lowest written byte. The deepest observed route left
 226 bytes untouched in the stack page. This gives a measured bound for
 these controller replays with the shipping stock ABI. Changes to the NMI,
 kernel call tree or queue placement require another run.
+
+## D20. Keep the 512 KiB compact layout for stock stories260K
+
+Ship the compact, counted byte-weight layout with one tied embedding and classifier. The LoROM map byte at $FFD5 is $20 or $30 and its capacity byte at $FFD7 is $09. Each matrix occupies one window. Its row scales can live in a different bank. The production projection sets D=$2100 and uses the latch-chain kernel under D19. Battery SRAM is a per-game choice. The model needs no cartridge RAM for computation.
+
+The alternative uses 64 windows and capacity $0B. Both packings recover the same 288,067 canonical bytes. The alternative links 63 specialized signed textbook kernels totaling 206,622 bytes. Its row interleave makes one body serve up to 64 data banks. On both emulators its isolated Wq and W2 rows measured exactly the same as the compact control when both used counted code, and again when both used unrolled code. The row speedup came from unrolling. The compact unrolled control specializes only the row under test. The sliced image has a body for every slot, but has no full-token driver. It therefore supplies no measured game latency advantage for the extra 1,572,864 ROM bytes. The compact game already has a five-layer replay and a controller-interruptible live receiver.
+
+The row harness sets D and DBR before the timer. D19 measures the separate cost of changing and restoring them around full projections. If revisiting the sliced board, measure the latch-chain dispatcher, scale fetches, register restoration and controller service over complete tokens. [Measured comparison](65816-optimization.md#compact-and-bank-sliced-checkpoint-rows)

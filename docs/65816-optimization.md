@@ -313,7 +313,24 @@ A row-major multiply-sum loop: x as sign-extended words in I-RAM and W as sign-e
 3. Rules 1 and 2 now name the textbook, zero-latch, and latch-chain forms, with their bus-clock counts and the condition that none is the baseline. Applied.
 4. Rule 8 keeps the hot vectors on the direct page. Design B wants D at `$2100` and the vectors at absolute low-WRAM addresses. That is issue #29, not a fix. The bench ROM sets D to `$2100` only because it has no hot vectors (D18).
 5. [math.md](math.md) section 4 and section 5 now show the 5% assumption and ricohlm's 15%. Both are still unmeasured. 15% is the safer planning figure.
-6. [architecture.md](architecture.md) section 2 plans a 512 KiB, 16-bank LoROM. The bank-sliced layout wants 64 banks (2 MiB). That is issue #28, not an error. The converter waits on it (D18).
+6. [architecture.md](architecture.md) section 2 plans a 512 KiB, 16-bank LoROM. The bank-sliced layout wants 64 banks (2 MiB). D20 keeps the compact layout after building and timing both alternatives. The converter emits logical tensors independently (D18).
 7. D5 uses the official SlowROM budget for S-CPU ROM fetches on the optional board and keeps the SA-1 arithmetic estimate separate. Issue #36 documents the source comparison.
 
 The ten-row bench's outer H/V pair has no frame count. One or more complete frames can give the same pair, even when independent cores agree byte for byte. The CLI now prints the raw outer pair only. Compare each adjacent row interval separately under the stated decoder assumptions. Historical whole-bench clock values above belong to their specific ROM and decoder. The projection probe reports raw sums only. [SNES timing](https://snes.nesdev.org/wiki/Timing)
+
+### Compact and bank-sliced checkpoint rows
+
+Run `layout --sliced --core <libretro.so>` with the pinned model and vocabulary. Add `--fixture-model` for a distributable synthetic model. The command builds both header speeds, reconstructs every converted range from each final diagnostic image, checks the traced ROM reads and executes the images in the selected core. Each pair starts at the same H/V on that core. Both NMI counts and field bits must agree across an interval entirely before scanline 224. The intervals include the two long jumps, bank receipts and latch overhead. D=$2100, DBR selection and activation staging precede the opening latch.
+
+Every entry below has exact signed-dot parity with the pinned Rust BOS reference. The numbers are emulated NTSC master clocks. The two board capacities gave identical intervals within each core and kernel form.
+
+| Layer-zero row 63 | Mapping | Snes9x counted / unrolled | Mesen-S counted / unrolled |
+| --- | --- | ---: | ---: |
+| Wq, 64 columns, dot -17,009 | SlowROM | 29,712 / 24,968 | 29,752 / 25,008 |
+| Wq, 64 columns, dot -17,009 | FastROM | 24,432 / 20,460 | 24,432 / 20,460 |
+| W2, 172 columns, dot -9,288 | SlowROM | 77,744 / 64,944 | 77,744 / 64,944 |
+| W2, 172 columns, dot -9,288 | FastROM | 63,884 / 53,272 | 63,884 / 53,232 |
+
+The traced FastROM compact reads start at $83:E5C0 and $83:D554. The sliced reads start at $BF:B210 and $BF:B4A4. The unrolled sliced weight-load instructions execute at $89:8051 and $93:8051. SlowROM uses the corresponding low banks. The Rust instruction tracer checks every operand's issuing opcode, program bank, data bank and address. Each emulator independently returns the raw dot and program/data banks through WRAM. Exact operand traces come from Rust. This experiment uses the textbook signed multiply to isolate address and loop changes. It supplies neither a new latch-chain clocks-per-MAC estimate nor a complete-token time.
+
+The counted body occupies 68 bytes for either width. Unrolling produces 2,894 and 7,754 bytes respectively. With 58 narrow and five wide slots the measured textbook code size is 206,622 bytes. The older 101 KiB estimate concerned a different latch-chain body. The compared code uses a three-byte accumulator at $0012 and up to 172 activation bytes at $0600, identically on both boards. [Stock placement decision](decisions.md#d20-keep-the-512-kib-compact-layout-for-stock-stories260k)

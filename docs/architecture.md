@@ -4,7 +4,7 @@ This document defines the hardware-honest architecture of 5a22lm on a stock Rico
 
 **Playable implementation.** Both stock board builds execute all five layers from a 512 KiB LoROM. The terminal encodes the 512-piece vocabulary, updates its transcript by DMA and accepts controller input during generation. The lighthouse game shares the inference kernels, restores a scene prefix from ROM bank $0E and runs its scene in bank $0F. It keeps four filings in a two-slot battery journal. Eight adjacent 32-byte records hold versioned token IDs so the next broadcast can be staged outside the four visible generations. The reference and two independent emulators agree on the eight-token radio replay. [Cartridge builds and verification](verification.md)
 
-The Ricoh 5A22 runs original ca65 assembly from `src/`. The audio processor runs the project's SPC700 receiver program. Rust tools pack weights, assemble the cartridge and drive the replay suite. Section 2 describes the compact placement algorithm. Issue #28 compares alternate allocations. [Decision D19](decisions.md#d19-direct-page-for-stock-compact-projections) records the direct page and interrupt contract of the compact stock kernels.
+The Ricoh 5A22 runs original ca65 assembly from `src/`. The audio processor runs the project's SPC700 receiver program. Rust tools pack weights, assemble the cartridge and drive the replay suite. Section 2 describes the compact placement algorithm. Decision D20 records the comparison against a 2 MiB board. [Decision D19](decisions.md#d19-direct-page-for-stock-compact-projections) records the direct page and interrupt contract of the compact stock kernels.
 
 ## 1. Dual-Build Strategy (Stock Cartridge, No Enhancement Chip)
 
@@ -16,7 +16,7 @@ There is no mapper. The 65816 program bank and data bank are the bank switch. Th
 
 The former sketch placed a layer in a single 32 KiB bank. Each layer actually needs 45,312 weight bytes plus 1,200 scale bytes before norms. The tied embedding alone occupies one entire 32 KiB window. A stock layout must allocate matrices individually.
 
-The Rust `layout` verb dry-runs one compact candidate using the pinned checkpoint and tokenizer. It reserves bank 00, places each complete matrix and each separate scale block by descending byte length with stable ties, and fills the first bank with enough room. It reads the placed ranges back and compares each to its canonical bytes. Run the verb for every tensor address in both mappings. The placement test rejects overlaps, a tensor crossing a bank edge, a classifier on the vector bank and a changed payload.
+The Rust `layout` verb dry-runs the production compact placement using the pinned checkpoint and tokenizer. It reserves bank 00, places each complete matrix and each separate scale block by descending byte length with stable ties, and fills the first bank with enough room. It reads the placed ranges back and compares each to its canonical bytes. Run the verb for every tensor address in both mappings. The placement test rejects overlaps, a tensor crossing a bank edge, a classifier on the vector bank and a changed payload.
 
 | Bank | Candidate allocation | Remaining bytes |
 | --- | --- | ---: |
@@ -27,11 +27,15 @@ The Rust `layout` verb dry-runs one compact candidate using the pinned checkpoin
 | 09 | 26,208 payload bytes | 6,560 |
 | 0A through 0F | Six unassigned windows for code, graphics, font or audio | 196,608 |
 
-Total payload is 288,067 bytes including the 14,080-byte LUT. The candidate keeps a whole matrix within one bank. The pack test establishes byte placement. The banked probe now links Wq and W2 in bank 03 and executes from bank 00 or its FastROM mirror. The scaled probe also reads the Wq scales from bank 03 and W2 scales from bank 05. The remaining runtime paths still need cartridge receipts before closing #28.
+Total payload is 288,067 bytes including the 14,080-byte LUT. The candidate keeps a whole matrix within one bank. The pack test establishes byte placement. The banked probe now links Wq and W2 in bank 03 and executes from bank 00 or its FastROM mirror. The scaled probe also reads the Wq scales from bank 03 and W2 scales from bank 05. The live terminal and radio use these same canonical data banks.
 
 The reset vectors and the header live at the top of bank `$00`. The CPU fetches them from `$00:FFE0-$00:FFFF`, and the header sits at `$00:FFC0-$00:FFDF`, which is file offset `$007FC0` in a LoROM image ([source] [SNESdev: Memory map](https://snes.nesdev.org/wiki/Memory_map), [SNESdev: ROM header](https://snes.nesdev.org/wiki/ROM_header)). Bank `$0F` is the last 32 KiB of a 512 KiB file. It is not the vector bank. LoROM has no fixed last bank the way SXROM does. The last 64 bytes of bank `$00` (`$FFC0-$FFFF`) are the only bytes the hardware demands. The FastROM trampoline is a handful of those bytes: set `MEMSEL`, then `JML` into the `$80` view. Every other bank is reached with `JML` or `JSL`. The candidate assigns the embedding to bank 01 and leaves bank 00 available for the header, vectors and code.
 
 Banks `$80-$BF` also contain the low 8 KiB WRAM mirror and the I/O ports. Banks `$C0-$FF` do not. A matrix runs with the data bank in `$80-$BF` so one bank value sees the weights, the mirror, and the multiplier ([65816-optimization.md](65816-optimization.md) section 3.1). The same rule fits the 512 KiB file (fast view `$80-$8F`) and a 2 MiB file (fast view `$80-$BF`).
+
+The 2 MiB comparison reserves $8000-$AFFF for code in each of 64 banks, with header and vectors in bank zero. Weight and two-byte scale rows start at matrix-specific offsets from $B000. Row `r` selects bank `r % 64` and the shared slot for `r / 64`. Norms, LUTs and the tokenizer occupy upper free space in banks 01, 02 and 03. The tool reports each bank's payload. The 63 specialized kernels fit below $A000 in banks 01 through 3F. Separate assembly assertions cover the occupied code extent and each slot's complete weight row. The host rejects header collisions, crossed windows, overlaps and a damaged readback.
+
+A host walk of all seven matrices reads the same 45,312 weight and 1,200 scale bytes per layer. Reading each row immediately followed by its scale gives 1,070, 1,199, 1,199, 1,199 and 727 bank transitions in compact layers zero through four and 599 in each sliced layer. These count consecutive operands in that specified order. Absolute-long scale loads can reach another bank without changing DBR. The counts therefore cannot price CPU bank-register instructions or predict full-layer time. [Layout selection and measured rows](decisions.md#d20-keep-the-512-kib-compact-layout-for-stock-stories260k)
 
 ## 3. Memory Map (128 KiB WRAM + Cartridge SRAM)
 
@@ -161,7 +165,7 @@ The pad screen is a separate ROM in `all`. It is 27 glyphs, 26 keys, and 38 scri
 | Open issue | What it may change | What it has to keep |
 | --- | --- | --- |
 | #22, the clock half | Which multiply form the forward pass builds, once a per-MAC console figure exists. | The three forms stay exact. The current ROM latches each row, and the spans that agree do not choose a form. A kernel change still needs the acceptance list in optimization.md section 7. |
-| #28, the layout | 512 KiB as in section 2, or the 2 MiB bank-sliced map. | Section 6. One matrix in one `$8000-$FFFF` window. Data bank in `$80-$BF`. The packer returns bank plus address. |
+| #28, the layout | D20 selects the 512 KiB placement in section 2. | Section 6. One matrix in one `$8000-$FFFF` window. Data bank in `$80-$BF`. The packer returns bank plus address. |
 | #29, the direct page | D19 selects `$2100` for the compact game matrix. | Absolute hot-vector addressing, register restoration, latch ownership and the game stack bounds. |
 
 `stories260K` int8 stays the checkpoint (D1, D4, D10, D18). The super upgrade on this board is the context, the DMA, the layers, and the audio around that checkpoint.

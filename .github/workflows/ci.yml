@@ -132,6 +132,7 @@ jobs:
           cmp "$RUNNER_TEMP/measure-bass-answer.wav" docs/audio/measure-bass-answer.wav
           cmp "$RUNNER_TEMP/measure-leave-space.wav" docs/audio/measure-leave-space.wav
           "$cli" notice-check --fixture-model --core "$core"
+          "$cli" layout --sliced --fixture-model --core "$core"
           "$cli" mac-check --bus-split --fixture-model --core "$core"
           "$cli" audit --native-names --core "$core"
           "$cli" voice-duration --listen --fixture --core "$core" --screenshot "$RUNNER_TEMP/kana-timing.png"

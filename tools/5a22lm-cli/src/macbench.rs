@@ -745,4 +745,4 @@ mod tests {
 
 #[path = "mac_bus_split.rs"]
 mod bus_mirrors;
-pub(crate) use bus_mirrors::run as bus_split;
+pub(crate) use bus_mirrors::{row_interval, run as bus_split};

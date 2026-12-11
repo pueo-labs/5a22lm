@@ -47,22 +47,31 @@
     rts
 .endproc
 
-.proc row
-    .a8
-    .i16
-    ldx #0
-term:
-    lda a:$0600,x
+; The sliced comparison can specialize one absolute-address term per column.
+; The original counted benchmark assembles its original instruction stream.
+.macro signed_term col
+    .local positive, sign, next, add_high
+    .if .defined(UNROLLED_ROW)
+        lda a:$0600+col
+    .else
+        lda a:$0600,x
+    .endif
     sta z:$1b
-    bpl @positive
+    bpl positive
     lda #$ff
-    bra @sign
-@positive:
+    bra sign
+positive:
     lda #0
-@sign:
+sign:
     sta z:$1b
-weight_load:
-    lda a:ROW_ADDRESS,x
+    .if col = 0
+        ::first_weight_load = *
+    .endif
+    .if .defined(UNROLLED_ROW)
+        lda a:ROW_ADDRESS+col
+    .else
+        lda a:ROW_ADDRESS,x
+    .endif
     sta z:$1c
     rep #$20
     .a16
@@ -72,16 +81,30 @@ weight_load:
     sta a:$0012
     sep #$20
     .a8
-    bvc @next
-    bmi @add_high
+    bvc next
+    bmi add_high
     dec a:$0014
-    bra @next
-@add_high:
+    bra next
+add_high:
     inc a:$0014
-@next:
-    inx
-    cpx #ROW_WIDTH
-    bne term
+next:
+.endmacro
+
+.proc row
+    .a8
+    .i16
+    .if .defined(UNROLLED_ROW)
+        .repeat ::ROW_WIDTH, col
+            signed_term col
+        .endrepeat
+    .else
+        ldx #0
+term:
+        signed_term 0
+        inx
+        cpx #ROW_WIDTH
+        bne term
+    .endif
     phk
     pla
     sta a:$0016
@@ -90,6 +113,15 @@ weight_load:
     sta a:$0017
     jml f:row_return_high
 .endproc
+
+.if .defined(LAYOUT_BENCH)
+    .assert ROW_ADDRESS >= $8000 .and ROW_ADDRESS+ROW_WIDTH <= $10000, error, "row crosses LoROM window"
+    .assert * <= $a000, lderror, "row code exceeds slot"
+    row_end = *
+    .res $2000-(*-nmi), $ea ; same caller address across variants
+.else
+    row_end = *
+.endif
 
 .proc reset
     sei
@@ -115,9 +147,17 @@ weight_load:
     sta a:$2100
     stz a:$420c
     stz a:$2133
-    lda #1
+    .if .defined(LAYOUT_BENCH)
+        lda #MEMSEL_VALUE
+    .else
+        lda #1
+    .endif
     sta a:$420d
-    jml f:@caller+$800000
+    .if .defined(LAYOUT_BENCH)
+        jml f:@caller + CODE_BANK*$10000
+    .else
+        jml f:@caller+$800000
+    .endif
 @caller:
     lda #$80
     sta a:$4200
@@ -137,7 +177,11 @@ weight_load:
     bne @phase
     ldx #0
     jsr mark
-    jml f:row + CODE_BANK*$10000
+    .if .defined(LAYOUT_BENCH)
+        jml f:row + KERNEL_BANK*$10000
+    .else
+        jml f:row + CODE_BANK*$10000
+    .endif
 row_return:
     ldx #8
     jsr mark
@@ -149,14 +193,22 @@ row_return:
     bra @done
 .endproc
 
+.if .defined(LAYOUT_BENCH)
+row_return_high = reset::row_return + CODE_BANK*$10000
+.else
 row_return_high = reset::row_return+$800000
+.endif
 .byte "MAC-ROW-MIRRORS",0
-.word row::weight_load
+.word first_weight_load
 activation: .res ROW_WIDTH
-.word row, reset ; half-open machine-code extent for the matched row
+.word row, row_end ; half-open machine-code extent for the matched row
 .segment "HEADER"
 .byte "PACKED ROW BUS       "
+.if .defined(LAYOUT_BENCH)
+.byte $20+MEMSEL_VALUE*$10,0,ROM_CAPACITY,0,1,0,0
+.else
 .byte $30,0,9,0,1,0,0
+.endif
 .word 0,0
 .segment "VECTORS"
 .word 0,0,nmi,nmi,nmi,nmi,0,nmi
