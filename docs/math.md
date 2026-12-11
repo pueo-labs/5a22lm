@@ -759,6 +759,41 @@ A confirmed follow-up can start the next forward pass at the saved prefix length
 
 In the Snes9x controller replay, X at frame 3060 asked for the AS follow-up. Replaying the prefix took 3591 more frames to reach the proposal. Reusing the cache took 1683. After AQ, X at frame 16560 took 4156 frames with replay and 2246 with reuse. Both paths agreed with the integer reference on every retained KV byte (2380 for AS and 2720 for AQ), the selected SEE row and its Q9 margin (616 and 343 respectively). These are emulator button-to-proposal measurements on the same two inputs. Cold ROM `4237750b3871df53fedc9950185f79f6cbe9f5d8a96b9b5787c337cef0d516e6`. Resident ROM `7ce84351061684349af8e00bac068a44afccd0287496c317710f3c16158b4e8d`.
 
+### Qwen2 stock board and bias study
+
+Use `qwen-fit --input <directory>` with the three files under `hf` in the
+[published tinyqwen2m revision](https://huggingface.co/shibatch/tinyqwen2m/tree/a314a0bb3674b870e525433043fbdd95d869b5e7/hf).
+The Rust CLI hashes the configuration, tokenizer JSON and safetensors file
+before reading weights. It matches every tensor name, shape, dtype and
+offset and applies the existing stock matrix quantizer. The data contain
+2,035,328 float32 parameters in 98 tensors. The tied embedding is counted
+once.
+
+| Candidate data | Bytes |
+| --- | ---: |
+| 57 signed-byte matrices | 2,031,616 |
+| Two scale bytes per matrix row | 25,600 |
+| One signed byte per Q/K/V bias | 1,536 |
+| 2,176 Q4.11 normalization gains | 4,352 |
+| Estimated subtotal under these formats | 2,063,104 |
+
+All gains fit Q4.11. Dividing each bias by its own weight row scale
+would clip **14 of 1,536 biases**, with a peak rounded magnitude of 248.
+This makes the bias convention a real converter decision. A different
+scale, wider bias or explicit saturation needs its own integer-forward
+comparison. Code, LUTs and the 1,024-slot vocabulary are additional ROM
+requirements. A 512-input signed dot product has a worst-case magnitude
+of 8,258,048 before bias or rescaling.
+
+An eight-layer cache with 32 K bytes, 32 V bytes and four scale bytes per
+layer needs 544 bytes per position. All 256 positions need 139,264 bytes.
+The aggregate 112 KiB allowance would hold 210 positions. Keeping each
+complete layer in one WRAM bank and reserving the low 16 KiB gives a
+maximum of **192 positions**, three layers in bank $7E and five in $7F.
+That is a capacity bound before any additional candidate-specific scratch.
+This host study does not implement Qwen2 tokenization, inference or a
+cartridge. The playable stock model remains stories260K.
+
 ### Raw-story weight-only control
 
 Add `--raw-stories` to the tiny1m comparison and pass the complete pinned `TinyStories-valid.txt`. This uses the first 300 stories, BOS, up to 255 next-token predictions each, and the exact byte length of each scored target piece. It scored 75,056 positions and 160,113 decoded bytes. For the weight-only control Rust rounds each matrix row to signed int8 using its maximum absolute weight divided by 127 and round-to-nearest-even. It dequantizes these weights before the float forward pass. Embeddings and an untied classifier participate. Gains, activations and KV remain float.

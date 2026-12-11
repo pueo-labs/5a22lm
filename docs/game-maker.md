@@ -34,11 +34,17 @@ A game that uses Mode 7 must record its own map and kernel intervals. The starte
 
 ## Plan a SNES follow-on
 
-Point the CLI at one of the twelve named game directories in a staged Tokens4NES checkout. Each brief identifies its assembly input by digest and records a player interaction to keep, a scene to redraw for the SNES and a controller regression to run. Proposed functionality still needs a cartridge and a replay.
+Point the CLI at a named game directory in a staged Tokens4NES checkout. Each brief records a player interaction to keep, a scene to redraw for the SNES and a controller regression to run. The stock hardware budget covers WRAM, VBlank uploads, the Mode 7 multiplier latch and SPC700 audio. The command works offline without an assembler, core, model or provider account.
 
 ```sh
 "$CLI" game-maker lineage --source ../Tokens4NES/examples/comet_dispatch --out comet-plan.md
 ```
+
+The thirteen supported examples are Comet Dispatch, Intermission Club, Low Water, Museum, Notice Board, Nowhere AM, PI Harness, Prompt Painter, Pulse Deck, Second Shift, Signal Chat, Signal Voice and TURTLE. The older ricohlm checkout contains the same examples except Second Shift.
+
+The planner reads each named gameplay include and the SXROM wrapper when present. Second Shift shares Pulse Deck's transport. Its plan fingerprints the local wrapper, producer, producer head and floor artwork. The list identifies the edition's local inputs. It does not fingerprint the whole sibling repository. The plan is a curated starting point. Review the listed interaction if you have edited the NES game. No assembler includes are evaluated and no ROM, save file or mapper code is imported. Each run publishes a fresh Markdown file. To preserve an earlier plan, change the output name.
+
+For example, Second Shift's plan keeps the sixteen-bar take and its player-selected hook. The proposed redraw lights the dance floor on downbeats while the 65816 prepares an edit. The replay calls for a canceled edit, a complete rules take and captured audio to check the downbeats and final mute. The plan itself is design work. Cartridge and player verification come after implementation.
 
 The [game design field guide](model-game-design.md) covers grounded lines, bounded creative suggestions and intermissions. The same workflow is available as an optional [repository-local maker skill](../skills/5a22lm-game-maker/SKILL.md).
 

@@ -7,6 +7,7 @@ mod agentbench;
 mod padbench;
 mod attnbench;
 mod attention_mass;
+mod qwen_fit;
 mod audit;
 mod context;
 mod corpus_eval;
@@ -121,6 +122,7 @@ fn dispatch() -> Result<(), String> {
         "phrase-check" => finish("phrase-check", json, phrase::check(&repo, flag_path(&args, "--core").as_deref())),
         "phrase-study" => finish("phrase-study", json, phrase::run(&repo, &args)),
         "mass-study" => finish("mass-study", json, attention_mass::run(&repo, &args)),
+        "qwen-fit" => finish("qwen-fit", json, flag_path(&args, "--input").ok_or_else(|| "missing --input directory".to_string()).and_then(|dir| qwen_fit::study(&dir))),
         "rope-study" => finish("rope-study", json, mathbench::rope_study()),
         "index-read" => finish("index-read", json, emu::index_read(&repo)),
         "attention-replay" => finish("attention-replay", json, attnbench::checkpoint(&repo, &args)),
@@ -658,6 +660,7 @@ VERBS:
   eval --corpus <path> [--tiny1m <pinned-model.bin> [--raw-stories] | --samplers] [--window full|64|112|144|256] [--sinks 0|4] [--json]
             Score the 300 frozen validation excerpts with float and integer arithmetic.
   mass-study [--prompt <text> | --corpus <validation-file> | --facts] [--model <path>] [--tokenizer <path>] [--json]
+  qwen-fit --input <directory-with-pinned-hf-files> [--json]
             Measure attention mass and compare two host arithmetic controls on pinned inputs.
   rope-study [--json]
             Check the exact three-product rotation on the converter Q14 tables.

@@ -4,6 +4,7 @@ use std::path::Path;
 
 struct Brief {
     game: &'static str,
+    wrapper: &'static str,
     interaction: &'static str,
     scene: &'static str,
     replay: &'static str,
@@ -12,72 +13,91 @@ struct Brief {
 const BRIEFS: &[Brief] = &[
     Brief {
         game: "notice_board",
-        interaction: "Help a neighbor by reading postings and finding a missing object.",
+        wrapper: "rom_notice_sxrom.s",
+        interaction: "Choose a village board and press A to read a posting, with an authored notice available when the model is off.",
         scene: "Draw the copper kettle in a dusk shop with warm 4bpp highlights and a high contrast text row.",
-        replay: "Read both clues, return the kettle, then repeat with an invalid posting and confirm the ending stays locked.",
+        replay: "Read each board with the model off, start a rumor and cancel it with B. Verify the selected board and authored posting remain visible without a stale token.",
     },
     Brief {
         game: "museum",
+        wrapper: "rom_museum_sxrom.s",
         interaction: "Deduce the missing exhibit from the curator's clues.",
         scene: "Draw three distinct display cases in Mode 1, with glass reflections behind readable silhouettes.",
-        replay: "Solve all three cases with the model off and on; compare exhibit IDs and final verdicts.",
+        replay: "Inspect and accuse across the six NES cases with the model off and on. Compare the three exhibit choices, clue IDs and final verdicts.",
     },
     Brief {
         game: "comet_dispatch",
+        wrapper: "rom_comet_sxrom.s",
         interaction: "Steer a dispatch through the active routing wave and reflect between runs.",
         scene: "Draw an orbital chart with a Mode 7 overview between waves, returning to the action view before control resumes.",
         replay: "Feed the same timed turns with and without the intermission and compare each position and score.",
     },
     Brief {
         game: "intermission_club",
+        wrapper: "rom_club_sxrom.s",
         interaction: "Choose a prop and a grievance, then perform the suggestion.",
         scene: "Stage the comedian in a small Mode 1 basement with separate foreground heads and readable prop silhouettes.",
         replay: "Perform the same three presses, cancel a pending line and check the chosen prop survives.",
     },
     Brief {
         game: "low_water",
+        wrapper: "rom_lowwater_sxrom.s",
         interaction: "Revisit a village resident who remembers the player's choice.",
         scene: "Give the dock and gardens distinct dusk palettes and reserve cartridge SRAM for versioned village state.",
         replay: "Visit, choose, cold boot and revisit; verify the remembered choice with model on and off.",
     },
     Brief {
         game: "nowhere_am",
+        wrapper: "rom_nowhere_sxrom.s",
         interaction: "Tune in to a different local station edition on the next boot.",
         scene: "Draw a warmly lit radio dial against a layered night skyline, with readable captions for every station ident.",
         replay: "Compare two cold boots and the fixed-seed override, including the visible edition and sign-off.",
     },
     Brief {
         game: "pi_harness",
+        wrapper: "rom_pi_sxrom.s",
         interaction: "Compose a studio prompt with the pad and inspect the response.",
         scene: "Redraw the editing desk with separate Mode 1 keyboard and text areas.",
         replay: "Type, correct and cancel the same prompt; compare committed text and ensure the cancelled result stays hidden.",
     },
     Brief {
         game: "prompt_painter",
+        wrapper: "rom_painter_sxrom.s",
         interaction: "Compose a picture from a subject and scene choices using the pad.",
         scene: "Draw a new 4bpp harbor atlas with a reserved highlight palette for the selected subject.",
         replay: "Repeat one composition with the same controls and verify that its subject remains visible when inference is skipped.",
     },
     Brief {
         game: "pulse_deck",
+        wrapper: "rom_pulsedeck_sxrom.s",
         interaction: "Keep the groove playing while choosing a bounded pattern mutation.",
         scene: "Draw the groovebox pads in 4bpp and highlight the active step with a small tilemap update.",
         replay: "Request then cancel a mutation; compare step order with the uninterrupted baseline and measure audio continuity when available.",
     },
     Brief {
+        game: "second_shift",
+        wrapper: "rom_second_shift_sxrom.s",
+        interaction: "Hear a sixteen-bar take to its ending, choose a hook and ask for space or lift in the next take.",
+        scene: "Redraw the dance floor in Mode 1. Light the performers on downbeats and let a native SPC700 transport play the arrangement while the 65816 prepares a bounded edit.",
+        replay: "Play to the final downbeat, select a new hook and request space or lift. Cancel a pending edit and replay the rules arrangement. Compare the captured downbeats, unchanged voices, ending mute and next take.",
+    },
+    Brief {
         game: "signal_chat",
+        wrapper: "rom_chat_sxrom.s",
         interaction: "Ask a compact question of a radio host whose station facts stay consistent.",
         scene: "Draw the host's lamplit desk behind a separate foreground transcript using Mode 1.",
         replay: "Ask about the host and the station, cancel mid-answer, and compare the authored identity before and after cancellation.",
     },
     Brief {
         game: "signal_voice",
+        wrapper: "rom_voice_sxrom.s",
         interaction: "Trigger a station cue and follow a short captioned radio line.",
         scene: "Draw a receiver with a bright tuning needle, maintaining caption contrast throughout the cue.",
         replay: "Trigger and cancel a line, then compare caption order and measure cue timing when the audio track is available.",
     },
     Brief {
         game: "turtle",
+        wrapper: "rom_turtle_sxrom.s",
         interaction: "Waddle, nibble and tuck into the shell while an optional thought arrives.",
         scene: "Draw a pond with a layered reed bank and try a Mode 7 water view between inference steps.",
         replay: "Replay waddle, nibble and tuck both while waiting and with thoughts disabled; compare position and shell state.",
@@ -94,18 +114,113 @@ pub(crate) fn write(source: &Path, output: &Path) -> Result<String, String> {
         .iter()
         .find(|b| b.game == key)
         .ok_or("unrecognized sibling example; expected a named game under examples")?;
-    let filename = format!("{key}.inc");
-    let bytes = sfc::read_capped(&source.join(&filename), 2 * 1024 * 1024)?;
+    // Second Shift shares Pulse Deck's transport. Its local wrapper and
+    // producer modules identify the variant without following assembler includes.
+    let mut local_inputs = if key == "second_shift" {
+        vec![
+            brief.wrapper.to_owned(),
+            "producer.inc".into(),
+            "producer_head.inc".into(),
+            "floor_chr.inc".into(),
+        ]
+    } else {
+        vec![format!("{key}.inc")]
+    };
+    if key != "second_shift" {
+        // Older single-include exports remain usable. A present but unreadable
+        // or dangling wrapper must still fail rather than silently disappear.
+        match source.join(brief.wrapper).symlink_metadata() {
+            Ok(_) => local_inputs.push(brief.wrapper.to_owned()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(format!("inspect {}: {e}", brief.wrapper)),
+        }
+    }
+    let mut evidence = String::new();
+    for name in &local_inputs {
+        let path = source.join(name);
+        let resolved = path
+            .canonicalize()
+            .map_err(|e| format!("read {}: {e}", path.display()))?;
+        if !resolved.starts_with(&source) {
+            return Err(format!(
+                "lineage input {} resolves outside the selected game",
+                path.display()
+            ));
+        }
+        let bytes = sfc::read_capped(&resolved, 2 * 1024 * 1024)?;
+        evidence.push_str(&format!(
+            "- `{name}` SHA-256 `{}`\n",
+            sfc::sha256_hex(&bytes)
+        ));
+    }
     let plan = format!(
-        "# {key} on the SNES\n\nSource {filename}, SHA256 {}.\n\n## Player interaction\n\n{}\n\n## Proposed scene\n\n{}\n\n## Controller regression check\n\n{}\n\n## Platform budget\n\nStart with stock LoROM and 128 KiB WRAM. Measure inference and VBlank separately. Reserve the hardware multiplier during inference. Keep Mode 7 calculations outside inference. Use original assembly and asset layouts. Game code owns progression, scoring and save validation. Use original SPC700 assembly for native audio and check its output with a controller replay. Record emulator, cartridge hash and route before publishing measurements.\n",
-        sfc::sha256_hex(&bytes),
-        brief.interaction,
-        brief.scene,
-        brief.replay
+        "# {key} on the SNES\n\n## NES source evidence\n\n{evidence}\nThese are the local inputs to this curated brief. Compare edited gameplay against the interaction below.\n\n## Player interaction\n\n{}\n\n## Proposed scene\n\n{}\n\n## Controller regression check\n\n{}\n\n## Platform budget\n\nStart with stock LoROM and 128 KiB WRAM. Record token count, WRAM windows and maximum dirty upload per VBlank for this scene. Use original 65816 gameplay and inference code. Start the redraw with Mode 1 and the 15-bit palette. D3 gives the kernel ownership of $211B/$211C and their shared PPU latch. Schedule any Mode 7 changes in separate intervals while inference is idle. For sound, use original SPC700 assembly and test the CPU/APU command timing and audible result. Rebuild mapper and save assumptions for the chosen stock board. Game code validates saves and owns progression and scoring. Record the emulator, cartridge hash, controller route and result for each implementation.\n",
+        brief.interaction, brief.scene, brief.replay
     );
     rombuild::publish_file(output, plan.as_bytes(), false)?;
     Ok(format!(
         "Wrote the {key} design brief to {}",
         output.display()
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scratch::Scratch;
+    use std::fs;
+
+    #[test]
+    fn second_shift_records_local_sources_and_keeps_prior_plans() {
+        let scratch = Scratch::new("lineage").unwrap();
+        let source = scratch.path().join("second_shift");
+        fs::create_dir(&source).unwrap();
+        let files = [
+            "producer.inc",
+            "floor_chr.inc",
+            "producer_head.inc",
+            "rom_second_shift_sxrom.s",
+        ];
+        let out = scratch.path().join("plans with spaces").join("shift.md");
+        for name in &files[..3] {
+            fs::write(source.join(name), name).unwrap();
+        }
+        assert!(write(&source, &out).unwrap_err().contains(files[3]));
+        assert!(!out.exists());
+        fs::write(source.join(files[3]), files[3]).unwrap();
+        write(&source, &out).unwrap();
+        let plan = fs::read_to_string(&out).unwrap();
+        for name in files {
+            assert!(plan.contains(&format!(
+                "`{name}` SHA-256 `{}`",
+                sfc::sha256_hex(name.as_bytes())
+            )));
+        }
+        assert!(
+            plan.contains("sixteen-bar") && plan.contains("SPC700") && plan.contains("$211B/$211C")
+        );
+        fs::write(source.join("producer.inc"), "edited hook").unwrap();
+        assert!(write(&source, &out).is_err());
+        assert_eq!(fs::read_to_string(&out).unwrap(), plan);
+        let next = scratch.path().join("edited.md");
+        write(&source, &next).unwrap();
+        let updated = fs::read_to_string(next).unwrap();
+        assert!(updated.contains(&sfc::sha256_hex(b"edited hook")));
+        assert!(!updated.contains(&sfc::sha256_hex(b"producer.inc")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn input_symlink_cannot_import_an_unrelated_file() {
+        let scratch = Scratch::new("lineage-link").unwrap();
+        let source = scratch.path().join("museum");
+        fs::create_dir(&source).unwrap();
+        let outside = scratch.path().join("other");
+        fs::write(&outside, "unrelated").unwrap();
+        let linked = source.join("museum.inc");
+        std::os::unix::fs::symlink(outside, linked).unwrap();
+        let out = scratch.path().join("museum.md");
+        assert!(write(&source, &out).unwrap_err().contains("outside"));
+        assert!(!out.exists());
+    }
 }
