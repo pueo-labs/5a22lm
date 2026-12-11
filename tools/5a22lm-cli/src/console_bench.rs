@@ -47,7 +47,7 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
         "voice" => crate::voice::native_control(repo, args)?,
         "stage-policies" => crate::stage::compare_volunteers(repo, &core)?,
         "mac-nmi" => crate::macbench::vblank_interrupt(repo, &core)?,
-        "radio-stack" | "radio-phases" => crate::projection::radio_stack(repo, args, &core)?,
+        "radio-stack" | "radio-phases" | "radio-prefix" => crate::projection::radio_stack(repo, args, &core)?,
         "actions" => crate::projection::action_desk(repo, args, true)?,
         "controller" => crate::lifecycle::check(repo, Some(&core))?,
         "saves" => {

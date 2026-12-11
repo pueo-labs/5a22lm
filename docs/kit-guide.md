@@ -28,6 +28,8 @@ In the Notice Board, reading a posting returns a bounded caption. The game check
 
 Cape Orion reserves 28 bytes at D=$0300 for the controller. On X it admits the cartridge prompt and its output limit, then saves the job epoch. The prompt is an immutable sequence of 16-bit tokenizer IDs paired at build time with the resident KV prefix. The first backend call reads the last prompt ID through the admitted bank and address, restores the prefix and runs the five layers. Subsequent calls resume the model at its next position. Each returns a single two-byte ID. The voice-stamp route uses greedy decoding and the service pulses sample from the strongest two logits. An all-space token still counts against the output limit.
 
+The same controller route can compare a cold prefill against restoring the ROM prefix. With T1/T2 parity on both independent emulators, the fixed scene cut the wait from the accepted request to the first visible fragment from 3,016 to 592 fields. [Cold and restored prefix replay](verification.md#what-a-scene-prefix-saves-during-actual-play)
+
 The game consumes each ID with the saved epoch. It decodes the token into a 24-tile text buffer, then transfers the 58-byte labeled row on DMA channel one during VBlank. NMI can latch a B or filing edge during a matrix. The kernel checks at row boundaries. Cancellation discards unread output and clears the displayed text. The scene owns the clue, ending and SRAM throughout. [Live backend](../src/midnight_live.inc) · [Controller replay](verification.md#live-model-through-the-game-kit)
 
 ## Verify your integration

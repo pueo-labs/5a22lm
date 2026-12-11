@@ -555,7 +555,9 @@ action_next:
     sta a:SEQ_TOKEN
 .endif
 .ifdef PREFIX_LENGTH
+.ifndef COLD_RELAY_PREFIX
     jsr restore_scene_prefix
+.endif
 .endif
 .endif
     sep #$20
@@ -643,7 +645,7 @@ phase:
             .ifdef SEQUENCE
                 rep #$20
                 .a16
-.ifndef NIGHT_ENTRY
+.if (.defined(NIGHT_ENTRY) = 0) .or .defined(COLD_RELAY_PREFIX)
                 lda a:SEQ_POS
                 cmp a:SEQ_PREFIX_LEN
                 bcs @generated

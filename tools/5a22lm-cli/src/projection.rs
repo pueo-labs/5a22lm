@@ -504,9 +504,10 @@ fn assemble(
     if matches!(startup, Startup::Keyboard(_) | Startup::PadPhrases | Startup::Night(..)) {
         args.extend(["-D", "KEYBOARD_MODEL"]);
     }
-    if let Startup::Night(_, flags) | Startup::CacheReplay(flags) = startup {
+    if let Startup::Night(_, flags, _) | Startup::CacheReplay(flags) = startup {
         for &flag in flags { args.extend(["-D", flag]); }
     }
+    if matches!(startup, Startup::Night(_, _, true)) { args.extend(["-D", "COLD_RELAY_PREFIX"]); }
     if matches!(startup, Startup::Night(..)) {
         if layer == Some(0) { args.extend(["-D", "NIGHT_ENTRY"]); }
         if layer == Some(4) { args.extend(["-D", "NIGHT_OUTPUT"]); }
@@ -555,7 +556,7 @@ fn assemble(
         args.extend(["-D", def]);
     }
     let mut bank_defs = Vec::new();
-    if let Startup::Resident(len) | Startup::Night(len, _) = startup && layer == Some(0) {
+    if let Startup::Resident(len) | Startup::Night(len, _, _) = startup && layer == Some(0) {
         bank_defs.push(format!("PREFIX_LENGTH={len}"));
     }
     let layer_key = |key: &str| key.replacen("l0_", &format!("l{}_", layer.unwrap_or(0)), 1);
@@ -724,12 +725,13 @@ enum Startup {
     Phrases,
     PadPhrases,
     Resident(usize),
-    Night(usize, &'static [&'static str]),
+    Night(usize, &'static [&'static str], bool),
     SceneCold,
 }
 
 #[derive(Clone, Copy)]
 struct RadioScript<'a> {
+    cold_prefix: bool,
     cutoffs: &'static [&'static str],
     repo: &'a Path,
     tokenizer: &'a crate::ref_model::Tokenizer,
@@ -828,7 +830,7 @@ fn forward_image(
                     return Err("night watch overlaps bank 15".into());
                 }
                 slot.copy_from_slice(&game);
-                Startup::Night(prompt.len(), script.cutoffs)
+                Startup::Night(prompt.len(), script.cutoffs, script.cold_prefix)
             } else {
                 Startup::Resident(prompt.len())
             }
@@ -1220,6 +1222,10 @@ mod radio_stack_probe;
 pub(crate) use radio_stack_probe::radio_stack;
 
 pub(crate) fn night_image(repo: &Path, args: &[String]) -> Result<Vec<u8>, String> {
+    night_image_with_prefix(repo, args, false)
+}
+
+fn night_image_with_prefix(repo: &Path, args: &[String], cold_prefix: bool) -> Result<Vec<u8>, String> {
     let model = flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
     let vocab = flag_path(args, "--tokenizer").unwrap_or_else(|| repo.join("models/tok512.bin"));
     let scratch = Scratch::new("night-model")?;
@@ -1248,7 +1254,7 @@ pub(crate) fn night_image(repo: &Path, args: &[String]) -> Result<Vec<u8>, Strin
             prompt: &prompt,
             blob: &blob,
             model_sha: sfc::EXPECTED_MODEL_SHA256,
-            night: Some(RadioScript { repo, tokenizer: &tok, language: Language::parse(args)?, cutoffs: crate::attnbench::cutoffs(args)?.1 }),
+            night: Some(RadioScript { cold_prefix, repo, tokenizer: &tok, language: Language::parse(args)?, cutoffs: crate::attnbench::cutoffs(args)?.1 }),
         },
     )?;
     sfc::preflight(&rom)?;
@@ -1265,7 +1271,7 @@ pub(crate) fn night_check(repo: &Path, args: &[String], core: &Path) -> Result<S
     convert::convert_stock(&model, &vocab, scratch.path(), false, false)?;
     let tok = crate::ref_model::Tokenizer::load(&scratch.path().join("tokenizer.bin"))?;
     let prompt = tok.encode(NIGHT_PROMPT, true, false);
-    let script = RadioScript { repo, tokenizer: &tok, language: Language::parse(args)?, cutoffs: crate::attnbench::cutoffs(args)?.1 };
+    let script = RadioScript { cold_prefix: false, repo, tokenizer: &tok, language: Language::parse(args)?, cutoffs: crate::attnbench::cutoffs(args)?.1 };
     crate::midnight::verify_filing_routes(repo, core, &rom, script.language)?;
     let greedy = verify_night(
         core,
@@ -2171,7 +2177,7 @@ pub(crate) fn synthetic_prefix(repo: &Path, core: &Path) -> Result<String, Strin
         (false, sfc::MidnightBoard::Live, &silent, Language::Japanese),
         (false, sfc::MidnightBoard::Live, &silent, Language::English),
     ] {
-        let script = RadioScript { repo, tokenizer, language, cutoffs: &[] };
+        let script = RadioScript { cold_prefix: false, repo, tokenizer, language, cutoffs: &[] };
         let night = forward_image(
             repo, scratch.path(), &pack, fast, &dispatch,
             ForwardMode::Resident {
@@ -2188,6 +2194,17 @@ pub(crate) fn synthetic_prefix(repo: &Path, core: &Path) -> Result<String, Strin
             receipts.push(verify_radio_draw(core, &night, IntTransformer::load(scratch.path())?, script, &prompt, 4, (55, Some(ready + 60)))?.0);
         }
     }
+    // Drive a real scene request through the cold backend. Corrupt just
+    // the unused ROM prefix to prove it cannot supply the checked cache.
+    let cold_script = RadioScript { cold_prefix: true, repo, tokenizer: &tokenizer, language: Language::English, cutoffs: &[] };
+    let mut cold = forward_image(repo, scratch.path(), &pack, true, &dispatch,
+        ForwardMode::Resident { positions: count as u16, prompt: &prompt, blob: &blob, model_sha: &model_sha, night: Some(cold_script) })?;
+    cold[14 * 32768 + 44..14 * 32768 + 44 + prefix_cache.len()].fill(0xa5);
+    sfc::fix_lorom_checksum(&mut cold)?;
+    let cold_run = emu::drive_pad(core, &cold, Some((0x10, 1)), 12000, crate::midnight::listen_buttons)?;
+    verify_sequence(&cold_run.wram, &ids, &cache, &logits, restored, 0)?;
+    verify_layer_trace(&cold_run.wram, &residuals, &ids, prompt.len(), 0)?;
+    receipts.push(format!("The cold receiver recomputed every prefix position with a poisoned ROM blob, full T1/T2 parity at field {}.", cold_run.frames));
     let night_proof = receipts.join("\n");
     Ok(format!(
         "Synthetic resident prefix {digest}: {} DMA bytes, {} KV bytes at completion, token CRC {crc:04X}; changed exponent rejected. {night_proof}",

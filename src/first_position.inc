@@ -304,7 +304,23 @@ terminal_record_decision:
     .a8
     jml f:$808000
 .elseif .defined(NIGHT_OUTPUT)
-    ; The receiver starts at the last position of its restored prefix.
+.ifdef COLD_RELAY_PREFIX
+    ; The experimental cold receiver teacher-forces every scene token.
+    ; Return to the game only once a generated decision is available.
+    lda a:SEQ_POS
+    cmp a:SEQ_PREFIX_LEN
+    bcs :+
+    sep #$20
+    .a8
+.ifdef FASTPATH
+    jml f:$808000
+.else
+    jml f:$008000
+.endif
+:
+    .a16
+.endif
+    ; The default receiver starts at the last position of its restored prefix.
     ; Return one completed token to the waiting game kit backend.
     rtl
 .else

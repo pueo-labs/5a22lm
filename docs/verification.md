@@ -161,6 +161,17 @@ synthetic bytes immediately after DMA and before layer zero can rewrite the
 last slot. Changing its final V exponent and recomputing the ROM checksum
 must fail at the fourth position, fifth layer.
 
+### What a scene prefix saves during actual play
+
+`console-bench --suite radio-prefix --fastrom --core <core>` plays the Cape Orion voice-stamp route twice. The two 512 KiB cartridges have identical game and prefix banks. The cold control feeds each of the six prompt IDs through all five layers. The shipped cartridge loads the versioned 2,086-byte RKV1 blob from bank 14, then computes its last prompt position. The listening screen, eight-token budget, weights, audio and controller trace are the same. A synthetic replay poisons the entire saved KV payload to prove the cold branch rebuilds its own cache.
+
+| T1/T2 FastROM route | Fields from accepted request to first visible piece | Fields to first complete word and following word onset | Completion field from boot |
+| --- | ---: | ---: | ---: |
+| Cold scene prefix | 3016 | 4825 | 7435 |
+| DMA scene prefix | 592 | 2401 | 5011 |
+
+Mesen-S and Snes9x both observed the accepted request at field 56. Two fields after the caption-length change the verifier checked the actual screen for `LIVE  L` and `LIVE  LOUD N`. The 2,424-field saving applies to both visible milestones. Both routes reproduced all eight IDs, CRC F8AC, all 4,420 active KV bytes and the final 512 logits. The cold ROM SHA-256 was `d2c657a80b0cb274c25699ef6e21946496442d3f35d9f8ce64ec1f4941b3c3b3` and the shipped DMA ROM was `14c0e59e5d4073f2b318896230c93f812a48da750cc431236f8aee4ea6bea0f4`. These are NTSC emulator playback measurements.
+
 ### Interrupting a live turn
 
 `sequence --cancel-pad` types AS, presses Start at frame 110, holds B at

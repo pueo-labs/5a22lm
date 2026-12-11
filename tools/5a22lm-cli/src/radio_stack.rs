@@ -49,12 +49,63 @@ pub(crate) fn radio_stack(repo: &Path, args: &[String], core: &Path) -> Result<S
     }
     let cache = reference.pack_prefix_kv(ids.len())?;
     let restored = prompt.len() - 1;
+    if crate::flag_value(args, "--suite").as_deref() == Some("radio-prefix") {
+        let cold = super::night_image_with_prefix(repo, args, true)?;
+        if cold[14 * 32768..] != stock[14 * 32768..] {
+            return Err("cold and DMA receivers require identical prefix and game banks".into());
+        }
+        let mut receipts = Vec::new();
+        for (label, rom, start) in [("cold", &cold, 0), ("DMA", &stock, restored)] {
+            let mut request = None;
+            let mut piece = None;
+            let mut word = None;
+            let run =
+                emu::drive_observed(core, rom, midnight::listen_buttons, &mut |frame, ram| {
+                    if ram.get(0x3304) == Some(&1) {
+                        request.get_or_insert(frame);
+                    }
+                    if request.is_some() {
+                        let len = *ram.get(0x33c4).ok_or("missing receiver caption length")?;
+                        if len >= 2 {
+                            piece.get_or_insert(frame);
+                        }
+                        if len >= 6 {
+                            word.get_or_insert(frame);
+                        }
+                    }
+                    Ok(())
+                })?;
+            verify_sequence(&run.wram, &ids, &cache, &logits, restored, start)?;
+            let crc = verify_layer_trace(&run.wram, &residuals, &ids, prompt.len(), start)?;
+            let request = request.ok_or("missing tuning request")?;
+            let mut visible = Vec::new();
+            for (observed, caption) in [(piece, "LIVE  L"), (word, "LIVE  LOUD N")] {
+                let field = observed.ok_or("missing partial receiver line")? + 2;
+                let shown = emu::drive_pad(core, rom, None, field, midnight::listen_buttons)?;
+                language.check(
+                    &emu::crop_black(shown.frame.as_ref().ok_or("missing receiver frame")?),
+                    20,
+                    caption,
+                )?;
+                visible.push(
+                    field
+                        .checked_sub(request)
+                        .ok_or("caption preceded request")?,
+                );
+            }
+            receipts.push(format!("{label} T1/T2 CRC {crc:04X}, {} complete KV bytes, request field {request}, verified visible piece/word {}/{} fields after request, final field {}, ROM {}", cache.len(), visible[0],visible[1], run.frames, sfc::sha256_hex(rom)));
+        }
+        return Ok(receipts.join("\n"));
+    }
     if crate::flag_value(args, "--suite").as_deref() == Some("radio-phases") {
         let (run, receipt) = phases::capture(core, &stock, restored, language)?;
         verify_sequence(&run.wram, &ids, &cache, &logits, restored, restored)?;
         let crc = verify_layer_trace(&run.wram, &residuals, &ids, prompt.len(), restored)?;
-        return Ok(format!("Stock ROM {}, T1/T2 CRC {crc:04X}, IDs {:?}. {receipt}",
-            sfc::sha256_hex(&stock), &ids[restored..]));
+        return Ok(format!(
+            "Stock ROM {}, T1/T2 CRC {crc:04X}, IDs {:?}. {receipt}",
+            sfc::sha256_hex(&stock),
+            &ids[restored..]
+        ));
     }
     let bank15 = 15 * 32768;
     if stock.get(bank15..) != Some(&midnight::scene_bank(repo, Some(&tok), language)?[..]) {
