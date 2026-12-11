@@ -32,8 +32,16 @@ fn tone(pcm: &[[i16; 2]], hz: f64, rate: f64) -> f64 {
 }
 pub(super) fn verify(
     audio: &emu::AudioTrace,
-    notes: &[u8; 12],
+    notes: &[u8],
     venues: &[bool],
+) -> Result<Vec<(u16, u16)>, String> {
+    verify_at(audio, notes, venues, 0.25)
+}
+pub(super) fn verify_at(
+    audio: &emu::AudioTrace,
+    notes: &[u8],
+    venues: &[bool],
+    step_seconds: f64,
 ) -> Result<Vec<(u16, u16)>, String> {
     let peaks = bursts(audio);
     let played: Vec<_> = notes.iter().enumerate().filter(|(_, n)| **n != 0).collect();
@@ -51,7 +59,7 @@ pub(super) fn verify(
         let mut mix = (0, 0);
         for (&(step, &id), &(on, off)) in played.iter().zip(group) {
             let dt = (on - group[0].0) as f64 / audio.sample_rate;
-            if (dt - step as f64 * 0.25).abs() > 0.012 {
+            if (dt - step as f64 * step_seconds).abs() > 0.012 {
                 return Err(format!("audible step {step} at {dt:.4} s"));
             }
             let pcm = &audio.samples[on..=off];

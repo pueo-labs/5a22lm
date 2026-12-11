@@ -14,6 +14,8 @@ use std::{fs, path::Path};
 
 #[path = "scene_words.rs"]
 mod scene_words;
+#[path = "notice_live.rs"]
+pub(crate) mod notice_live;
 #[path = "comet_live.rs"]
 pub(crate) mod comet_live;
 #[path = "museum_live.rs"]

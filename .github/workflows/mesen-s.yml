@@ -80,6 +80,9 @@ jobs:
           "$cli" voice-pronounce --core "$core"
           "$cli" voice-duration --listen --fixture --core "$core"
           "$cli" console-bench --suite measure --core "$core"
+          "$cli" console-bench --suite measure --composition --core "$core"
+          "$cli" notice-check --fixture-model --core "$core"
+          "$cli" audit --native-names --core "$core"
           "$cli" voice-compose --core "$core" --screenshot "$RUNNER_TEMP/voice-portrait.png"
           for name in notices cape-orion cape-orion-ja voice-portrait; do
             cmp "$RUNNER_TEMP/$name.png" "docs/screens/$name.png"

@@ -1066,8 +1066,9 @@ impl Cpu {
                 let value = self.fetch_m()?;
                 self.cmp_a(value);
             }
-            0xCD => {
-                let addr = self.fetch16()?;
+            0xCD | 0xDD => {
+                let base = self.fetch16()?;
+                let addr = if op == 0xDD { self.indexed(base, self.x) } else { base };
                 let value = self.read_m(self.dbr, addr)?;
                 self.cmp_a(value);
             }

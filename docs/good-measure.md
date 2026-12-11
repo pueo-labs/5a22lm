@@ -71,6 +71,78 @@ cartridge at the first attack. The ears still decide whether the tone and
 arrangement are worth keeping.
 [PCM checks](../tools/5a22lm-cli/src/measure_listen.rs)
 
+## Play with the cadence
+
+The optional composition cartridge extends each studio take to two bars of
+eighth notes. Listen once, press X to open the notebook, then press Left to
+leave space or Right to ask the bass to answer. The musician plays the
+whole phrase again. Compare the two versions of Rain on Tin below. Listen
+for the first half of beat three in the second bar, about 2.3 seconds in.
+Once you like a take, press A to keep it and A again to play it outside.
+The family hears the edit you kept.
+
+[Hear the bass answer](audio/measure-bass-answer.wav) |
+[Hear the same guitarist leave space](audio/measure-leave-space.wav)
+
+![Open studio notebook during the replay, with the bass answer on A shown beneath the guitarist](screens/measure-cadence.png)
+
+The notebook starts with the fitted policy. Y cycles through the fitted
+policy, the contour rule and the authored bass. Each audition uses the same
+guitar notes, bass recording and pulse. The fitted policy reads the two
+pickup notes and an earlier bass note from the finished performance. The
+65816 adds six feature weights per candidate and picks a rest, G2 or A2.
+Only the first eighth of bar two's third beat is editable. The SPC700
+receives that event when it starts the next performance. The other fifteen
+events, including the pickup and final silence, stay in the written score.
+
+The Rust trainer fits an 84-byte perceptron table on twelve original two-bar
+motifs. Six further motifs are reserved for checking the two requests.
+Exact copies and transpositions are rejected across the ledger. The contour
+rule leaves space on request. For a bass answer it chooses A2 after a rising
+pickup, G2 after a fall, and the earlier bass pitch after a level pickup.
+The authored comparison also leaves space when asked and otherwise plays the
+pitch already on the page. [Scores and target edits](../test/measure/edits.tsv) |
+[Training and comparisons](../tools/5a22lm-cli/src/measure_policy.rs) |
+[Cartridge chooser](../examples/good_measure/cadence.inc)
+
+| Held-out request | Fitted | Contour rule | Authored |
+| --- | ---: | ---: | ---: |
+| Leave space | 6/6 | 6/6 | 6/6 |
+| Bass answer | 6/6 | 6/6 | 1/6 |
+
+These counts measure agreement with written targets. The fitted policy tied
+the simple contour rule. Their Snes9x bass-answer WAVs are byte-identical
+for both studio tunes, so the fitted policy stays an optional comparison. Rain gets an
+A2 answer and Oak gets G2. The original written pitches were G2 and A2
+respectively. Both rooms use one DSP voice. The composition build takes
+2,208 bytes of ARAM, including the same two BRR instrument samples.
+
+```sh
+"$CLI" build --target good-measure --composition --out build/good-measure-composition.sfc
+"$CLI" console-bench --suite measure --composition --core "$CORE" \
+  --capture build/measure-cadence.png --wav build/measure-bass-answer.wav \
+  --space-wav build/measure-leave-space.wav --auditions build/measure-listening
+```
+
+The 32 KiB composition cartridge has SHA-256
+`890a1bb6090bbb501b287f70f04fe3a18a47f0f7840e279ea81da50a7f8fcb16`.
+Snes9x 1.63 and Mesen-S replayed all twelve combinations of released tune,
+chooser and request. The notebook capture and linked WAVs come from Snes9x. Four diagnostic score substitutions also render each remaining
+held-out motif with both fitted edits. The listener checks the DSP audio
+against every note and rest. Controls try to change a locked note, submit a
+stale revision and play an invalid bass. Zeroing all weights separately tests
+whether a legal but irrelevant proposal fails the musical target. Another
+controller route takes the fitted keeper outside and checks the replay.
+
+For a listening comparison, supply a fresh directory to `--auditions`.
+Listen to the four numbered clips for Rain, then the four for Oak. Write
+down which bass reply fits best, which clips sound alike and where the
+musician leaves room. Open `reveal-after-listening.tsv` after recording
+your choices. Each set contains the three policies' bass answers and one
+space control. Human preference results have yet to be collected. This set covers one
+thumbpicked style. Section returns, softer endings and a full song with a
+recognizable recurring motif remain open in issue #42.
+
 ## Cartridge budget and remaining work
 
 The music bank uses 2,080 bytes of ARAM at $0200-$0A1F. That includes the
@@ -87,7 +159,7 @@ under forced blank. The two rooms and lettering share 544 Mode 1 tiles
 
 The playable slice establishes one volatile keeper and a family show with a
 repeatable score. The longer concert, thirteen distinct arrangements, a
-blind listening comparison, model-generated edits and a measured session
+listener preference study, edits beyond one bass event and a measured session
 under concurrent inference remain on the roadmap. [Game design](https://github.com/pueo-labs/tokens4snes/issues/40) |
 [Art and listening](https://github.com/pueo-labs/tokens4snes/issues/41) |
 [Composition comparison](https://github.com/pueo-labs/tokens4snes/issues/42) |

@@ -3,7 +3,7 @@ name: 5a22lm-game-maker
 description: Scaffold and replay a Tokens4SNES game scene or plan its SNES follow-on from a staged Tokens4NES example using the offline Rust CLI.
 ---
 
-Start from the player action and the payoff. Use the [game design field guide](../../docs/model-game-design.md) to choose a grounded line, bounded proposal, authored response or intermission. Keep clues, scores, legal actions and saves under game control. Identify the fact that a player can change and the on-screen difference that would prove the change worked.
+Start from the player action and the payoff. Use the [game design field guide](../../docs/model-game-design.md) to choose a grounded line, bounded proposal, authored response or intermission. Keep clues, scores, legal actions and saves under game control. Identify the fact that a player can change and the on-screen difference that would prove the change worked. For a musical proposal, lock the rest of the score and compare an audible edit with a simple authored rule. [Two-bar example and listening recipe](../../docs/good-measure.md#play-with-the-cadence)
 
 For a new game, follow the [offline maker quickstart](../../docs/game-maker.md). The shipped starter is a playable authored archive. Change the native scene source and independently specify the intended caption. A broken expectation should identify the differing pixel. Verify again into a fresh output directory and keep earlier receipts. Report the ROM and core digests, pad route, frame of the visible change and whether the same scene survived cancellation. To propose a sibling follow-on, pass its staged game directory to the lineage verb and inspect the resulting design brief.
 

@@ -912,3 +912,8 @@ Directed fixtures cover independently clipped positive and negative scores, tied
 The allocation starts immediately after the 256-position, five-layer residual CRC table (`$7F:CC00..D5FF`). The Museum battery restore buffer begins at `$7F:E000`. Assembler assertions check both ends and the bank boundary. This placement leaves the game's low WRAM screen shadow and the original 87,040-byte KV cache intact. It needs no cartridge RAM.
 
 The Rust 65816 bus model executed the linked code at positions 1, 50 and 255. Each matched all twenty workspace CRCs, five residuals, 512 logits, the selected ID and the ordered packed-cache reads. The longer runs restored only preceding cache records before executing the selected position. Mesen-S and Snes9x independently cold-booted through BOS and position 1 and matched all twenty CRCs and full-layer parity. This verifies the proposed working set on the stock memory map. The diagnostic still runs both serial heads and copies their intermediates. Its cost includes instrumentation. Native shared-load arithmetic and live rendering, audio and input timing remain open for issue #45.
+
+
+### Bounded guitar edit
+
+A Good Measure can score a rest and two legal bass replies using 14 rows of three signed 16-bit coefficients. The 65816 adds six coefficients per class. Requiring `12 * max_abs(weight) <= 32767` at build time bounds the difference between any two six-term scores in signed 16-bit arithmetic. Playback and the locked notes remain under the sequencer's control. [Guitar game and audio comparisons](good-measure.md)

@@ -1,0 +1,29 @@
+; Latch one validated edit when either sixteen-step take begins. Main writes
+; CPUIO2 before committing the new epoch. The ending word is immutable until
+; the next take starts. A sentinel preserves the authored event.
+mov a,$02
+cmp a,#$00
+beq freeze
+cmp a,#$20
+beq freeze
+cmp a,#$0c
+beq ending
+cmp a,#$2c
+beq ending
+bra ordinary
+freeze:
+mov a,$f6
+mov $07,a
+bra ordinary
+ending:
+mov a,$07
+cmp a,#$00
+beq loaded
+cmp a,#$04
+beq loaded
+cmp a,#$05
+beq loaded
+ordinary:
+mov a,$0a20+x
+loaded:
+ret

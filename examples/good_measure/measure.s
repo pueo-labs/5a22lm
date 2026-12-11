@@ -27,7 +27,6 @@ COMPLETED=$64
 STRUM=$68
 TRACE_N=$66
 TRACE=$0600             ; last play: 12 pairs of elapsed frame and note ID
-APU_IMAGE_BYTES=2080
 .proc reset
     sei
     clc
@@ -42,12 +41,20 @@ APU_IMAGE_BYTES=2080
     plb
     lda #0
     tcd
+.ifdef COMPOSITION
+    ldx #$84
+.else
     ldx #STRUM
+.endif
 @clear:
     stz a:0,x
     dex
     dex
     bpl @clear
+.ifdef COMPOSITION
+    lda #255
+    sta a:EDIT
+.endif
     sep #$20
     .a8
     lda #$8f
@@ -148,8 +155,18 @@ APU_IMAGE_BYTES=2080
     lda a:BOOK
     eor #1
     sta a:BOOK
+.ifdef COMPOSITION
+    jmp @changed
+.else
     bra @changed
+.endif
 @choice:
+.ifdef COMPOSITION
+    jsr cadence_input
+    beq :+
+    jmp @paint
+:
+.endif
     lda a:ACTIVE
     bne @paint
     lda a:PAD
@@ -168,6 +185,11 @@ APU_IMAGE_BYTES=2080
     eor #1
     sta a:TAKE
     stz a:KEEPER
+.ifdef COMPOSITION
+    lda #255
+    sta a:EDIT
+    stz a:PROPOSALS
+.endif
     stz a:HEARD
     jsr begin
     bra @changed
@@ -232,6 +254,14 @@ APU_IMAGE_BYTES=2080
     .a16
     lda a:EPOCH
     beq @failed
+.ifdef COMPOSITION
+    sep #$20
+    .a8
+    lda a:EDIT
+    sta a:$2142
+    rep #$20
+    .a16
+.endif
     lda a:VENUE
     asl
     inc a
@@ -284,7 +314,13 @@ APU_IMAGE_BYTES=2080
 :
 
     lda a:ACTIVE
+.ifdef COMPOSITION
+    bne :+
+    rts
+:
+.else
     beq @done
+.endif
     sep #$20
     .a8
     lda a:$2140
@@ -323,7 +359,11 @@ APU_IMAGE_BYTES=2080
 :
     sta a:POSE
     lda a:TRACE_N
+.ifdef COMPOSITION
+    cmp #16
+.else
     cmp #12
+.endif
     bcs @done
     asl
     asl
@@ -334,6 +374,15 @@ APU_IMAGE_BYTES=2080
     sta a:TRACE,x
     lda a:NOTE
     sta a:TRACE+2,x
+.ifdef COMPOSITION
+    cpx #12*4
+    bne :+
+    ldy a:EDIT
+    cpy #255
+    bne :+
+    sta a:SOURCE_PITCH
+:
+.endif
     inc a:TRACE_N
     rts
 @leave:
@@ -421,6 +470,29 @@ APU_IMAGE_BYTES=2080
     bne @sleep
     lda a:BOOK
     beq @status
+.ifdef COMPOSITION
+    lda a:ACTIVE
+    beq @label
+    lda a:PROPOSALS
+    beq @label
+    ldx #wrote_rest
+    lda a:EDIT
+    beq @write
+    ldx #wrote_g
+    cmp #4
+    beq @write
+    ldx #wrote_a
+    bra @write
+@label:
+    ldx #model_name
+    lda a:POLICY
+    beq @write
+    ldx #rule_name
+    cmp #1
+    beq @write
+    ldx #hand_name
+    bra @write
+.endif
     ldx #rain
     lda a:TAKE
     beq @write
@@ -464,6 +536,11 @@ APU_IMAGE_BYTES=2080
     bne @again
     lda a:KEEPER
     bne @show
+.ifdef COMPOSITION
+    ldx #edit_keys
+    lda a:BOOK
+    bne @end
+.endif
     ldx #choose
     bra @end
 @wake:
@@ -514,6 +591,9 @@ APU_IMAGE_BYTES=2080
     bne @pad
     rts
 .endproc
+.ifdef COMPOSITION
+.include "cadence.inc"
+.endif
 .include "pad_map.inc"
 .include "station_audio.inc"
 studio: .asciiz "A GOOD MEASURE   HOME STUDIO"

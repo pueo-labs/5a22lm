@@ -5,6 +5,8 @@ use std::{collections::BTreeMap, path::Path};
 mod art;
 #[path = "measure_listen.rs"]
 mod listen;
+#[path = "measure_policy.rs"]
+mod policy;
 
 const MARKER: &[u8] = b"TOKENS4SNES-MEASURE\0";
 const AUDIO: &[u8] = b"TOKENS4SNES-AUDIO\0";
@@ -31,8 +33,18 @@ fn triangle(phase: usize, period: usize) -> i32 {
     }
 }
 
-fn bank() -> Result<Vec<u8>, String> {
-    let mut bytes = sound::assemble(include_str!("../../../src/audio/measure.spcasm"))?;
+fn bank(model: Option<&policy::Model>) -> Result<Vec<u8>, String> {
+    let base = include_str!("../../../src/audio/measure.spcasm");
+    let mut bytes = if model.is_some() {
+        let (transport, reader) = base.split_once("\nnext:\n").ok_or("missing score reader")?;
+        let (_, events) = reader
+            .split_once("\napply_event:\n")
+            .ok_or("missing event player")?;
+        let feed = include_str!("../../../src/audio/measure_edit_feed.spcasm");
+        sound::assemble(&format!("{transport}\nnext:\n{feed}apply_event:\n{events}"))?
+    } else {
+        sound::assemble(base)?
+    };
     bytes.resize(0x160, 0);
     for (i, notes) in TAKES.iter().enumerate() {
         let begin = 0x110 + i * 16;
@@ -75,11 +87,36 @@ fn bank() -> Result<Vec<u8>, String> {
     if bytes.len() != 2080 {
         return Err("unexpected guitar sample bank size".into());
     }
+    if let Some(model) = model {
+        bytes[0x150..0x155].copy_from_slice(&[0, 0, 32, 0, 32]);
+        bytes.resize(2208, 0);
+        let read = sound::assemble(include_str!("../../../src/audio/measure_edit_score.spcasm"))?;
+        if read.len() > 64 {
+            return Err("cadence score reader exceeds its ARAM slot".into());
+        }
+        bytes[2144..2144 + read.len()].copy_from_slice(&read);
+        for i in 0..2 {
+            let start = 2080 + i * 32;
+            bytes[start..start + 16].copy_from_slice(model.score(i)?);
+            bytes[start + 16] = 255;
+        }
+    }
     Ok(bytes)
 }
 
-fn image(repo: &Path) -> Result<Vec<u8>, String> {
-    let mut rom = rombuild::diagnostic(repo, "examples/good_measure/measure.s", &[], MARKER)?;
+fn image(
+    repo: &Path,
+    model: Option<&policy::Model>,
+    fault: Option<&str>,
+) -> Result<Vec<u8>, String> {
+    let bytes = bank(model)?;
+    let apu_size = format!("APU_IMAGE_BYTES={}", bytes.len());
+    let mut defines = vec![apu_size.as_str()];
+    if model.is_some() {
+        defines.push("COMPOSITION=1");
+    }
+    defines.extend(fault);
+    let mut rom = rombuild::diagnostic(repo, "examples/good_measure/measure.s", &defines, MARKER)?;
     let at = rom
         .windows(MARKER.len())
         .position(|w| w == MARKER)
@@ -145,8 +182,10 @@ fn image(repo: &Path) -> Result<Vec<u8>, String> {
         .position(|w| w == AUDIO)
         .ok_or("missing resident music bank")?
         + AUDIO.len();
-    let bytes = bank()?;
     rom[apu..apu + bytes.len()].copy_from_slice(&bytes);
+    if let Some(model) = model {
+        model.install(&mut rom)?;
+    }
     sfc::fix_lorom_checksum(&mut rom)?;
     sfc::preflight(&rom)?;
     Ok(rom)
@@ -162,10 +201,24 @@ fn route(f: u32) -> u16 {
 }
 
 pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, String> {
-    let rom = image(repo)?;
+    let model = if args.iter().any(|a| a == "--composition") {
+        Some(policy::Model::fit()?)
+    } else {
+        None
+    };
+    let rom = image(repo, model.as_ref(), None)?;
+    if bench && let Some(model) = model.as_ref() {
+        return policy::check(repo, args, &rom, model);
+    }
     let hash = sfc::sha256_hex(&rom);
     if !bench {
-        let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/good-measure.sfc"));
+        let out = flag_path(args, "--out").unwrap_or_else(|| {
+            repo.join(if model.is_some() {
+                "build/good-measure-composition.sfc"
+            } else {
+                "build/good-measure.sfc"
+            })
+        });
         if out.extension().and_then(|s| s.to_str()) != Some("sfc") {
             return Err("expected .sfc output".into());
         }

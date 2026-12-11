@@ -14,6 +14,8 @@ cli=tools/5a22lm-cli/target/release/5a22lm-cli
 "$cli" rom-check build/blank.sfc
 ```
 
+Run `"$cli" audit --native-names --core "$core"` to compare the 65816 filename classifier with the Rust R5 rule. The verifier packs the visible repository basenames and directed cases into a diagnostic LoROM. The native code locates the extension, handles trailing padding, folds ASCII case and reports each verdict in WRAM. Each run checks the completion byte, processed count and every verdict. Non-ASCII names and names over 255 bytes are counted separately and retain the host scanner's coverage. The regular `audit` command still checks all six repository rules. Native source parsing remains open in #17.
+
 The public CI job runs the model-free cases, logs its Rust host triple,
 assembler and linker hashes, and hashes the exact checked blank image.
 A green job covers the synthetic inputs in that revision. Checkpoint tests

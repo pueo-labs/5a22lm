@@ -1,0 +1,21 @@
+# Original two-bar motifs at eighth-note resolution. 0 rest, 1 A3, 2 C4,
+# 3 E4, 4 G2, 5 A2. Bass anchor at 6, pickup at 10/11, edit at 12.
+# partition family first-eight next-eight target-answer
+train back-step 12003040 01215000 4
+train doorstep 10210350 30134000 5
+train long-shadow 30022140 00225000 4
+train loose-wire 22130050 10234000 5
+train south-window 31202050 01315000 4
+train slate 10323040 02135000 5
+train ferry 20103240 10215000 4
+train half-moon 32001250 00334000 5
+train wren 10221040 01114000 4
+train gravel 21003150 01235000 5
+train ivy 30102250 00325000 4
+train roundabout 12032140 00125000 5
+test rain 12302140 10134000 5
+test oak 32103250 20215000 4
+test creek 20301240 01325000 4
+test blue-cup 11002350 20135000 5
+test paper 23010140 30225000 4
+test west 31200350 10124000 5

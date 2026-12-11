@@ -9,6 +9,7 @@ mod attnbench;
 mod attention_mass;
 mod qwen_fit;
 mod audit;
+mod audit_names;
 mod context;
 mod corpus_eval;
 mod decoding_eval;
@@ -86,6 +87,14 @@ fn dispatch() -> Result<(), String> {
     let repo = repo_flag(&args)?;
     match args[0].as_str() {
         "doctor" => cmd_doctor(&repo, &args, json),
+        "audit" if args.iter().any(|arg| arg == "--native-names") => {
+            let core = if args.iter().any(|arg| arg == "--core") {
+                Some(flag_path(&args, "--core").ok_or("--core requires a library path")?)
+            } else {
+                None
+            };
+            finish("audit", json, audit_names::check(&repo, core.as_deref()))
+        }
         "audit" => finish("audit", json, audit::audit_repo(&repo)),
         "hygiene" => finish("hygiene", json, hygiene::run_hygiene(&repo)),
         "build" => cmd_build(&repo, &args, json),
@@ -99,7 +108,12 @@ fn dispatch() -> Result<(), String> {
         "mesen-s-check" => finish("mesen-s-check", json, emu::mesen_s_check(&repo, &flag_path(&args, "--core").ok_or("missing --core path")?)),
         "notice-check" => {
             let core = flag_path(&args, "--core").ok_or("notice-check needs --core")?;
-            finish("notice-check",json,notice::verify(&repo,&core,flag_path(&args,"--capture").as_deref()))
+            let result = if args.iter().any(|arg| arg == "--model-on" || arg == "--fixture-model") {
+                projection::notice_live::check(&repo, &args, &core)
+            } else {
+                notice::verify(&repo, &core, flag_path(&args,"--capture").as_deref())
+            };
+            finish("notice-check", json, result)
         }
         "picture-codebook" => finish("picture-codebook",json,picture_tiles::run(&repo,&args)),
         "picture-study" => finish("picture-study",json,picture::evaluate(&args)),
@@ -521,6 +535,7 @@ USAGE:
 VERBS:
   doctor    [--model <path>] [--tokenizer <path>] [--allow-custom-hashes] [--json]
             Check ca65 and ld65. With --model and --tokenizer, check the pinned SHA-256.
+  audit     --native-names [--core <libretro.so>] Compare the native ASCII filename check with Rust.
   audit     Assemble tools/audit/auditor.s and scan src/ for rules R1-R6,
             including the planted self-test. A source file past 2 MiB is rejected.
             A symlink is rejected and not followed. A fifo, socket, or device
@@ -592,6 +607,7 @@ VERBS:
   build     --target picture --prompt <text> [--prints <training.txt>] [--out <file.sfc>] [--force]
   build     --target vanishing-act [--volunteer learned|attentive|distracted] [--out <file.sfc>] [--force]
   build     --target action-desk|good-measure|museum|notice-board|signal-voice|station-sound|voice-workshop [--out <file.sfc>] [--force] [--dry-run]
+  build     --target good-measure [--composition] [--out <file.sfc>] [--force]
   build     --target comet-dispatch [--model-on] [--out <file.sfc>] [--force] [--dry-run]
   build     --target midnight [--language en|ja] [--model-on [--fastrom] [--cutoffs both|probability|gap|neither]] [--out <file.sfc>] [--force] [--dry-run]
   build     --target blank [--out <file.sfc>] [--force] [--dry-run] [--json]
@@ -663,6 +679,7 @@ VERBS:
   student-warmup --input <shard> --revision <dataset-commit> --sha256 <shard-hash> --out <path> [--json]
       Prepare complete TinyStories training records for a 64-token stock student.
   radio-study [--prompt <text>] [--tokens 1..32] [--model <path>] [--tokenizer <path>] [--json]
+  console-bench --suite measure --composition --core <libretro.so> [--capture <frame.png>] [--wav <answer.wav>] [--space-wav <space.wav>]
   console-bench --suite measure --core <libretro.so> [--capture <studio.png>] [--yard-capture <yard.png>] [--rest-capture <rest.png>] [--wav <session.wav>]
   console-bench --suite comet --core <libretro.so> [--model-on|--fixture-model] [--capture <new.png>]
   museum-check --core <libretro.so> [--model-on] [--capture <new.png>] [--turn-capture <new.png>]
@@ -676,7 +693,7 @@ VERBS:
   game-maker lineage --source <sibling game directory> --out <new plan file>
   game-maker scaffold --project <new-directory>
   game-maker verify --project <directory> --core <libretro.so> --out <new-directory>
-  notice-check --core <libretro.so> [--capture <file.png|file.ppm>] [--json]
+  notice-check [--model-on|--fixture-model] --core <libretro.so> [--capture <file.png|file.ppm>] [--json]
             Check the village postings, evidence, ending and original room pixels.
   lifecycle [--core <libretro.so>] [--json]
             Run the shared ABI fixture at two WRAM direct pages.

@@ -17,6 +17,14 @@ const FILES: &[(&str, &[u8])] = &[
         include_bytes!("../../../examples/notice_board/notice.s"),
     ),
     (
+        "examples/notice_board/rumor.inc",
+        include_bytes!("../../../examples/notice_board/rumor.inc"),
+    ),
+    (
+        "src/scene_live_choose.inc",
+        include_bytes!("../../../src/scene_live_choose.inc"),
+    ),
+    (
         "test/notice/captions.txt",
         include_bytes!("../../../test/notice/captions.txt"),
     ),
@@ -65,7 +73,7 @@ fn rename_new_directory(staged: &Path, out: &Path) -> std::io::Result<()> {
     fs::rename(staged, out)
 }
 
-fn publish_receipt(out: &Path, write_contents: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+pub(crate) fn publish_receipt(out: &Path, write_contents: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
     let parent = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let scratch = crate::scratch::Scratch::in_dir(parent, "maker-receipt")?;
     let staged = scratch.path().join("bundle");

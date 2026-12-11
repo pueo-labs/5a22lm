@@ -3,6 +3,12 @@
 .smart
 .include "hw.inc"
 .segment "CODE"
+.ifdef NOTICE_GAME
+    jmp reset
+    jmp rumor_done
+    jmp rumor_cancel
+    jmp live_choose
+.endif
 RT_FRAGMENT_CAP = 28
 .include "story_runtime.inc"
 DISPLAY = $0800
@@ -28,6 +34,13 @@ QUEUE = $1360
 .proc rt_advance
     .a16
     .i16
+.ifdef NOTICE_GAME
+    lda z:RT_ACTIVE_LEN
+    cmp #1
+    beq :+
+    jmp rumor_forward
+:
+.endif
     ldy #0
     lda [RT_ACTIVE_ADDR],y
     and #255
@@ -98,6 +111,10 @@ unknown: .asciiz "NO SUCH POSTING"
     tcd
     lda #1
     jsr rt_init
+.ifdef NOTICE_GAME
+    stz z:OWNER_READ
+    jsr rumor_clear
+.endif
     stz z:BOARD
     stz z:SEEN
     stz z:CHOICE
@@ -151,7 +168,11 @@ unknown: .asciiz "NO SUCH POSTING"
     sta a:$4300
     lda #$18
     sta a:$4301
+.ifdef NOTICE_GAME
+    transfer tiles,$8f,$1000,8192
+.else
     transfer tiles,0,$1000,8192
+.endif
     rep #$20
     .a16
     ldx #0
@@ -196,10 +217,20 @@ unknown: .asciiz "NO SUCH POSTING"
     bne @back
     bit #$0300
     bne @select
+.ifdef NOTICE_GAME
+    bit #$0040
+    beq :+
+    jsr rumor_request
+    jmp @paint
+:
+.endif
     bit #$1080
     bne @read
     jmp @idle
 @back:
+.ifdef NOTICE_GAME
+    jsr rumor_clear
+.endif
     jsr rt_cancel
     stz z:CHOICE
     jmp @paint
@@ -220,10 +251,16 @@ unknown: .asciiz "NO SUCH POSTING"
     dec a
 @set:
     sta z:BOARD
+.ifdef NOTICE_GAME
+    jsr rumor_clear
+.endif
     stz z:CHOICE
     jsr rt_cancel
     bra @paint
 @read:
+.ifdef NOTICE_GAME
+    jsr rumor_clear
+.endif
     lda z:BOARD
     tax
 .ifdef BANKED_POST
@@ -241,7 +278,12 @@ unknown: .asciiz "NO SUCH POSTING"
     clc
     adc #sources
     sta z:RT_PROMPT_ADDR
+.ifdef NOTICE_GAME
+    lda #$8f
+    sta z:RT_PROMPT_BANK
+.else
     stz z:RT_PROMPT_BANK
+.endif
 .endif
     lda #1
     sta z:RT_PROMPT_LEN
@@ -267,6 +309,10 @@ unknown: .asciiz "NO SUCH POSTING"
     sta z:SEEN
     bra @paint
 @return:
+.ifdef NOTICE_GAME
+    lda #1
+    sta z:OWNER_READ
+.endif
     lda z:SEEN
     cmp #3
     bne @paint
@@ -330,6 +376,13 @@ unknown: .asciiz "NO SUCH POSTING"
     tay
     ldx #19*64+4
     jsr write_line
+.ifdef NOTICE_GAME
+    lda f:LIVE_FINISHED
+    beq :+
+    jsr rumor_caption
+    bra @file
+:
+.endif
     lda z:CHOICE
     beq @prompt
     tax
@@ -345,6 +398,7 @@ unknown: .asciiz "NO SUCH POSTING"
 @detail:
     ldx #21*64+4
     jsr write_line
+@file:
     lda z:FILED
     beq @controls
     ldy #returned
@@ -503,7 +557,12 @@ lantern: .asciiz "POSTING   EVENING LAMP"
 door: .asciiz "POSTING   RETURN TO MIRA"
 inspect: .asciiz "A  READ THE POSTING"
 returned: .asciiz "THE KETTLE IS HOME"
+.ifdef NOTICE_GAME
+pad_text: .asciiz "LR PICK  A READ  X RUMOR"
+.include "rumor.inc"
+.else
 pad_text: .asciiz "LEFT RIGHT  PICK   B  FOLD"
+.endif
 bits: .byte 1,2
 sources:
 .ifdef BAD_POST

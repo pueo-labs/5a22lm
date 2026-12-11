@@ -1,0 +1,4 @@
+; Call the resident edition-specific score reader at $0A60.
+mov $03,#$0c
+mov x,$02
+call $0a60

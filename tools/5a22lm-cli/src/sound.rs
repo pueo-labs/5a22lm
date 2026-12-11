@@ -31,6 +31,16 @@ pub(crate) fn assemble(text: &str) -> Result<Vec<u8>, String> {
         let (op, operands) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
         let operands = operands.trim();
         match (op, operands.split_once(',')) {
+            ("ret", None) if operands.is_empty() => code.push(0x6f),
+            ("call", None) => {
+                let address = operands
+                    .strip_prefix('$')
+                    .filter(|s| s.len() == 4)
+                    .and_then(|s| u16::from_str_radix(s, 16).ok())
+                    .ok_or("invalid SPC CALL address")?;
+                code.push(0x3f);
+                code.extend(address.to_le_bytes());
+            }
             ("clrp", None) if operands.is_empty() => code.push(0x20),
             ("setc", None) if operands.is_empty() => code.push(0x80),
             ("sbc", Some(("a", dp))) => code.extend([0xa4, byte(dp)?]),

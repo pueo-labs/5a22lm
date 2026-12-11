@@ -1,6 +1,6 @@
 # Add a bounded story job to a SNES game
 
-The stock kit separates a game's decisions from the work that produces text. A game supplies a prompt descriptor and a backend. The 65816 controller admits one job, limits its output and makes each fragment available once. The Village Notice Board is a complete example with an authored backend. Cape Orion uses the same calls with the stock transformer backend and a DMA text row. [Runtime include](../src/story_runtime.inc) · [Notice Board source](../examples/notice_board/notice.s) · [Live radio replay](verification.md#streaming-the-radio-line-during-play)
+The stock kit separates a game's decisions from the work that produces text. A game supplies a prompt descriptor and a backend. The 65816 controller admits one job, limits its output and makes each fragment available once. The Village Notice Board ships with an authored backend and can also build a stock model cartridge. Cape Orion uses the same calls with the stock transformer backend and a DMA text row. [Runtime include](../src/story_runtime.inc) · [Notice Board source](../examples/notice_board/notice.s) · [Live radio replay](verification.md#streaming-the-radio-line-during-play)
 
 ## Place the controller
 
@@ -23,6 +23,20 @@ Prompt length and output limit must both be positive and their sum must fit 256 
 For a multi-layer backend, let NMI request cancellation through `RT_CANCEL_REQ` and poll it between bounded computation steps. Keep the regular controller calls in the main loop. When the backend returns, the controller checks cancellation before accepting its byte count or final flag. Consume or copy a fragment before issuing the next step. A deferred DMA needs a stable source until its VBlank transfer completes.
 
 In the Notice Board, reading a posting returns a bounded caption. The game checks an authored evidence ID before setting a clue bit. Returning the kettle requires both clues. To change a fact and replay both the ordinary route and an unknown posting, follow the [editable cartridge recipe](game-maker.md).
+
+## Play a live Notice Board rumor
+
+Build the 512 KiB FastROM cartridge with `build --target notice-board --model-on` using the pinned stock checkpoint and vocabulary. The default build and fresh game-maker scaffold give the complete authored story in 32 KiB. The optional cartridge also lets a player return the kettle immediately by reading each posting with A.
+
+Read the return posting to meet Mira, read either the lost kettle or evening lamp posting, and press X on that clue. The room stays visible while the model runs. B folds the rumor during generation, including after the first word. A reopens the selected authored posting. Both sources are necessary to ask. Only reading verified postings changes evidence or permits the kettle's return.
+
+The two source pairs select the literal prompts `Mira and the kettle` and `Mira and the lamp`. The five-layer model picks a speaker (I or WE) from the classifier logits, feeds that token back, then picks a verb (SAW or HAD). The board supplies the evidence-specific ending of the sentence. The backend publishes one four-byte ABI fragment containing the two token IDs. During inference the B edge is latched at VBlank and observed at a matrix row boundary. A cancelled job discards both IDs and the fragment before the board resumes. [Native backend](../examples/notice_board/rumor.inc)
+
+Run `notice-check --model-on --core <libretro.so>` to replay both source pairs, compare all five layers' KV records and final 512 logits with the independent Rust integer reference, and check that the visible words match the predictions. The same check exercises a planted bogus lamp ID, an authored-only return, early cancellation and cancellation after the first prediction. `--fixture-model` runs these checks using generated weights on a host without a checkpoint.
+
+On the pinned stock ROM `184511f392a73d954ca194f650b1735a708a42e20eb363d4dcd8b20f07045665`, both sources yielded WE HAD (IDs 382, 381). Swapping the kettle for the lamp changed the speaker candidate scores from 1176/5159 to 616/4987 and the verb scores from 1965/2972 to 1612/2619. The synthetic control yielded WE SAW for the kettle and WE HAD for the lamp. The screenshot shows the pinned cartridge on Snes9x.
+
+![Notice Board showing the live kettle rumor](screens/notice-rumor.png)
 
 ## Follow a live radio token
 

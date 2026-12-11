@@ -75,6 +75,7 @@ next:
 mov $03,#$10
 mov x,$02
 mov a,$0310+x
+apply_event:
 cmp a,#$ff
 beq end
 mov $05,a

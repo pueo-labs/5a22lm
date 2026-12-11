@@ -170,21 +170,21 @@ pub(crate) fn board_image(repo: &Path, defs: &[&str]) -> Result<Vec<u8>, String>
 }
 
 pub(crate) fn build(repo: &Path, args: &[String]) -> Result<String, String> {
-    let out =
-        crate::flag_path(args, "--out").unwrap_or_else(|| repo.join("build/notice-board.sfc"));
+    let live = args.iter().any(|s| s == "--model-on");
+    let out = crate::flag_path(args, "--out").unwrap_or_else(|| {
+        repo.join(if live { "build/notice-live.sfc" } else { "build/notice-board.sfc" })
+    });
     if out.extension().and_then(|s| s.to_str()) != Some("sfc") {
         return Err("expected .sfc output".into());
     }
-    if args.iter().any(|s| s == "--model-on") {
-        return Err("the notice board currently supports the authored archive backend".into());
-    }
-    let rom = image(repo, false)?;
+    let rom = if live { crate::projection::notice_live::build(repo, args)? } else { image(repo, false)? };
     if !args.iter().any(|s| s == "--dry-run") {
         rombuild::publish_file(&out, &rom, args.iter().any(|s| s == "--force"))?;
     }
     Ok(format!(
-        "{}: authored notice board {}",
+        "{}: {} notice board {}",
         out.display(),
+        if live { "live" } else { "authored" },
         sfc::sha256_hex(&rom)
     ))
 }

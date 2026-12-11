@@ -57,19 +57,152 @@
 ;   R5  No tracked weight or ROM image (.bin .pt .gguf .sfc .smc .nes .rom).
 ;   R6  Every cart .s file selects the 65816 (.p816 or .setcpu "65816").
 ;
-; sim65 cannot run this CPU. Wave 2 executes the same rules in the Rust
-; CLI and assembles this file so the 65816 statement stays buildable.
-; Wave 5 runs this binary under the pinned headless emulator (decision D14).
-; Comments after ';' are not operands. The Rust scanner uses that same cut.
-
+; The native filename pass consumes length-prefixed ASCII basenames.
+; The Rust scanner still owns source parsing and Unicode path handling.
 .p816
 .smart
-
 .segment "CODE"
+CURSOR = $20
+COUNT = $22
+NAME_END = $24
+SUFFIX_START = $26
+NAME = $0400
+RESULT = $0800
 
-; Entry point reserved for the Wave 5 harness. A and X are 8-bit on entry.
-; The harness passes a pointer later; until then the routine only returns 0.
-.proc audit_entry
-    lda #$00
-    rts
+.proc reset
+    sei
+    clc
+    xce
+    cld
+    rep #$30
+    .a16
+    .i16
+    ldx #$01ff
+    txs
+    lda #0
+    tcd
+    phk
+    plb
+    stz a:COUNT
+    stz a:CURSOR
+    sep #$20
+    .a8
+    stz a:$0010
+@record:
+    ldx a:CURSOR
+    lda names,x
+    beq @done
+    rep #$20
+    .a16
+    and #255
+    sta a:NAME_END
+    inx
+    ldy #0
+    sep #$20
+    .a8
+@copy:
+    lda names,x
+    sta a:NAME,y
+    inx
+    iny
+    cpy a:NAME_END
+    bne @copy
+    stx a:CURSOR
+    jsr audit_entry
+    ldx a:COUNT
+    sta a:RESULT,x
+    inx
+    stx a:COUNT
+    bra @record
+@done:
+    lda #1
+    sta a:$0010
+@idle:
+    bra @idle
 .endproc
+
+; Entry A8, X/Y16. NAME holds one basename, Y its byte length.
+; Return 1 for a forbidden extension, 0 for other names.
+.proc audit_entry
+    .a8
+    .i16
+@trim:
+    cpy #0
+    beq @allow
+    dey
+    lda a:NAME,y
+    cmp #'.'
+    beq @trim
+    cmp #' '
+    beq @trim
+    cmp #9
+    bcc @end
+    cmp #14
+    bcc @trim
+@end:
+    iny
+    sty a:NAME_END
+@dot:
+    dey
+    lda a:NAME,y
+    cmp #'.'
+    beq @suffix
+    cpy #0
+    bne @dot
+@allow:
+    lda #0
+    rts
+@suffix:
+    iny
+    sty a:SUFFIX_START
+    ldx #0
+@candidate:
+    ldy a:SUFFIX_START
+    lda forbidden,x
+    beq @allow
+@letter:
+    cpy a:NAME_END
+    beq @finished
+    lda a:NAME,y
+    cmp #32
+    bcc @finished
+    cmp #127
+    beq @finished
+    cmp #'A'
+    bcc @match
+    cmp #'Z'+1
+    bcs @match
+    ora #32
+@match:
+    cmp forbidden,x
+    bne @skip
+    inx
+    iny
+    bra @letter
+@finished:
+    lda forbidden,x
+    bne @skip
+    lda #1
+    rts
+@skip:
+    lda forbidden,x
+    inx
+    cmp #0
+    bne @skip
+    bra @candidate
+.endproc
+
+forbidden:
+.byte "bin",0,"pt",0,"gguf",0,"safetensors",0,"nes",0,"fds",0,"rom",0
+.byte "unf",0,"dsk",0,"sav",0,"sfc",0,"smc",0,"gb",0,"gbc",0,"ppm",0
+.byte 0
+.byte "T4-NATIVE-NAMES",0
+names: .res 16384
+rti_stub: rti
+.segment "HEADER"
+.byte "T4 NATIVE NAME AUDIT "
+.byte $20,0,5,0,1,0,0
+.word 0,0
+.segment "VECTORS"
+.word 0,0,rti_stub,rti_stub,rti_stub,rti_stub,0,rti_stub
+.word 0,0,rti_stub,0,rti_stub,rti_stub,reset,rti_stub

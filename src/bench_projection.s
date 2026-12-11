@@ -4,7 +4,7 @@
 .p816
 .smart
 .include "hw.inc"
-.if .defined(MUSEUM_LIVE) .or .defined(COMET_LIVE)
+.if .defined(MUSEUM_LIVE) .or .defined(COMET_LIVE) .or .defined(NOTICE_LIVE)
 SCENE_LIVE = 1
 .endif
 .ifdef NIGHT_ENTRY
@@ -909,6 +909,8 @@ x2: .res 172, 0
 .segment "HEADER"
 .ifdef MUSEUM_LIVE
 .byte "THE FERRY CHEST      "
+.elseif .defined(NOTICE_LIVE)
+.byte "VILLAGE NOTICE BOARD "
 .elseif .defined(COMET_LIVE)
 .byte "SUPER COMET DISPATCH "
 .elseif .defined(NIGHT_ENTRY)

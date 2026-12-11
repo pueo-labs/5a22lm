@@ -110,6 +110,12 @@ jobs:
           cmp "$RUNNER_TEMP/measure-yard.png" docs/screens/measure-yard.png
           cmp "$RUNNER_TEMP/measure-rest.png" docs/screens/measure-rest.png
           cmp "$RUNNER_TEMP/measure-session.wav" docs/audio/measure-session.wav
+          "$cli" console-bench --suite measure --composition --core "$core" --capture "$RUNNER_TEMP/measure-cadence.png" --wav "$RUNNER_TEMP/measure-bass-answer.wav" --space-wav "$RUNNER_TEMP/measure-leave-space.wav"
+          cmp "$RUNNER_TEMP/measure-cadence.png" docs/screens/measure-cadence.png
+          cmp "$RUNNER_TEMP/measure-bass-answer.wav" docs/audio/measure-bass-answer.wav
+          cmp "$RUNNER_TEMP/measure-leave-space.wav" docs/audio/measure-leave-space.wav
+          "$cli" notice-check --fixture-model --core "$core"
+          "$cli" audit --native-names --core "$core"
           "$cli" voice-duration --listen --fixture --core "$core" --screenshot "$RUNNER_TEMP/kana-timing.png"
           cmp "$RUNNER_TEMP/kana-timing.png" docs/screens/kana-timing.png
           "$cli" console-bench --suite comet --fixture-model --core "$core"

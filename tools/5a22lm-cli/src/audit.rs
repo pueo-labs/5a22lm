@@ -142,6 +142,7 @@ fn scan_file(path: &Path, out: &mut Vec<Violation>) -> Result<(), String> {
         match directive_path(&code, ".incbin") {
             Some(PathArg::Quoted(inc))
                 if (inc.starts_with("tables/") || inc.contains("/tables/"))
+                    && !Path::new(&inc).is_absolute()
                     && !inc.contains("..")
                     && !inc.contains('\\') => {}
             Some(PathArg::Quoted(inc)) => {
@@ -192,10 +193,10 @@ fn scan_file(path: &Path, out: &mut Vec<Violation>) -> Result<(), String> {
 }
 
 fn selects_65816(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    lower.contains(".p816")
-        || lower.contains(".setcpu \"65816\"")
-        || lower.contains(".setcpu '65816'")
+    text.lines().any(|line| {
+        let code = code_portion(line).to_ascii_lowercase();
+        cpu_choice(&code) == Some(Cpu::M65816)
+    })
 }
 
 /// cc65 runtime imports and macro packages. `.import` does not match
@@ -7849,6 +7850,21 @@ mod tests {
                 .any(|v| { v.rule == "R1" && v.detail.contains("not a regular file") }),
             "{violations:?}"
         );
+    }
+
+    #[test]
+    fn cpu_selection_requires_a_directive_and_table_inputs_are_relative() {
+        assert!(selects_65816("boot: .SETCPU  \"65816\" ; native"));
+        assert!(selects_65816(".p816"));
+        for text in ["; .p816", ".asciiz \".p816\"", ".p816suffix"] {
+            assert!(!selects_65816(text));
+        }
+        let root = crate::scratch::Scratch::new("audit-table-path").unwrap();
+        let source = root.path().join("table.s");
+        fs::write(&source, ".p816\n.incbin \"/outside/tables/x.bin\"\n").unwrap();
+        let mut issues = Vec::new();
+        scan_file(&source, &mut issues).unwrap();
+        assert!(issues.iter().any(|issue| issue.rule == "R3"));
     }
 
     #[test]
