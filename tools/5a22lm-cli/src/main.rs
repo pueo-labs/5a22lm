@@ -205,7 +205,7 @@ fn cmd_build(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
     if target == "terminal" { return finish("build", json, projection::build_terminal(repo, args)); }
     if target != "blank" {
         return Err(format!(
-            "unknown build target '{target}', expected blank, terminal, midnight, action-desk, station-sound or notice-board"
+            "unknown build target '{target}', expected blank, terminal, midnight, action-desk, notice-board, picture, station-sound or vanishing-act"
         ));
     }
     let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/blank.sfc"));
@@ -587,7 +587,7 @@ VERBS:
             image do not count.
             Also reject a RAM chipset whose size byte is 0, and an NMI absolute store
             to the multiplier latch, including STZ absolute and STA long,X into
-            bank zero. Read-modify-write of that latch (INC, DEC, ASL, LSR, ROL,
+            I/O mirrors. Either byte of a wide write can hit a latch. Read-modify-write of that latch (INC, DEC, ASL, LSR, ROL,
             ROR, TSB, TRB), absolute or direct page, is rejected too. A direct-page
             store in that NMI is read as if D is $2100. A $40 ends that path only
             when it is the opcode. A branch in the window is followed. An
@@ -595,7 +595,8 @@ VERBS:
             branch is read both ways. A call or an indirect jump is rejected.
             A one-byte opcode at the last byte of the image is still classified.
             The read stops at 8 MiB. A directory or fifo is rejected and not opened.
-            HDMA, bank-crossing weights, and the save layout are not checked.
+            Use --packed-tables to compare the finished model ranges.
+            Dynamic HDMA and general save allocation require separate evidence.
   mac-check Assemble the no-model matrix bench and run it on the Rust 65816
             core. Rows must match the integer dot product. Clock totals are
             the host bus model, not a seconds-per-token figure.
@@ -625,7 +626,7 @@ VERBS:
                   Measure a speech clip in native filter-zero BRR blocks.
   picture-study   Compare held-out original prints against retrieval and paper controls.
   console-bench --suite dialogue|inference|picture|stage|stage-policies|voice|actions|controller|saves|audio [--core <libretro.so>] [--json]
-  student-refine [--per-channel [--keep-trial]] --out <candidate.bin> [--model <parent> --model-sha256 <hash>]
+  student-refine [--per-channel | --fact-contrast] [--keep-trial] --out <candidate.bin> [--model <parent> --model-sha256 <hash>]
   student-warmup --input <shard> --revision <dataset-commit> --sha256 <shard-hash> --out <path> [--json]
       Prepare complete TinyStories training records for a 64-token stock student.
   radio-study [--prompt <text>] [--tokens 1..32] [--model <path>] [--tokenizer <path>] [--json]
@@ -655,7 +656,7 @@ VERBS:
             Compare eight heads over resident checkpoint records at 1, 50 and 255.
   first-token [--model <path>] [--tokenizer <path>] [--tools-only] [--emu] [--json]
             Compare five BOS cache records and either the full classifier or five tool rows.
-  projection [--model <path>] [--tokenizer <path>] [--emu] [--timing] [--display] [--banked] [--scaled] [--from-token] [--direct-page ppu|wram] [--kernel textbook|word|chain] [--phase N] [--position P] [--json]
+  projection [--model <path>] [--tokenizer <path>] [--emu] [--timing] [--display] [--banked] [--scaled] [--from-token] [--direct-page ppu|wram] [--caller-state] [--kernel textbook|word|chain] [--phase N] [--position P] [--json]
             Check layer-zero Wq and W2 raw sums at the selected position in both LoROM builds.
   convert   [--model <path>] [--tokenizer <path>] [--out <dir>] [--dry-run]
             [--allow-custom-hashes] [--json]

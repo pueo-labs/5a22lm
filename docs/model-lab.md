@@ -50,7 +50,9 @@ Starting from stock, nine successive candidates reduced development loss from 6.
 
 Starting from stock, the 40 training targets improved from 7.224989 to 5.376320 nats per target. Integer development loss improved from 7.138789 to 5.311924, yet the candidate preferred both correct answers on **zero of two** development pairs. Stock got one pair right. The trainer therefore retains the parent. The separate public dialogue bench also scored the trial at 0/4. These tiny public sets measure a failure mode, with no blind quality score.
 
-For diagnostic reproduction, add `--keep-trial` and a fresh output path. The rejected checkpoint SHA-256 was `6c361e9b8059b3b716b7d664bcf0b44483e7d850e390726270bfcfc11d0622a4`. On the six-position FastROM replay for “Red”, Snes9x and Mesen-S matched the integer reference on the three generated IDs (286, 261, 376), all 2040 KV bytes and CRC 24C2. The next training objective needs to reward distinguishing the two facts explicitly.
+For diagnostic reproduction, add `--keep-trial` and a fresh output path. The rejected checkpoint SHA-256 was `6c361e9b8059b3b716b7d664bcf0b44483e7d850e390726270bfcfc11d0622a4`. On the six-position FastROM replay for “Red”, Snes9x and Mesen-S matched the integer reference on the three generated IDs (286, 261, 376), all 2040 KV bytes and CRC 24C2.
+
+Repeat with `--fact-contrast` to test a second objective on the same frozen families, 64 gains, 24 updates and learning rate. At the first token where the two possible answers differ, the model sees the same reply prefix for both choices. Its extra loss rewards giving the correct next token the higher logit. Across the eight training choices that binary loss fell from 0.761944 to 0.754568. Integer development loss reached 5.326509 and the trial again scored 0/2 development pairs and 0/4 public dialogue pairs. This small adjustment to the output gains did not teach reliable fact selection. Before adding more data or promoting a checkpoint, compare a trainable representation of the scene facts against a simple authored decision rule.
 
 ## Prepare TinyStories warmup data
 

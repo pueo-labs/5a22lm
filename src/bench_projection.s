@@ -61,9 +61,16 @@
 .define MAC_B z:$1c
 .define PRODUCT_LOW z:$34
 .define PRODUCT_MID z:$35
+.ifdef CALLER_STATE
+; Timing marks run in the caller, where D belongs to the display.
+.define LATCH_HV a:$2137
+.define HCOUNT a:$213c
+.define VCOUNT a:$213d
+.else
 .define LATCH_HV z:$37
 .define HCOUNT z:$3c
 .define VCOUNT z:$3d
+.endif
 .define ACC_LOW a:$0012
 .define ACC_MID a:$0013
 .define ACC_HIGH a:$0014
@@ -294,10 +301,60 @@ keep:
     cpy #rows*3
     bne row
 .ifdef BANKED
+.ifndef CALLER_STATE
     phk
     plb
 .endif
+.endif
 .endmacro
+
+.ifdef CALLER_STATE
+; Each matrix accepts the caller's display page and arbitrary system DBR.
+; Switch to the code bank for the ROM vector copy, then the projection
+; selects its packed weight bank. Restore both caller registers on return.
+.macro callable_matrix name, weights, vector, width, result, data_bank
+.proc name
+    .a8
+    .i16
+    phd
+    phb
+    phk
+    plb
+    rep #$20
+    .a16
+.ifdef WRAM_DP
+    lda #0
+.else
+    lda #$2100
+.endif
+    tcd
+    sep #$20
+    .a8
+    projection weights, vector, width, result, data_bank, 64
+    plb
+    pld
+    rts
+.endproc
+.endmacro
+callable_matrix call_wq, WQ_ADDR, xq, 64, $0400, WQ_BANK
+callable_matrix call_w2, W2_ADDR, x2, 172, $04c0, W2_BANK
+
+; Save actual returned registers through long addresses, even if DBR is
+; wrong. The records are outside both timed regions.
+.macro record_caller slot
+    ldx #slot
+    rep #$20
+    .a16
+    phd
+    pla
+    sta f:$7e0060,x
+    sep #$20
+    .a8
+    phb
+    pla
+    sta f:$7e0062,x
+.endmacro
+.endif
 
 .ifdef BOS_LAYER
 .include "bos_ff.inc"
@@ -655,6 +712,17 @@ body:
 .ifndef START_DELAY
 START_DELAY = 620
 .endif
+.ifdef CALLER_STATE
+    rep #$20
+    .a16
+    lda #$0200
+    tcd
+    sep #$20
+    .a8
+    lda #$81
+    pha
+    plb
+.endif
     ldx #START_DELAY
 phase:
     dex
@@ -730,6 +798,8 @@ phase:
     .a8
     jsr rms64
     projection WQ_ADDR, N_INPUT, 64, $0400, WQ_BANK, 64
+.elseif .defined(CALLER_STATE)
+    jsr call_wq
 .elseif .defined(BANKED)
     projection WQ_ADDR, xq, 64, $0400, WQ_BANK, 64
 .else
@@ -740,7 +810,12 @@ phase:
     jsr mark
 .endif
 .ifndef BOS_LAYER
-.ifdef BANKED
+.ifdef CALLER_STATE
+    record_caller 0
+    ldx #21
+    jsr mark
+    jsr call_w2
+.elseif .defined(BANKED)
     projection W2_ADDR, x2, 172, $04c0, W2_BANK, 64
 .else
     projection w2, x2, 172, $04c0, 0, 64
@@ -748,6 +823,22 @@ phase:
 .ifdef TIMED
     ldx #14
     jsr mark
+.ifdef CALLER_STATE
+    record_caller 3
+    ; Resume ordinary scaling and embedding checks after the timed call.
+    phk
+    plb
+    rep #$20
+    .a16
+.ifdef WRAM_DP
+    lda #0
+.else
+    lda #$2100
+.endif
+    tcd
+    sep #$20
+    .a8
+.endif
 .endif
 .endif
 .ifdef FROM_TOKEN

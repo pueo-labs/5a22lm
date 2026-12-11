@@ -87,13 +87,18 @@ pub(crate) fn refine(repo: &Path, args: &[String]) -> Result<String, String> {
     if sfc::sha256_hex(&parent) != expected {
         return Err("parent checkpoint SHA-256 mismatch".into());
     }
-    if args.iter().any(|s| s == "--per-channel") {
+    let contrast = args.iter().any(|s| s == "--fact-contrast");
+    if contrast || args.iter().any(|s| s == "--per-channel") {
         return train_gains(
             repo,
             &parent,
             &out,
             args.iter().any(|s| s == "--keep-trial"),
+            contrast,
         );
+    }
+    if args.iter().any(|s| s == "--keep-trial") {
+        return Err("--keep-trial requires --per-channel or --fact-contrast".into());
     }
     // Canonical checkpoint order puts every matrix and preceding norm before this gain.
     let offset = 28 + 4 * (WEIGHT_BYTES + NORM_BYTES / 2 - DIM);
@@ -207,7 +212,27 @@ fn gain_objective(samples: &[(Vec<f64>, usize)], head: &[f32], gains: &[f64]) ->
     (loss / n, grad)
 }
 
-fn train_gains(repo: &Path, parent: &[u8], out: &Path, keep_trial: bool) -> Result<String, String> {
+fn paired_loss_gradient(differences: &[Vec<f64>], gains: &[f64], gradient: &mut [f64]) -> f64 {
+    let mut loss = 0.0;
+    for diff in differences {
+        let margin: f64 = diff.iter().zip(gains).map(|(v, g)| v * g).sum();
+        let wrong = 1.0 / (1.0 + margin.exp());
+        let n = differences.len() as f64;
+        loss += ((-margin).max(0.0) + (-margin.abs()).exp().ln_1p()) / n;
+        for (d, v) in gradient.iter_mut().zip(diff) {
+            *d -= wrong * v / n;
+        }
+    }
+    loss
+}
+
+fn train_gains(
+    repo: &Path,
+    parent: &[u8],
+    out: &Path,
+    keep_trial: bool,
+    contrast: bool,
+) -> Result<String, String> {
     use crate::convert::{self, DIM, NORM_BYTES, WEIGHT_BYTES};
     use crate::ref_model::{AttentionWindow, FloatTransformer, IntTransformer};
     use std::collections::BTreeMap;
@@ -222,7 +247,8 @@ fn train_gains(repo: &Path, parent: &[u8], out: &Path, keep_trial: bool) -> Resu
     let tok = Tokenizer::load(&tables.join("tokenizer.bin"))?;
     let mut float = FloatTransformer::load(&path)?;
     let mut families = BTreeMap::new();
-    let mut samples = Vec::new();
+    let mut samples: Vec<(Vec<f64>, usize)> = Vec::new();
+    let mut train_pairs = BTreeMap::<&str, Vec<(std::ops::Range<usize>, Vec<usize>)>>::new();
     let mut dev = String::new();
     let mut dev_pairs = BTreeMap::<&str, Vec<(&str, &str)>>::new();
     for line in FAMILIES.lines() {
@@ -254,6 +280,11 @@ fn train_gains(repo: &Path, parent: &[u8], out: &Path, keep_trial: bool) -> Resu
         }
         // The last prompt ID predicts the first reply ID. EOS is a target.
         let first = prompt.len() - 1;
+        let begin = samples.len();
+        train_pairs
+            .entry(family)
+            .or_default()
+            .push((begin..begin + reply.len(), reply.clone()));
         let ids: Vec<_> = prompt.into_iter().chain(reply).collect();
         float.reset_cache();
         for (pos, pair) in ids.windows(2).enumerate() {
@@ -279,15 +310,46 @@ fn train_gains(repo: &Path, parent: &[u8], out: &Path, keep_trial: bool) -> Resu
         .map(|b| f64::from(f32::from_le_bytes(*b)))
         .collect();
     let head = float.output_matrix();
-    let (start, _) = gain_objective(&samples, head, &gains);
+    // At the first differing token, both completions have exactly the same
+    // preceding text. Log odds reduce to the difference of two classifier rows.
+    let mut differences = Vec::new();
+    if contrast {
+        for (family, pair) in &train_pairs {
+            let [a, b] = pair.as_slice() else {
+                return Err(format!("expected two training cases for {family}"));
+            };
+            let at =
+                a.1.iter()
+                    .zip(&b.1)
+                    .position(|(l, r)| l != r)
+                    .ok_or("indistinguishable training answers")?;
+            for (good, other) in [(a, b), (b, a)] {
+                let h = &samples[good.0.start + at].0;
+                let pos = good.1[at] * DIM;
+                let neg = other.1[at] * DIM;
+                differences.push(
+                    (0..DIM)
+                        .map(|i| h[i] * (f64::from(head[pos + i]) - f64::from(head[neg + i])))
+                        .collect::<Vec<_>>(),
+                );
+            }
+        }
+    }
+    let objective = |gains: &[f64]| {
+        let (nll, mut grad) = gain_objective(&samples, head, gains);
+        let paired = paired_loss_gradient(&differences, gains, &mut grad);
+        (nll, paired, grad)
+    };
+    let (start, paired_start, _) = objective(&gains);
     for _ in 0..24 {
-        let (_, grad) = gain_objective(&samples, head, &gains);
+        let (_, _, grad) = objective(&gains);
         for (g, d) in gains.iter_mut().zip(grad) {
             *g -= 0.15 * d;
         }
     }
-    let (end, _) = gain_objective(&samples, head, &gains);
-    if !end.is_finite() || end >= start {
+    let (end, paired_end, _) = objective(&gains);
+    let final_loss = end + paired_end;
+    if !final_loss.is_finite() || final_loss >= start + paired_start {
         return Err("gain training failed to reduce loss".into());
     }
     for (b, g) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(gains) {
@@ -323,6 +385,12 @@ fn train_gains(repo: &Path, parent: &[u8], out: &Path, keep_trial: bool) -> Resu
     );
     write!(report, " Both fact swaps preferred on {base_pairs}/{} parent and {fitted_pairs}/{} candidate development pairs.", dev_pairs.len(), dev_pairs.len()).unwrap();
     let accepted = dev_loss < base_loss && fitted_pairs >= base_pairs;
+    write!(
+        report,
+        " Paired log-odds loss {paired_start:.6} -> {paired_end:.6} on {} terms per update.",
+        differences.len()
+    )
+    .unwrap();
     if accepted || keep_trial {
         rombuild::publish_file(out, &candidate, false)?;
         let label = if accepted {
@@ -358,6 +426,25 @@ mod tests {
                 / 2e-5;
             assert!((grad[i] - numeric).abs() < 1e-8);
         }
+    }
+
+    #[test]
+    fn paired_gradient_matches_central_difference_and_stays_finite_at_extremes() {
+        let diffs = vec![vec![-1.0, 0.5], vec![0.3, 0.8]];
+        let gains = [1.4, -0.2];
+        let mut gradient = [0.0; 2];
+        paired_loss_gradient(&diffs, &gains, &mut gradient);
+        for i in 0..2 {
+            let mut plus = gains;
+            let mut minus = gains;
+            plus[i] += 1e-5;
+            minus[i] -= 1e-5;
+            let numeric = (paired_loss_gradient(&diffs, &plus, &mut [0.0; 2])
+                - paired_loss_gradient(&diffs, &minus, &mut [0.0; 2]))
+                / 2e-5;
+            assert!((gradient[i] - numeric).abs() < 1e-8);
+        }
+        assert!(paired_loss_gradient(&diffs, &[1e5, -1e5], &mut gradient).is_finite());
     }
 
     #[test]

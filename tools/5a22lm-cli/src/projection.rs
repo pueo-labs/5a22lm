@@ -88,6 +88,7 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
     }
     let from_token = args.iter().any(|arg| arg == "--from-token");
     let scaled = from_token || args.iter().any(|arg| arg == "--scaled");
+    let caller_state = args.iter().any(|arg| arg == "--caller-state");
     let packed = if scaled || args.iter().any(|a| a == "--banked") {
         if kernel == Kernel::Word {
             return Err("word weights exceed the compact allocation".into());
@@ -96,6 +97,9 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
     } else {
         None
     };
+    if caller_state && (!timed || packed.is_none() || from_token) {
+        return Err("--caller-state requires --timing and --banked or --scaled, with host projection inputs".into());
+    }
     for fast in [false, true] {
         let (rom, sums) = build(
             repo,
@@ -103,6 +107,7 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
             &Build {
                 fast,
                 wram_dp,
+                caller_state,
                 from_token,
                 display,
                 timed,
@@ -138,6 +143,9 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
             Cpu::run(&rom, &opts)?
         };
         compare(&cpu.wram, &sums)?;
+        if caller_state {
+            check_caller(&cpu.wram)?;
+        }
         let verify_scale = |wram: &[u8]| -> Result<(), String> {
             if from_token {
                 compare_norm(wram, &xq.bytes, xq.scale)?;
@@ -188,11 +196,15 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
                 }
                 compare(&run.wram, &sums).map_err(|e| format!("{name} {mode}: {e}"))?;
                 verify_scale(&run.wram)?;
+                if caller_state {
+                    check_caller(&run.wram)?;
+                    lines.push(format!("{name} {mode}: Wq and W2 each returned D=$0200 and DBR=$81"));
+                }
                 if scaled {
                     lines.push(format!("{name} {mode}: 64 embedding words, 128 rescaled outputs and saturation counts match the full forward pass"));
                 }
                 if timed {
-                    let marks = run.wram.get(0x30..0x45).ok_or("missing projection marks")?;
+                    let marks = run.wram.get(0x30..0x4c).ok_or("missing projection marks")?;
                     let first = Stamp::decode(&marks[..7])?;
                     let last = Stamp::decode(&marks[14..21])?;
                     // Scaling (when enabled) runs after the last matrix mark.
@@ -223,7 +235,7 @@ pub fn check(repo: &Path, args: &[String]) -> Result<String, String> {
                             } else {
                                 "W2"
                             },
-                            7,
+                            if caller_state { 21 } else { 7 },
                             14,
                         ),
                     ] {
@@ -415,7 +427,15 @@ impl Stamp {
     }
 }
 
+fn check_caller(wram: &[u8]) -> Result<(), String> {
+    if wram.get(0x60..0x66) != Some(&[0, 2, 0x81, 0, 2, 0x81]) {
+        return Err("matrix call failed to restore caller D/DBR".into());
+    }
+    Ok(())
+}
+
 struct Build<'a> {
+    caller_state: bool,
     from_token: bool,
     display: bool,
     wram_dp: bool,
@@ -442,6 +462,7 @@ fn assemble(
         from_token,
         display,
         wram_dp,
+        caller_state,
         fast,
         timed,
         phase,
@@ -504,6 +525,9 @@ fn assemble(
     }
     if display {
         args.extend(["-D", "DISPLAY"]);
+    }
+    if caller_state {
+        args.extend(["-D", "CALLER_STATE"]);
     }
     if wram_dp {
         args.extend(["-D", "WRAM_DP"]);
@@ -765,6 +789,7 @@ fn forward_image(
         position: 0,
         scales: Some([(0, 0); 2]),
         wram_dp: false,
+        caller_state: false,
         from_token: true,
         display: false,
         timed: false,
@@ -2580,10 +2605,14 @@ mod tests {
             .iter()
             .map(|&x| x as i8)
             .collect();
-        for (fast, wram_dp) in [(false, false), (false, true), (true, false), (true, true)] {
+        for (fast, wram_dp, caller_state) in [
+            (false, false, false), (false, true, false), (true, false, false), (true, true, false),
+            (false, true, true), (true, false, true),
+        ] {
             let opts = Build {
                 fast,
                 wram_dp,
+                caller_state,
                 from_token: false,
                 display: wram_dp,
                 timed: true,
@@ -2611,6 +2640,9 @@ mod tests {
             )
             .unwrap();
             check_banks(&cpu, &pack, fast, true, false, false).unwrap();
+            if caller_state {
+                check_caller(&cpu.wram).unwrap();
+            }
             check_embedding_reads(&cpu, &pack, fast, 511).unwrap();
             assert!(check_embedding_reads(&cpu, &pack, fast, 510).is_err());
             let want_embedding = [i16::MIN, i16::MAX, 4080, 0].repeat(16);
@@ -2652,6 +2684,7 @@ mod tests {
             phase: None,
             fast: true,
             wram_dp: true,
+            caller_state: false,
             timed: false,
             display: false,
             from_token: true,
@@ -2862,6 +2895,7 @@ mod tests {
                 from_token: true,
                 display: false,
                 wram_dp: false,
+                caller_state: false,
                 fast: false,
                 timed: false,
                 phase: None,
@@ -3003,6 +3037,7 @@ mod tests {
                 &Build {
                     fast,
                     wram_dp: false,
+                    caller_state: false,
                     from_token: false,
                     display: false,
                     timed: false,

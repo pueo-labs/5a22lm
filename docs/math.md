@@ -315,8 +315,38 @@ verified separately after the second closing latch.
 | PPU $2100 | 1234 to 1236 | 3266 to 3267 | 1021 to 1023 | 2702 to 2703 |
 
 The PPU direct page leads in every paired case here. The visible screen is
-static. Controller service, queued uploads, call-site D restoration, full
-runtime memory pressure and a physical cartridge remain open in #22 and #29.
+static. The following experiment includes call-site restoration.
+
+### Preserving caller registers across the matrix
+
+Add `--caller-state` to `projection --timing --display --kernel chain --scaled`.
+The caller starts each Wq or W2 call with D=$0200 and DBR=$81. Each
+subroutine saves both registers, selects the matrix direct page and code
+bank, copies the activation vector, selects the packed weight bank, runs
+64 rows and restores both registers. The H/V samples bracket JSR through
+RTS. Rust verifies each returned D and DBR outside the timed intervals.
+The visible Mode 1 backdrop and counter-only VBlank handler remain active.
+
+For each direct page use `--direct-page ppu` or `--direct-page wram` and
+run these four `--position` / `--phase` pairs: 0 / 620, 0 / 1600,
+50 / 1600 and 255 / 3000. T0 projection parity passed for every pair on
+Mesen-S and Snes9x in both stock mappings. The reference checks all 128
+raw sums, 128 rescaled outputs, 64 embedding words and saturation counts.
+The table gives the paired reduction in emulated scanline boundaries when
+using the PPU direct page, including register setup and return.
+
+| Matrix | SlowROM boundaries saved | FastROM boundaries saved |
+| --- | ---: | ---: |
+| Wq, 64 rows of 64 | 23 to 24 | 17 to 18 |
+| W2, 64 rows of 172 | 65 to 67 | 49 to 50 |
+
+At position 0, phase 620, the FastROM hashes are
+`b4c85b91a62c6af984a3f3898cd264849f484112cffab90ba84f1bae3207516f`
+(PPU) and `890060d5d62be722eccd8c66267292e4fd5bb02e156da5282401c532ba24a573`
+(WRAM). The interval ends before scaling. Controller service, queued
+uploads and full token latency under these caller conditions remain open
+in [#22](https://github.com/pueo-labs/tokens4snes/issues/22) and
+[#29](https://github.com/pueo-labs/tokens4snes/issues/29).
 
 ### Loading a token embedding
 
@@ -728,3 +758,5 @@ The Japanese duration study converts 100 ns HTK intervals to 64 Hz timer ticks (
 The native compositional voice diagnostic uses three 64-sample loops at 8 kHz. Each four-block BRR loop occupies 36 bytes. The integer source amplitude is bounded by 80 x 256 = 20480 before BRR encoding. Playback reuses the same 108 sample bytes for both orders. [Audio measurements](voice-and-portrait.md)
 
 For the optional supervised gain fit, let h be the unit-gain RMS-normalized last residual, g the 64 gains and W the frozen 512-row classifier. Logit j is the sum of W[j,i] h[i] g[i] over i. The derivative of next-token cross entropy with respect to g[i] is h[i] times the sum over j of W[j,i] times (probability[j] minus the target indicator). The trainer averages over the 40 eligible completion and EOS targets before each update. The converter applies the existing norm format and bounds. [Fit and cartridge replay](model-lab.md#fit-64-independent-gains-on-paired-scenes)
+
+In `student-refine --fact-contrast`, the additional binary logistic loss uses the first token where a family's two reply IDs differ. The margin is the correct logit minus the alternative logit, conditioned on their shared prefix and the current question. The trainer averages this loss across both directions of every training pair and adds it to the completion-token mean loss. The eight paired terms change only host training. Cartridge inference remains identical.
