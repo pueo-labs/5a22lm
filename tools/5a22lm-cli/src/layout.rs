@@ -33,7 +33,7 @@ impl Packed {
             let bus_bank = bank + if fast { 0x80 } else { 0 };
             if !(1..=9).contains(&bank) || size > 0x10000 - address {
                 return Err(format!(
-                    "{name} at ${bus_bank:02X}:${address:04X} overlaps a reserved bank or exceeds its LoROM window"
+                    "{name} at ${bus_bank:02X}:{address:04X} overlaps a reserved bank or exceeds its LoROM window"
                 ));
             }
             let expected = &self.image[offset..offset + size];
@@ -43,7 +43,7 @@ impl Packed {
                 .position(|(a, b)| a != b)
             {
                 return Err(format!(
-                    "{name} differs at ${bus_bank:02X}:${:04X} (file 0x{:05X}): expected ${:02X}, found ${:02X}",
+                    "{name} differs at ${bus_bank:02X}:{:04X} (file 0x{:05X}): expected ${:02X}, found ${:02X}",
                     address + i,
                     offset + i,
                     expected[i],
