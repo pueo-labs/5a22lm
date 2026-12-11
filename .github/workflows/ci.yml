@@ -90,11 +90,13 @@ jobs:
         run: |
           cli="$GITHUB_WORKSPACE/tools/5a22lm-cli/target/release/5a22lm-cli"
           cd "$RUNNER_TEMP"
-          "$cli" game-maker scaffold --project edited-village
+          "$cli" game-maker scaffold --project edited-village --with-pin
+          printf 'SPOTTED\nBORROWED\n' > edited-village/test/notice/pin-action.txt
           sed -i 's/MIRA LOST A COPPER KETTLE/MIRA NEEDS HER COPPER KETTLE/' edited-village/examples/notice_board/notice.s edited-village/test/notice/captions.txt
           sed -i 's/Mira and the lamp/Mira at dusk/' edited-village/test/notice/rumor-context.txt
           "$cli" game-maker verify --project edited-village --repo-root "$GITHUB_WORKSPACE" --core "$HOME/.local/libretro/snes9x_libretro.so" --fixture-model --out village-receipt
           grep -F 'Mira at dusk [' village-receipt/receipt.txt
+          grep -F 'visible pin "PINNED  SPOTTED"' village-receipt/receipt.txt
           "$cli" rom-check village-receipt/notice-live.sfc
 
       - name: Compare native picture inference and the displayed pixels with the Rust decoder

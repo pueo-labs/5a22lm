@@ -37,6 +37,28 @@ The scaffold includes the native rumor backend. The Rust CLI uses your project f
 
 Open `live-replay/notice-live.sfc` and `live-replay/rumor.png`. The bundle also contains the 32 KiB authored cartridge. The 512 KiB FastROM edition uses your edited postings and the same clue rules. Try changing the missing-kettle caption in both the assembly and the independent text expectations to `MIRA NEEDS HER COPPER KETTLE`. Cancelling a rumor with B and opening the posting again with A must show that new line. The verifier checks that exact recovery on the live image. It also checks the authored ending without inference, both model outputs against Rust, late cancellation after one word, and refusal of a false source. The receipt records the core, both cartridge hashes, the displayed rumor, the selected IDs and completion frames. Both editions tokenize the two project summaries. The stock edition uses its pinned vocabulary and the offline fixture uses a small diagnostic vocabulary. Editing a caption changes the posting the player reads. With the example missing-kettle edit, both cores replayed FastROM `66ab550da1d25532b7e9002cc29e8a28c6a6be47d6be4e69e296d5c89875db54` and restored the edited caption after cancellation.
 
+## Give a posting a pin
+
+A pin lets the player keep one small interpretation of a clue. Start a fresh village with the optional action, then edit the two names in its data file. For example, use `SPOTTED` and `BORROWED` in place of `EYEWITNESS` and `KEEPSAKE`. Each line takes 1 to 16 uppercase letters, spaces or periods. Give the pins distinct names. You can also edit the lamp passage and its expected caption as in the quickstart.
+
+```sh
+"$CLI" game-maker scaffold --with-pin --project pin-village
+printf 'SPOTTED\nBORROWED\n' > pin-village/test/notice/pin-action.txt
+"$CLI" game-maker verify --project pin-village --core "$CORE" --out pin-authored
+"$CLI" game-maker verify --project pin-village --core "$CORE" \
+  --repo-root /path/to/tokens4snes --fixture-model --out pin-fixture
+"$CLI" game-maker play --rom pin-authored/notice.sfc --core "$CORE" --goal keep-pin
+"$CLI" game-maker play --rom pin-fixture/notice-live.sfc --core "$CORE" --goal fold-pin
+```
+
+Read a clue with **A**, then press **Y** to preview a pin. Press **Y** again to keep it or **B** to fold the offer. A folded offer leaves the previous pin in place. In the authored edition, the lost kettle offers the first label and the lamp offers the second. In the live edition, read Mira and a clue, then press **X** on that clue. After the rumor appears, **Y** proposes the first label for SAW or the second for HAD. Both words are native predictions. The cartridge checks the speaker, verb and earned posting, and checks the job and posting again before accepting the second Y. Changing postings or starting another read dismisses a preview. The cosmetic pin lives in eight bytes of volatile WRAM and uses one additional dirty HUD row. Both clues and the return to Mira still follow the authored rules.
+
+Each live verification saves `rumor-busy.png`, `rumor.png` and `rumor-folded.png`. An enabled action also saves `pin-offer.png`, `pin-kept.png` and `pin-cancelled.png`. The receipt records their hashes and the native model outputs for both clues. The authored check supplies an out-of-domain proposal in a separate diagnostic cartridge and requires the game to refuse it. The independent `keep-pin` and `fold-pin` players use only visible captions and controller edges, including the offered label. To check a stock prediction, rerun with `--model-on`, locally staged weights and a fresh receipt directory.
+
+![The dusk notice board shows WE SAW THE KETTLE BY MIRA above PINNED SPOTTED.](screens/notice-pin.png)
+
+The Mesen-S image above shows the offline fixture at field 1601. It predicted WE SAW at the kettle and WE HAD at the lamp. The pinned stock checkpoint predicted WE HAD for both original contexts, so both clues offered BORROWED. In the stock kettle replay a second Y kept that pin. In a separate lamp replay B folded the offer. Sampled dirty transfers peaked at 50 bytes on the kettle route and 78 on the lamp route, with each measured interval inside NTSC VBlank. The initial room restore after inference uses a separate full tilemap upload. These two short prompts distinguish the native decision paths without establishing a general preference for either pin.
+
 ## Check the Mode 7 schedule
 
 The maker also assembles a separate 32 KiB [register scheduling fixture](../test/notice/mode7.s) and boots it twice on the selected core. The first VBlank installs a Mode 7 identity matrix. At the next VBlank the fixture switches to Mode 1 and uses the shared multiplier for one signed kernel product, -7 times 9. With B released the two intervals record one owner each and the product is -63. Holding B requests a second map update between the operand writes and the result read. The second interval then records both owners and the changed coefficients yield zero. Verification checks the overlap and the arithmetic independently. The receipt gives the fixture ROM digest alongside the Notice Board replay.

@@ -24,6 +24,10 @@ const FILES: &[(&str, &[u8])] = &[
         include_bytes!("../../../test/notice/rumor-context.txt"),
     ),
     (
+        "examples/notice_board/pin.inc",
+        include_bytes!("../../../examples/notice_board/pin.inc"),
+    ),
+    (
         "examples/notice_board/rumor.inc",
         include_bytes!("../../../examples/notice_board/rumor.inc"),
     ),
@@ -90,12 +94,15 @@ pub(crate) fn publish_receipt(out: &Path, write_contents: impl FnOnce(&Path) -> 
         .map_err(|e| format!("publish fresh receipt directory {}: {e}", out.display()))
 }
 
-fn scaffold(project: &Path) -> Result<String, String> {
+fn scaffold(project: &Path, with_pin: bool) -> Result<String, String> {
     new_directory(project)?;
     for (relative, contents) in FILES {
         let file = project.join(relative);
         fs::create_dir_all(file.parent().unwrap()).map_err(|e| e.to_string())?;
         rombuild::publish_file(&file, contents, false)?;
+    }
+    if with_pin {
+        rombuild::publish_file(&project.join(notice::pin::FILE), b"EYEWITNESS\nKEEPSAKE\n", false)?;
     }
     Ok(format!("Created Notice Board in {}", project.display()))
 }
@@ -167,7 +174,7 @@ pub(crate) fn run(args: &[String]) -> Result<String, String> {
     }
     let project = flag_path(args, "--project").ok_or("expected --project <directory>")?;
     match args.get(1).map(String::as_str) {
-        Some("scaffold") => scaffold(&project),
+        Some("scaffold") => scaffold(&project, args.iter().any(|arg| arg == "--with-pin")),
         Some("verify") => {
             let out = flag_path(args, "--out").ok_or("expected --out <new receipt directory>")?;
             let core = flag_path(args, "--core").ok_or("expected --core <libretro library>")?;
@@ -194,13 +201,21 @@ pub(crate) fn run(args: &[String]) -> Result<String, String> {
             let mut receipt = format!(
                 "{result}\n{schedule}\nScreen player\n{player}Core SHA256 {core_hash}\nPad A 10-14, Right 25-29, A 40-44, Right 55-59, A 70-74, B 85-89. All other frames released.\nAuthoritative clue bits 0,1,3. Ending filed at frame 80. Folded at frame 100. Foreign posting denied.\n",
             );
+            let labels = notice::pin::load(&project)?;
+            if let Some(labels) = labels.as_ref() {
+                receipt.push_str(&notice::pin::authored(&project, &snapshot.path, &rom, labels)?);
+                receipt.push('\n');
+                for goal in [notice_player::Goal::KeepPin, notice_player::Goal::FoldPin] {
+                    receipt.push_str(&notice_player::play(&snapshot.path, &rom, goal)?);
+                }
+            }
             let live = if stock || fixture {
                 let runtime = crate::repo_flag(args)?;
                 let frame = scratch.path().join("rumor.png");
                 let mut replay_args = vec!["--capture".to_owned(), frame.to_str().ok_or("capture path encoding")?.to_owned()];
                 replay_args.extend_from_slice(args);
                 let (rom, result) = crate::projection::notice_live::check_project(
-                    &runtime, &project, &replay_args, &snapshot.path,
+                    &runtime, &project, &replay_args, &snapshot.path, Some(scratch.path()),
                 )?;
                 let picture = sfc::read_capped(&frame, 1024 * 1024)?;
                 let source = if fixture { "synthetic" } else { "pinned stock" };
@@ -209,6 +224,11 @@ pub(crate) fn run(args: &[String]) -> Result<String, String> {
                     receipt.push_str("Live screen player\n");
                     receipt.push_str(&notice_player::play(&snapshot.path, &rom, goal)?);
                 }
+                if labels.is_some() {
+                    for goal in [notice_player::Goal::KeepPin, notice_player::Goal::FoldPin] {
+                        receipt.push_str(&notice_player::play(&snapshot.path, &rom, goal)?);
+                    }
+                }
                 receipt.push_str(&format!("Live kettle rumor.png SHA256 {}\n", sfc::sha256_hex(&picture)));
                 Some((rom, picture))
             } else { None };
@@ -216,7 +236,18 @@ pub(crate) fn run(args: &[String]) -> Result<String, String> {
             for ((frame, name), (_, path)) in scenes.iter().zip(&paths) {
                 let bytes = sfc::read_capped(path, 1024 * 1024)?;
                 receipt.push_str(&format!("Frame {frame} {name} SHA256 {}\n", sfc::sha256_hex(&bytes)));
-                images.push((name, bytes));
+                images.push((*name, bytes));
+            }
+            if live.is_some() {
+                let mut names = vec!["rumor-busy.png", "rumor-folded.png"];
+                if labels.is_some() {
+                    names.extend(["pin-offer.png", "pin-kept.png", "pin-cancelled.png"]);
+                }
+                for name in names {
+                    let bytes = sfc::read_capped(&scratch.path().join(name), 1024 * 1024)?;
+                    receipt.push_str(&format!("{name} SHA256 {}\n", sfc::sha256_hex(&bytes)));
+                    images.push((name, bytes));
+                }
             }
             publish_receipt(&out, |staged| {
                 fs::write(staged.join("notice.sfc"), &rom).map_err(|e| e.to_string())?;
@@ -238,8 +269,8 @@ pub(crate) fn run(args: &[String]) -> Result<String, String> {
 pub(crate) fn check(repo: &Path, core: &Path) -> Result<String, String> {
     let temp = crate::scratch::Scratch::new("maker-replay")?;
     let project = temp.path().join("fresh village");
-    scaffold(&project)?;
-    if scaffold(&project).is_ok() || notice::image(&project, false)? != notice::image(repo, false)?
+    scaffold(&project, false)?;
+    if scaffold(&project, false).is_ok() || notice::image(&project, false)? != notice::image(repo, false)?
     {
         return Err("starter ownership or reproducibility mismatch".into());
     }

@@ -2,6 +2,9 @@
 use crate::{emu, rombuild, scene_tiles, sfc};
 use std::{collections::BTreeMap, path::Path};
 
+#[path = "notice_pin.rs"]
+pub(crate) mod pin;
+
 const MARKER: &[u8] = b"TOKENS4SNES-NOTICES\0";
 const POSTINGS: [&str; 3] = [
     "POSTING   LOST KETTLE",
@@ -126,7 +129,15 @@ pub(crate) fn image(repo: &Path, bad: bool) -> Result<Vec<u8>, String> {
 }
 
 pub(crate) fn board_image(repo: &Path, defs: &[&str]) -> Result<Vec<u8>, String> {
-    let mut rom = rombuild::diagnostic(repo, "examples/notice_board/notice.s", defs, MARKER)?;
+    let labels = pin::load(repo)?;
+    let mut defines = defs.to_vec();
+    if labels.is_some() {
+        defines.push("NOTICE_PIN=1");
+    }
+    let mut rom = rombuild::diagnostic(repo, "examples/notice_board/notice.s", &defines, MARKER)?;
+    if let Some(labels) = labels {
+        pin::install(&mut rom, &labels)?;
+    }
     let at = rom
         .windows(MARKER.len())
         .position(|b| b == MARKER)

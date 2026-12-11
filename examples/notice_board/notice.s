@@ -115,6 +115,10 @@ unknown: .asciiz "NO SUCH POSTING"
     stz z:OWNER_READ
     jsr rumor_clear
 .endif
+.ifdef NOTICE_PIN
+    jsr pin_cancel
+    sta f:PIN_KEPT
+.endif
     stz z:BOARD
     stz z:SEEN
     stz z:CHOICE
@@ -220,14 +224,27 @@ unknown: .asciiz "NO SUCH POSTING"
 .ifdef NOTICE_GAME
     bit #$0040
     beq :+
+.ifdef NOTICE_PIN
+    jsr pin_cancel
+.endif
     jsr rumor_request
     jmp @paint
 :
 .endif
     bit #$1080
     bne @read
+.ifdef NOTICE_PIN
+    bit #$4000
+    beq :+
+    jsr pin_press
+    jmp @paint
+:
+.endif
     jmp @idle
 @back:
+.ifdef NOTICE_PIN
+    jsr pin_cancel
+.endif
 .ifdef NOTICE_GAME
     jsr rumor_clear
 .endif
@@ -251,6 +268,9 @@ unknown: .asciiz "NO SUCH POSTING"
     dec a
 @set:
     sta z:BOARD
+.ifdef NOTICE_PIN
+    jsr pin_cancel
+.endif
 .ifdef NOTICE_GAME
     jsr rumor_clear
 .endif
@@ -258,6 +278,9 @@ unknown: .asciiz "NO SUCH POSTING"
     jsr rt_cancel
     bra @paint
 @read:
+.ifdef NOTICE_PIN
+    jsr pin_cancel
+.endif
 .ifdef NOTICE_GAME
     jsr rumor_clear
 .endif
@@ -348,7 +371,7 @@ unknown: .asciiz "NO SUCH POSTING"
     .i16
     lda z:MAP_READY
     beq @cold
-    ; Snapshot the old HUD before composing. Rows 19, 21 and 23 are mutable.
+    ; Snapshot the HUD, including the optional pin on row 22.
     ldx #19*64
 @old:
     lda a:DISPLAY,x
@@ -399,12 +422,20 @@ unknown: .asciiz "NO SUCH POSTING"
     ldx #21*64+4
     jsr write_line
 @file:
+.ifdef NOTICE_PIN
+    jsr pin_render
+.endif
     lda z:FILED
     beq @controls
     ldy #returned
     ldx #23*64+4
     jsr write_line
 @controls:
+.ifdef NOTICE_PIN
+    ldy #pin_hint
+    ldx #24*64+4
+    jsr write_line
+.endif
     ldy #pad_text
     ldx #26*64+4
     jsr write_line
@@ -416,6 +447,10 @@ unknown: .asciiz "NO SUCH POSTING"
     jsr stage_row
     lda #21*64
     jsr stage_row
+.ifdef NOTICE_PIN
+    lda #22*64
+    jsr stage_row
+.endif
     lda #23*64
     jsr stage_row
     lda z:UPLOAD_BYTES
@@ -562,6 +597,9 @@ pad_text: .asciiz "LR PICK  A READ  X RUMOR"
 .include "rumor.inc"
 .else
 pad_text: .asciiz "LEFT RIGHT  PICK   B  FOLD"
+.endif
+.ifdef NOTICE_PIN
+.include "pin.inc"
 .endif
 bits: .byte 1,2
 sources:

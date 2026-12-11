@@ -631,7 +631,7 @@ VERBS:
   afterimage-check --core <libretro.so> [--capture <room.png>] [--wav <take.wav>]
   build     --target pulse-deck [--echo] [--out <file.sfc>] [--force] [--dry-run]
   pulse-check --core <libretro.so> [--echo] [--capture <deck.png>] [--wav <performance.wav>]
-  build     --target intermission-club [--out <file.sfc>] [--force]
+  build     --target intermission-club [--model-on|--fixture-model [--long-set]] [--out <file.sfc>] [--force]
   build     --target good-measure [--composition] [--out <file.sfc>] [--force]
   build     --target comet-dispatch [--model-on] [--out <file.sfc>] [--force] [--dry-run]
   build     --target midnight [--language en|ja] [--model-on [--fastrom] [--cutoffs both|probability|gap|neither]] [--out <file.sfc>] [--force] [--dry-run]
@@ -717,6 +717,8 @@ VERBS:
   console-bench --suite turtle --model-on|--fixture-model --core <libretro.so>
   console-bench --suite turtle --core <libretro.so> [--capture <spring.png>] [--return-capture <autumn.png>] [--dive-capture <wide.png>] [--close-capture <near.png>] [--wav <walk.wav>]
   console-bench --suite intermission --core <libretro.so> [--capture <matinee.png>] [--late-capture <cabaret.png>] [--wav <set.wav>]
+  console-bench --suite intermission --model-on|--fixture-model --core <libretro.so> [--long-set] [--capture <matinee.png>] [--late-capture <cabaret.png>] [--auditions <new-dir> [--audition-order <1..6>]]
+            Add --wait-capture <wait.png> with --long-set to capture four completed pieces.
   console-bench --suite measure --composition --core <libretro.so> [--capture <frame.png>] [--wav <answer.wav>] [--space-wav <space.wav>]
   console-bench --suite measure --core <libretro.so> [--capture <studio.png>] [--yard-capture <yard.png>] [--rest-capture <rest.png>] [--wav <session.wav>]
   console-bench --suite comet --core <libretro.so> [--model-on|--fixture-model] [--capture <new.png>]
@@ -737,9 +739,9 @@ VERBS:
   tile-spans --setup <clocks> --cell <clocks> --dirty <sorted cells in one row>
   game-maker lineage --library <sibling examples directory> --out <new plan directory>
   game-maker lineage --source <sibling game directory> --out <new plan file>
-  game-maker scaffold --project <new-directory>
+  game-maker scaffold --project <new-directory> [--with-pin]
   game-maker self-test --core <libretro.so>
-  game-maker play --rom <notice.sfc> --core <libretro.so> [--goal return-kettle | read-lamp | kettle-rumor | lamp-rumor | fold-rumor]
+  game-maker play --rom <notice.sfc> --core <libretro.so> [--goal return-kettle | read-lamp | kettle-rumor | lamp-rumor | fold-rumor | keep-pin | fold-pin]
   game-maker verify --project <directory> --core <libretro.so> --out <new-directory> [--model-on | --fixture-model] [--repo-root <runtime-checkout>]
   notice-check [--model-on|--fixture-model] --core <libretro.so> [--capture <file.png|file.ppm>] [--json]
             Check the village postings, evidence, ending and original room pixels.
@@ -762,7 +764,7 @@ VERBS:
   paired-heads [--json]  Compare serial and paired stock attention on the host.
   attention-replay [--cutoffs both|probability|gap|neither] [--model <path>] [--tokenizer <path>] [--emu] [--json]
             Compare eight heads over resident checkpoint records at 1, 50 and 255.
-  first-token [--model <path>] [--tokenizer <path>] [--tools-only] [--emu] [--json]
+  first-token [--model <path>] [--tokenizer <path>] [--bus-audit] [--tools-only] [--emu] [--json]
             Compare five BOS cache records and either the full classifier or five tool rows.
   projection [--model <path>] [--tokenizer <path>] [--emu] [--timing] [--display] [--banked] [--scaled] [--from-token] [--direct-page ppu|wram] [--caller-state] [--kernel textbook|word|chain] [--phase N] [--position P] [--json]
             Check layer-zero Wq and W2 raw sums at the selected position in both LoROM builds.

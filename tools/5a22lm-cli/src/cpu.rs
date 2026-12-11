@@ -52,6 +52,7 @@ pub struct Cpu {
 /// One data read from ROM, with the opcode that issued it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RomDataRead {
+    pub memsel: bool,
     pub op: u8,
     pub op_bank: u8,
     pub op_addr: u16,
@@ -97,6 +98,10 @@ impl Cpu {
     /// Instruction fetches are not recorded. `clocks` matches `run`.
     pub(crate) fn run_traced(rom: &[u8], opts: &RunOptions) -> Result<Cpu, String> {
         Self::run_inner(rom, opts, true, 0, None)
+    }
+
+    pub(crate) fn first_position_traced(rom: &[u8], opts: &RunOptions) -> Result<Cpu, String> {
+        Self::run_inner(rom, opts, true, 5, None)
     }
 
     pub(crate) fn first_position(rom: &[u8], opts: &RunOptions) -> Result<Cpu, String> {
@@ -305,6 +310,7 @@ impl Cpu {
             Region::Rom(i) => {
                 if self.trace && data {
                     self.rom_reads.push(RomDataRead {
+                        memsel: self.memsel,
                         op: self.trace_op,
                         op_bank: self.trace_op_bank,
                         op_addr: self.trace_op_pc,

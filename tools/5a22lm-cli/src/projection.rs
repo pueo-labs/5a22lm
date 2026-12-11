@@ -2407,6 +2407,9 @@ pub(crate) fn synthetic_terminal(repo: &Path, core: &Path) -> Result<String, Str
     ))
 }
 
+#[path = "weight_bus.rs"]
+mod weight_bus;
+
 pub fn first_token(repo: &Path, args: &[String]) -> Result<String, String> {
     let temp = Scratch::new("first-token")?;
     let model = flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
@@ -2436,7 +2439,9 @@ pub fn first_token(repo: &Path, args: &[String]) -> Result<String, String> {
             &dispatch,
             ForwardMode::First { tools_only },
         )?;
-        let cpu = Cpu::first_position(
+        let audit_bus = args.iter().any(|arg| arg == "--bus-audit");
+        let execute = if audit_bus { Cpu::first_position_traced } else { Cpu::first_position };
+        let cpu = execute(
             &rom,
             &RunOptions {
                 fast: false,
@@ -2445,6 +2450,18 @@ pub fn first_token(repo: &Path, args: &[String]) -> Result<String, String> {
             },
         )?;
         verify_first(&cpu.wram, &logits, &kv, token, &dispatch, tools_only)?;
+        if audit_bus {
+            lines.push(weight_bus::verify(&cpu, fast)?);
+            if fast {
+                let [disabled, low_code] = weight_bus::reset_twins(&rom)?;
+                for (name, bytes) in [("data alias", weight_bus::low_data_twin(&rom)?), ("MEMSEL off", disabled), ("opcode alias", low_code)] {
+                    let twin = Cpu::first_position_traced(&bytes, &RunOptions { fast: false, nmi_at: None, bad_nmi: false })?;
+                    verify_first(&twin.wram, &logits, &kv, token, &dispatch, tools_only)?;
+                    let failure = weight_bus::verify(&twin, true).err().ok_or("parity-preserving twin passed the bus audit")?;
+                    lines.push(format!("Parity-preserving {name} control: {failure}"));
+                }
+            }
+        }
         let mode = if fast { "FastROM" } else { "SlowROM" };
         let result = if tools_only {
             "5 tool logits match".to_string()
@@ -2850,7 +2867,7 @@ mod tests {
                 ForwardMode::First { tools_only },
             )
             .unwrap();
-            let cpu = Cpu::first_position(
+            let cpu = Cpu::first_position_traced(
                 &rom,
                 &RunOptions {
                     fast: false,
@@ -2860,6 +2877,16 @@ mod tests {
             )
             .unwrap();
             verify_first(&cpu.wram, &logits, &kv, token, &dispatch, tools_only).unwrap();
+            weight_bus::verify(&cpu, true).unwrap();
+            if !tools_only {
+                let low = weight_bus::low_data_twin(&rom).unwrap();
+                let [disabled, low_code] = weight_bus::reset_twins(&rom).unwrap();
+                for image in [low, disabled, low_code] {
+                    let twin = Cpu::first_position_traced(&image, &RunOptions { fast: false, nmi_at: None, bad_nmi: false }).unwrap();
+                    verify_first(&twin.wram, &logits, &kv, token, &dispatch, false).unwrap();
+                    assert!(weight_bus::verify(&twin, true).unwrap_err().contains("packed read at"));
+                }
+            }
             let mut addresses = vec![0x18800 + 67, 0x1800 + 9, 0x1c04, 0x1c0a, 0x1c0c];
             if !tools_only {
                 addresses.extend([0x1800 + 1023, 0x1c00]);

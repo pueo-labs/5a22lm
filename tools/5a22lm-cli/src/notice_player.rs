@@ -1,4 +1,4 @@
-//! Off-cartridge controller adapter. Its policy receives three visible text
+//! Off-cartridge controller adapter. Its policy receives visible text
 //! rows. No memory accessor, ROM, project files or expected captions enter it.
 use crate::{emu, scene_tiles};
 use std::{cell::Cell, fmt::Write, path::Path};
@@ -13,6 +13,7 @@ const RIGHT: u16 = 1 << 7;
 const A: u16 = 1 << 8;
 const X: u16 = 1 << 9;
 const B: u16 = 1;
+const Y: u16 = 1 << 1;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Goal {
@@ -21,6 +22,14 @@ pub(super) enum Goal {
     KettleRumor,
     LampRumor,
     Fold,
+    KeepPin,
+    FoldPin,
+}
+
+impl Goal {
+    fn pin(self) -> bool {
+        matches!(self, Self::KeepPin | Self::FoldPin)
+    }
 }
 
 pub(super) fn goal(s: &str) -> Result<Goal, String> {
@@ -30,8 +39,10 @@ pub(super) fn goal(s: &str) -> Result<Goal, String> {
         "kettle-rumor" => Ok(Goal::KettleRumor),
         "lamp-rumor" => Ok(Goal::LampRumor),
         "fold-rumor" => Ok(Goal::Fold),
+        "keep-pin" => Ok(Goal::KeepPin),
+        "fold-pin" => Ok(Goal::FoldPin),
         _ => Err(
-            "expected --goal return-kettle, read-lamp, kettle-rumor, lamp-rumor or fold-rumor"
+            "expected --goal return-kettle, read-lamp, kettle-rumor, lamp-rumor, fold-rumor, keep-pin or fold-pin"
                 .into(),
         ),
     }
@@ -41,6 +52,9 @@ struct Screen {
     posting: usize,
     reply: String,
     ending: String,
+    pin: String,
+    pin_enabled: bool,
+    live: bool,
 }
 
 // Decode each 8x8 tile directly from the rendered ink. Unknown glyphs are
@@ -74,7 +88,7 @@ fn read_row(frame: &emu::RgbImage, row: usize) -> Result<String, String> {
     Ok(text.trim_end().to_owned())
 }
 
-fn observe(frame: &emu::EmuFrame) -> Result<Screen, String> {
+fn observe(frame: &emu::EmuFrame, with_pin: bool) -> Result<Screen, String> {
     let image = emu::crop_black(frame);
     if (image.width, image.height) != (256, 224) || image.rgb.len() != 256 * 224 {
         return Err("expected a visible 256x224 Notice Board".into());
@@ -88,6 +102,13 @@ fn observe(frame: &emu::EmuFrame) -> Result<Screen, String> {
         posting,
         reply: read_row(&image, 21)?,
         ending: read_row(&image, 23)?,
+        pin: if with_pin {
+            read_row(&image, 22)?
+        } else {
+            String::new()
+        },
+        pin_enabled: with_pin && read_row(&image, 24)? == "Y OFFER OR KEEP   B FOLD",
+        live: with_pin && read_row(&image, 26)?.contains("X RUMOR"),
     })
 }
 
@@ -105,11 +126,21 @@ struct Player {
     facts: [Option<String>; 3],
     rumor: Rumor,
     pending_read: Option<(usize, String)>,
+    pin_requested: bool,
+    pin_seen: Option<String>,
     complete: bool,
 }
 
 impl Player {
     fn step(&mut self, screen: Screen) -> Result<u16, String> {
+        if self.goal.pin() {
+            if !screen.pin_enabled {
+                return Err("pin controls absent on this cartridge".into());
+            }
+            if self.pin_requested {
+                return self.follow_pin(&screen);
+            }
+        }
         if self.rumor != Rumor::Idle {
             return self.follow_rumor(&screen);
         }
@@ -134,7 +165,12 @@ impl Player {
             self.complete = true;
             return Ok(0);
         }
-        let live = matches!(self.goal, Goal::KettleRumor | Goal::LampRumor | Goal::Fold);
+        if self.goal.pin() && !screen.live && self.facts[0].is_some() {
+            self.pin_requested = true;
+            return Ok(Y);
+        }
+        let live = matches!(self.goal, Goal::KettleRumor | Goal::LampRumor | Goal::Fold)
+            || self.goal.pin() && screen.live;
         let clue = usize::from(self.goal == Goal::LampRumor);
         let target = match self.goal {
             Goal::Lamp => 1,
@@ -142,7 +178,8 @@ impl Player {
                 .iter()
                 .position(Option::is_none)
                 .unwrap_or(2),
-            Goal::KettleRumor | Goal::LampRumor | Goal::Fold => {
+            Goal::KeepPin | Goal::FoldPin if !screen.live => 0,
+            Goal::KettleRumor | Goal::LampRumor | Goal::Fold | Goal::KeepPin | Goal::FoldPin => {
                 if self.facts[2].is_none() {
                     2
                 } else {
@@ -162,6 +199,30 @@ impl Player {
         } else {
             Ok(LEFT)
         }
+    }
+    fn follow_pin(&mut self, screen: &Screen) -> Result<u16, String> {
+        if screen.posting != 0 || !screen.ending.is_empty() {
+            return Err("pin changed the selected posting or ending".into());
+        }
+        if let Some(name) = &self.pin_seen {
+            let wanted = if self.goal == Goal::KeepPin {
+                format!("PINNED  {name}")
+            } else {
+                String::new()
+            };
+            if screen.pin != wanted {
+                return Err(format!("pin result {:?}, expected {wanted:?}", screen.pin));
+            }
+            self.complete = true;
+            return Ok(0);
+        }
+        let label = screen
+            .pin
+            .strip_prefix("OFFER   ")
+            .filter(|s| !s.is_empty())
+            .ok_or("no pin name appeared on the board")?;
+        self.pin_seen = Some(label.to_owned());
+        Ok(if self.goal == Goal::KeepPin { Y } else { B })
     }
     fn follow_rumor(&mut self, screen: &Screen) -> Result<u16, String> {
         let lamp = self.goal == Goal::LampRumor;
@@ -190,8 +251,13 @@ impl Player {
                     ["I" | "WE", "SAW" | "HAD", "THE", subject, "BY", "MIRA"] if *subject == noun
                 ) =>
             {
-                self.complete = true;
-                Ok(0)
+                if self.goal.pin() {
+                    self.pin_requested = true;
+                    Ok(Y)
+                } else {
+                    self.complete = true;
+                    Ok(0)
+                }
             }
             _ => Err(format!(
                 "unexpected public rumor response {:?}",
@@ -207,11 +273,13 @@ pub(super) fn play(core: &Path, rom: &[u8], goal: Goal) -> Result<String, String
         facts: [None, None, None],
         rumor: Rumor::Idle,
         pending_read: None,
+        pin_requested: false,
+        pin_seen: None,
         complete: false,
     };
     let mut report = String::new();
     let pulse = Cell::new((0u32, 0u16));
-    let limit = if matches!(goal, Goal::KettleRumor | Goal::LampRumor) {
+    let limit = if matches!(goal, Goal::KettleRumor | Goal::LampRumor) || goal.pin() {
         24000
     } else {
         160
@@ -230,10 +298,11 @@ pub(super) fn play(core: &Path, rom: &[u8], goal: Goal) -> Result<String, String
             }
         },
         &mut |field, frame| {
-            let screen = observe(frame)?;
+            let screen = observe(frame, goal.pin())?;
             let source = screen.posting + 1;
             let passage = screen.reply.clone();
             let ending = screen.ending.clone();
+            let pin = screen.pin.clone();
             let action = player.step(screen)?;
             let button = match action {
                 LEFT => "Left",
@@ -241,10 +310,15 @@ pub(super) fn play(core: &Path, rom: &[u8], goal: Goal) -> Result<String, String
                 A => "A",
                 B => "B",
                 X => "X",
+                Y => "Y",
                 _ => "released",
             };
-            let waiting = player.rumor == Rumor::Listening && !player.complete;
+            let waiting =
+                player.rumor == Rumor::Listening && !player.complete && !player.pin_requested;
             if !waiting || !logged_wait {
+                if !pin.is_empty() {
+                    writeln!(report, "visible pin {pin:?}").unwrap();
+                }
                 writeln!(report, "field {field} posting {source} passage {passage:?} ending {ending:?} pad {button}").unwrap();
             }
             logged_wait = waiting;

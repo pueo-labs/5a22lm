@@ -62,7 +62,7 @@ pub(crate) fn build(repo: &Path, args: &[String]) -> Result<Vec<u8>, String> {
 }
 
 pub(crate) fn check(repo: &Path, args: &[String], core: &Path) -> Result<String, String> {
-    Ok(check_project(repo, repo, args, core)?.1)
+    Ok(check_project(repo, repo, args, core, None)?.1)
 }
 
 pub(crate) fn check_project(
@@ -70,7 +70,9 @@ pub(crate) fn check_project(
     project: &Path,
     args: &[String],
     core: &Path,
+    stages: Option<&Path>,
 ) -> Result<(Vec<u8>, String), String> {
+    let labels = crate::notice::pin::load(project)?;
     let fixture = args.iter().any(|arg| arg == "--fixture-model");
     let caption_source = crate::notice::caption_source(project)?;
     let captions = crate::notice::captions(&caption_source)?;
@@ -130,6 +132,9 @@ pub(crate) fn check_project(
         check_line(&unavailable, "READ MIRA AND A CLUE FIRST")?;
         let waiting = emu::drive_pad(core, &rom, None, 110, buttons)?;
         check_line(&waiting, "LISTENING   B TO FOLD")?;
+        if pair == 0 {
+            publish_stage(&waiting, stages, "rumor-busy.png")?;
+        }
         let expected = scene_words::expected(dir.path(), prompt, &words.allowed)?;
         let run = emu::drive_pad(core, &rom, Some((0x3520, 2)), 24000, buttons)?;
         let ram = run.wram_prefix(131072)?;
@@ -192,6 +197,14 @@ pub(crate) fn check_project(
             }
             late = first.frames + 8;
         }
+        if let Some(labels) = labels.as_ref() {
+            let answer = crate::notice::pin::Proposal {
+                complete: run.frames,
+                pair,
+                id: 1 + usize::from(expected.ids[1] == words.allowed[3]),
+            };
+            receipts.push(crate::notice::pin::live(core, &rom, labels, answer, buttons, stages)?);
+        }
         receipts.push(format!(
             "{} {:?}, logits {:?}, IDs {:?}, {line}, frame {}",
             context[pair],
@@ -213,6 +226,9 @@ pub(crate) fn check_project(
         };
         let stopped = emu::drive_pad(core, &rom, None, cancel + 16, buttons)?;
         check_line(&stopped, "RUMOR FOLDED")?;
+        if cancel == 120 {
+            publish_stage(&stopped, stages, "rumor-folded.png")?;
+        }
         let ram = stopped.wram_prefix(0x3530)?;
         if ram[0x1100..0x1104] != [0; 4]
             || ram[0x352a..0x352e] != [0; 4]
@@ -236,6 +252,14 @@ pub(crate) fn check_project(
         receipts.join(" | ")
     );
     Ok((rom, receipt))
+}
+
+fn publish_stage(run: &emu::EmuRun, stages: Option<&Path>, name: &str) -> Result<(), String> {
+    if let Some(dir) = stages {
+        let frame = emu::crop_black(run.frame.as_ref().ok_or("missing replay frame")?);
+        scene_tiles::publish_capture(&frame, &dir.join(name))?;
+    }
+    Ok(())
 }
 
 fn check_line(run: &emu::EmuRun, line: &str) -> Result<(), String> {
