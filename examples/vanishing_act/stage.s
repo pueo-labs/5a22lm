@@ -4,6 +4,7 @@
 .include "hw.inc"
 .segment "CODE"
 LAST_PAD = $30
+PAINT_EDGE = $32
 ACT = $40
 WING = $42
 GAZE = $44
@@ -46,6 +47,7 @@ MAP = $0800
     phk
     plb
     stz a:LAST_PAD
+    stz a:PAINT_EDGE
     stz a:$0010
     stz a:ACTIVE_PEAK
     jsr fresh
@@ -105,8 +107,16 @@ MAP = $0800
     sta a:$0010
     sta NMITIMEN
 @frame:
+    rep #$20
+    .a16
+    lda a:PAINT_EDGE
+    beq @poll
+    stz a:PAINT_EDGE
+    bra @dispatch
+@poll:
     jsr pad_edge
     .a16
+@dispatch:
     bit #$2000
     beq @playing
     jsr fresh
@@ -386,12 +396,12 @@ MAP = $0800
     .a8
     lda a:$0010
     beq @setup
-@visible:
-    lda a:$4212
-    bmi @visible
-@blank:
-    lda a:$4212
-    bpl @blank
+    ; The fresh VBlank used by this DMA is also an input field.
+    jsr pad_edge
+    .a16
+    sta a:PAINT_EDGE
+    sep #$20
+    .a8
 @setup:
     ldx #0
     jsr sample_hv

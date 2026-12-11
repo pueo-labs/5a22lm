@@ -441,6 +441,32 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
     if idle.wram_prefix(0x64)?[0x60..0x64] != [0; 4] {
         return Err("selecting the current wing scheduled DMA".into());
     }
+    // Adjacent edges can arrive in the VBlank used for a scene upload.
+    // Stop each trace at its input boundary, then let the display settle.
+    let rush = |f| match f {
+        12 | 20 | 22 => 1 << 8, // silk
+        13..=16 | 18 | 23 | 25 => 1, // swap, including a four-field hold
+        17 | 24 => 1 << 2, // encore
+        _ => 0,
+    };
+    for (end, omit, act, msg, misses, caption) in [
+        (16, 0, 0, 2, 1, "CAUGHT   BOW AND TRY AGAIN"),
+        (16, 12, 0, 4, 0, "GIVE THE VOLUNTEER A CUE"),
+        (18, 0, 0, 4, 0, "GIVE THE VOLUNTEER A CUE"),
+        (23, 0, 1, 3, 0, "THE HAND WAS QUICKER"),
+        (24, 0, 0, 0, 0, "SWAP WHERE NOBODY IS LOOKING"),
+        (25, 0, 0, 4, 0, "GIVE THE VOLUNTEER A CUE"),
+    ] {
+        let run = emu::drive_pad(&core, &rom, None, end + 6, |f| {
+            if f <= end && f != omit { rush(f) } else { 0 }
+        })?;
+        let wram = run.wram_prefix(0x4d)?;
+        if (wram[0x40], wram[0x4a], wram[0x4c]) != (act, msg, misses) {
+            return Err(format!("adjacent stage inputs through {end} omitting {omit}: expected {act}/{msg}/{misses}, got {}/{}/{}", wram[0x40], wram[0x4a], wram[0x4c]));
+        }
+        let picture = emu::crop_black(run.frame.as_ref().ok_or("missing adjacent-input frame")?);
+        scene_tiles::verify_caption(&picture, 20, caption)?;
+    }
     // Keep the audience's best performance across an encore and a cold boot.
     let mut save = vec![0xff; 8192];
     emu::drive_battery(&core, &rom, 162, play, &mut save)?;

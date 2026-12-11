@@ -309,7 +309,7 @@ Run `notice-check --core <library>`. The route checks every room pixel, the key 
 
 For a proposed row schedule, use `tile-spans --setup 48 --cell 16 --dirty 1,2,6,7,8,20,21,30`. With those illustrative clock costs, the optimal spans are 1 through 8, 20 through 21 and 30 alone. They cost 320 units versus 512 for isolated cells and 560 for the full row. The offline tool only combines cells in one legal row. The native game uses the simpler one-span-per-changed-row rule measured above.
 
-The Vanishing Act also keeps the stage map resident. Replaying the same wing uploads zero bytes, moving the hand uploads ten, and changing the message alone uploads 64. In the three-act emulator replay the gaze and message together used 1344 bytes. The largest act transition used 1728 bytes, down from the previous full 2048-byte map. All eight sampled transfers started on NTSC scanline 225 and the largest finished on scanline 236 on both Mesen-S and Snes9x. The stage suite also checks the volunteer, sound and interrupted saves.
+The Vanishing Act also keeps the stage map resident. Replaying the same wing uploads zero bytes, moving the hand uploads ten, and changing the message alone uploads 64. In the three-act emulator replay the gaze and message together used 1344 bytes. The largest act transition used 1728 bytes, down from the previous full 2048-byte map. The stage now reads the controller during the VBlank reserved for each live upload and dispatches its fresh edges immediately afterwards. All eight sampled transfers started on NTSC scanline 228, after auto-read. The largest finished on line 239 on both Mesen-S and Snes9x. A regression alternates silk, swap and encore on adjacent fields. It checks a caught swap held for four fields, the omitted-cue control, a fresh reveal, an immediate encore and the visible response to a swap on the next field. The earlier cartridge missed that last input. The stage suite also checks the volunteer, sound and interrupted saves.
 
 ### Picture Letters, Vanishing Act and Museum battery profiles
 
@@ -344,7 +344,7 @@ The first README gallery shows frame 48 of each authored route on Mesen-S (core 
 | Japanese watch | `12ebe64b3c10c0f2d6b643469306ce704767ebf77739cae5f1685ed84761caa8` |
 | Village notices | `cecbaa730f00da08d15baeab0be9e085ff4c6c743ec0a40ab81a5d5f49a0fe50` |
 | Sailboat at dusk | `836134264ac625ae0a3911d012053362ca0b544f050ba2a5d8e9955155d55cd5` |
-| Curtain call | `9055d56fe35e313465b52a7a27b3d32303c81ff80e958f44d8f53ea66ff7aaf0` |
+| Curtain call | `19d09a23cf5795edbe9deb47035e0091b65c31cef2ee46c09eb412a0c534163d` |
 
 ```sh
 cli=tools/5a22lm-cli/target/release/5a22lm-cli
