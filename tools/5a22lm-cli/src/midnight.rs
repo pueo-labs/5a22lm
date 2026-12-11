@@ -297,7 +297,7 @@ pub(crate) fn scene_bank(
     scene_image(repo, tokenizer, language, &[])
 }
 
-fn scene_image(
+pub(crate) fn scene_image(
     repo: &Path,
     tokenizer: Option<&crate::ref_model::Tokenizer>,
     language: Language,
@@ -716,7 +716,7 @@ pub(crate) fn listen_buttons(frame: u32) -> u16 {
 
 // Replay the same edges on both cartridges. A simultaneous direction and
 // confirm selects the row. Only the later, separate A edge may file it.
-fn filing_buttons<const PULSES: bool, const RAW: bool, const TAPE: bool>(frame: u32) -> u16 {
+pub(crate) fn filing_buttons<const PULSES: bool, const RAW: bool, const TAPE: bool>(frame: u32) -> u16 {
     match frame {
         3..=7 if TAPE => 1 << 1,
         20..=24 if PULSES => 1 << 5,

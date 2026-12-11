@@ -621,6 +621,8 @@ VERBS:
             Dry-run a compact bank map and compare every payload with canonical-v1.
   pad-live  Verify auto-joypad transitions on the rendered screen with local emulators.
   tokenize --text <prompt> [--tokenizer <path>] [--no-bos] [--eos] [--emu] [--json]
+  sequence --cache-traffic [--cutoffs both|probability|gap|neither] [--json]
+            Compare packed cache reads and full layer outputs at positions 1, 50 and 255.
   sequence [--dry] [--mapping slow|fast] [--scene-prefix cold|dma] [--prompt <text> | --live-pad | --cancel-pad] [--count 2..256] [--model <path>] [--tokenizer <path>] [--emu] [--json]
             Generate greedy tokens and compare the resident cache. --live-pad verifies two
             real controller sequences with the on-cartridge tokenizer (6 to 256 positions).
@@ -633,8 +635,8 @@ VERBS:
   voice-study     --pcm <mono.s16le> --rate <8000|12000|16000> [--core <libretro.so> [--capture <new.wav>]]
                   Measure a speech clip in native filter-zero BRR blocks.
   picture-study   Compare held-out original prints against retrieval and paper controls.
-  console-bench --suite dialogue|inference|picture|stage|stage-policies|mac-nmi|voice|actions|controller|saves|audio [--core <libretro.so>] [--json]
-  student-refine [--per-channel | --fact-contrast] [--keep-trial] --out <candidate.bin> [--model <parent> --model-sha256 <hash>]
+  console-bench --suite dialogue|inference|picture|stage|stage-policies|mac-nmi|radio-stack|voice|actions|controller|saves|audio [--core <libretro.so>] [--json]
+  student-refine [--per-channel | --fact-contrast] [--pause-after <1..23> | --keep-trial] [--resume <state>] --out <candidate.bin> [--model <parent> --model-sha256 <hash>]
   student-warmup --input <shard> --revision <dataset-commit> --sha256 <shard-hash> --out <path> [--json]
       Prepare complete TinyStories training records for a 64-token stock student.
   radio-study [--prompt <text>] [--tokens 1..32] [--model <path>] [--tokenizer <path>] [--json]

@@ -113,6 +113,13 @@
 .else
     rep #$20
     .a16
+    ; Classifier lifetimes start after the final residual has been copied.
+    ; The Q9 logits reuse the two now-dead SwiGLU inputs.
+CLASS_RAW = $1100
+CLASS_LOGITS = FF_H1
+CLASS_WINNER = $1c00
+    .assert CLASS_RAW+512*3 <= CLASS_LOGITS && CLASS_LOGITS+512*2 <= CLASS_WINNER, error, "classifier rows or logits overlap"
+    .assert CLASS_WINNER+16 <= FF_END, error, "classifier state overlaps layer residual"
 .ifdef SKIP_PROMPT_LOGITS
     ; A teacher-forced prefix already supplies the next ID. Future layers
     ; read only its KV, so omit final normalization and the classifier.
@@ -121,7 +128,7 @@
     cmp a:SEQ_PREFIX_LEN
     bcs @classify
     lda #$ffff
-    sta a:$1c00
+    sta a:CLASS_WINNER
     sta a:$1c04
     sta a:$1c0a
     sta a:$1c0c
@@ -136,30 +143,30 @@
     .a8
     jsr rms64
 .ifdef TOOL_ONLY
-    projection agent_weights, N_INPUT, 64, $1100, TOOL_BANK, 5
-    scale_rows $1100, $1800, agent_scales, TOOL_BANK, N_M, N_E, 9, 5, 1
+    projection agent_weights, N_INPUT, 64, CLASS_RAW, TOOL_BANK, 5
+    scale_rows CLASS_RAW, CLASS_LOGITS, agent_scales, TOOL_BANK, N_M, N_E, 9, 5, 1
     rep #$20
     .a16
 .else
-    projection EW_ADDR, N_INPUT, 64, $1100, EW_BANK, 512
-    scale_rows $1100, $1800, ES_ADDR, ES_BANK, N_M, N_E, 9, 512, 1
+    projection EW_ADDR, N_INPUT, 64, CLASS_RAW, EW_BANK, 512
+    scale_rows CLASS_RAW, CLASS_LOGITS, ES_ADDR, ES_BANK, N_M, N_E, 9, 512, 1
     rep #$20
     .a16
 .ifdef DRY_OUTPUT
     jsr dry_logits
     lda f:$7e3400
 .else
-    lda a:$1800
+    lda a:CLASS_LOGITS
 .endif
     eor #$8000
     sta a:$1c02
-    stz a:$1c00
+    stz a:CLASS_WINNER
     ldx #2
 @argmax:
 .ifdef DRY_OUTPUT
     lda f:$7e3400,x
 .else
-    lda a:$1800,x
+    lda a:CLASS_LOGITS,x
 .endif
     eor #$8000
     cmp a:$1c02
@@ -168,7 +175,7 @@
     sta a:$1c02
     txa
     lsr a
-    sta a:$1c00
+    sta a:CLASS_WINNER
 @next:
     inx
     inx
@@ -187,7 +194,7 @@
 @tool:
     lda tool_rows,x
     tay
-    lda a:$1800,y
+    lda a:CLASS_LOGITS,y
     eor #$8000
     cmp a:$1c06
     bcc @runner
@@ -256,7 +263,7 @@ terminal_record_decision:
     lda a:SEQ_POS
     asl a
     tax
-    lda a:$1c00
+    lda a:CLASS_WINNER
 .if ::SEQ_COUNT > 16
     sta f:$7e3000,x
 .else

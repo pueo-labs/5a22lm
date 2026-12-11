@@ -5,6 +5,9 @@
 //! stand-in from issue #17 for kernel rows only. It is not a console.
 
 use crate::mac::Latch;
+#[path = "cache_traffic.rs"]
+mod cache_traffic;
+pub(crate) use cache_traffic::{CacheReplay, CacheTraffic};
 
 const FLAG_C: u8 = 0x01;
 const FLAG_Z: u8 = 0x02;
@@ -32,6 +35,7 @@ pub struct Cpu {
     e: bool,
     latch: Latch,
     pub clocks: u64,
+    pub(crate) cache_traffic: Option<CacheTraffic>,
     memsel: bool,
     pub steps: u64,
     trace: bool,
@@ -86,24 +90,29 @@ pub struct RunOptions {
 
 impl Cpu {
     pub fn run(rom: &[u8], opts: &RunOptions) -> Result<Cpu, String> {
-        Self::run_inner(rom, opts, false, 0)
+        Self::run_inner(rom, opts, false, 0, None)
     }
 
     /// Same run as `run`, and it also records ROM data reads and `$420D` writes.
     /// Instruction fetches are not recorded. `clocks` matches `run`.
     pub(crate) fn run_traced(rom: &[u8], opts: &RunOptions) -> Result<Cpu, String> {
-        Self::run_inner(rom, opts, true, 0)
+        Self::run_inner(rom, opts, true, 0, None)
     }
 
     pub(crate) fn first_position(rom: &[u8], opts: &RunOptions) -> Result<Cpu, String> {
-        Self::run_inner(rom, opts, false, 5)
+        Self::run_inner(rom, opts, false, 5, None)
     }
 
     pub(crate) fn sequence(rom: &[u8], opts: &RunOptions, positions: u16) -> Result<Cpu, String> {
-        Self::run_inner(rom, opts, false, positions.checked_mul(6).ok_or("sequence too long")?)
+        Self::run_inner(rom, opts, false, positions.checked_mul(6).ok_or("sequence too long")?, None)
     }
 
-    fn run_inner(rom: &[u8], opts: &RunOptions, trace: bool, stages: u16) -> Result<Cpu, String> {
+    pub(crate) fn cache_replay(rom: &[u8], seed: &CacheReplay<'_>) -> Result<Cpu, String> {
+        let stages = if seed.position == 0 { 12 } else { 6 };
+        Self::run_inner(rom, &RunOptions { fast: false, nmi_at: None, bad_nmi: false }, false, stages, Some(seed))
+    }
+
+    fn run_inner(rom: &[u8], opts: &RunOptions, trace: bool, stages: u16, seed: Option<&CacheReplay<'_>>) -> Result<Cpu, String> {
         if !matches!(rom.len(), 32768 | 524288) {
             return Err(format!("bench ROM is {} bytes, expected 32768 or 524288", rom.len()));
         }
@@ -125,6 +134,7 @@ impl Cpu {
             memsel: false,
             steps: 0,
             trace,
+            cache_traffic: seed.map(|_| CacheTraffic::default()),
             trace_op: 0,
             trace_op_bank: 0,
             trace_op_pc: 0,
@@ -139,6 +149,8 @@ impl Cpu {
         }
         let reset = u16::from_le_bytes([cpu.rom[0x7FFC], cpu.rom[0x7FFD]]);
         cpu.pc = reset;
+        let mut pending_seed = seed;
+        let has_history = u16::from(seed.is_some_and(|s| s.position != 0));
         let mut stage = 0;
         let mut stage_start = 0;
         let mut heads_done = 0u16;
@@ -146,10 +158,20 @@ impl Cpu {
         loop {
             cpu.step()?;
             cpu.steps += 1;
+            // FastROM reset has initialized the stack, flags, stage and prefix.
+            // Restore only earlier records and the logical sequence cursor at
+            // its first far transfer, before the first layer fetches its token.
+            if cpu.pbr == 0x80 && let Some(seed) = pending_seed.take() {
+                if !cpu.memsel || cpu.pc < 0x8000 {
+                    return Err("cache replay missed the FastROM entry".into());
+                }
+                seed.restore(&mut cpu.wram)?;
+                if let Some(traffic) = cpu.cache_traffic.as_mut() { traffic.entry_clocks = cpu.clocks; }
+            }
             if stages > 5 {
                 let heads = u16::from_le_bytes([cpu.wram[0x1f4a], cpu.wram[0x1f4b]]);
                 if heads != heads_done {
-                    let position = stage / 6;
+                    let position = stage / 6 + has_history;
                     let layer = stage % 6;
                     if position == 0 || layer >= 5 || heads != heads_done + 1
                         || heads > ((position-1)*5 + layer + 1)*8 {
@@ -166,12 +188,13 @@ impl Cpu {
                 }
                 stage = completed;
                 stage_start = cpu.steps;
+                if let Some(traffic) = cpu.cache_traffic.as_mut() { traffic.stage_ends.push(cpu.clocks); }
             }
             if cpu.wram[0x0010] == 1 {
                 if stages != 0 && stage != stages {
                     return Err("first-position ROM stopped before its last layer".into());
                 }
-                if stages > 5 && heads_done != (stages / 6 - 1)*40 {
+                if stages > 5 && heads_done != (stages / 6 + has_history - 1)*40 {
                     return Err("incomplete attention-head sequence".into());
                 }
                 break;
@@ -184,6 +207,7 @@ impl Cpu {
                 nmi_fired = true;
             }
         }
+        if pending_seed.is_some() { return Err("cache replay never entered FastROM".into()); }
         Ok(cpu)
     }
 
@@ -269,7 +293,15 @@ impl Cpu {
     fn read_bus(&mut self, bank: u8, addr: u16, data: bool) -> Result<u8, String> {
         self.charge(bank, addr);
         match self.region(bank, addr)? {
-            Region::Wram(i) => Ok(self.wram[i]),
+            Region::Wram(i) => {
+                let value = self.wram[i];
+                if let Some(traffic) = self.cache_traffic.as_mut()
+                    && data && matches!(i, 0x4000..0xc800 | 0x10000..0x1cc00)
+                {
+                    traffic.record(bank, addr, value);
+                }
+                Ok(value)
+            }
             Region::Rom(i) => {
                 if self.trace && data {
                     self.rom_reads.push(RomDataRead {

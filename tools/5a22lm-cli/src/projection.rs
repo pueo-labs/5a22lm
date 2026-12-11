@@ -497,15 +497,17 @@ fn assemble(
     if matches!(startup, Startup::Keyboard(_) | Startup::PadPhrases | Startup::Night(..)) {
         args.extend(["-D", "KEYBOARD_MODEL"]);
     }
-    if let Startup::Night(_, flags) = startup {
+    if let Startup::Night(_, flags) | Startup::CacheReplay(flags) = startup {
         for &flag in flags { args.extend(["-D", flag]); }
+    }
+    if matches!(startup, Startup::Night(..)) {
         if layer == Some(0) { args.extend(["-D", "NIGHT_ENTRY"]); }
         if layer == Some(4) { args.extend(["-D", "NIGHT_OUTPUT"]); }
     }
     if matches!(startup, Startup::Keyboard(_) | Startup::PadPhrases) && layer == Some(0) {
         args.extend(["-D", "TERMINAL_INPUT"]);
     }
-    if !matches!(startup, Startup::Cold | Startup::Dry) && layer == Some(4) {
+    if !matches!(startup, Startup::Cold | Startup::CacheReplay(_) | Startup::Dry) && layer == Some(4) {
         args.extend(["-D", "SKIP_PROMPT_LOGITS"]);
     }
     if matches!(startup, Startup::Keyboard(_)) && layer == Some(4) {
@@ -709,6 +711,7 @@ const FIRST_CODE_BANKS: [usize; 5] = [0, 10, 11, 12, 13];
 #[derive(Clone, Copy)]
 enum Startup {
     Cold,
+    CacheReplay(&'static [&'static str]),
     Keyboard(bool),
     Dry,
     Phrases,
@@ -727,6 +730,7 @@ struct RadioScript<'a> {
 }
 
 enum ForwardMode<'a> {
+    CacheReplay { positions: u16, prompt: &'a [usize], flags: &'static [&'static str] },
     First { tools_only: bool },
     ActionDesk { tokenizer: &'a crate::ref_model::Tokenizer, actions: &'a [Vec<usize>;5] },
     Phrases { positions: u16, prompt: &'a [usize], actions: &'a [Vec<usize>; 5] },
@@ -768,7 +772,7 @@ fn forward_image(
         ForwardMode::Keyboard { positions, .. } => (false, positions, &[][..]),
         ForwardMode::First { tools_only } => (tools_only, 1, &[][..]),
         ForwardMode::ActionDesk { .. } => (false, 16, &[][..]),
-        ForwardMode::Sequence { positions, prompt, .. } | ForwardMode::Phrases { positions, prompt, .. } | ForwardMode::SceneCold { positions, prompt } | ForwardMode::Resident { positions, prompt, .. } => {
+        ForwardMode::CacheReplay { positions, prompt, .. } | ForwardMode::Sequence { positions, prompt, .. } | ForwardMode::Phrases { positions, prompt, .. } | ForwardMode::SceneCold { positions, prompt } | ForwardMode::Resident { positions, prompt, .. } => {
             if !(2..=256).contains(&positions)
                 || prompt.len() > 16
                 || prompt.len() > usize::from(positions)
@@ -822,6 +826,7 @@ fn forward_image(
                 Startup::Resident(prompt.len())
             }
         }
+        ForwardMode::CacheReplay { flags, .. } => Startup::CacheReplay(flags),
         ForwardMode::SceneCold { .. } => Startup::SceneCold,
         ForwardMode::Phrases { .. } => Startup::Phrases,
         ForwardMode::ActionDesk { .. } => Startup::PadPhrases,
@@ -1202,6 +1207,10 @@ fn verify_action_round(tables: &Path, prompt: &[usize], actions: &[Vec<usize>;5]
 
 pub(crate) const NIGHT_PROMPT: &str = "Lily heard a";
 pub(crate) const NIGHT_TOKENS: usize = 8;
+
+#[path = "radio_stack.rs"]
+mod radio_stack_probe;
+pub(crate) use radio_stack_probe::radio_stack;
 
 pub(crate) fn night_image(repo: &Path, args: &[String]) -> Result<Vec<u8>, String> {
     let model = flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
@@ -1738,7 +1747,13 @@ pub(crate) fn build_terminal(repo: &Path, args: &[String]) -> Result<String, Str
     ))
 }
 
+#[path = "packed_attention.rs"]
+mod packed_attention;
+
 pub fn sequence(repo: &Path, args: &[String]) -> Result<String, String> {
+    if args.iter().any(|s| s == "--cache-traffic") {
+        return packed_attention::run(repo, args);
+    }
     if args.iter().any(|s| s == "--cancel-pad") {
         return sequence_case(repo, args, Some(("AQ", cancel_buttons, 250)));
     }
@@ -2782,6 +2797,15 @@ mod tests {
         )
         .unwrap();
         verify_sequence(&cpu.wram, &[token, next], &cache, &next_logits, 0, 0).unwrap();
+        // Resume only the second synthetic position. CI can check the
+        // packed bus observation without a checkpoint file or emulator.
+        let resumed = Cpu::cache_replay(&rom, &crate::cpu::CacheReplay {
+            position: 1, token: 7, crc: 0xffff, prior: &cache[..340],
+        }).unwrap();
+        verify_sequence(&resumed.wram, &[token, next], &cache, &next_logits, 0, 1).unwrap();
+        verify_layer_trace(&resumed.wram, &residuals, &[token, next], 2, 1).unwrap();
+        assert_eq!(resumed.cache_traffic.unwrap().finish(), packed_attention::expected_traffic(&cache).unwrap());
+
         let choices = [&logits, &next_logits]
             .map(|scores| crate::tools::rank_dispatch(scores, &dispatch).unwrap());
         verify_tool_trace(&cpu.wram, &choices, 0, 0).unwrap();

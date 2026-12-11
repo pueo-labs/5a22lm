@@ -44,6 +44,16 @@ NIGHT_FONT_BYTES = 480
 .include "station_audio.inc"
 .endif
 .include "night_log.inc"
+.assert SHADOW >= $0200 && SHADOW+2048 <= PAGE, error, "watch map crosses stack or page state"
+.assert ARCHIVE+2 <= LOG_SLOT && LOG_ENTRIES+2 <= $2000, error, "watch log crosses scene state or mirror"
+.ifdef LIVE_NIGHT
+.assert RADIO_DP >= $0200 && RADIO_DP+RT_GENERATED+2 <= SHADOW, error, "radio control block overlaps stack or map"
+.assert VOICE_ROW+58 <= CUE_EPOCH && CUE_EPOCH+2 <= ARCHIVE_MODE, error, "radio DMA source crosses control fields"
+.assert ARCHIVE_MODE+2 <= VISIBLE_PIECE && VISIBLE_PIECE+2 <= AIR_COUNT, error, "radio progress fields overlap"
+.assert AIR_COUNT+2 <= AIR_IDS && AIR_IDS+16 <= RADIO_ID, error, "radio token record crosses count or ID"
+.assert RADIO_ID+2 <= RADIO_EPOCH && RADIO_EPOCH+2 <= PULSE_SEED, error, "radio backend fields overlap"
+.assert PULSE_SEED+2 <= PULSE_STATE && PULSE_STATE+2 <= $7e4000, error, "radio seed crosses stock KV cache"
+.endif
 .proc reset
     sei
     clc
@@ -56,6 +66,20 @@ NIGHT_FONT_BYTES = 480
     tcd
     ldx #$01ff
     txs
+.ifdef STACK_FILL
+    ; Diagnostic cold boot only, before the first push. Both fill values
+    ; take the same cycles. Restore the ordinary reset register values.
+    lda #STACK_FILL
+    ldx #$01fe
+@stack_fill:
+    sta f:$7e0000,x
+    dex
+    dex
+    cpx #$00fe
+    bne @stack_fill
+    lda #0
+    ldx #$01ff
+.endif
     phk
     plb
     stz a:PAGE

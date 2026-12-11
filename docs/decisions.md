@@ -165,8 +165,36 @@ flash and checks its tile selection and restored X. The stack watermark
 covers six bytes on the terminal release path and ten on the radio flash
 path, including the native interrupt frame. Both handlers restore S to
 $01FF. These measurements start at the operand pair with an empty caller
-stack. Bounding all nested main-thread calls in the complete terminal and
-radio remains open in [#29](https://github.com/pueo-labs/tokens4snes/issues/29).
+stack. The complete game replay below includes the outstanding calls.
 
 Run `console-bench --suite mac-nmi --core <libretro.so>` for the four ROMs
 and their SHA-256 values. The Snes9x and Mesen-S CI jobs also run this probe.
+
+
+### Stack and DMA scratch on the live radio cartridge
+
+The watch uses a 2048-byte scene shadow at $0800-$0FFF and scene state at
+$1540-$1549. These addresses overlap layer scratch during inference. The
+game copies the clue and filing choice to $7E3300-$7E3303 before starting
+the job, then restores the watch state and repaints the scene on return.
+The job control block at $0300-$031B stays live across that transition.
+Its final word is the generated-token count. Channel 1 reads the live
+29-word caption directly from $7E3336-$7E336F. This DMA source includes
+the label and up to 24 generated tiles. The cursor writes go directly to
+VRAM inside VBlank. The sixteen-byte output ID list at $7E33D0-$7E33DF
+and the request, epoch and sampler words through $7E33E7 stay outside
+the caption and the KV window. The assembly checks these bounds on each
+live build.
+
+Run `console-bench --suite radio-stack --core <libretro.so>` with the
+pinned model and tokenizer. Repeat with `--fastrom`. The diagnostic uses
+the shipping game and model. Only its bank-15 scene and the ROM checksum
+change. Two cold boots fill $0100-$01FF with $A5 and $5A before the
+first push. Both runs must leave the same contiguous written suffix
+above complementary guards. This catches a saved byte that happens to
+equal one fill value. The first controller route plays the flash challenge
+through all eight generated tokens. It checks the layer traces, every
+live KV record, 512 final logits and CRC F8AC. The second route switches
+the filing choice while inference is active, cancels and verifies the raw
+entry on screen and in battery SRAM. The CLI reports all three cartridge
+hashes with each pair of routes.

@@ -797,3 +797,28 @@ The native compositional voice diagnostic uses three 64-sample loops at 8 kHz. E
 For the optional supervised gain fit, let h be the unit-gain RMS-normalized last residual, g the 64 gains and W the frozen 512-row classifier. Logit j is the sum of W[j,i] h[i] g[i] over i. The derivative of next-token cross entropy with respect to g[i] is h[i] times the sum over j of W[j,i] times (probability[j] minus the target indicator). The trainer averages over the 40 eligible completion and EOS targets before each update. The converter applies the existing norm format and bounds. [Fit and cartridge replay](model-lab.md#fit-64-independent-gains-on-paired-scenes)
 
 In `student-refine --fact-contrast`, the additional binary logistic loss uses the first token where a family's two reply IDs differ. The margin is the correct logit minus the alternative logit, conditioned on their shared prefix and the current question. The trainer averages this loss across both directions of every training pair and adds it to the completion-token mean loss. The eight paired terms change only host training. Cartridge inference remains identical.
+
+### Packed attention reads across both stock WRAM banks
+
+Run `sequence --cache-traffic --cutoffs <mode>` with `both`, `probability`, `gap` or `neither`. The checkpoint and tokenizer are the pinned stock files. The Rust 65816 bus model executes the assembled five-layer FastROM diagnostic. It records each data read in the packed cache ranges as four bytes: bus bank, address low byte, address high byte and value. A separate oracle enumerates the expected stream from the integer reference's position-major records, paired query heads and stock cache map. It checks both per-bank byte counts and the SHA-256 of the ordered stream.
+
+The short case executes BOS and position 1 from reset. For positions 50 and 255 the harness restores earlier KV records, the input token, position and running token CRC at the first FastROM transfer. The current record begins empty. The native program computes it, the five 64-word residuals, all 512 classifier logits and the next token. The verifier compares those outputs with the host and checks every earlier cache byte after the step. At position 255, layer 1 reaches `$7E:C7FF`, layer 2 starts at `$7F:0000` and layer 4 reaches `$7F:CBFF`. Each layer fits within its own bank.
+
+| Position | KV bytes checked | Reads from $7E | Reads from $7F | Ordered address/value SHA-256 | Next ID | Token CRC |
+| ---: | ---: | ---: | ---: | --- | ---: | --- |
+| 1 | 680 | 640 | 960 | `ad80a54b0cb7924eaf03e909008f67bbc490dc6544a57f2ff3f2eadd233de690` | 407 | 8C52 |
+| 50 | 17,340 | 16,320 | 24,480 | `d00b140b6ab64c19570c0e5755b72be4143c3c414f2ef05fa83f967316942788` | 295 | 49A2 |
+| 255 | 87,040 | 81,920 | 122,880 | `5b4522484e97a47c95e5faa009dfe35fb438dc234afaf9fffcf6e3a8c43bc1eb` | 401 | EC71 |
+
+All four builds produced the three rows above. A rechecksummed negative control swapped the first layer's independent K and V fetch/store pairs. At position 1 it preserved the read counts, cache, residuals and logits, and changed the ordered digest in every mode.
+
+The following are **host bus-model clocks with full layer, KV and logit parity**. Each value spans the five native layer completion markers for the selected position. The CLI prints the five individual spans and a sixth for the classifier. Reset to the first FastROM transfer measured 534 modeled clocks in every case. Host restoration of the longer histories contributes zero console instructions. The short case starts its position-1 count at the preceding classifier marker.
+
+| Cutoffs | Position 1, five layers | Position 50, five layers | Position 255, five layers |
+| --- | ---: | ---: | ---: |
+| Neither | 141,217,386 | 310,792,936 | 777,017,466 |
+| Gap only | 141,217,386 | 310,792,936 | 777,017,466 |
+| Probability only | 141,222,026 | 286,863,364 | 582,012,378 |
+| Both | 141,222,026 | 286,863,364 | 582,012,378 |
+
+The respective classifier spans were 13,634,572, 13,651,502 and 13,962,744 modeled clocks in every mode. At the 256-key limit, the probability cutoff saved 195,005,088 modeled layer clocks while fetching the same 204,800 packed bytes. The cutoff reuses the numerator and denominator scratch. Changing the exponent threshold changes one immediate operand. The [live receiver comparison](#isolating-the-two-exact-cutoffs) measures complete game frames with player input. Per-layer and per-setup emulator counters during that live route remain unmeasured.
