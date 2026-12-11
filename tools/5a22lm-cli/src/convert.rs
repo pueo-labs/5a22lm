@@ -333,6 +333,34 @@ pub fn build_luts() -> Vec<u8> {
     out
 }
 
+/// Check the numeric inputs shared by external table loaders before any
+/// exponent reaches a shift or any lookup value reaches a fixed-point kernel.
+pub(crate) fn validate_arithmetic_tables(scales: &[u8], luts: &[u8]) -> Result<(), String> {
+    if scales.len() != SCALE_BYTES {
+        return Err(format!(
+            "scales.u8 is {} bytes, expected {SCALE_BYTES}",
+            scales.len()
+        ));
+    }
+    let mut offset = 0;
+    for shape in matrix_shapes() {
+        let start = offset + shape.n_out;
+        let end = start + shape.n_out;
+        if let Some(row) = scales[start..end].iter().position(|&e| e > 31) {
+            let exponent = scales[start + row];
+            return Err(format!(
+                "{} row {row} scale exponent {exponent} is outside 0..=31",
+                shape.name
+            ));
+        }
+        offset = end;
+    }
+    if luts != build_luts() {
+        return Err("luts.bin differs from the canonical-v1 lookup tables".into());
+    }
+    Ok(())
+}
+
 pub fn build_tables(model_raw: &[u8]) -> Result<BuiltTables, String> {
     let ckpt = parse_checkpoint(model_raw)?;
     let mut pos = 0usize;

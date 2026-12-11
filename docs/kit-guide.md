@@ -34,7 +34,7 @@ The two source pairs select the literal prompts `Mira and the kettle` and `Mira 
 
 Run `notice-check --model-on --core <libretro.so>` to replay both source pairs, compare all five layers' KV records and final 512 logits with the independent Rust integer reference, and check that the visible words match the predictions. The same check exercises a planted bogus lamp ID, an authored-only return, early cancellation and cancellation after the first prediction. `--fixture-model` runs these checks using generated weights on a host without a checkpoint.
 
-On the pinned stock ROM `184511f392a73d954ca194f650b1735a708a42e20eb363d4dcd8b20f07045665`, both sources yielded WE HAD (IDs 382, 381). Swapping the kettle for the lamp changed the speaker candidate scores from 1176/5159 to 616/4987 and the verb scores from 1965/2972 to 1612/2619. The synthetic control yielded WE SAW for the kettle and WE HAD for the lamp. The screenshot shows the pinned cartridge on Snes9x.
+On the pinned stock ROM `184511f392a73d954ca194f650b1735a708a42e20eb363d4dcd8b20f07045665`, Mesen-S and Snes9x both yielded WE HAD (IDs 382, 381) for both sources. The measured source-to-source comparison started each X request on input frame 92 and observed completed fragments at emulator frames 6425 and 5788, with token, KV and logit parity on both cores. Swapping the kettle for the lamp changed the speaker candidate scores from 1176/5159 to 616/4987 and the verb scores from 1965/2972 to 1612/2619. The synthetic control yielded WE SAW for the kettle and WE HAD for the lamp. The screenshot shows the pinned cartridge on Snes9x.
 
 ![Notice Board showing the live kettle rumor](screens/notice-rumor.png)
 

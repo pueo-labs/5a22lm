@@ -73,6 +73,7 @@ pub fn from_tables(dir: &Path) -> Result<Packed, String> {
     let scales = read("scales.u8", convert::SCALE_BYTES)?;
     let norms = read("norms.i16", convert::NORM_BYTES)?;
     let luts = read("luts.bin", convert::LUT_BYTES)?;
+    convert::validate_arithmetic_tables(&scales, &luts)?;
     let tokenizer = read("tokenizer.bin", convert::TOK_READ_CAP)?;
     plan(&weights, &scales, &norms, &luts, &tokenizer)
 }
@@ -198,6 +199,58 @@ fn verify(image: &[u8], pieces: &[Piece<'_>]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disk_loaders_check_scale_exponents_and_fixed_lookup_tables() {
+        let dir = Scratch::new("arithmetic-tables").unwrap();
+        let path = dir.path();
+        let mut scales = Vec::new();
+        for shape in convert::matrix_shapes() {
+            scales.extend(std::iter::repeat_n(255, shape.n_out));
+            scales.extend(std::iter::repeat_n(31, shape.n_out));
+        }
+        let mut luts = convert::build_luts();
+        for (name, data) in [
+            ("weights.i8", vec![0x80; convert::WEIGHT_BYTES]),
+            ("norms.i16", vec![0; convert::NORM_BYTES]),
+            ("scales.u8", scales.clone()),
+            ("luts.bin", luts.clone()),
+            ("tokenizer.bin", vec![1]),
+        ] {
+            std::fs::write(path.join(name), data).unwrap();
+        }
+        let load_both = || {
+            [
+                crate::ref_model::IntTransformer::load(path).map(|_| ()),
+                from_tables(path).map(|_| ()),
+            ]
+        };
+        for result in load_both() {
+            result.unwrap();
+        }
+        for (index, value, matrix) in [
+            (convert::VOCAB, 32, "emb"),
+            (convert::SCALE_BYTES - 1, 255, "l4_w2"),
+        ] {
+            scales[index] = value;
+            std::fs::write(path.join("scales.u8"), &scales).unwrap();
+            for result in load_both() {
+                let error = result.unwrap_err();
+                assert!(
+                    error.contains(matrix) && error.contains("scale exponent"),
+                    "{error}"
+                );
+            }
+            scales[index] = 31;
+        }
+        std::fs::write(path.join("scales.u8"), &scales).unwrap();
+        *luts.last_mut().unwrap() ^= 1;
+        std::fs::write(path.join("luts.bin"), luts).unwrap();
+        for result in load_both() {
+            assert!(result.unwrap_err().contains("canonical-v1 lookup tables"));
+        }
+    }
+
     #[test]
     fn complete_stock_shapes_fit_with_code_bank_reserved() {
         let w = (0..convert::WEIGHT_BYTES)

@@ -36,6 +36,8 @@ A 512 KiB (4 Mbit) LoROM holds the data with about 240 KiB left over for code, t
 
 The quantizer matches ricohlm math.md section 2.1, and the bytes on disk do not. For each output row, `s = max|w| / 127`. A weight is `round_ties_even(w / s_eff)` clamped to [-127, 127]. The stored byte is that signed value. `-128` is never produced. An all-zero row stores scale mantissa 0 and exponent 0. Otherwise the scale is a block float: exponent `e = clamp(floor(8 - log2(s)), 0, 31)`, mantissa `m = round_ties_even(s * 2^e)` adjusted into [128, 255], and `s_eff = m * 2^(-e)`.
 
+When loading a table directory, both the integer reference and the cartridge packer check every matrix row exponent against 0 through 31 and compare `luts.bin` byte for byte with the converter's fixed lookup tables. The exponent check covers embedding lookup and matrix rescaling before either performs a shift. These checks apply to the arithmetic inputs of canonical-v1. The host still accepts byte mantissas, signed byte weights including the diagnostic value -128, and signed Q4.11 norm gains. Internal kernel tests can supply synthetic data directly.
+
 On disk, little-endian except the raw int8 and u8 files:
 
 | File | Bytes | Contents |

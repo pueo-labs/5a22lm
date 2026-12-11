@@ -978,6 +978,7 @@ impl IntTransformer {
         let scales = read_exact(tables_dir, "scales.u8", convert::SCALE_BYTES)?;
         let norms = read_exact(tables_dir, "norms.i16", convert::NORM_BYTES)?;
         let luts = read_exact(tables_dir, "luts.bin", convert::LUT_BYTES)?;
+        convert::validate_arithmetic_tables(&scales, &luts)?;
         let shapes = convert::matrix_shapes();
         let mut mats = Vec::with_capacity(shapes.len());
         let mut wo = 0_usize;

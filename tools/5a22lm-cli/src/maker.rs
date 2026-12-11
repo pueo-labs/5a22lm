@@ -143,6 +143,7 @@ pub(crate) fn run(args: &[String]) -> Result<String, String> {
         Some("verify") => {
             let out = flag_path(args, "--out").ok_or("expected --out <new receipt directory>")?;
             let core = flag_path(args, "--core").ok_or("expected --core <libretro library>")?;
+            let snapshot = crate::emu::CoreSnapshot::new(&core)?;
             let rom = notice::image(&project, false)?;
             let scratch = crate::scratch::Scratch::new("maker-frame")?;
             let scenes = [
@@ -153,9 +154,9 @@ pub(crate) fn run(args: &[String]) -> Result<String, String> {
             ];
             let paths = scenes.map(|(frame, name)| (frame, scratch.path().join(name)));
             let captures = paths.each_ref().map(|(frame, path)| (*frame, path.as_path()));
-            let result = notice::verify_image(&project, &core, &captures, &rom)?;
-            let schedule = verify_mode7_schedule(&project, scratch.path(), &core)?;
-            let core_hash = sfc::sha256_hex(&sfc::read_capped(&core, 128 * 1024 * 1024)?);
+            let result = notice::verify_image(&project, &snapshot.path, &captures, &rom)?;
+            let schedule = verify_mode7_schedule(&project, scratch.path(), &snapshot.path)?;
+            let core_hash = &snapshot.sha256;
             let mut receipt = format!(
                 "{result}\n{schedule}\nCore SHA256 {core_hash}\nPad A 10-14, Right 25-29, A 40-44, Right 55-59, A 70-74, B 85-89. All other frames released.\nAuthoritative clue bits 0,1,3. Ending filed at frame 80. Folded at frame 100. Foreign posting denied.\n",
             );

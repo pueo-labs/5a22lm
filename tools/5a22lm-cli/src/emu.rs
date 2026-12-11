@@ -20,7 +20,7 @@
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::Mutex;
 
@@ -1026,12 +1026,12 @@ fn exact_title(frame: &EmuFrame) -> Result<(), String> {
 
 /// Compare the same seven model-free ROMs and live controller replay on
 /// each independent core. Title boots retain ordinary power-on memory.
-fn platform_check(repo: &Path, core: &Path, name: &'static str) -> Result<Vec<String>, String> {
+fn platform_check(repo: &Path, snapshot: &CoreSnapshot, name: &'static str) -> Result<Vec<String>, String> {
     let temp = crate::scratch::Scratch::new("cold-title")?;
     let path = temp.path().join("title.sfc");
     rombuild::build_blank(repo, &path, false, false)?;
     let rom = fs::read(path).map_err(|e| e.to_string())?;
-    let core_bytes = fs::read(core).map_err(|e| e.to_string())?;
+    let core = snapshot.path.as_path();
     let cold = |image: &[u8]| {
         let run = drive_with_budget(
             core, image, None, Budget::ColdTitle(name), false, None::<fn(u32) -> u16>,
@@ -1061,7 +1061,7 @@ fn platform_check(repo: &Path, core: &Path, name: &'static str) -> Result<Vec<St
     let ram = if clear { "host-cleared WRAM" } else { "mesen-s_ramstate=All 0s" };
     let mut lines = vec![format!(
         "{name} core {}, cold boot, ordinary WRAM, frame 8, title 5A22LM matched. ROM {}, swapped title {} rejected. Kernel cases use {ram}.",
-        crate::sfc::sha256_hex(&core_bytes),
+        snapshot.sha256,
         crate::sfc::sha256_hex(&rom),
         crate::sfc::sha256_hex(&wrong)
     )];
@@ -1093,11 +1093,13 @@ fn platform_check(repo: &Path, core: &Path, name: &'static str) -> Result<Vec<St
 }
 
 pub fn mesen_s_check(repo: &Path, core: &Path) -> Result<String, String> {
-    Ok(platform_check(repo, core, "mesen-s")?.join("\n"))
+    Ok(platform_check(repo, &CoreSnapshot::new(core)?, "mesen-s")?.join("\n"))
 }
 
 pub fn snes9x_check(repo: &Path, core: &Path) -> Result<String, String> {
-    let mut lines = platform_check(repo, core, "snes9x")?;
+    let snapshot = CoreSnapshot::new(core)?;
+    let core = snapshot.path.as_path();
+    let mut lines = platform_check(repo, &snapshot, "snes9x")?;
     lines.push(crate::projection::synthetic_terminal(repo, core)?);
     lines.push(crate::projection::synthetic_prefix(repo, core)?);
     lines.push(crate::sound::check(repo, core)?);
@@ -2245,8 +2247,30 @@ struct Loaded {
     fns: CoreFns,
 }
 
+/// Keep the exact core bytes used by a digest-bearing replay until all runs finish.
+pub(crate) struct CoreSnapshot {
+    _directory: crate::scratch::Scratch,
+    pub(crate) path: PathBuf,
+    pub(crate) sha256: String,
+}
+
+impl CoreSnapshot {
+    pub(crate) fn new(selected: &Path) -> Result<Self, String> {
+        let name = selected.file_name().ok_or("expected a local core filename")?;
+        let bytes = crate::sfc::read_capped(selected, 128 * 1024 * 1024)?;
+        let directory = crate::scratch::Scratch::new("core")?;
+        let copy = directory.path().join(name);
+        fs::write(&copy, &bytes).map_err(|e| format!("snapshot {}: {e}", selected.display()))?;
+        let path = copy.canonicalize().map_err(|e| format!("resolve core snapshot: {e}"))?;
+        Ok(Self { _directory: directory, path, sha256: crate::sfc::sha256_hex(&bytes) })
+    }
+}
+
 fn load_core(path: &Path) -> Result<Loaded, String> {
-    let c_path = CString::new(path.to_str().ok_or("core path")?).map_err(|_| "core path")?;
+    // dlopen treats a bare filename as a library search. Every CLI core
+    // argument names a local file, including a name relative to the cwd.
+    let path = path.canonicalize().map_err(|e| format!("resolve core {}: {e}", path.display()))?;
+    let c_path = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|_| "core path")?;
     // The core stays mapped until execute returns. Symbols are used only inside that window.
     let handle = unsafe { dlopen(c_path.as_ptr(), RTLD_NOW | RTLD_NODELETE) };
     if handle.is_null() {
@@ -2989,6 +3013,22 @@ pub(crate) fn index_read(repo: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn receipt_core_keeps_selected_bytes_across_replacement() {
+        let source = crate::scratch::Scratch::new("replace-core").unwrap();
+        let selected = source.path().join("selected.so");
+        fs::write(&selected, b"first core").unwrap();
+        let captured = CoreSnapshot::new(&selected).unwrap();
+        let replacement = source.path().join("replacement");
+        fs::write(&replacement, b"second core").unwrap();
+        fs::rename(replacement, &selected).unwrap();
+        assert!(captured.path.is_absolute());
+        assert_ne!(selected.canonicalize().unwrap(), captured.path);
+        assert_eq!(fs::read(&captured.path).unwrap(), b"first core");
+        assert_eq!(captured.sha256, crate::sfc::sha256_hex(b"first core"));
+        assert_ne!(captured.sha256, CoreSnapshot::new(&selected).unwrap().sha256);
+    }
 
     #[test]
     fn replay_requires_all_wram_bytes_it_reads() {
