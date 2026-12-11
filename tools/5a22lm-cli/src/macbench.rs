@@ -357,6 +357,92 @@ fn row_bytes(wram: &[u8]) -> &[u8] {
     &wram[0x0400..0x0400 + 10 * 8]
 }
 
+/// WAI puts a hardware VBlank between the low and high writes to M7A.
+/// Compare the interrupt frame and the product independently: a changed
+/// system bank still reaches the PPU mirror and can leave the product exact.
+pub(crate) fn vblank_interrupt(repo: &Path, core: &Path) -> Result<String, String> {
+    let mut reports = Vec::new();
+    for (defines, bad_bank, bad_latch) in [
+        (&[][..], false, false),
+        (&["BREAK_LATCH"][..], false, true),
+        (&["BREAK_BANK"][..], true, false),
+        (&["NIGHT_ENTRY"][..], false, false),
+    ] {
+        let rom =
+            crate::rombuild::diagnostic(repo, "bench_mac_nmi.s", defines, b"5A22LM-MAC-NMI\0")?;
+        let flash = defines.contains(&"NIGHT_ENTRY");
+        let buttons: Option<fn(u32) -> u16> = flash.then_some(|_| 1 << 1);
+        let run = crate::emu::drive(core, &rom, Some((0x10, 1)), 12, false, buttons)?;
+        crate::emu::projection_backdrop(run.frame.as_ref().ok_or("missing matrix NMI frame")?)?;
+        let stack = run
+            .wram
+            .get(0x100..0x200)
+            .ok_or("missing matrix NMI stack page")?;
+        let (bottom, pushed) = if flash { (0xf6, 0x20c2_u16) } else { (0xfa, 0xb681) };
+        if stack[..bottom].iter().any(|&byte| byte != 0xa5)
+            || stack[bottom..bottom + 2] != pushed.to_le_bytes()
+        {
+            return Err(format!("matrix NMI stack marker mismatch: {:02X?}", &stack[0xf0..]));
+        }
+        let records = run
+            .wram
+            .get(0x400..0x440)
+            .ok_or("missing matrix NMI results")?;
+        for (i, (record, (lhs, rhs))) in records
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .zip([(-128_i16, -128_i8), (127, 127), (-128, 127), (127, -128)])
+            .enumerate()
+        {
+            let word = |at| u16::from_le_bytes([record[at], record[at + 1]]);
+            let widths = (i as u8) << 4;
+            let index_mask = if widths & 0x10 == 0 { 0xffff } else { 0x00ff };
+            let d = if i % 2 == 0 { 0x2100 } else { 0 };
+            if (
+                word(0),
+                word(2),
+                word(4),
+                word(6),
+                record[9] & 0x31,
+                word(10),
+                record[12],
+            ) != (
+                0xb681,
+                0x3c7a & index_mask,
+                0x5bd6 & index_mask,
+                d,
+                widths | 1,
+                0x1ff,
+                if flash { 4 } else { 0 },
+            ) {
+                return Err(format!(
+                    "NMI case {i} register, stack or auto-pad mismatch: {record:02X?}"
+                ));
+            }
+            let operand = if bad_latch { lhs & !0xff } else { lhs };
+            let product = i32::from(operand) * i32::from(rhs);
+            if record[8] != if bad_bank { 0 } else { 0x81 }
+                || record[13..16] != product.to_le_bytes()[..3]
+            {
+                return Err(format!(
+                    "NMI case {i} DBR or signed product mismatch: {record:02X?}"
+                ));
+            }
+        }
+        reports.push(format!(
+            "{}: {} frames, ROM {}",
+            defines.first().unwrap_or(&"normal"),
+            run.frames,
+            sfc::sha256_hex(&rom)
+        ));
+    }
+    Ok(format!(
+        "Native VBlank inside M7A: four M/X states, both direct pages, terminal release, radio flash, stack and signed edge products checked; {}",
+        reports.join(" / ")
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

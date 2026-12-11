@@ -633,7 +633,7 @@ VERBS:
   voice-study     --pcm <mono.s16le> --rate <8000|12000|16000> [--core <libretro.so> [--capture <new.wav>]]
                   Measure a speech clip in native filter-zero BRR blocks.
   picture-study   Compare held-out original prints against retrieval and paper controls.
-  console-bench --suite dialogue|inference|picture|stage|stage-policies|voice|actions|controller|saves|audio [--core <libretro.so>] [--json]
+  console-bench --suite dialogue|inference|picture|stage|stage-policies|mac-nmi|voice|actions|controller|saves|audio [--core <libretro.so>] [--json]
   student-refine [--per-channel | --fact-contrast] [--keep-trial] --out <candidate.bin> [--model <parent> --model-sha256 <hash>]
   student-warmup --input <shard> --revision <dataset-commit> --sha256 <shard-hash> --out <path> [--json]
       Prepare complete TinyStories training records for a 64-token stock student.
@@ -655,7 +655,7 @@ VERBS:
             Run the shared ABI fixture at two WRAM direct pages.
   eval --corpus <path> [--tiny1m <pinned-model.bin> [--raw-stories] | --samplers] [--window full|64|112|144|256] [--sinks 0|4] [--json]
             Score the 300 frozen validation excerpts with float and integer arithmetic.
-  mass-study [--prompt <text> | --corpus <validation-file>] [--model <path>] [--tokenizer <path>] [--json]
+  mass-study [--prompt <text> | --corpus <validation-file> | --facts] [--model <path>] [--tokenizer <path>] [--json]
             Measure attention mass and compare two host arithmetic controls on pinned inputs.
   rope-study [--json]
             Check the exact three-product rotation on the converter Q14 tables.

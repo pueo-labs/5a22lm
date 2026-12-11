@@ -6,11 +6,11 @@ use crate::{
 };
 use std::{fmt::Write, path::Path};
 
-const CASES: &str = include_str!("../../../test/dialogue/fact-pairs.tsv");
+pub(crate) const CASES: &str = include_str!("../../../test/dialogue/fact-pairs.tsv");
 
 pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     let suite = flag_value(args, "--suite").ok_or(
-        "choose --suite dialogue, inference, picture, stage, stage-policies, actions, controller, saves, voice or audio",
+        "choose --suite dialogue, inference, picture, stage, stage-policies, mac-nmi, actions, controller, saves, voice or audio",
     )?;
     if !matches!(suite.as_str(), "inference" | "dialogue")
         && args
@@ -43,6 +43,7 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     let detail = match suite.as_str() {
         "voice" => crate::voice::native_control(repo, args)?,
         "stage-policies" => crate::stage::compare_volunteers(repo, &core)?,
+        "mac-nmi" => crate::macbench::vblank_interrupt(repo, &core)?,
         "actions" => crate::projection::action_desk(repo, args, true)?,
         "controller" => crate::lifecycle::check(repo, Some(&core))?,
         "saves" => {

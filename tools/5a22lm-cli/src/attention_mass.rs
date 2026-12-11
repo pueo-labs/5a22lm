@@ -201,6 +201,72 @@ fn held_out(
     Ok(out)
 }
 
+/// Compare both sides of the public dialogue pairs after identical intervening
+/// text. Use whole repeated sentences so every history decodes to ordinary text.
+fn fact_retention(tables: &Path, tok: &Tokenizer) -> Result<String, String> {
+    let mut net = IntTransformer::load(tables)?;
+    let mut out = String::from(
+        "Host integer fact retention. Signed margins are mean correct minus foil log probability including EOS.",
+    );
+    for mode in [Mode::Nearest, Mode::Apportioned, Mode::Wide] {
+        let mut study = Study::new(mode);
+        for repeats in [0, 12, 24] {
+            let filler = " The room was quiet.".repeat(repeats);
+            let mut pairs = 0;
+            let mut sides = 0;
+            let mut lengths = Vec::new();
+            let mut margins = Vec::new();
+            for row in crate::console_bench::CASES.lines() {
+                let cols: Vec<_> = row.split('\t').collect();
+                let [case, first, second, a, b] = cols.as_slice() else {
+                    return Err("invalid dialogue fixture".into());
+                };
+                let replies = [tok.encode(a, false, true), tok.encode(b, false, true)];
+                let mut matched = 0;
+                for (side, prompt) in [first, second].into_iter().enumerate() {
+                    let (fact, question) =
+                        prompt.rsplit_once(". ").ok_or("missing fact boundary")?;
+                    let ids = tok.encode(&format!("{fact}.{filler} {question}"), true, false);
+                    if ids.is_empty()
+                        || replies
+                            .iter()
+                            .any(|r| r.is_empty() || ids.len() + r.len() - 1 > 256)
+                    {
+                        return Err(format!("fact study exceeds the stock context in {case}"));
+                    }
+                    lengths.push(ids.len());
+                    net.reset_cache();
+                    let mut base = Vec::new();
+                    for (pos, &id) in ids.iter().enumerate() {
+                        base = net.forward_mass(id, pos, &mut study);
+                    }
+                    let snap = net.snapshot_kv();
+                    let mut score = [0.0; 2];
+                    for (i, reply) in replies.iter().enumerate() {
+                        net.restore_kv(&snap)?;
+                        let mut logits = base.clone();
+                        for (j, &id) in reply.iter().enumerate() {
+                            score[i] += crate::tools::token_logp(&logits, id)?;
+                            if j + 1 < reply.len() {
+                                logits = net.forward_mass(id, ids.len() + j, &mut study);
+                            }
+                        }
+                        score[i] /= reply.len() as f64;
+                    }
+                    let margin = score[side] - score[1 - side];
+                    matched += usize::from(margin > 0.0);
+                    margins.push(format!("{case}/{} {margin:+.4}", side + 1));
+                }
+                pairs += usize::from(matched == 2);
+                sides += matched;
+            }
+            let (min, max) = (lengths.iter().min().unwrap(), lengths.iter().max().unwrap());
+            write!(out, "\n{mode:?}, {repeats} filler sentences, {min}..{max} prompt positions: {pairs}/4 pairs, {sides}/8 facts. {}", margins.join(", ")).unwrap();
+        }
+    }
+    Ok(out)
+}
+
 pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     let model =
         crate::flag_path(args, "--model").unwrap_or_else(|| repo.join("models/stories260K.bin"));
@@ -209,6 +275,15 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     let temp = crate::scratch::Scratch::new("mass-study")?;
     crate::convert::convert_stock(&model, &tok, temp.path(), false, false)?;
     let tokenizer = Tokenizer::load(&tok)?;
+    if args.iter().any(|arg| arg == "--facts") {
+        if args
+            .iter()
+            .any(|arg| arg == "--corpus" || arg == "--prompt")
+        {
+            return Err("choose one fact, prompt or corpus study".into());
+        }
+        return fact_retention(temp.path(), &tokenizer);
+    }
     if let Some(corpus) = crate::flag_path(args, "--corpus") {
         if args.iter().any(|arg| arg == "--prompt") {
             return Err("choose either --prompt or --corpus".into());

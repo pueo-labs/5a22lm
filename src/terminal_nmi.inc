@@ -1,0 +1,111 @@
+; Native VBlank may interrupt a matrix with any accumulator width, direct
+; page or weight bank. Only read system I/O and the saved input bit here.
+.proc terminal_nmi
+    rep #$20
+    .a16
+    pha
+    sep #$20
+    .a8
+    lda f:$004210
+.ifdef NIGHT_ENTRY
+    sweep_beam
+.endif
+    ; At the leading edge VBlank can precede the automatic joypad read.
+    ; Leave without sampling if a delayed NMI already missed this VBlank.
+@poll_start:
+    lda f:$004212
+    bmi :+
+    jmp @return
+:
+    and #1
+    beq @poll_start
+@auto_read:
+    lda f:$004212
+    and #1
+    bne @auto_read
+.ifdef NIGHT_ENTRY
+    rep #$20
+    .a16
+    lda f:$004218
+    eor f:$7e3312
+    and f:$004218
+    pha
+    lda f:$004218
+    sta f:$7e3312
+    pla
+    bit #$0f00
+    beq @file
+    lda f:$7e3302
+    eor #1
+    sta f:$7e3302
+    ; Only the two cursor tiles change. Mode 1 BG3 is resident at word $0400.
+    lda #$06c2
+    sta f:$002116
+    lda f:$7e3302
+    beq @first
+    lda #0
+    bra @paint
+@first:
+    lda #$201b
+@paint:
+    sta f:$002118
+    eor #$201b
+    pha
+    lda #$0702
+    sta f:$002116
+    pla
+    sta f:$002118
+    ; A direction consumes this edge, just as it does in the watch input loop.
+    bra @return
+@file:
+    ; A filing button or B always wins a simultaneous flash.
+    bit #$9080
+    bne @file_or_back
+    bit #$4000
+    beq @file_or_back
+    rep #$10
+    .i16
+    phx
+    lda f:$7e3310
+    and #$0070
+    ora f:$7e33c6
+    tax
+    lda f:flash_steps,x
+    sta f:$7e33c6
+    lsr a
+    clc
+    adc #$20c0
+    pha
+    lda #$06bd
+    sta f:$002116
+    pla
+    sta f:$002118
+    plx
+    bra @return
+@file_or_back:
+    bit #$1080
+    sep #$20
+    .a8
+    beq @back
+    lda #2
+    sta f:$7e3205
+    bra @return
+@back:
+.endif
+    lda f:$004219
+    and #$80
+    beq @released
+    lda f:$7e3204
+    bne @return
+    lda #1
+    sta f:$7e3205
+    bra @return
+@released:
+    lda #0
+    sta f:$7e3204
+@return:
+    rep #$20
+    .a16
+    pla
+    rti
+.endproc

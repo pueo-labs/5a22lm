@@ -110,3 +110,63 @@ The weight converter does not choose a ROM layout until issue #22's matrix bench
 **Amendment (Dec 9, 2026):** `mac-check` matched the integer dot product, which was the gate in front of any table. `convert` now writes canonical-v1 logical tables: signed row-major int8, a per-row scale, norm gains, the tokenizer, and the LUTs ([math.md](math.md) section 2.1). It does not place those bytes in a ROM bank. The bank packer still waits on #28 and #29.
 
 **Why:** Packing weights into 512 KiB banks, or into the 2 MiB bank-sliced map in the research doc, before one assembled row matches the integer dot product would freeze the wrong layout. A larger checkpoint before that measurement would do the same on a board the games cannot use yet. The logical tables can exist before that choice, because a later packer is the only step that freezes a map.
+
+
+## D19. Direct page for stock compact projections
+
+Use D=$2100 for the shipped compact byte-weight matrix kernel in the
+terminal and Super Midnight Signal. DBR selects the weight bank. The
+activation vector and signed accumulator stay in the low WRAM mirror.
+This settles rule 8 for these cartridges. An alternative kernel or
+graphics schedule can repeat the comparison in its own calling context.
+
+On Mesen-S and Snes9x the identical Wq and W2 projections matched the T0
+integer reference with either direct page, including the returned D and DBR
+at a display call site. The PPU page saved 17 to 18 scanline boundaries for
+FastROM Wq and 49 to 50 for FastROM W2 across the measured pairs, after
+charging setup, correction, calls and register restoration. The diagnostic
+maintained a visible Mode 1 backdrop. [Full measurements and reproduction](math.md#preserving-caller-registers-across-the-matrix).
+
+The terminal NMI leaves D and DBR in place, saves the full accumulator and
+returns with RTI. Its controller reads use long addresses. The game variant
+can update the lighthouse tilemap selection and cursor tiles using separate PPU
+registers. HDMA remains off during the matrix. Ownership of the Mode 7
+operand latch lasts through each row. The NMI returns to the interrupted
+instruction without reprime. A cancellation request transfers control at a
+row boundary and abandons the inference. A new matrix rebuilds its input
+correction, and each new row primes the latch with the final activation byte.
+The kernel provides no mid-row yield to another multiplier owner.
+
+### Working RAM during a stock token
+
+The addresses below are inclusive. Low offsets use the bank-zero WRAM
+mirror. The rows distinguish data that coexist from scratch reused later.
+
+| Use | Range | Lifetime |
+| --- | --- | --- |
+| Stack and matrix operands | $0100-$01FF stack, $0012-$0014 signed 24-bit sum, $0018-$0019 result cursor, $001A-$001B input correction | S starts at $01FF. The input copy at $0700-$07AB holds the longest 172-byte stock vector. |
+| Residual and normalized input | $1480-$14FF attention residual, $1E80-$1EFF layer result, $0B80-$0BBF normalized input | Each residual is 64 Q11 words. W1 and W3 share the normalized input. |
+| SwiGLU inputs and product | $1800-$1957 W1, $1960-$1AB7 W3, $1B00-$1D03 raw row store, $1D10-$1E67 gate | Both 172-word inputs survive until gating. The 516 raw bytes are reused between projections. The gate packs to 172 bytes at $1510-$15BB followed by the two scale bytes at $15BC-$15BD for W2. |
+| Classifier and inspector | $1100-$16FF raw sums, $1800-$1BFF logits, $7E3210-$7E3219 inspector counts | After the final layer, 512 signed 24-bit rows and 512 Q9 words reuse earlier scratch. The inspector stores five 16-bit cache counts. |
+| Terminal display and history | $7E2800-$7E2FFF map, $7E3000-$7E31FF long token IDs, $7E3204-$7E3205 button and cancel bytes | The 2048-byte transcript map and the 256-word history sit above the low mirror and below the first layer cache. |
+| KV records | $7E4000-$7EC7FF, $7F0000-$7FCBFF | Two layers in bank $7E and three in bank $7F, each with 256 records of 68 bytes. Total 87,040 bytes. |
+
+Assembly bounds check the matrix input, feed-forward windows, saved query,
+residual, short ID history, embedding and each bank-local KV allocation.
+The emulator interrupt probe fills the stack page with a guard pattern,
+sets D to $0000 or $2100 and DBR to $81, then waits for real VBlank
+between the low and high M7A writes. All four M/X combinations check the
+returned registers, carry, stack pointer, automatic pad release and signed
+24-bit product. A second image writes zero to the latch and changes the
+product. A third changes DBR to $00, which still addresses the same PPU
+mirror, so the register check detects it independently of the multiplication.
+A fourth image drives a Y edge through the radio handler, advances the first
+flash and checks its tile selection and restored X. The stack watermark
+covers six bytes on the terminal release path and ten on the radio flash
+path, including the native interrupt frame. Both handlers restore S to
+$01FF. These measurements start at the operand pair with an empty caller
+stack. Bounding all nested main-thread calls in the complete terminal and
+radio remains open in [#29](https://github.com/pueo-labs/tokens4snes/issues/29).
+
+Run `console-bench --suite mac-nmi --core <libretro.so>` for the four ROMs
+and their SHA-256 values. The Snes9x and Mesen-S CI jobs also run this probe.

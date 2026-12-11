@@ -37,6 +37,10 @@
 .endif
 .endmacro
 
+; Word-format diagnostics expand the 172-byte input to 344 bytes.
+MATRIX_INPUT = $0700
+.assert MATRIX_INPUT >= $0200 && MATRIX_INPUT+344 <= $0900, error, "matrix input crosses stack or scaled output"
+
 ; Select the instruction addressing mode as well as the register address.
 ; WRAM operands are valid in both cartridge mirrors.
 .ifdef WRAM_DP
@@ -161,13 +165,13 @@ Q_E = N_E
 copy:
     lda vector,y
 .ifdef WORDMAC
-    sta a:$0700,x
+    sta a:MATRIX_INPUT,x
     inx
     lda #0
-    sta a:$0700,x
+    sta a:MATRIX_INPUT,x
     inx
 .else
-    sta a:$0700,y
+    sta a:MATRIX_INPUT,y
 .endif
     iny
     cpy #width
@@ -180,14 +184,14 @@ copy:
 .ifdef CHAIN
     ; With the same cyclic seed, the zero-weight pass gives exactly E.
     ; Accumulate -E once per input. Its magnitude is at most width*128.
-    lda a:$0700 + width - 1
+    lda a:MATRIX_INPUT + width - 1
     sta MAC_B
     ldy #0
     stz CORRECTION_LOW
     stz CORRECTION_HIGH
 correction:
     stz MAC_A
-    lda a:$0700,y
+    lda a:MATRIX_INPUT,y
     sta MAC_B
     rep #$20
     .a16
@@ -207,7 +211,7 @@ correction:
 row:
     check_edit
 .ifdef CHAIN
-    lda a:$0700 + width - 1
+    lda a:MATRIX_INPUT + width - 1
     sta MAC_B
     rep #$20
     .a16
@@ -231,7 +235,7 @@ term:
     .a16
     lda weights,x
     sta MAC_WORD_PORT
-    lda a:$0700,y
+    lda a:MATRIX_INPUT,y
     sta MAC_B
     lda ACC_LOW
     clc
@@ -239,7 +243,7 @@ term:
 .elseif .defined(CHAIN)
     lda weights,x
     sta MAC_A
-    lda a:$0700,y
+    lda a:MATRIX_INPUT,y
     sta MAC_B
     rep #$20
     .a16
@@ -247,7 +251,7 @@ term:
     clc
     adc PRODUCT_MID
 .else
-    lda a:$0700,y
+    lda a:MATRIX_INPUT,y
     sta MAC_A
     bpl positive
     lda #$ff
@@ -371,6 +375,9 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
 
 .ifdef SEQUENCE
 .include "sequence_attention.inc"
+.assert FF_PACK+174 <= FF_H1, error, "packed activation overlaps feed-forward inputs"
+.assert FF_END+128 <= SEQ_QUERY && SEQ_QUERY+66 <= SEQ_HEAD, error, "residual crosses saved query or head"
+.assert SEQ_IDS+32 <= SEQ_EMB && SEQ_EMB+128 <= $2000, error, "short token history or embedding crosses its slot"
 .endif
 
 .ifdef NIGHT_OUTPUT
@@ -385,140 +392,9 @@ CACHE_BASE = $7f0000 + (FIRST_LAYER - 2) * 256 * 68
 .endif
 
 .if .defined(TERMINAL_INPUT) .or .defined(NIGHT_ENTRY)
-; Native VBlank may interrupt a matrix with any accumulator width, direct
-; page or weight bank. Only read system I/O and the saved input bit here.
-.proc terminal_nmi
-    rep #$20
-    .a16
-    pha
-    sep #$20
-    .a8
-    lda f:$004210
+.include "terminal_nmi.inc"
 .ifdef NIGHT_ENTRY
-    sweep_beam
-.endif
-    ; At the leading edge VBlank can precede the automatic joypad read.
-    ; Leave without sampling if a delayed NMI already missed this VBlank.
-@poll_start:
-    lda f:$004212
-    bmi :+
-    jmp @return
-:
-    and #1
-    beq @poll_start
-@auto_read:
-    lda f:$004212
-    and #1
-    bne @auto_read
-.ifdef NIGHT_ENTRY
-    rep #$20
-    .a16
-    lda f:$004218
-    eor f:$7e3312
-    and f:$004218
-    pha
-    lda f:$004218
-    sta f:$7e3312
-    pla
-    bit #$0f00
-    beq @file
-    lda f:$7e3302
-    eor #1
-    sta f:$7e3302
-    ; Only the two cursor tiles change. Mode 1 BG3 is resident at word $0400.
-    lda #$06c2
-    sta f:$002116
-    lda f:$7e3302
-    beq @first
-    lda #0
-    bra @paint
-@first:
-    lda #$201b
-@paint:
-    sta f:$002118
-    eor #$201b
-    pha
-    lda #$0702
-    sta f:$002116
-    pla
-    sta f:$002118
-    ; A direction consumes this edge, just as it does in the watch input loop.
-    bra @return
-@file:
-    ; A filing button or B always wins a simultaneous flash.
-    bit #$9080
-    bne @file_or_back
-    bit #$4000
-    beq @file_or_back
-    rep #$10
-    .i16
-    phx
-    lda f:$7e3310
-    and #$0070
-    ora f:$7e33c6
-    tax
-    lda f:flash_steps,x
-    sta f:$7e33c6
-    lsr a
-    clc
-    adc #$20c0
-    pha
-    lda #$06bd
-    sta f:$002116
-    pla
-    sta f:$002118
-    plx
-    bra @return
-@file_or_back:
-    bit #$1080
-    sep #$20
-    .a8
-    beq @back
-    lda #2
-    sta f:$7e3205
-    bra @return
-@back:
-.endif
-    lda f:$004219
-    and #$80
-    beq @released
-    lda f:$7e3204
-    bne @return
-    lda #1
-    sta f:$7e3205
-    bra @return
-@released:
-    lda #0
-    sta f:$7e3204
-@return:
-    rep #$20
-    .a16
-    pla
-    rti
-.endproc
-.ifdef NIGHT_ENTRY
-; Eight sweep intervals. Four flashes alternate the two ends of the beam.
-; State is twice the displayed tile offset. A miss and a win allow a new run.
-flash_steps:
-.repeat 8, phase
-    .repeat 8, step
-        .if step = 1 .or step = 3
-            .if phase = 0 .or phase = 7
-                .word (step+1)*2
-            .else
-                .word 10
-            .endif
-        .elseif phase = 3 .or phase = 4
-            .if step = 2
-                .word 6
-            .else
-                .word 2
-            .endif
-        .else
-            .word 10
-        .endif
-    .endrepeat
-.endrepeat
+.include "night_flash_steps.inc"
 .endif
 .endif
 

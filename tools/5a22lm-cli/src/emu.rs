@@ -1088,6 +1088,7 @@ fn platform_check(repo: &Path, core: &Path, name: &'static str) -> Result<Vec<St
         crate::sfc::sha256_hex(&wrong_crc), crate::sfc::sha256_hex(&missing),
     ));
     lines.push(controller_check(repo, core, clear)?);
+    lines.push(crate::macbench::vblank_interrupt(repo, core)?);
     Ok(lines)
 }
 
