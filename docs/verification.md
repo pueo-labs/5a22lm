@@ -749,21 +749,23 @@ On the stock model, `action-desk-check` saw AS offer SEE at field 2066 on both c
 
 Build with `build --target scene-composer`. The 256 KiB LoROM cartridge composes one of eight captions with no language model. A keyword planner turns the caption into a kit, subjects, relations and a time of day. The 65816 then blocks out zones, fills BG2 (far) and BG1 (near) with a seeded metatile solver that undoes at most two neighbors per contradiction, places the subjects, scatters details and runs a critic for up to ten revisions. Every step stops on a work count, never on a frame count. The kits, palettes and the HDMA sky are ROM tables written by Rust. [Tables and bounds](math.md#scene-composer-tables-and-bounds)
 
-The screen shows the current step on a caption line, a timer in seconds and tenths and a painter sprite. The timer and the sprite are driven only by the NMI handler, which uploads the text, both map shadows and OAM from WRAM. It never touches the PPU multiplier, and `sfc::preflight` checks it. The timer adds 10905/65536 of a tenth per field, so it counts emulator fields, not wall time.
+The screen plays the build as a painting show hosted by Wren, an original painter character. The solver runs out of sight. Wren talks the plan over a pencil sketch while the solver fills both layers, then reveals the result big to small: a sky wash through a WRAM copy of the HDMA sky, the far layer and the near layer in band-wide strokes, the subjects carried in one at a time, the details as the brush passes, the critic's findings and verdicts, and a signature in the lower right corner. The painter walks at a capped speed and never jumps. Narration types into three panel rows from ROM tables keyed by the plan's time of day, kit, subjects and critic findings. The timer and the painter sprite are driven only by the NMI handler, which uploads the text, the plan notes, both map shadows and OAM from WRAM, BG1 on even fields and BG2 with the notes on odd fields. It never touches the PPU multiplier, and `sfc::preflight` checks it. The timer adds 10905/65536 of a tenth per field, so it counts emulator fields, not wall time.
 
-Run `composer-check --core <libretro.so>`. For each caption the check presses Down and A on the menu, waits for the done flag and compares the cartridge with the integer reference in `composer_ref.rs`. It compares the sixteen-byte log of every step, including its state hash, the final 3776-byte state, the BG1, BG2 and BG3 maps and CGRAM read back from the PPU, and OAM. Add `--frames <dir>` for the final frames and `--sequence <dir>` for a frame every half second of one build.
+Run `composer-check --core <libretro.so>`. For each caption the check presses Down and A on the menu, waits for the done flag and compares the cartridge with the integer reference in `composer_ref.rs`. It compares the sixteen-byte log of every step, including its state hash, the final 3776-byte state, the BG1, BG2 and BG3 maps and CGRAM read back from the PPU, and OAM. The reference BG3 map includes the signature, and the reference CGRAM includes the pencil colours. The presentation writes nothing the step log or the state hash reads, so every step record is the same as before the show was added. The report prints the panel's step count: every log record except the closing FINAL summary record, which it also lists. Add `--frames <dir>` for the final frames and `--sequence <dir>` for a frame every half second of one build.
 
-Both cores matched the reference byte for byte on all eight captions with ROM SHA-256 `f6914ea864d06dcc7c5f66213af25466695bd79719a7c3a13fecf1cf315bdddb`. Snes9x and Mesen-S needed the same number of fields. The final frames are identical at 5-bit color depth.
+Both cores matched the reference byte for byte on all eight captions with ROM SHA-256 `b92336d1af1c12ece667154fa1468f49d87fa8946471f33324d9504cff93a86c`. Snes9x and Mesen-S needed the same number of fields on seven captions. On A KETTLE AND LAMP ON A TABLE Mesen-S needed 2,323 fields (38.65 s), two fewer than Snes9x. The table lists the Snes9x counts. The steps column is the panel's DONE IN count. The added column is the change from the build without the show, ROM `f6914ea8`, whose step records are identical.
 
-| Caption | Score | Steps | Fields from A to the final panel | Seconds at 60.0988 Hz |
-| --- | ---: | ---: | ---: | ---: |
-| A LIGHTHOUSE AT DUSK | 85 | 13 | 1,999 | 33.26 |
-| A FERRY BY THE PIER AT NIGHT | 93 | 12 | 1,856 | 30.88 |
-| A TURTLE ON A LOG IN THE MORNING | 77 | 11 | 949 | 15.79 |
-| TWO BOATS AND A PINE ON THE COAST | 84 | 14 | 1,961 | 32.63 |
-| A KETTLE AND LAMP ON A TABLE | 86 | 11 | 700 | 11.65 |
-| A BELL IN A MUSEUM CASE | 81 | 10 | 608 | 10.12 |
-| A SAILBOAT UNDER THE MOON | 89 | 12 | 1,866 | 31.05 |
-| A FOX BY THE POND AT DUSK | 77 | 11 | 947 | 15.76 |
+| Caption | Score | Steps | Fields from A to the final panel | Seconds at 60.0988 Hz | Added by the show |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A LIGHTHOUSE AT DUSK | 85 | 12 | 3,570 | 59.40 | 1,571 fields |
+| A FERRY BY THE PIER AT NIGHT | 93 | 11 | 3,281 | 54.59 | 1,425 fields |
+| A TURTLE ON A LOG IN THE MORNING | 77 | 10 | 2,546 | 42.36 | 1,597 fields |
+| TWO BOATS AND A PINE ON THE COAST | 84 | 13 | 3,953 | 65.78 | 1,992 fields |
+| A KETTLE AND LAMP ON A TABLE | 86 | 10 | 2,325 | 38.69 | 1,625 fields |
+| A BELL IN A MUSEUM CASE | 81 | 9 | 1,770 | 29.45 | 1,162 fields |
+| A SAILBOAT UNDER THE MOON | 89 | 11 | 3,307 | 55.03 | 1,441 fields |
+| A FOX BY THE POND AT DUSK | 77 | 10 | 2,427 | 40.38 | 1,480 fields |
+
+The four coast captions run 54 to 66 seconds, over the 45-second target. Their hidden solve alone took 30.9 to 33.3 seconds, and the longest single wait is a horizon revision of about 19 seconds that only a narration line covers.
 
 Parity tier: emulator. These times are emulator field counts on Snes9x and Mesen-S, not hardware measurements. No real-hardware run has been recorded.

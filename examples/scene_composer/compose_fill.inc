@@ -904,81 +904,11 @@ RM_G = $fa
     rts
 .endproc
 
-; Show meta A of cell X in the layer's shadow and move the painter there.
+; Solver hook for every cell it sets or clears.
 .proc show_cell
     .a16
     .i16
-    sta T0
-    txa
-    and #$00f0
-    asl a
-    asl a
-    asl a
-    sta T1
-    txa
-    and #15
-    asl a
-    asl a
-    clc
-    adc T1
-    adc SHBASE
-    sta T1                     ; shadow address of the top left tile
-    txa
-    and #15
-    asl a
-    asl a
-    asl a
-    asl a
-    clc
-    adc #6
-    sep #$20
-    .a8
-    sta a:PAINT_X
-    rep #$20
-    .a16
-    txa
-    and #$00f0
-    sec
-    sbc #6
-    bpl :+
-    lda #0
-:   sep #$20
-    .a8
-    sta a:PAINT_Y
-    rep #$20
-    .a16
-    lda T0
-    cmp #NONE
-    bne @meta
-    ldx T1
-    stz a:0,x
-    stz a:2,x
-    stz a:64,x
-    stz a:66,x
-    rts
-@meta:
-    asl a
-    asl a
-    asl a
-    asl a
-    asl a
-    tay
-    ldx T1
-    lda [PM],y
-    sta a:0,x
-    iny
-    iny
-    lda [PM],y
-    sta a:2,x
-    iny
-    iny
-    lda [PM],y
-    sta a:64,x
-    iny
-    iny
-    lda [PM],y
-    sta a:66,x
-    rts
+    jmp nar_tick               ; the solver works out of sight; the host talks
 .endproc
 
 ; Neighbour of cell SV_C in direction SV_D (0 N, 2 E, 4 S, 6 W) in A,

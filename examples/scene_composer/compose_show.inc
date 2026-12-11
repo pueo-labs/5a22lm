@@ -93,10 +93,10 @@ CL_S2 = $07c4
     jsr dress
     jsr upload_scene
     jsr panel_start
+    jsr paint_init
     ; PLAN
     lda #S_PLAN
     jsr plain_step
-    jsr show_plan
     ; BLOCK OUT
     lda KIT
     cmp #KIT_COAST
@@ -114,49 +114,35 @@ CL_S2 = $07c4
     sta BLOCKOUT
     rep #$20
     .a16
-    lda #msg_block
-    jsr title
-    jsr show_blockout
     lda #S_BLOCK
     jsr plain_step
-    ; FAR and NEAR layers
-    lda #msg_far
-    jsr title
-    ldx #BG1SH
-    jsr clear_map
+    ; The host talks the plan over the sketch while both layers are
+    ; solved out of sight.
+    jsr talk_plan
     stz FILL_PLACED
     stz FILL_BT
     lda #0
     jsr fill
     lda #S_FAR
     jsr plain_step
-    jsr show_fill
-    lda #msg_near
-    jsr title
     stz FILL_PLACED
     stz FILL_BT
     lda #1
     jsr fill
     lda #S_NEAR
     jsr plain_step
-    jsr show_fill
+    jsr paint_show
     ; PLACE
-    lda #msg_place
-    jsr title
     jsr place_all
-    lda #1
-    sta SHOW_OBJ
     jsr critic
     sta SCORE
     sta LG_BEFORE
     sta LG_AFTER
     lda #S_PLACE
     jsr step_full
-    jsr render_scene
+    jsr place_show
     jsr show_score
     ; SCATTER
-    lda #msg_scatter
-    jsr title
     lda #0
     ldx #0
     jsr scatter
@@ -170,8 +156,9 @@ CL_S2 = $07c4
     lda #S_SCATTER
     jsr step_full
     jsr render_scene
-    jsr show_scatter
+    jsr touch_show
     jsr show_score
+    jsr look_show
     jsr critic_loop
     lda SCORE
     sta LG_BEFORE
@@ -179,6 +166,7 @@ CL_S2 = $07c4
     stz LG_OBJ
     lda #S_FINAL
     jsr step_full
+    jsr sign_off
     jmp finish
 .endproc
 
@@ -293,7 +281,7 @@ CL_S2 = $07c4
     bne :+
     rts
 :   inc TRIED_TOTAL
-    jsr show_issue
+    jsr crit_finding
     jsr save_a
     ldx CL_BEST
     jsr revise
@@ -345,9 +333,9 @@ CL_S2 = $07c4
     jsr step_full
     inc CRITICS
     jsr render_scene
-    pla
-    jsr show_verdict
     jsr show_score
+    pla
+    jsr crit_verdict
     inc CL_ITER
     jmp @pass
 .endproc
@@ -556,10 +544,6 @@ CL_S2 = $07c4
     sta a:ROW25+28
     sep #$20
     .a8
-    lda #232
-    sta a:PAINT_X
-    lda #140
-    sta a:PAINT_Y
     lda #1
     sta a:PAINTER_ON
     sta a:NMI_ON
@@ -570,57 +554,8 @@ CL_S2 = $07c4
     rts
 .endproc
 
-; Clear text rows 22 to 24 and write the title in A on row 22.
-.proc title
-    .a16
-    .i16
-    pha
-    ldx #ROW22
-    jsr clear_row
-    ldx #ROW23
-    jsr clear_row
-    ldx #ROW24
-    jsr clear_row
-    pla
-    ldx #ROW22+4
-    jmp put_rom
-.endproc
 
-.proc show_plan
-    .a16
-    .i16
-    lda #msg_plan
-    jsr title
-    lda KIT
-    asl a
-    tax
-    lda f:kit_words,x
-    jsr put_rom
-    lda #msg_at
-    jsr put_rom
-    lda TIME
-    asl a
-    tax
-    lda f:time_words,x
-    jsr put_rom
-    ldx #ROW23+4
-    lda #msg_subject
-    jsr put_rom
-    lda PRIMARY
-    OBJOFF
-    lda a:OBJS+O_KEY,x
-    ldx #ROW23+20
-    jsr put_name
-    ldx #ROW24+4
-    lda #msg_objects
-    jsr put_rom
-    lda NOBJ
-    and #$00ff
-    jmp put_num
-.endproc
 
-kit_words: .addr msg_coast, msg_pond, msg_room
-time_words: .addr msg_day, msg_dusk, msg_night
 
 ; Blockout tiles: each 8 by 8 quarter shows its target material.
 .proc show_blockout
@@ -712,31 +647,7 @@ time_words: .addr msg_day, msg_dusk, msg_night
     rts
 .endproc
 
-.proc show_fill
-    .a16
-    .i16
-    ldx #ROW23+4
-    lda #msg_placed
-    jsr put_rom
-    lda FILL_PLACED
-    jsr put_num
-    ldx #ROW24+4
-    lda #msg_backtracks
-    jsr put_rom
-    lda FILL_BT
-    jsr put_num
-    rts
-.endproc
 
-.proc show_scatter
-    .a16
-    .i16
-    ldx #ROW23+4
-    lda #msg_added
-    jsr put_rom
-    lda ADDED
-    jmp put_num
-.endproc
 
 .proc show_score
     .a16
@@ -756,147 +667,8 @@ time_words: .addr msg_day, msg_dusk, msg_night
     jmp put_num
 .endproc
 
-; Critic title for the chosen issue, before the revision runs.
-.proc show_issue
-    .a16
-    .i16
-    ldx CL_BEST
-    lda a:ISSUES,x
-    and #$00ff
-    pha
-    lda #msg_critic
-    jsr title
-    pla
-    asl a
-    tax
-    lda f:kind_words,x
-    ldx #ROW22+20
-    jsr put_rom
-    ldx #ROW23+4
-    lda #msg_working
-    jmp put_rom
-.endproc
 
-kind_words: .addr 0, msg_thirds, msg_horizon, msg_ground, msg_edge, msg_overlap, msg_relation, msg_seam, msg_repeat, msg_balance
 
-; Action and verdict for the last revision. A = 1 when kept.
-.proc show_verdict
-    .a16
-    .i16
-    pha
-    ldx #ROW23
-    jsr clear_row
-    ldx #ROW24
-    jsr clear_row
-    ldx #ROW23+4
-    lda LAST_ACT
-    cmp #1
-    bne @a2
-    lda #msg_move
-    jsr put_rom
-    lda PRIMARY
-    OBJOFF
-    lda a:OBJS+O_KEY,x
-    ldx #ROW23+14
-    jsr put_name
-    lda #msg_third
-    jsr put_rom
-    jmp @verdict
-@a2:
-    cmp #2
-    bne @a3
-    lda #msg_nothird
-    jsr put_rom
-    jmp @verdict
-@a3:
-    cmp #3
-    bne @a4
-    lda #msg_horizon_to
-    jsr put_rom
-    lda LAST_P1
-    asl a
-    tax
-    lda f:horizon_rows,x
-    ldx #ROW23+34
-    jsr put_num
-    jmp @verdict
-@a4:
-    cmp #4
-    bne @a5
-    lda #msg_move
-    jsr put_rom
-    lda LAST_P1
-    jsr put_name
-    lda #msg_to_x
-    jsr put_rom
-    lda LAST_P2
-    jsr put_num
-    jmp @verdict
-@a5:
-    cmp #5
-    bne @a6
-    lda #msg_nospot
-    jsr put_rom
-    bra @verdict
-@a6:
-    cmp #6
-    bne @a7
-    lda #msg_redo
-    jsr put_rom
-    lda LAST_P1
-    jsr put_name
-    bra @verdict
-@a7:
-    cmp #7
-    bne @a8
-    lda #msg_resolve
-    jsr put_rom
-    lda LAST_P1
-    jsr put_num
-    lda #msg_cells
-    jsr put_rom
-    lda LAST_P2
-    beq :+
-    lda #msg_near_word
-    bra :++
-:   lda #msg_far_word
-:   jsr put_rom
-    bra @verdict
-@a8:
-    lda #msg_add
-    jsr put_rom
-    lda LAST_P1
-    jsr put_num
-    lda #msg_details
-    jsr put_rom
-    lda LAST_P2
-    beq :+
-    lda #msg_left
-    bra :++
-:   lda #msg_right
-:   jsr put_rom
-@verdict:
-    ldx #ROW24+4
-    pla
-    beq @undone
-    lda #msg_kept
-    jsr put_rom
-    lda CL_S2
-    jsr put_num
-    lda #msg_over
-    jsr put_rom
-    lda CL_SCORE
-    jmp put_num
-@undone:
-    lda #msg_undone
-    jsr put_rom
-    lda CL_S2
-    jsr put_num
-    lda #msg_not_over
-    jsr put_rom
-    lda CL_SCORE
-    jmp put_num
-.endproc
 
 ; ---------------------------------------------------------------- shadows
 ; Both map shadows, the BG props and the sprite table from the state.
@@ -918,6 +690,9 @@ kind_words: .addr 0, msg_thirds, msg_horizon, msg_ground, msg_edge, msg_overlap,
     bne *+5
     jmp @oam
     lda RS_I
+    cmp SHOW_OBJ
+    bcc *+5
+    jmp @nextp                 ; not set down yet
     OBJOFF
     lda a:OBJS+O_FLAGS,x
     and #F_TILES
@@ -1038,9 +813,9 @@ kind_words: .addr 0, msg_thirds, msg_horizon, msg_ground, msg_edge, msg_overlap,
     sta RS_IDX
     lda NOBJ
     and #$00ff
-    ldy SHOW_OBJ
-    bne @count
-    lda #0                     ; subjects stay hidden until placement
+    cmp SHOW_OBJ
+    bcc @count
+    lda SHOW_OBJ               ; subjects appear as they are set down
 @count:
     sta RS_I
 @obj:
@@ -1056,6 +831,18 @@ kind_words: .addr 0, msg_thirds, msg_horizon, msg_ground, msg_edge, msg_overlap,
     sta RS_X
     lda a:OBJS+O_Y,x
     sta RS_Y
+    lda RS_I
+    cmp CARRY_I
+    bne @placed
+    lda RS_X                   ; travelling with the painter
+    clc
+    adc CARRY_DX
+    sta RS_X
+    lda RS_Y
+    clc
+    adc CARRY_DY
+    sta RS_Y
+@placed:
     lda a:OBJS+O_PAL,x
     and #$00ff
     sta RS_PAL
@@ -1076,6 +863,9 @@ kind_words: .addr 0, msg_thirds, msg_horizon, msg_ground, msg_edge, msg_overlap,
     tax
     lda a:DETS+D_X,x
     sta RS_X
+    sec
+    sbc DET_LIM
+    BGES @skip                 ; details left to right, as the brush passes
     lda a:DETS+D_Y,x
     sta RS_Y
     lda a:DETS+D_PAL,x
@@ -1083,6 +873,7 @@ kind_words: .addr 0, msg_thirds, msg_horizon, msg_ground, msg_edge, msg_overlap,
     sta RS_PAL
     lda a:DETS+D_VOFF,x
     jsr sprite_parts
+@skip:
     inc RS_I
     bra @det
 @done:
@@ -1418,57 +1209,9 @@ x9_bits: .word 1, 4, 16, 64
 ; ---------------------------------------------------------------- text
 msg_time: .byte "TIME", 0
 msg_total: .byte "TOTAL", 0
-msg_plan: .byte "PLAN ", 0
-msg_at: .byte " AT ", 0
-msg_coast: .byte "COAST", 0
-msg_pond: .byte "POND", 0
-msg_room: .byte "ROOM", 0
-msg_day: .byte "DAY", 0
-msg_dusk: .byte "DUSK", 0
-msg_night: .byte "NIGHT", 0
-msg_block: .byte "BLOCK OUT ZONES", 0
-msg_far: .byte "FILL FAR LAYER", 0
-msg_near: .byte "FILL NEAR LAYER", 0
-msg_place: .byte "PLACE SUBJECTS", 0
-msg_scatter: .byte "SCATTER DETAILS", 0
-msg_placed: .byte "PLACED ", 0
-msg_backtracks: .byte "BACKTRACKS ", 0
-msg_added: .byte "ADDED ", 0
 msg_score: .byte "SCORE ", 0
-msg_critic: .byte "CRITIC: ", 0
-msg_working: .byte "REVISING", 0
-msg_thirds: .byte "THIRDS", 0
-msg_horizon: .byte "HORIZON", 0
-msg_ground: .byte "GROUND", 0
-msg_edge: .byte "EDGE", 0
-msg_overlap: .byte "OVERLAP", 0
-msg_relation: .byte "RELATION", 0
-msg_seam: .byte "SEAM", 0
-msg_repeat: .byte "REPEAT", 0
-msg_balance: .byte "BALANCE", 0
-msg_move: .byte "MOVE ", 0
-msg_third: .byte " TO A THIRD", 0
-msg_nothird: .byte "NO THIRD FITS", 0
-msg_horizon_to: .byte "HORIZON TO ROW ", 0
-msg_to_x: .byte " TO X ", 0
-msg_nospot: .byte "NO BETTER SPOT", 0
-msg_redo: .byte "REDO ", 0
-msg_resolve: .byte "RESOLVE ", 0
-msg_cells: .byte " CELLS ", 0
-msg_near_word: .byte "NEAR", 0
-msg_far_word: .byte "FAR", 0
-msg_add: .byte "ADD ", 0
-msg_details: .byte " DETAILS ", 0
-msg_left: .byte "LEFT", 0
-msg_right: .byte "RIGHT", 0
-msg_kept: .byte "KEPT ", 0
-msg_over: .byte " OVER ", 0
-msg_undone: .byte "UNDONE ", 0
-msg_not_over: .byte " NOT OVER ", 0
 msg_done_in: .byte "DONE IN ", 0
 msg_steps: .byte " STEPS", 0
 msg_kept_word: .byte "KEPT ", 0
 msg_of: .byte " OF ", 0
 msg_fixes: .byte " FIXES", 0
-msg_subject: .byte "SUBJECT", 0
-msg_objects: .byte "OBJECTS ", 0

@@ -206,6 +206,7 @@ NUMV = $7e
     tax
     lda f:char_map,x
     and #$00ff
+    ora TEXT_ATTR
     plx
     sta a:0,x
     inx

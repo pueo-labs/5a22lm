@@ -21,9 +21,15 @@ use std::path::Path;
 const MARKER: &[u8] = b"SCENE-COMPOSER\0";
 const BANK: usize = 0x8000;
 /// Tiles in the 2bpp lettering bank: blank, A..Z, 0..9, '.', ':', '>'.
-const FONT_TILES: usize = 40;
+const FONT_TILES: usize = 50;
+const SIGNATURE: &str = "WREN";
+const SIG_ROW: usize = 18;
+const SIG_COL: usize = 26;
 pub(crate) const INK: [u8; 3] = [31, 28, 21];
 pub(crate) const DIM: [u8; 3] = [18, 17, 16];
+/// Pencil for the plan notes and outlines, BG3 palette 1 (colours 4 to 7).
+pub(crate) const PENCIL: [u8; 3] = [7, 5, 4];
+pub(crate) const PENCIL_SOFT: [u8; 3] = [12, 10, 9];
 /// Seconds use NTSC fields: 10905 / 65536 tenths per field is 59.95 fields
 /// per second, within 0.25% of the stock 60.0988 Hz.
 pub(crate) const TENTHS_STEP: u32 = 10905;
@@ -45,6 +51,8 @@ fn text_tile(c: u8) -> u16 {
         b'.' => 37,
         b':' => 38,
         b'>' => 39,
+        b'\'' => 48,
+        b',' => 49,
         _ => 0,
     }
 }
@@ -90,13 +98,37 @@ fn font() -> Vec<u8> {
         r[y] = m[2 * y];
     }
     rows.push(r);
-    assert_eq!(rows.len(), FONT_TILES);
     let mut out = Vec::new();
-    for r in rows {
+    for r in &rows {
+        for &b in r {
+            out.extend([b, 0]);
+        }
+    }
+    // Plan outline in colour 3, the dark pencil under palette 1: corners and edges of a box, clockwise
+    // from the top left, skipping the open middle.
+    let (h, v) = (0xffu8, 0x18u8);
+    let boxes: [[u8; 8]; 8] = [
+        [0, 0, 0, 0x1f, 0x18, 0x18, 0x18, 0x18],
+        [0, 0, 0, h, 0, 0, 0, 0],
+        [0, 0, 0, 0xf8, 0x18, 0x18, 0x18, 0x18],
+        [v; 8],
+        [v; 8],
+        [0x18, 0x18, 0x18, 0x1f, 0, 0, 0, 0],
+        [0, 0, 0, h, 0, 0, 0, 0],
+        [0x18, 0x18, 0x18, 0xf8, 0, 0, 0, 0],
+    ];
+    for r in boxes {
+        for b in r {
+            out.extend([b, b]);
+        }
+    }
+    // Apostrophe and comma in the ink.
+    for r in [[0x30, 0x30, 0x20, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0x30, 0x30, 0x20]] {
         for b in r {
             out.extend([b, 0]);
         }
     }
+    assert_eq!(out.len(), FONT_TILES * 16);
     out
 }
 
@@ -249,6 +281,9 @@ fn image(repo: &Path) -> Result<Image, String> {
     for c in art::PAINTER_PAL {
         fixed.extend(color(c).to_le_bytes());
     }
+    for c in [kit::PANEL, PENCIL, PENCIL_SOFT, PENCIL] {
+        fixed.extend(color(c).to_le_bytes());
+    }
     bytes_line(&mut inc, "fixed_colors", &fixed);
     let mut rom = rombuild::diagnostic_with_include(
         repo,
@@ -364,6 +399,11 @@ fn ppu(c: &Composer, caption: usize, frames: u16) -> Ppu {
     put_text(&mut bg3, 25, 8, &timer_text(frames));
     put_text(&mut bg3, 25, 14, "S");
     put_text(&mut bg3, 25, 17, &format!("SCORE {}", c.score));
+    // The host's signature in the lower right of the canvas, in front.
+    put_text(&mut bg3, SIG_ROW, SIG_COL, SIGNATURE);
+    for t in &mut bg3[SIG_ROW * 32 + SIG_COL..SIG_ROW * 32 + SIG_COL + SIGNATURE.len()] {
+        *t |= 0x2000;
+    }
     let mut cgram = vec![0u16; 256];
     let sky = sky_bytes(k, usize::from(c.plan.time));
     let word = |b: &[u8], at: usize| u16::from_le_bytes([b[at], b[at + 1]]);
@@ -375,6 +415,9 @@ fn ppu(c: &Composer, caption: usize, frames: u16) -> Ppu {
     cgram[1] = color(INK);
     cgram[2] = color(DIM);
     cgram[3] = color(INK);
+    cgram[5] = color(PENCIL);
+    cgram[6] = color(PENCIL_SOFT);
+    cgram[7] = color(PENCIL);
     let mut blk = [[0u8; 3]; 16];
     for m in 1..6 {
         blk[m] = kit::BLOCKOUT_COLORS[m];
@@ -655,10 +698,12 @@ fn check_core(args: &[String], img: &Image, digest: &str) -> Result<String, Stri
         }
         let _ = writeln!(
             report,
-            "{:02} {:34} score {:3} steps {:2} fields {:5} = {:6.2} s at 60.0988 Hz, timer {} s",
+            "{:02} {:34} score {:3} steps {:2} (log records {:2}) fields {:5} = {:6.2} s at 60.0988 Hz, timer {} s",
             caption + 1,
             CAPTIONS[caption],
             score,
+            // The panel's count: every record but the closing FINAL summary.
+            r.steps.len() - 1,
             r.steps.len(),
             run.frames,
             f64::from(run.frames) / 60.0988,

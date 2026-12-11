@@ -119,6 +119,9 @@ PAINTER_ON = $010c
 PAINT_X = $010d
 PAINT_Y = $010e
 MENU_SEL = $0110
+PAINT_T = $0114               ; painter tile, low byte
+PAINT_A = $0115               ; painter attribute: palette, priority, flip
+PAINT_M = $0116               ; NMI_COUNT bit that swaps the two frames
 
 ; Composer globals.
 NSTEP = $0200
@@ -170,6 +173,7 @@ TEXT = $0800                  ; BG3 rows 20 to 27
 OAMSH = $0a00
 BG1SH = $1000
 BG2SH = $1800
+LABELS = $e000                ; BG3 rows 0 to 19: plan sketch labels
 SOLVE = $c000                 ; solver scratch
 TIE = $c000                   ; 160 words
 INREG = $c140
@@ -370,7 +374,7 @@ ROW25 = TEXT+320
     stz a:NMI_ON
     stz a:TIMER_RUN
     stz a:PAINTER_ON
-    lda #1
+    lda #$09                   ; mode 1, BG3 tiles with priority in front
     sta BGMODE
     stz MOSAIC
     lda #$50
@@ -471,6 +475,15 @@ ROW25 = TEXT+320
     inx
     cpx #72
     bne @painter
+    lda #5                     ; pencil for the plan notes, skipping colour 4
+    sta CGADD
+    ldx #74
+@pencil:
+    lda f:fixed_colors,x
+    sta CGDATA
+    inx
+    cpx #80
+    bne @pencil
     rep #$20
     .a16
     ; Empty shadows: text, OAM and both scene maps.
@@ -663,13 +676,18 @@ zero_word: .word 0
     .a16
     stz a:$2102
     ldx #0
+    lda a:NMI_COUNT            ; even fields send BG1, odd fields BG2 and labels
+    lsr a
+    bcc @dma
+    ldx #32
 @dma:
+    lda f:nmi_dma+4,x
+    beq @sent
+    sta a:$4305
     lda f:nmi_dma,x
     sta a:$2116
     lda f:nmi_dma+2,x
     sta a:$4302
-    lda f:nmi_dma+4,x
-    sta a:$4305
     lda f:nmi_dma+6,x
     sta a:$4300
     sep #$20
@@ -683,8 +701,8 @@ zero_word: .word 0
     txa
     adc #8
     tax
-    cpx #32
-    bne @dma
+    bra @dma
+@sent:
     sep #$20
     .a8
 @counters:
@@ -694,14 +712,13 @@ zero_word: .word 0
     sta a:OAMSH
     lda a:PAINT_Y
     sta a:OAMSH+1
-    lda a:NMI_COUNT
-    and #$10
-    lsr a
-    lsr a
-    lsr a
-    ora #$ec
+    lda a:NMI_COUNT            ; two frames: brush or step
+    and a:PAINT_M
+    beq :+
+    lda #2
+:   ora a:PAINT_T
     sta a:OAMSH+2
-    lda #$2f
+    lda a:PAINT_A
     sta a:OAMSH+3
 @count:
     rep #$20
@@ -764,12 +781,19 @@ zero_word: .word 0
 .endproc
 
 ; VRAM word address, WRAM source, byte count and DMA control for each
-; NMI upload: text rows, BG1 rows 0 to 19, BG2 rows 0 to 19, then OAM.
+; NMI upload. Even fields: text rows, BG1 rows 0 to 19 and OAM. Odd
+; fields: text rows, BG2 rows 0 to 19, the BG3 plan labels and OAM. A
+; zero count ends a list. Either list fits in one vertical blank.
 nmi_dma:
     .word $5a80, TEXT, 512, $1801
     .word $5000, BG1SH, 1280, $1801
-    .word $5400, BG2SH, 1280, $1801
     .word $5400, OAMSH, 544, $0400
+    .word 0, 0, 0, 0
+    .word $5a80, TEXT, 512, $1801
+    .word $5400, BG2SH, 1280, $1801
+    .word $5800, LABELS, 1280, $1801
+    .word $5400, OAMSH, 544, $0400
+    .word 0, 0, 0, 0
 
 .proc rti_stub
     rti
@@ -782,6 +806,7 @@ nmi_dma:
 .include "compose_place.inc"
 .include "compose_critic.inc"
 .include "compose_show.inc"
+.include "compose_paint.inc"
 
 .segment "HEADER"
 .byte "SCENE COMPOSER       "
