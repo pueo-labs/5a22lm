@@ -779,9 +779,12 @@ once.
 
 All gains fit Q4.11. Dividing each bias by its own weight row scale
 would clip **14 of 1,536 biases**, with a peak rounded magnitude of 248.
-This makes the bias convention a real converter decision. A different
-scale, wider bias or explicit saturation needs its own integer-forward
-comparison. Code, LUTs and the 1,024-slot vocabulary are additional ROM
+Fitting one scale to the row's weights and bias together changed 14 row
+scales with the same storage. Across the biased projections, root mean
+square reconstruction error for the biases fell from 0.00254165 to
+0.00085850. For their weights it rose from 0.00084197 to 0.00084208.
+These are parameter errors. A full integer forward comparison must measure
+how the trade affects logits and sequence quality. Code, LUTs and the 1,024-slot vocabulary are additional ROM
 requirements. A 512-input signed dot product has a worst-case magnitude
 of 8,258,048 before bias or rescaling.
 

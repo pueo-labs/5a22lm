@@ -56,6 +56,10 @@ struct Fit {
     biases: usize,
     bias_clips: usize,
     peak_bias_units: f64,
+    biased_weights: usize,
+    changed_rows: usize,
+    weight_squared_error: [f64; 2],
+    bias_squared_error: [f64; 2],
     gains: usize,
     gain_overflow: usize,
     peak_gain: f32,
@@ -74,14 +78,43 @@ impl Fit {
         self.weights += q.w.len();
         self.scales += q.sm.len() + q.se.len();
         self.biases += bias.len();
-        for ((&b, &m), &e) in bias.iter().zip(&q.sm).zip(&q.se) {
+        if bias.is_empty() {
+            return Ok(());
+        }
+        if bias.len() != rows {
+            return Err("biased matrix has a different row count".into());
+        }
+        self.biased_weights += data.len();
+        for (row, &b) in bias.iter().enumerate() {
+            let m = q.sm[row];
+            let e = q.se[row];
             let scale = f64::from(m) * 2f64.powi(-i32::from(e));
             if scale == 0.0 {
                 return Err("zero row scale on biased projection".into());
             }
-            let units = (f64::from(b) / scale).round_ties_even().abs();
-            self.peak_bias_units = self.peak_bias_units.max(units);
-            self.bias_clips += usize::from(units > 127.0);
+            let units = (f64::from(b) / scale).round_ties_even();
+            self.peak_bias_units = self.peak_bias_units.max(units.abs());
+            self.bias_clips += usize::from(units.abs() > 127.0);
+
+            // Refit just this row with its bias as one more signed value.
+            // The model still has the same number of stored scalars and scales.
+            let at = row * cols;
+            let weights = &data[at..at + cols];
+            let mut augmented = weights.to_vec();
+            augmented.push(b);
+            let joint = convert::quantize_matrix(&augmented, 1, cols + 1)?;
+            let new_scale = f64::from(joint.sm[0]) * 2f64.powi(-i32::from(joint.se[0]));
+            self.changed_rows += usize::from((joint.sm[0], joint.se[0]) != (m, e));
+            for (i, &w) in weights.iter().enumerate() {
+                self.weight_squared_error[0] +=
+                    (f64::from(w) - f64::from(q.w[at + i]) * scale).powi(2);
+                self.weight_squared_error[1] +=
+                    (f64::from(w) - f64::from(joint.w[i]) * new_scale).powi(2);
+            }
+            self.bias_squared_error[0] +=
+                (f64::from(b) - units.clamp(-127.0, 127.0) * scale).powi(2);
+            self.bias_squared_error[1] +=
+                (f64::from(b) - f64::from(joint.w[cols]) * new_scale).powi(2);
         }
         Ok(())
     }
@@ -170,10 +203,16 @@ pub(crate) fn study(dir: &Path) -> Result<String, String> {
     if file.header != "}" || file.offset != file.payload.len() {
         return Err("unexpected tensor tail".into());
     }
+    let wrms = fit
+        .weight_squared_error
+        .map(|s| (s / fit.biased_weights as f64).sqrt());
+    let brms = fit
+        .bias_squared_error
+        .map(|s| (s / fit.biases as f64).sqrt());
     let kv = 8 * (2 * 32 + 4);
     let total = fit.weights + fit.scales + fit.biases + 2 * fit.gains;
     Ok(format!(
-        "Pinned tinyqwen2m, {params} float parameters in 98 tensors. {matrices} tied-once matrices, {weights} weight bytes, {scales} scale bytes, {biases} bias bytes, {norms} norm bytes if all fit: {total} bytes before code, LUTs and tokenizer.\nApplying stock row scales directly to Q/K/V biases would clip {clips}/{biases}; peak {peak_bias} rounded units. Q4.11 overflows {over}/{gains} normalization gains; peak magnitude {peak_gain:.6}.\nStock-style packed KV: {kv} bytes/position, {full} bytes at 256, {cap} whole positions in 112 KiB before bank padding, {bank_limit} with complete bank-local layers and the low 16 KiB reserved. Width-512 raw sum bound {raw_bound}. Host format study only.",
+        "Pinned tinyqwen2m, {params} float parameters in 98 tensors. {matrices} tied-once matrices, {weights} weight bytes, {scales} scale bytes, {biases} bias bytes, {norms} norm bytes if all fit: {total} bytes before code, LUTs and tokenizer.\nApplying stock row scales directly to Q/K/V biases would clip {clips}/{biases}; peak {peak_bias} rounded units. Q4.11 overflows {over}/{gains} normalization gains; peak magnitude {peak_gain:.6}.\nJoint bias/weight fitting changes {changed} row scales. Weight-only vs joint scale RMSE across biased projection weights {w0:.8}/{w1:.8}; bias RMSE {b0:.8}/{b1:.8}.\nStock-style packed KV: {kv} bytes/position, {full} bytes at 256, {cap} whole positions in 112 KiB before bank padding, {bank_limit} with complete bank-local layers and the low 16 KiB reserved. Width-512 raw sum bound {raw_bound}. Host format study only.",
         params = file.offset / 4,
         matrices = fit.matrices,
         weights = fit.weights,
@@ -185,6 +224,11 @@ pub(crate) fn study(dir: &Path) -> Result<String, String> {
         over = fit.gain_overflow,
         gains = fit.gains,
         peak_gain = fit.peak_gain,
+        changed = fit.changed_rows,
+        w0 = wrms[0],
+        w1 = wrms[1],
+        b0 = brms[0],
+        b1 = brms[1],
         full = 256 * kv,
         cap = 112 * 1024 / kv,
         bank_limit = bank_local_context(16384, 8, 68),
@@ -195,6 +239,16 @@ pub(crate) fn study(dir: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fitting_the_bias_and_weights_together_prices_both_errors() {
+        let mut fit = Fit::default();
+        fit.matrix(&[0.125, -0.1875, 0.5, 1.0], 2, 2, &[1.0, 0.125])
+            .unwrap();
+        assert_eq!((fit.bias_clips, fit.changed_rows), (1, 1));
+        assert!(fit.bias_squared_error[1] < fit.bias_squared_error[0]);
+        assert!(fit.weight_squared_error[1] >= fit.weight_squared_error[0]);
+    }
 
     #[test]
     fn whole_layers_limit_the_stock_bank_allocation() {
