@@ -59,7 +59,7 @@ pub(super) fn capture(
     if tick >= 128 {
         return Err("invalid 128-field lighthouse phase".into());
     }
-    language.check(&frame, 20, "RECEIVING  B SKIP")?;
+    language.check(&frame, 19, "RECEIVING  B SKIP")?;
     midnight::verify_beam(&frame, tick)?;
     let miss = 125 + (160 - u32::from(tick)) % 128;
     let flashes = [miss, miss + 32, miss + 96, miss + 160, miss + 224];

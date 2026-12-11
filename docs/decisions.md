@@ -179,8 +179,8 @@ game copies the clue and filing choice to $7E3300-$7E3303 before starting
 the job, then restores the watch state and repaints the scene on return.
 The job control block at $0300-$031B stays live across that transition.
 Its final word is the generated-token count. Channel 1 reads the live
-29-word caption directly from $7E3336-$7E336F. This DMA source includes
-the label and up to 24 generated tiles. The cursor writes go directly to
+28-word caption directly from $7E3336-$7E336D. This DMA source includes
+the label and up to 23 generated tiles, ending at safe column 29. The cursor writes go directly to
 VRAM inside VBlank. The sixteen-byte output ID list at $7E33D0-$7E33DF
 and the request, epoch and sampler words through $7E33E7 stay outside
 the caption and the KV window. The assembly checks these bounds on each

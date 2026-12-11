@@ -424,9 +424,9 @@ pub(crate) fn verify(repo: &Path, core: &Path, language: Language, capture: Opti
     for (frames, page, clue, row, title) in [
         (7, 0, 0, 17, "MIDNIGHT SIGNAL"),
         (20, 1, 0, 16, "CAPE ORION"),
-        (48, 2, 1, 18, "THREE PULSES FROM AN OLD TAPE"),
+        (48, 2, 1, 17, "THREE PULSES ON AN OLD TAPE"),
         (65, 3, 1, 17, "CORRECTION FILED"),
-        (113, 2, 0, 18, "THE VOICE STAMP PREDATES YOU"),
+        (113, 2, 0, 17, "THE VOICE STAMP PREDATES YOU"),
         (145, 4, 0, 17, "RAW ENTRY KEPT"),
         (180, 0, 0, 17, "MIDNIGHT SIGNAL"),
     ] {
@@ -454,10 +454,10 @@ pub(crate) fn verify(repo: &Path, core: &Path, language: Language, capture: Opti
     }
     for (frames, row, text) in [
         (7, 22, "MODEL OFF   ARCHIVE REEL"),
-        (46, 20, "X  HEAR THE ARCHIVE"),
-        (54, 20, "TAPE  THREE BELLS THEN HOME"),
+        (46, 19, "X  HEAR THE ARCHIVE"),
+        (54, 19, "TAPE  THREE BELLS THEN HOME"),
         (65, 17, "CORRECTION FILED"),
-        (119, 20, "TAPE  I KEPT THE LAMP LIT"),
+        (119, 19, "TAPE  I KEPT THE LAMP LIT"),
         (145, 17, "RAW ENTRY KEPT"),
     ] {
         let run = crate::emu::drive(
@@ -488,14 +488,14 @@ pub(crate) fn verify(repo: &Path, core: &Path, language: Language, capture: Opti
 // Reading the day crew's reply is optional and must leave the entire save intact.
 fn verify_callback(core: &Path, rom: &[u8], language: Language, saved: &[u8], entry: Option<u8>, tape_mode: bool) -> Result<(), String> {
     const CALLS: [[&str; 2]; 4] = [
-        ["WE MOVED THE DATE ON THE CHART", "THAT VOICE IS FROM LAST WINTER"],
-        ["WE MARKED THE CHANNEL AS TAPE", "THE NIGHT BOAT CAN USE IT NOW"],
+        ["WE MOVED THE CHART DATE", "THAT VOICE WAS LAST WINTER"],
+        ["CHANNEL MARKED AS OLD TAPE", "THE NIGHT BOAT CAN USE IT"],
         ["WE PLAYED THE VOICE FOR MIRA", "SHE KNEW WHO WAS ON WATCH"],
-        ["WE RAN YOUR TAPE AT HALF SPEED", "A BREATH AFTER THE THIRD PULSE"],
+        ["WE SLOWED YOUR TAPE BY HALF", "A BREATH AFTER PULSE THREE"],
     ];
     let hint = if entry.is_some() { "X  ANSWER THE DAY WATCH" } else { "" };
     let answer = entry.map_or(["", ""], |code| CALLS[usize::from(code)]);
-    for (at, [top, bottom]) in [(20, ["", hint]), (40, answer), (70, ["", hint])] {
+    for (at, [top, bottom]) in [(20, [hint, ""]), (40, answer), (70, [hint, ""])] {
         let mut battery = saved.to_vec();
         let run = crate::emu::drive_battery(core, rom, at, |f| match f {
             3..=7 if tape_mode => 1 << 1,
@@ -508,8 +508,14 @@ fn verify_callback(core: &Path, rom: &[u8], language: Language, saved: &[u8], en
             return Err(format!("day-watch callback changed the filing or current investigation at frame {at}"));
         }
         let screen = crate::emu::crop_black(run.frame.as_ref().ok_or("missing next-night watch")?);
+        // The relay line and the reply are separate blocks with blank rows
+        // between them, and the footer stays inside the safe columns.
+        language.check(&screen, 17, "A DEAD RELAY IS ON THE AIR")?;
+        language.check(&screen, 18, "")?;
         language.check(&screen, 19, top)?;
         language.check(&screen, 20, bottom)?;
+        language.check(&screen, 21, "")?;
+        language.check(&screen, 26, "PAD  TUNE  A  LOG  B  BACK")?;
     }
     Ok(())
 }
@@ -550,6 +556,7 @@ pub(crate) fn verify_battery(
         }
         let frame = crate::emu::crop_black(run.frame.as_ref().ok_or("missing logbook")?);
         language.check(&frame, 16, "PAST NIGHTS")?;
+        language.check(&frame, 26, "A OR B  RETURN TO TITLE")?;
         for i in 0..4 {
             language.check(&frame, 18 + i * 2, rows.get(i).copied().unwrap_or(""))?;
         }
@@ -801,7 +808,10 @@ pub(crate) fn verify_filing_routes(repo: &Path, core: &Path, live: &[u8], langua
                 (false, 0) => "TAPE  I KEPT THE LAMP LIT",
                 _ => "TAPE  THREE BELLS THEN HOME",
             };
-            language.check(&frame, 20, label)?;
+            language.check(&frame, 19, label)?;
+            // Receiving offers the lamp challenge and B skips; otherwise B backs out.
+            language.check(&frame, 20, if live_mode { "Y  LOW HIGH LOW HIGH  LAMP" } else { "" })?;
+            language.check(&frame, 26, if live_mode { "PAD  PICK  A  FILE  B  SKIP" } else { "PAD  PICK  A  FILE  B  BACK" })?;
             for (row, visible) in [(22, pick == 0), (24, pick == 1)] {
                 if (frame.rgb[(row * 8) * WIDTH + 16][0] > 160) != visible {
                     return Err(format!(
@@ -823,6 +833,7 @@ pub(crate) fn verify_filing_routes(repo: &Path, core: &Path, live: &[u8], langua
                     "RAW ENTRY KEPT"
                 },
             )?;
+            language.check(&frame, 26, "A OR B  ANOTHER NIGHT")?;
             if filed.wram[0x1540..0x1546] != [3 + pick, 0, 0, 0, clue, 0]
                 || battery[..8] != [0x4e, 0x4c, 1, 0, 1, 0, clue | pick << 1, 0]
                 || (live_mode && filed.wram[0x3306] != 0)

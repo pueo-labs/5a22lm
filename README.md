@@ -70,7 +70,7 @@ Place `stories260K.bin` and `tok512.bin` in `models/`. The builder verifies both
 "$cli" rom-check build/midnight-live.sfc --midnight-live
 ```
 
-While the live receiver works, two gulls ride the wind beyond the lighthouse. Watch the beam sweep the headland or play along. Tap **Y** when the beam points low, high, low and high. Four flashes light the lamp. A miss shows a cross and you can try again on the next low sweep. **B** still skips the reply and **A** still files your choice. [Lighthouse challenge replay](docs/verification.md#playing-the-lighthouse-sweep-during-inference)
+While the live receiver works, two gulls ride the wind beyond the lighthouse. Watch the beam sweep the headland or play along. Tap **Y** when the beam points low, high, low and high. The mark after LAMP on the hint row counts each flash. Four flashes light the lamp. A miss shows a cross and you can try again on the next low sweep. **B** still skips the reply and **A** still files your choice. [Lighthouse challenge replay](docs/verification.md#playing-the-lighthouse-sweep-during-inference)
 
 The default live build is SlowROM. For a FastROM-capable board, add `--fastrom` and check `build/midnight-live-fast.sfc` with `--midnight-fast`. Japanese editions add `-ja` before `.sfc`. The menus, clues, endings and logbook use kana. The model generates English. Existing output files require an explicit `--force` to replace.
 

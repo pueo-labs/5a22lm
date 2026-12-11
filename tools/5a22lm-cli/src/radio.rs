@@ -91,14 +91,14 @@ pub(crate) fn study(repo: &Path, args: &[String]) -> Result<String, String> {
         traces.insert(ids);
         let tiles: String = line
             .chars()
-            .take(24)
+            .take(23)
             .map(|c| match c.to_ascii_uppercase() {
                 letter @ 'A'..='Z' => letter,
                 c @ (' ' | '.') => c,
                 _ => '?',
             })
             .collect();
-        clipped += usize::from(line.chars().count() > 24);
+        clipped += usize::from(line.chars().count() > 23);
         punctuated += usize::from(tiles.trim_end().ends_with('.'));
         let entry = outputs
             .entry(tiles.trim_end().to_owned())
@@ -108,7 +108,7 @@ pub(crate) fn study(repo: &Path, args: &[String]) -> Result<String, String> {
     let mut rows: Vec<_> = outputs.into_iter().collect();
     rows.sort_by(|(a, n), (b, m)| m.0.cmp(&n.0).then_with(|| a.cmp(b)));
     let mut report = format!(
-        "Host integer reference, {text:?}, 128 tuning phases, {budget} top-two draws: {} token sequences, {} visible lines. Last visible character is a period on {punctuated}/128 phases. Output exceeds 24 tiles on {clipped}/128.",
+        "Host integer reference, {text:?}, 128 tuning phases, {budget} top-two draws: {} token sequences, {} visible lines. Last visible character is a period on {punctuated}/128 phases. Output exceeds 23 tiles on {clipped}/128.",
         traces.len(),
         rows.len()
     );

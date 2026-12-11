@@ -11,9 +11,9 @@ next contact still flies.
 
 | When | Controls |
 | --- | --- |
-| Before launch | Hold Y to magnify the orbital chart. Release to restore the full chart. A launches. |
+| Before launch | Hold Y to magnify the three lanes. The heading, status and legend rows stay at full size. Release to restore the full chart. A launches. |
 | In flight | Up or Down moves the beacon one lane per press. A redirects. Steering and firing can share a frame. |
-| After the third contact | Read the number saved. A clears the old log and launches another shift. On the optional model cartridge, X calls the radio and B stops a pending response. |
+| After the third contact | Read the number saved. The legend changes to A RETRY and HOLD Y TO SURVEY. A clears the old log and launches another shift. On the optional model cartridge, the legend offers X to call the radio and B stops a pending response. |
 
 ## The cartridge
 
@@ -21,8 +21,10 @@ The authored 32 KiB stock SlowROM uses the 65816 for the entire shift. This edit
 needs no checkpoint, battery or enhancement chip. The NES game contributed
 its three lanes, three-frame movement and eight-column capture window.
 The SNES chart has original chunky Mode 7 tiles, a banded moon and radio
-station skyline. Holding Y before launch changes the map's affine scale. In
-flight the chart stays at one-to-one scale so the brackets keep their
+station skyline. Holding Y before launch changes the map's affine scale. Two HDMA channels
+write the scale per scanline, so only the lane band between lines 48 and
+175 is magnified. The heading above and the status and legend rows below
+stay at one-to-one scale and remain readable. In flight the chart stays at one-to-one scale so the brackets keep their
 positions. Contacts and beacons are background tiles. Updating them uses no
 objects or sprite slivers. The 65816 sends gate and redirect events to the
 SPC700, which plays a low or high cue. Each tone lasts six game frames
@@ -42,7 +44,7 @@ Use the repository CLI and the path to a staged SNES libretro core.
 ```
 
 Both Snes9x 1.63 and Mesen-S played the same image, SHA-256
-`2882273444d714ade3d358cf73c30d24138657a8786117d899cd7bf86604c617`.
+`f3aa8a7fb6095b060b200f368b8fac42c156999326224b61a3fe46dc2afe63bf`.
 The suite boots a fresh cartridge for each controller route. Nine routes
 check the magnified chart, first approach, early input, wrong lane, sustained
 traffic, three saves, three misses, recovery after a miss and a fresh shift.
@@ -64,7 +66,9 @@ With the pinned stories260K checkpoint and tokenizer staged locally, build the
 512 KiB FastROM edition. It fits a plain LoROM board with 128 KiB console WRAM
 and no battery. At the results screen, A still retries immediately. X tunes
 the receiver. The Mode 7 orbital chart gives way to a Mode 1 listening card
-so the signed inference kernel can use the same PPU registers. B stops it
+so the signed inference kernel can use the same PPU registers. The card
+keeps the title, the number of comets saved and the listening status on
+screen until the reply arrives. B stops it
 and restores the chart and full flight log. [Sign-off assembly](../examples/comet_dispatch/signoff.inc) | [Native model replay](../tools/5a22lm-cli/src/comet_live.rs)
 
 ```sh
@@ -92,7 +96,7 @@ Both cores received X at frame 231. Both completed at the frames shown with
 T1/T2 parity against the integer reference for both IDs, four candidate
 scores, all 512 final logits and each live five-layer KV record. The pinned
 512 KiB cartridge SHA-256 is
-`4126d7071f6c1e8f8cbdeb107edfb2d5e435b32a67634ddb682b37be39442ef5`.
+`f1bad2e8c4f5ec3f9752b25636b3f1060530d736ac67e654daafff6774862a2a`.
 The suite also presses X during the 180-frame alternating-steering test, checks
 that the model cartridge takes every edge, and compares its score with the
 32 KiB game. Separate replays cancel the listening card before a word and

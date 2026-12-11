@@ -16,7 +16,7 @@ The controls below were read from the 65816 input code. Emulator waits come from
 
 - **Buttons act on a fresh press.** Holding a button does not repeat it. Comet Dispatch's Y magnifier and TURTLE's walking use held buttons. Ferry Post reads the buttons held at a press after all buttons were released.
 - **Only controller 1 is read.**
-- **On-screen "LR" means the D-pad.** Notice Board and Intermission Club use "LR" for D-pad Left and Right. TURTLE spells out LEFT RIGHT. Intermission's set list also uses the R shoulder button for a reprise.
+- **On-screen "LR" means the D-pad.** Intermission Club uses "LR" for D-pad Left and Right. Notice Board and TURTLE spell out LEFT RIGHT. Intermission's set list also uses the R shoulder button for a reprise.
 - **B cancels inference on a fresh press.** If B was already held when the model started, release it and press it again.
 - **To replay a battery game from the beginning,** erase its save file on the flash cartridge.
 
@@ -48,8 +48,8 @@ Images 01 to 05. You keep the night watch at Cape Orion, choose a clue about a t
 | Title | A or Start takes the watch. Select opens Past Nights. Live editions: Y switches between live and tape. Every boot starts live. |
 | Clue | D-pad chooses the voice stamp or the service pulses. A or Start inspects it. B returns to the title. X answers the day watch after at least one night has been filed. |
 | Watch log | D-pad chooses FILE A CORRECTION or KEEP THE RAW ENTRY. A or Start files to the battery. B returns to the clue. Tape: X plays the archive. Live: X receives the radio, and X again replaces the line. |
-| Receiving (live) | D-pad still moves the filing cursor. A or Start files at once and drops the partial line. B skips the reply. Y plays the lighthouse challenge: press when the beam points low, high, low, high. |
-| Ending, Past Nights | A, Start or B return to the title. |
+| Receiving (live) | D-pad still moves the filing cursor. A or Start files at once and drops the partial line. B skips the reply, and the legend reads B SKIP. Y plays the lighthouse challenge: press when the beam points low, high, low, high. The mark after LAMP shows bars for each flash, a lit lamp on success, or a cross for a miss. |
+| Ending, Past Nights | A, Start or B return to the title. The legend reads A OR B. |
 
 **Try this**
 
@@ -67,7 +67,7 @@ Images 01 to 05. You keep the night watch at Cape Orion, choose a clue about a t
 
 Images 06 and 07. Read the village postings, follow the kettle and lamp clues and return Mira's kettle.
 
-**Controls:** D-pad Left and Right choose a posting. A or Start reads it. B folds the caption. Live edition: X asks for a rumor and B folds it.
+**Controls:** D-pad Left and Right choose a posting. A or Start reads it. B folds the caption. Live edition: X asks for a rumor and B folds it. The live legend reads LEFT RIGHT, X RUMOR and B FOLD. X on RETURN TO MIRA asks you to pick the kettle or lamp posting.
 
 **Try this**
 
@@ -83,10 +83,10 @@ Images 08 and 09. Three exhibits came from the quay. Find the one that matches t
 
 | Screen | Buttons |
 | --- | --- |
-| Hall | D-pad Left and Right choose an exhibit. A inspects. Y claims it. Select opens the case file once one exists. |
+| Hall | D-pad Left and Right choose an exhibit, also while INSPECT YOUR CHOICE FIRST shows. A inspects. Y claims it. Select opens the case file once one exists. |
 | Plate | D-pad opens the turntable. X gives the curator note. Live: X asks the live curator and L gives the authored note. Y claims. B returns to the hall. |
 | Turntable | D-pad rotates through five angles. A recenters. B returns to the plate. |
-| Case closed | Start opens a new case. Select opens the case file. |
+| Case closed | Start opens a new case. Select opens the case file. A and B do nothing, and the legend lists only Start and Select. |
 | Curator thinking (live) | B cancels. |
 
 **Try this:** inspect all three exhibits and rotate each one. Claim a wrong exhibit, then the right one. Power off and on, then press Select in the hall. Live: ask the curator about the right exhibit after inspecting a matching pair.
@@ -97,7 +97,7 @@ Images 08 and 09. Three exhibits came from the quay. Find the one that matches t
 
 Images 10 and 11. Guide three comets home on a Mode 7 orbital chart.
 
-**Controls:** hold Y to magnify the chart. A launches. In flight, Up and Down move the beacon one lane, and A redirects while the comet is amber. On the results card A starts a new shift. Live: X tunes the radio and B stops it.
+**Controls:** hold Y to magnify the lanes. The heading, status and legend rows stay full size. A launches. In flight, Up and Down move the beacon one lane, and A redirects while the comet is amber. On the results card A starts a new shift and the legend reads A RETRY and HOLD Y TO SURVEY. Live: X tunes the radio and B stops it. The listening card keeps the title and the number saved on screen.
 
 **Try this:** redirect too early, then on time. Put one comet on the wrong lane. Fly a perfect shift and a shift with misses, and on the live edition press X after each.
 

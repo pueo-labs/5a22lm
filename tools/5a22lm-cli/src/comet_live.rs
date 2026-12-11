@@ -146,6 +146,8 @@ pub(crate) fn check(repo: &Path, args: &[String], fixture: bool) -> Result<Strin
         if before[0x40] != 2 || before[0x4a] != if perfect { 3 } else { 0 } {
             return Err(format!("unfiled flight {pair}: {:?}", &before[0x40..0x62]));
         }
+        let results = emu::crop_black(native.frame.as_ref().ok_or("missing Comet results")?);
+        crate::scene_tiles::verify_caption(&results, 25, "A RETRY   X RADIO SIGN OFF")?;
         let prefix = &words.prompts[pair];
         let expected = scene_words::expected(dir.path(), prefix, &words.allowed)?;
         let run = emu::drive_pad(&core, &rom, Some((0x3520, 2)), 16000, pad)?;
@@ -223,16 +225,17 @@ pub(crate) fn check(repo: &Path, args: &[String], fixture: bool) -> Result<Strin
         _ => buttons(f, true),
     };
     let waiting = emu::drive_pad(&core, &rom, None, 240, disrupted)?;
-    crate::scene_tiles::verify_caption(
-        &emu::crop_black(
-            waiting
-                .frame
-                .as_ref()
-                .ok_or("missing Comet listening card")?,
-        ),
-        12,
-        "RADIO LISTENING   B CANCEL",
-    )?;
+    // The listening card keeps the heading and the filed result in view.
+    let card = emu::crop_black(waiting.frame.as_ref().ok_or("missing Comet listening card")?);
+    for (row, text) in [
+        (2, "SUPER COMET DISPATCH"),
+        (4, "NIGHT WATCH"),
+        (9, "ALL THREE COMETS SAFE"),
+        (12, "RADIO LISTENING   B CANCEL"),
+        (14, "STAY ON THE LINE"),
+    ] {
+        crate::scene_tiles::verify_caption(&card, row, text)?;
+    }
     let stopped = emu::drive_pad(&core, &rom, None, 257, disrupted)?;
     let w = stopped.wram_prefix(0x3530)?;
     if w[0x3520] != 3 || w[0x352a..0x352e] != [0; 4] || w[0x4a] != 3 {

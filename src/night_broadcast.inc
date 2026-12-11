@@ -220,7 +220,7 @@ cut_air_tokens: .res 18
     inx
     inx
     stz a:AIR_INDEX
-    lda #24
+    lda #23
     sta a:AIR_DEST
 @piece:
     ldy a:AIR_INDEX

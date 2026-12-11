@@ -23,11 +23,12 @@ LIVE_GAME = $7e3580
     .i16
     jsr rumor_clear
     stz z:CHOICE
-    lda z:OWNER_READ
-    beq @need
+    ; A rumor is about the kettle or the lamp. On Mira's posting, say so.
     ldx z:BOARD
     cpx #2
-    bcs @need
+    bcs @pick
+    lda z:OWNER_READ
+    beq @need
     lda bits,x
     and #255
     and z:SEEN
@@ -61,6 +62,9 @@ LIVE_GAME = $7e3580
     beq @done
     jsr rumor_clear
     lda #3
+    bra @set
+@pick:
+    lda #5
     bra @set
 @need:
     lda #4
@@ -203,6 +207,9 @@ rumor_restore:
     ldy #need
     cmp #4
     beq @write
+    ldy #pick_posting
+    cmp #5
+    beq @write
     ldy #first
     lda f:LIVE_IDS
     cmp live_vocab
@@ -227,6 +234,7 @@ rumor_restore:
 waiting: .asciiz "LISTENING   B TO FOLD"
 stopped: .asciiz "RUMOR FOLDED"
 need: .asciiz "READ MIRA AND A CLUE FIRST"
+pick_posting: .asciiz "PICK THE KETTLE OR LAMP"
 first: .asciiz "I "
 second: .asciiz "WE "
 third: .asciiz "SAW "

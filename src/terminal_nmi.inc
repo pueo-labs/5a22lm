@@ -149,7 +149,8 @@
     clc
     adc #$20c0
     pha
-    lda #$06bd
+    ; Lamp progress mark at row 20, column 29, after the hint's LAMP label.
+    lda #$069d
     sta f:$002116
     pla
     sta f:$002118

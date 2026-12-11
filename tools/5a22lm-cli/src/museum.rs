@@ -99,6 +99,7 @@ fn verify(
     note: u8,
 ) -> Result<emu::RgbImage, String> {
     let state = [pick as u8, 0, seen, 0, view, 0, note, 0];
+    let case_file = run.wram.get(0x52).is_some_and(|&v| v != 0);
     if run.wram.get(0x42..0x4a) != Some(&state) {
         return Err(format!(
             "museum state {:?}, expected {state:?}",
@@ -134,8 +135,10 @@ fn verify(
             ),
             (20, "LEDGER  GULL AND TWO CUTS"),
             (22, NAMES[pick]),
-            (24, "LEFT RIGHT  CHOOSE EXHIBIT"),
-            (26, "A INSPECT     Y FILE CLAIM"),
+            (24, "LEFT RIGHT CHOOSE  A INSPECT"),
+            (25, ""),
+            (26, if case_file { "Y CLAIM   SELECT  CASE FILE" } else { "Y FILE CLAIM" }),
+            (27, ""),
         ],
         1 => vec![
             (16, NAMES[pick]),
@@ -150,7 +153,7 @@ fn verify(
                     "BELL AND KEY SHARE TWIN CUTS",
                 ][usize::from(note)],
             ),
-            (24, "X AUTHORED NOTE  Y FILE CLAIM"),
+            (24, "X AUTHORED NOTE  Y CLAIM"),
             (26, "LEFT RIGHT TURN    B HALL"),
         ],
         2 => vec![
@@ -170,6 +173,8 @@ fn verify(
             (18, "THE KEY BELONGS TO THE FERRY"),
             (20, "GULL AND TWIN CUTS MATCH"),
             (25, "START  REOPEN CASE"),
+            (26, "SELECT  CASE FILE"),
+            (27, ""),
         ],
         _ => return Err("invalid case view".into()),
     };
@@ -193,6 +198,9 @@ pub(crate) fn check(repo: &Path, args: &[String]) -> Result<String, String> {
     };
     let hall = play(&[], 0, 0, 0, 0)?;
     play(&[Y], 0, 0, 4, 0)?;
+    // The reminder keeps the hall legend, so Left and Right still choose.
+    play(&[Y, RIGHT], 1, 0, 0, 0)?;
+    play(&[Y, LEFT], 2, 0, 0, 0)?;
     for (id, move_key) in [(0, None), (1, Some(RIGHT)), (2, Some(LEFT))] {
         let mut keys: Vec<_> = move_key.into_iter().collect();
         keys.push(A);

@@ -126,6 +126,19 @@ pub(crate) fn check_project(
     }
     let picture = emu::crop_black(authored.frame.as_ref().ok_or("missing returned kettle")?);
     scene_tiles::verify_caption(&picture, 23, captions[3])?;
+    // With both clues and Mira read, X on Mira's own posting asks the player
+    // to pick the kettle or lamp. It must not claim a missing read or start a job.
+    let on_mira = emu::drive_pad(core, &rom, None, 92, |f| match f {
+        10..=14 | 40..=44 | 70..=74 => A,
+        25..=29 | 55..=59 => RIGHT,
+        80..=83 => X,
+        _ => 0,
+    })?;
+    check_line(&on_mira, "PICK THE KETTLE OR LAMP")?;
+    let ram = on_mira.wram_prefix(0x3530)?;
+    if ram[0x1240] != 2 || ram[0x1242] != 3 || ram[0x1248] != 1 || ram[0x3520] != 5 || ram[0x352a..0x352e] != [0; 4] {
+        return Err("X on Mira's posting started a rumor or lost the returned kettle".into());
+    }
     for (pair, prompt) in words.prompts.iter().enumerate() {
         let buttons = |f| pad(f, pair);
         let unavailable = emu::drive_pad(core, &rom, None, 16, buttons)?;

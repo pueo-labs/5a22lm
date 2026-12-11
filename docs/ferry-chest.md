@@ -6,7 +6,7 @@ Three objects from the same quay are in the museum. One belongs to a ferry shipm
 
 | Control | Action |
 | --- | --- |
-| Left or Right in the hall | Move between the three exhibits. Selection wraps. |
+| Left or Right in the hall | Move between the three exhibits. Selection wraps. The keys also work while the hall reminds you to inspect first. |
 | A in the hall | Inspect the selected object and its enlarged maker's plate. |
 | Left or Right while inspecting | Open the turntable. Step between five angles, or press A to center the exhibit. |
 | B on the turntable | Return to the maker's plate. |
@@ -14,7 +14,7 @@ Three objects from the same quay are in the museum. One belongs to a ferry shipm
 | Y | Submit the inspected object as the ferry lot. A rejected claim explains which detail disagrees with the ledger. |
 | B | Return from inspection to the hall, or close an open case file. |
 | Select in the hall or after solving | Read the last filed solution, inspected objects and authored curator note. This option appears after the first solve. |
-| Start after solving | Begin a fresh investigation. The filed solution stays available. |
+| Start after solving | Begin a fresh investigation. The filed solution stays available. The case-closed legend lists only Start and Select, the two keys that act there. |
 
 The default cartridge is a 32 KiB stock LoROM with 2 KiB of battery SRAM. It runs all input, inspection, clue, claim and ending logic in 65816 assembly. The Mode 1 hall and inspection plates use original 4bpp art with a shared tile bank. The curator uses the story kit's begin, step and consume calls with a bounded authored response. Asking the curator is optional.
 
@@ -35,7 +35,7 @@ The ledger calls for a gull and two cuts. The tide lantern has the gull but only
 
 </details>
 
-Mesen-S and Snes9x passed the same stock ROM, SHA256 `b45497b4cc8ba0969c7d85ad97f66466c42265b64b144f13f3265b1ddbfc8c22`. The published opening frame comes from Snes9x. The replay checks the opening hall, all three close inspections and the native text for each clue. It tries all three claims, checks both mismatch explanations, wins with and without consulting the authored curator, returns to the hall after comparisons and starts a new case. It checks the actual upper 256 by 128 pixels against each expected art plate. The opt-in edition also retains live curator tokens. Wider vocabulary tests and fresh-player solving sessions remain open in the Museum issue. [Museum production issue](https://github.com/pueo-labs/tokens4snes/issues/4)
+Mesen-S and Snes9x passed the same stock ROM, SHA256 `6e6eab1c2a64d97474d83dddf1ef4fa9c1449bcde8b1a1db61347e0f1de9931f`. The published opening frame comes from Snes9x. The replay checks the opening hall, all three close inspections and the native text for each clue. It tries all three claims, checks both mismatch explanations, wins with and without consulting the authored curator, returns to the hall after comparisons and starts a new case. It checks the actual upper 256 by 128 pixels against each expected art plate. The opt-in edition also retains live curator tokens. Wider vocabulary tests and fresh-player solving sessions remain open in the Museum issue. [Museum production issue](https://github.com/pueo-labs/tokens4snes/issues/4)
 
 ## Turning an exhibit
 
@@ -68,7 +68,7 @@ The live turn generates two vocabulary tokens. The five-layer transformer reads 
 | Lantern and key | 1, 298, 425, 306 | 1390 / 3008 | 1057 / 807 | 382, 394 |
 | Bell and key | 1, 280, 323, 419 | 2129 / 5708 | 959 / 425 | 382, 394 |
 
-Mesen-S and Snes9x ran identical live ROM `56ad99569fd8b40ffea47e2f8134ad3232dda04b3680219f64f859c3cddd4f99`. Both prompts produced the same two model words, **WE SAW**, with different logits. For each turn the emulator matched the integer reference on the two emitted IDs, four candidate scores, all 512 final logits and all five layers' KV records at every used position. It checked the printed line, cancellation, the missing-pair refusal and the independent solve. `--fixture-model` exercises the same link and replay using deterministic synthetic weights for environments without the checkpoint. `--turn-capture` remains part of the default authored replay.
+Mesen-S and Snes9x ran identical live ROM `f36a273e2b27aeb245afd2a1cdcf3f82d9fb0d14a9a6c63e818efac7e905f12d`. Both prompts produced the same two model words, **WE SAW**, with different logits. For each turn the emulator matched the integer reference on the two emitted IDs, four candidate scores, all 512 final logits and all five layers' KV records at every used position. It checked the printed line, cancellation, the missing-pair refusal and the independent solve. `--fixture-model` exercises the same link and replay using deterministic synthetic weights for environments without the checkpoint. `--turn-capture` remains part of the default authored replay.
 
 The Snes9x capture of the first live comparison has PNG SHA256 `c7dce42e073a1b4cbe6eddace7ef823815d09be9b499fc57a5eff8bf4d7ba9f4`.
 

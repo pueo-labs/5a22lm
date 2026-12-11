@@ -378,9 +378,15 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
             return Err("new shift count differs".into());
         }
         let screen = emu::crop_black(run.frame.as_ref().ok_or("missing dispatch frame")?);
-        if name != "survey" {
-            scene_tiles::verify_caption(&screen, 2, "SUPER COMET DISPATCH")?;
-        }
+        // The survey magnifier leaves the heading, status and legend rows at
+        // full size, so the title reads the same with Y held.
+        scene_tiles::verify_caption(&screen, 2, "SUPER COMET DISPATCH")?;
+        let legend = match name {
+            "survey" => "UP DOWN STEER   A REDIRECT",
+            "perfect" | "misses" | "recovery" => "A RETRY   HOLD Y TO SURVEY",
+            _ => "UP DOWN STEER   A REDIRECT",
+        };
+        scene_tiles::verify_caption(&screen, 25, legend)?;
         let status = match name {
             "early" => "TOO SOON   WAIT FOR AMBER",
             "wrong" => "WRONG LANE   FOLLOW THE TAIL",
@@ -388,6 +394,7 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
             "misses" => "NONE SAVED   A TO RETRY",
             "retry" | "approach" => "ARM THE LIT LANE AT THE GATE",
             "recovery" => "TWO SAVED   A TO RETRY",
+            "survey" => "A LAUNCH   HOLD Y TO SURVEY",
             _ => "",
         };
         if !status.is_empty() {
@@ -399,7 +406,7 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
             let expected = if name == "approach" {
                 "772b363f877e736713598183d7d52af7b775ee2ef5bcddadb4e18c852012f6e8"
             } else {
-                "799b3d0745729e5c5b3e95f07b923250f8f58e20ff868812ad886a6cd09948a4"
+                "e224e9394f9a7054f098618656cfaded32c390400ee59b9f0648652e9ffa2c44"
             };
             if expected != digest {
                 return Err(format!(
