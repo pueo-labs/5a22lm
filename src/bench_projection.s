@@ -1047,7 +1047,9 @@ x2: .res 172, 0
 .byte $00
 .endif
 .byte $01,$00
-.ifdef CLUB_LIVE
+.ifdef CLUB_LONG
+.byte 2
+.elseif .defined(CLUB_LIVE)
 .byte 1
 .else
 .byte 0
