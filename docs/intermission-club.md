@@ -100,12 +100,11 @@ option and the interruptible hat animation. The cartridge abandons work at
 8,192 sampled VBlanks. A shortened diagnostic deadline exercises the same
 fallback. On Snes9x an early B showed the actual house-tag pixels six fields after the
 press on the pinned cartridge and five on the fixture. A single A gesture
-changed nine emcee pixels. The issue's proposed longer tag remains open.
-These two sampled pieces give a measured short alternative. A five-piece
-interactive tag still needs its own exact-ROM wait and output check.
+changed nine emcee pixels. For the longer edition, the cartridge can instead spend three more forward
+passes on words for the same set.
 
 The pinned
-model cartridge SHA-256 is
+two-piece cartridge SHA-256 is
 `0b251d6738e7a15e4e13180192a0f8753de1926a171aafcab204f12370e4750b`.
 
 The benchmark changes only the last selection for each timing comparison.
@@ -128,6 +127,64 @@ listener prefers the generated timing or wants an encore.
 "$cli" console-bench --suite intermission --fixture-model --core "$core"
 ```
 
+### Five-piece long set
+
+Build with `--long-set` to give the emcee a longer tag. The usual A still
+delivers the immediate house line. Y starts the five-piece tag. A **WORDS**
+meter gains a circle for each completed piece while the next piece is
+running. The final line replaces the meter. The
+room and hat controls keep working, including after four decisions when
+one word remains. The checkpoint fits the same 512 KiB FastROM, 128 KiB
+WRAM and 2 KiB SRAM as the short version.
+
+| The fourth piece has landed | A late-room tag |
+| --- | --- |
+| ![The matinee's waiting emcee with four completed word circles below the controller hints](screens/intermission-long-wait.png) | ![The emcee tells Last Train Cabaret that the clock named the day](screens/intermission-long-clock.png) |
+
+| Setup | Five pinned-model IDs | On-stage tag | Snes9x VBlanks |
+| --- | --- | --- | ---: |
+| Snail mail | 370, 262, 394, 311, 374 | BIG SNAIL SAW HER FRIEND | 7,005 |
+| Moth light | 376, 284, 381, 311, 357 | LITTLE MOTH HAD HER MOM | 6,990 |
+| My bag was | 291, 268, 395, 265, 328 | THE BAG NAMED THE DAY | 6,350 |
+| My clock was | 291, 280, 395, 265, 328 | THE CLOCK NAMED THE DAY | 6,983 |
+
+The selected noun still uses its first tokenizer piece and a room-owned
+completion. The remaining three decisions select whole words from a finite
+grammar. Each winner feeds the next model position. The two late-room
+setups chose the same final three words. Curated vocabulary keeps the
+result in its room and allows a recognizable callback, while giving up
+free-form prose. At nominal 60 fields per second, this long choice takes
+about 106 to 117 seconds. All four examples finish under the same 8,192-field
+deadline. The bench measures the full wait separately for the strong authored
+and deliberately swapped lines, checks the ten competing logits, every final
+classifier output and every visited cache row, and compares rendered captions.
+A four-word progress display and fourth-piece cancellation are also checked
+directly in the emulator.
+
+```sh
+"$cli" build --target intermission-club --model-on --long-set --out build/intermission-long.sfc
+"$cli" rom-check build/intermission-long.sfc --intermission
+"$cli" console-bench --suite intermission --model-on --long-set --core "$core" \
+  --late-capture build/intermission-long-clock.png --wait-capture build/intermission-long-wait.png
+```
+
+Version 2 keeps the original 33-byte word record at the front of each
+64-byte slot. It uses 27 more bytes for a room marker, generation and facts,
+nine literal token low bytes, and complementary copies of the payload.
+The validated suffix vocabularies all have bit eight set, so the low byte
+identifies the exact tokenizer ID. A damaged suffix leaves a readable
+two-piece tag. Reprise restores all five original selections from a valid
+long record. The cross-edition bench opens a long save in the ordinary short ROM and
+opens a genuine short save in the long ROM. In both directions it recovers
+the same original token pair. The three-scenario power-cut replay checks
+216 individual native SRAM stores. Packing the four upper stage maps as 19 rows per layer
+makes room in the game bank. The cartridge clears the omitted rows in VRAM
+during the forced-blank room transition. The 38,912 independently composed
+stage pixels still match the source art.
+
+Pinned long-cartridge SHA-256
+`edde6c484d3067b6b724928acf4d78f444701fea033f5283c140821be4758b61`.
+
 ### Blind encore test
 
 ```sh
@@ -135,7 +192,7 @@ listener prefers the generated timing or wants an encore.
   --auditions build/intermission-auditions --audition-order 1
 ```
 
-Choose a fresh output directory. The checked kit includes three 512 KiB
+Add `--long-set` to audition the longer script. Choose a fresh output directory. The checked kit includes three 512 KiB
 cartridges under neutral labels, twelve native tag frames, a play card,
 a blank ballot and a separate reveal key. Each premise has three trials.
 Follow the order in the ballot. Roll the order from 1 through 6 for successive
@@ -145,7 +202,7 @@ played. Record whether the rating came from actual play or the shorter
 frame-only reading. A rendered frame has no sound or wait. The kit is
 local and the blank ballot contains no participant identifiers.
 
-Both variants use 2 KiB of battery SRAM. The version 1 live board keeps the
+The authored, two-piece and five-piece boards all use 2 KiB of battery SRAM. The version 1 live board keeps the
 authored facts at the same addresses and adds four 33-byte word records
 64 bytes apart beginning at `$70:0040`. Each binds the room, generation,
 three facts and up to three actual token pairs. The word record is finished

@@ -326,8 +326,11 @@ impl BoardProfile {
         let version = rom[LOROM_HEADER + 0x1b];
         if &rom[LOROM_HEADER..LOROM_HEADER + 21] != title
             || rom[LOROM_HEADER + 0x1a] != 0
-            || (live_club && version != 1)
-            || (version != 0 && !((live_club || live_museum) && version == 1))
+            || !match (live_club, live_museum) {
+                (true, _) => matches!(version, 1 | 2),
+                (_, true) => version <= 1,
+                _ => version == 0,
+            }
         {
             return Err(format!("{name}: wrong cartridge title, maker code or release version"));
         }
@@ -347,11 +350,15 @@ impl BoardProfile {
         }
         let mut result = format!("{name}: {capacity} bytes of battery SRAM; {slots} records of {bytes} bytes, stride {spacing}, reserved $70:{start:04X} through $70:{:04X}", end - 1);
         if live_club {
-            const LIVE_SETS: &[u8] = b"T4SR\x01\x07\x40\x00\x70\x40\x00\x21\x00\x04";
-            if &rom[SAVE_LAYOUT + 14..SAVE_LAYOUT + 28] != LIVE_SETS {
+            let (layout, used): (&[u8], u8) = match version {
+                1 => (b"T4SR\x01\x07\x40\x00\x70\x40\x00\x21\x00\x04", 33),
+                2 => (b"T4SR\x01\x08\x40\x00\x70\x40\x00\x3c\x00\x04", 60),
+                _ => return Err("unsupported live set version".into()),
+            };
+            if &rom[SAVE_LAYOUT + 14..SAVE_LAYOUT + 28] != layout {
                 return Err("Intermission Club: incorrect live set list layout at $00:FF9E".into());
             }
-            result.push_str("; four 33-byte live set records, stride 64, reserved $70:0040 through $70:013F");
+            result.push_str(&format!("; four {used}-byte live set records, stride 64, reserved $70:0040 through $70:013F"));
         }
         if matches!(self, Self::Museum) {
             let extension = &rom[SAVE_LAYOUT + 14..SAVE_LAYOUT + 28];
@@ -1029,6 +1036,17 @@ mod tests {
                     assert!(profile.verify(&live).unwrap_err().contains("live set list"));
                     let extension = SAVE_LAYOUT + 14;
                     live[extension..extension + 14].copy_from_slice(b"T4SR\x01\x07\x40\x00\x70\x40\x00\x21\x00\x04");
+                    let mut long = live.clone();
+                    long[LOROM_HEADER + 0x1b] = 2;
+                    fix_lorom_checksum(&mut long).unwrap();
+                    assert!(profile.verify(&long).unwrap_err().contains("live set list"));
+                    long[extension+5]=8;
+                    long[extension+11]=60;
+                    fix_lorom_checksum(&mut long).unwrap();
+                    assert!(profile.verify(&long).unwrap().contains("four 60-byte"));
+                    long[LOROM_HEADER + 0x1b]=1;
+                    fix_lorom_checksum(&mut long).unwrap();
+                    assert!(profile.verify(&long).unwrap_err().contains("live set list"));
                     for i in 0..14 {
                         let mut bad = live.clone();
                         bad[extension + i] ^= 1;

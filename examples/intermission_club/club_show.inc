@@ -118,6 +118,11 @@ seats: .byte 20,131,46,123,71,136,90,120,108,134,140,126,163,135,181,118,204,132
     jsr main_line
     lda #club_wait_buttons
     jsr sub_line
+.ifdef CLUB_LONG
+    lda #club_meter
+    ldy #5*64+4
+    jsr line
+.endif
     lda #club_door
     jmp @hint
 :

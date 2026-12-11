@@ -2,6 +2,20 @@
 ; The stage timer runs even when the matrix is inside a long row.
     rep #$20
     .a16
+.ifdef CLUB_LONG
+    ; Publish one tile when the classifier has actually emitted a piece.
+    ; No DMA, X, Y, direct page or multiplier access inside the wait NMI.
+    lda f:$7e3698
+    cmp f:$7e369a
+    beq :+
+    sta f:$7e369a
+    clc
+    adc #24*32+7
+    sta f:$002116
+    lda #15
+    sta f:$002118
+:
+.endif
     lda f:$7e3650
     inc a
     sta f:$7e3650

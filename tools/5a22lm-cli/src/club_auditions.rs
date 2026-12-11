@@ -17,6 +17,14 @@ const PERMUTATIONS: [[usize; 3]; 6] = [
 const SETS: [&str; 4] = ["snail", "moth", "suitcase", "clock"];
 const LABELS: [&str; 3] = ["a", "b", "c"];
 
+fn play_order(group: usize, case: usize) -> [usize; 3] {
+    let mut label_for_condition = [0; 3];
+    for (label, condition) in PERMUTATIONS[group].into_iter().enumerate() {
+        label_for_condition[condition] = label;
+    }
+    PERMUTATIONS[(group + case) % 6].map(|condition| label_for_condition[condition])
+}
+
 pub(super) fn options(args: &[String]) -> Result<Option<(PathBuf, usize)>, String> {
     let one = |key| -> Result<Option<&str>, String> {
         let mut matches = args.iter().enumerate().filter(|(_, s)| *s == key);
@@ -81,7 +89,7 @@ pub(super) fn publish(
             "set\ttrial\tcartridge\tframe\twould_play_another_yes_no_unsure\twords_or_timing_you_remember\n",
         );
         for (case, name) in SETS.iter().enumerate() {
-            let order_in_set = PERMUTATIONS[(case + order) % 6];
+            let order_in_set = play_order(order, case);
             for (trial, &index) in order_in_set.iter().enumerate() {
                 let file = format!("{name}-{}.png", LABELS[index]);
                 let clip = &clips[3 * case + assignment[index]];
@@ -113,6 +121,14 @@ mod tests {
     use super::*;
     #[test]
     fn permutations_cover_all_label_assignments_and_reject_incomplete_options() {
+        for case in 0..4 {
+            let roles: Vec<_> = (0..6)
+                .map(|group| play_order(group, case).map(|label| PERMUTATIONS[group][label]))
+                .collect();
+            for expected in PERMUTATIONS {
+                assert_eq!(roles.iter().filter(|r| **r == expected).count(), 1);
+            }
+        }
         for perm in PERMUTATIONS {
             let mut sorted = perm;
             sorted.sort();

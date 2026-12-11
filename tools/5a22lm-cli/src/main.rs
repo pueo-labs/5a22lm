@@ -30,6 +30,7 @@ mod notice;
 mod turtle;
 mod maker;
 mod measure;
+mod afterimage;
 mod pulse;
 mod layout;
 mod lifecycle;
@@ -138,6 +139,7 @@ fn dispatch() -> Result<(), String> {
         "eval" => finish("eval", json, corpus_eval::run(&repo, &args)),
         "voice-pronounce" => finish("voice-pronounce", json, voice::pronounce(&repo, &args)),
         "voice-compose" => finish("voice-compose",json,voice::compose(&repo, &args)),
+        "afterimage-check" => finish("afterimage-check",json,afterimage::run(&repo,&args,true)),
         "pulse-check" => finish("pulse-check",json,pulse::run(&repo,&args,true)),
         "voice-study" => finish("voice-study",json,voice::study(&repo, &args)),
         "voice-duration" => finish("voice-duration",json,voice_duration::study(&repo, &args)),
@@ -233,6 +235,7 @@ fn check_hash(
 fn cmd_build(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
     let target = flag_value(args, "--target").unwrap_or_else(|| "blank".to_string());
     if target == "fragment-card" { return finish("build", json, lifecycle::build_card(repo, args)); }
+    if target == "afterimage-sessions" { return finish("build", json, afterimage::run(repo, args, false)); }
     if target == "pulse-deck" { return finish("build", json, pulse::run(repo, args, false)); }
     if target == "intermission-club" { return finish("build", json, club::run(repo, args, false)); }
     if target == "good-measure" { return finish("build", json, measure::run(repo, args, false)); }
@@ -624,6 +627,8 @@ VERBS:
   build     --target vanishing-act [--volunteer learned|attentive|distracted] [--out <file.sfc>] [--force]
   build     --target action-desk|good-measure|museum|notice-board|signal-voice|station-sound|voice-workshop [--out <file.sfc>] [--force] [--dry-run]
   build     --target fragment-card [--fastrom] [--out <file.sfc>] [--force] [--dry-run]
+  build     --target afterimage-sessions [--out <file.sfc>] [--force] [--dry-run]
+  afterimage-check --core <libretro.so> [--capture <room.png>] [--wav <take.wav>]
   build     --target pulse-deck [--echo] [--out <file.sfc>] [--force] [--dry-run]
   pulse-check --core <libretro.so> [--echo] [--capture <deck.png>] [--wav <performance.wav>]
   build     --target intermission-club [--out <file.sfc>] [--force]

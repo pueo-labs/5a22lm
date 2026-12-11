@@ -92,6 +92,16 @@ pub(super) fn expected(
     prompt: &[usize],
     allowed: &[usize; 4],
 ) -> Result<Expected, String> {
+    expected_chain(dir, prompt, allowed.as_chunks::<2>().0)
+}
+pub(super) fn expected_chain(
+    dir: &Path,
+    prompt: &[usize],
+    allowed: &[[usize; 2]],
+) -> Result<Expected, String> {
+    if prompt.is_empty() || allowed.is_empty() {
+        return Err("empty scene prefix or decoder".into());
+    }
     let mut model = IntTransformer::load(dir)?;
     let mut logits = Vec::new();
     for (pos, &id) in prompt.iter().enumerate() {
@@ -99,33 +109,41 @@ pub(super) fn expected(
     }
     let mut ids = Vec::new();
     let mut scores = Vec::new();
-    for (step, row) in allowed.as_chunks::<2>().0.iter().enumerate() {
+    for (step, row) in allowed.iter().enumerate() {
         let values = [logits[row[0]], logits[row[1]]];
         scores.extend(values);
         let id = row[usize::from(values[1] > values[0])];
         ids.push(id);
-        if step == 0 {
-            logits = model.forward(id, prompt.len());
+        if step + 1 < allowed.len() {
+            logits = model.forward(id, prompt.len() + step);
         }
     }
     Ok(Expected {
         ids,
         scores,
-        kv: model.pack_prefix_kv(prompt.len() + 1)?,
+        kv: model.pack_prefix_kv(prompt.len() + allowed.len() - 1)?,
         logits,
     })
 }
 
 impl Expected {
     pub(super) fn verify(&self, ram: &[u8]) -> Result<(), String> {
+        self.verify_at(ram, 0x352a, 0x3530)
+    }
+    pub(super) fn verify_at(
+        &self,
+        ram: &[u8],
+        ids_at: usize,
+        scores_at: usize,
+    ) -> Result<(), String> {
         let word = |i: usize| i16::from_le_bytes([ram[i], ram[i + 1]]);
         for (i, &id) in self.ids.iter().enumerate() {
-            if word(0x352a + 2 * i) as usize != id {
+            if word(ids_at + 2 * i) as usize != id {
                 return Err(format!("scene chose wrong word {i}"));
             }
         }
         for (i, &score) in self.scores.iter().enumerate() {
-            if word(0x3530 + 2 * i) != score {
+            if word(scores_at + 2 * i) != score {
                 return Err(format!("scene score differs at {i}"));
             }
         }

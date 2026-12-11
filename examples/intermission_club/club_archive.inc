@@ -23,6 +23,9 @@ AUX_START=$0040
     dex
     dex
     bpl @clear
+.ifdef CLUB_LONG
+    jsr clear_long_history
+.endif
     jsr archive_base
     sep #$20
     .a8
@@ -109,6 +112,9 @@ AUX_START=$0040
     inx
     cpx #12
     bne @allow
+.ifdef CLUB_LONG
+    jsr read_long_page
+.endif
     rts
 @bad:
     rep #$20
@@ -123,6 +129,14 @@ AUX_START=$0040
     tax
     lda f:TOKEN_HISTORY,x
     beq @done
+.ifdef CLUB_LONG
+    jsr read_long_caption
+    bne @done
+    lda a:PAGE
+    asl
+    asl
+    tax
+.endif
     ldy #family_context+68
     lda a:ROOM
     beq :+
@@ -230,6 +244,9 @@ AUX_START=$0040
     lda a:ROOM
     ora #$68
     jsr write_list::store
+.ifdef CLUB_LONG
+    jsr write_long_page
+.endif
     plx
     rts
 .endproc
@@ -253,4 +270,8 @@ AUX_START=$0040
     ply
     rts
 .endproc
+.endif
+
+.ifdef CLUB_LONG
+.include "club_long_archive.inc"
 .endif

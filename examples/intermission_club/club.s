@@ -413,6 +413,44 @@ OBJ_ATTR=$78
     sta VMAIN
     ldx #0
     stx VMADD
+.ifdef CLUB_LONG
+    ; Four 19-row stage maps share implicit zero tails. Blank both 32-row
+    ; VRAM maps before the two packed copies, including unused HUD cells.
+    lda #9
+    sta a:$4300
+    lda #$18
+    sta a:$4301
+    ldx #stage_zero
+    stx a:$4302
+    lda #$8f
+    sta a:$4304
+    ldy #4096
+    sty a:$4305
+    lda #1
+    sta a:$420b
+    ldx #0
+    stx VMADD
+    ldx #backdrop
+    lda a:ROOM
+    beq :+
+    ldx #backdrop+2432
+:
+    phx
+    ldy #1216
+    jsr upload
+    ldx #$0400
+    stx VMADD
+    rep #$20
+    .a16
+    pla
+    clc
+    adc #1216
+    tax
+    sep #$20
+    .a8
+    ldy #1216
+    jsr upload
+.else
     ldx #backdrop
     lda a:ROOM
     beq :+
@@ -420,6 +458,7 @@ OBJ_ATTR=$78
 :
     ldy #4096
     jsr upload
+.endif
     stz OAMADDL
     stz OAMADDH
     ldx #128
@@ -490,9 +529,16 @@ OBJ_ATTR=$78
 rti_stub: rti
 .byte "INTERMISSION-CLUB-ART",0
 palette: .res 128
+.ifdef CLUB_LONG
+backdrop: .res 4864
+.else
 backdrop: .res 8192
+.endif
 tiles: .res 16896
 objects: .res 896
+.ifdef CLUB_LONG
+stage_zero: .byte 0
+.endif
 .segment "HEADER"
 .byte "INTERMISSION CLUB    "
 .byte $20,2,5,1,1,0,0

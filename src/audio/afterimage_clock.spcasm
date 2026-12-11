@@ -1,0 +1,68 @@
+; A command selects the kick-led return (1), the held return (2), or stop (0).
+; The DSP only receives a pattern when the SPC timer says its step is due.
+clrp
+call $0300
+mov $01,#$00
+mov $fa,#$7d
+mov $f1,#$01
+mov a,$f4
+mov $00,a
+mov $f4,a
+mov $f5,#$fe
+mov $f6,#$00
+mov $f7,#$a5
+poll:
+mov a,$f4
+cmp a,$00
+beq timer
+mov $00,a
+mov a,$f5
+cmp a,#$03
+bcc valid
+bra ack
+valid:
+mov $01,a
+mov $03,#$00
+mov $06,#$01
+mov $04,#$00
+mov $f2,#$5c
+mov $f3,#$0f
+mov $f5,#$fe
+ack:
+mov a,$00
+mov $f4,a
+timer:
+mov a,$fd
+beq poll
+mov $07,a
+mov a,$01
+cmp a,#$00
+beq poll
+mov a,$06
+setc
+sbc a,$07
+bcc due
+beq due
+mov $06,a
+bra poll
+due:
+mov $06,#$08
+mov a,$04
+cmp a,#$01
+beq finish
+mov x,$03
+call $0400
+mov a,$03
+mov $f6,a
+inc $03
+mov a,$03
+cmp a,#$00
+beq drain
+bra poll
+drain:
+mov $04,#$01
+bra poll
+finish:
+mov $01,#$00
+mov $f5,#$ff
+bra poll

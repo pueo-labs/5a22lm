@@ -1,0 +1,29 @@
+mov a,$0800+x
+mov $f2,#$12
+mov $f3,a
+mov a,$0900+x
+mov $f2,#$13
+mov $f3,a
+mov a,$0a00+x
+mov $f2,#$32
+mov $f3,a
+mov a,$0b00+x
+mov $f2,#$33
+mov $f3,a
+mov a,$01
+cmp a,#$02
+beq hold
+mov a,$0600+x
+bra play
+hold:
+clrp
+mov a,$0700+x
+play:
+mov $09,a
+mov $f2,#$5c
+mov $f3,#$00
+mov $f2,#$4c
+mov a,$09
+mov $f3,a
+mov $f5,a
+ret

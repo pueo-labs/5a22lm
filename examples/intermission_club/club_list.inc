@@ -10,9 +10,15 @@ SLOT_EXTENT=9
 .word SLOT_STRIDE,SLOT_EXTENT
 .byte 4
 .ifdef CLUB_GAME
+.ifdef CLUB_LONG
+.byte "T4SR",1,8
+.faraddr SAVE+64
+.word 64,60
+.else
 .byte "T4SR",1,7
 .faraddr SAVE+64
 .word 64,33
+.endif
 .byte 4
 .endif
 .popseg
@@ -120,6 +126,9 @@ valid:
     inc a:GEN
     lda #0
     sta a:TRACE_N
+.ifdef CLUB_LONG
+    sta a:TRACE_N+1
+.endif
     jsr store
 .ifdef CLUB_GAME
     jsr write_token_page

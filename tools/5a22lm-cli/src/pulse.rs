@@ -85,7 +85,7 @@ fn sample(id: usize) -> Vec<u8> {
     b.extend([1, 0, 0, 0, 0, 0, 0, 0, 0]);
     b
 }
-fn bank(echo: bool) -> Result<Vec<u8>, String> {
+pub(crate) fn bank(echo: bool) -> Result<Vec<u8>, String> {
     let mut setup = String::from("clrp\n");
     let mut dsp =
         |reg: u8, value: u8| writeln!(setup, "mov $f2,#${reg:02x}\nmov $f3,#${value:02x}").unwrap();
@@ -185,7 +185,7 @@ fn bank(echo: bool) -> Result<Vec<u8>, String> {
     b.resize(b.len().next_multiple_of(16), 0);
     Ok(b)
 }
-fn put(rom: &mut [u8], marker: &[u8], payload: &[u8]) -> Result<(), String> {
+pub(crate) fn put(rom: &mut [u8], marker: &[u8], payload: &[u8]) -> Result<(), String> {
     let at = rom
         .windows(marker.len())
         .position(|w| w == marker)

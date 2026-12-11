@@ -120,9 +120,13 @@ jobs:
           cmp "$RUNNER_TEMP/pulse-deck.png" docs/screens/pulse-deck.png
           cmp "$RUNNER_TEMP/pulse-deck.wav" docs/audio/pulse-deck.wav
           "$cli" pulse-check --echo --core "$core" --wav "$RUNNER_TEMP/pulse-glass-echo.wav"
+          "$cli" afterimage-check --core "$core" --capture "$RUNNER_TEMP/afterimage-sessions.png" --wav "$RUNNER_TEMP/afterimage-return.wav"
+          cmp "$RUNNER_TEMP/afterimage-sessions.png" docs/screens/afterimage-sessions.png
+          cmp "$RUNNER_TEMP/afterimage-return.wav" docs/audio/afterimage-return.wav
           cmp "$RUNNER_TEMP/pulse-glass-echo.wav" docs/audio/pulse-glass-echo.wav
           "$cli" console-bench --suite intermission --core "$core" --capture "$RUNNER_TEMP/intermission-matinee.png" --late-capture "$RUNNER_TEMP/intermission-cabaret.png" --wav "$RUNNER_TEMP/intermission-matinee.wav"
           "$cli" console-bench --suite intermission --fixture-model --core "$core"
+          "$cli" console-bench --suite intermission --fixture-model --long-set --core "$core"
           cmp "$RUNNER_TEMP/intermission-matinee.png" docs/screens/intermission-matinee.png
           cmp "$RUNNER_TEMP/intermission-cabaret.png" docs/screens/intermission-cabaret.png
           cmp "$RUNNER_TEMP/intermission-matinee.wav" docs/audio/intermission-matinee.wav

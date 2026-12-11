@@ -90,6 +90,10 @@ zero: .byte 0
     sta f:STOP_REASON
     sta f:TAPS
     sta f:TAP_POSE
+.ifdef CLUB_LONG
+    sta f:LONG_COUNT
+    sta f:LONG_DRAWN
+.endif
     lda a:LAST_PAD
     sta f:WAIT_LAST
     lda clock_limit
@@ -133,7 +137,12 @@ zero: .byte 0
 :
     lda a:0,x
     sta a:$1f4e
+.ifdef CLUB_LONG
+    clc
+    adc #4
+.else
     inc a
+.endif
     sta f:LIVE_END
     ldy #0
 @ids:
@@ -148,6 +157,9 @@ zero: .byte 0
     iny
     cpy #32
     bne @ids
+.ifdef CLUB_LONG
+    jsr prepare_long
+.endif
     ldx #0
 @save:
     lda a:LAST_PAD,x
@@ -175,7 +187,11 @@ zero: .byte 0
     sta NMITIMEN
     jml f:$808000
 .endproc
+.ifdef CLUB_LONG
+.include "club_long.inc"
+.else
 .include "scene_live_choose.inc"
+.endif
 club_cancel:
     rep #$30
     .a16
@@ -240,6 +256,9 @@ club_restore:
     sta f:LIVE_IDS
     sta f:LIVE_IDS+2
     sta f:NOUN
+.ifdef CLUB_LONG
+    jsr clear_long_ids
+.endif
     bra club_present
 @select:
     lda f:LIVE_IDS+2
@@ -269,7 +288,11 @@ club_restore:
     ora a:OBJ_COLOR
     asl
     tax
+.ifdef CLUB_LONG
+    jsr format_live_long
+.else
     lda responses,x
+.endif
     sta f:DISPLAY
     ; The two scored controls have identical inference and presentation
     ; timing. Their only difference is which room-local tag they deliver.
@@ -324,7 +347,11 @@ club_reprise:
 @none:
     rts
 club_book_keys: .asciiz "LR PAGES   R REPRISE   B BACK"
+.ifdef CLUB_LONG
+club_offer: .asciiz "A HOUSE  Y LONG TAG  B FOLD"
+.else
 club_offer: .asciiz "A HOUSE TAG  Y MODEL  B FOLD"
+.endif
 club_working: .asciiz "THE EMCEE IS FINDING A TAG"
 club_wait_buttons: .asciiz "A TIP HAT   B USE HOUSE TAG"
 club_door: .asciiz "SELECT CHANGES THE ROOM"

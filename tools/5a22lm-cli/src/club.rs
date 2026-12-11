@@ -37,6 +37,11 @@ pub(crate) fn image_with_flags(repo: &Path, defs: &[&str]) -> Result<Vec<u8>, St
             rom[at..at + 2].copy_from_slice(&tint.to_le_bytes());
         }
     }
+    let map_bytes = if defs.contains(&"CLUB_LONG=1") {
+        19 * 64
+    } else {
+        2048
+    };
     let mut tiles = Vec::new();
     let mut ids = BTreeMap::new();
     for glyph in scene_tiles::lettering() {
@@ -72,13 +77,13 @@ pub(crate) fn image_with_flags(repo: &Path, defs: &[&str]) -> Result<Vec<u8>, St
                         );
                 }
                 for (plane, tile) in [(0, bg), (1, cur)] {
-                    let at = start + 128 + room * 4096 + plane * 2048 + (ty * 32 + tx) * 2;
+                    let at = start + 128 + (2 * room + plane) * map_bytes + (ty * 32 + tx) * 2;
                     rom[at..at + 2].copy_from_slice(&tile.to_le_bytes());
                 }
             }
         }
     }
-    let base = start + 128 + 8192;
+    let base = start + 128 + 4 * map_bytes;
     if tiles.len() > 16896 {
         return Err(format!("club tiles exceed budget: {}", tiles.len()));
     }
@@ -179,6 +184,11 @@ fn isolation(run: &emu::EmuRun) -> Result<(), String> {
     )
 }
 pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, String> {
+    if args.iter().any(|s| s == "--wait-capture")
+        && (!bench || !args.iter().any(|s| s == "--long-set"))
+    {
+        return Err("--wait-capture needs the long Intermission bench".into());
+    }
     let live = args.iter().any(|s| s == "--model-on");
     let fixture = args.iter().any(|s| s == "--fixture-model");
     if live && fixture {
@@ -195,6 +205,9 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
         && (!bench || !(live || fixture))
     {
         return Err("Intermission auditions need console-bench and a model source".into());
+    }
+    if args.iter().any(|s| s == "--long-set") && !(live || fixture) {
+        return Err("--long-set needs --model-on or --fixture-model".into());
     }
     if live || fixture {
         return crate::projection::club_live::run(repo, args, bench);

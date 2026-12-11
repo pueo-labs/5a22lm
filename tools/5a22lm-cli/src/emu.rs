@@ -2161,18 +2161,28 @@ pub(crate) fn drive_audio_views(
     buttons: impl Fn(u32) -> u16,
     checkpoints: &[u32],
 ) -> Result<(EmuRun, AudioTrace), String> {
-    if checkpoints.len() > 32 || checkpoints.iter().any(|&frame| frame == 0 || frame > frames) {
-        return Err("invalid audio/video capture checkpoints".into());
+    drive_audio_window(core, rom, 0, frames, buttons, checkpoints)
+}
+
+/// Run an uninterrupted prefix, then retain at most 600 fields of PCM.
+/// Checkpoint numbers are absolute fields; trace ends index the captured window.
+pub(crate) fn drive_audio_window(
+    core: &Path, rom: &[u8], prefix: u32, count: u32,
+    buttons: impl Fn(u32) -> u16, checkpoints: &[u32],
+) -> Result<(EmuRun, AudioTrace), String> {
+    if prefix > 12_000 || count > 600 {
+        return Err("audio window exceeds lead-in or PCM budget".into());
     }
-    if frames > 600 {
-        return Err("audio capture exceeds 600 frames".into());
+    let frames = prefix + count;
+    if checkpoints.len() > 32 || checkpoints.iter().any(|&frame| frame <= prefix || frame > frames) {
+        return Err("invalid audio/video capture checkpoints".into());
     }
     let mut trace = AudioTrace::default();
     let run = drive_with_budget(
         core,
         rom,
         None,
-        Budget::Audio(frames, &mut trace, checkpoints),
+        Budget::Audio(frames, prefix, &mut trace, checkpoints),
         false,
         Some(buttons),
     );
@@ -2238,7 +2248,7 @@ enum Budget<'a> {
     Observed(u32, FrameObserver<'a>),
     ColdTitle(&'static str),
     Terminal(u16, &'a mut Vec<EmuRun>),
-    Audio(u32, &'a mut AudioTrace, &'a [u32]),
+    Audio(u32, u32, &'a mut AudioTrace, &'a [u32]),
     Battery(u32, &'a mut [u8]),
     Frames(u32),
     Sequence(u16),
@@ -2439,9 +2449,9 @@ fn run_loaded(
             RECORD_AUDIO.store(false, std::sync::atomic::Ordering::Release);
         }
     }
-    let _capture = if matches!(budget, Budget::Audio(..)) {
+    let _capture = if let Budget::Audio(_, prefix, ..) = &budget {
         PCM.lock().map_err(|_| "audio lock")?.clear();
-        RECORD_AUDIO.store(true, std::sync::atomic::Ordering::Release);
+        RECORD_AUDIO.store(*prefix == 0, std::sync::atomic::Ordering::Release);
         Some(StopCapture)
     } else {
         None
@@ -2517,7 +2527,11 @@ fn run_loaded(
             }
             continue;
         }
-        if let Budget::Audio(_, trace, checkpoints) = &mut budget {
+        if let Budget::Audio(_, prefix, trace, checkpoints) = &mut budget {
+            if frames == *prefix {
+                RECORD_AUDIO.store(true, std::sync::atomic::Ordering::Release);
+            }
+            if frames <= *prefix { continue; }
             if checkpoints.contains(&frames) {
                 let frame = finish(frames, Vec::new()).frame.ok_or("missing audio/video frame")?;
                 trace.views.push((frames, frame));
@@ -2568,7 +2582,7 @@ fn run_loaded(
             tail_log()
         ));
     }
-    if let Budget::Audio(_, trace, _) = &mut budget {
+    if let Budget::Audio(_, _, trace, _) = &mut budget {
         let mut info = RetroAvInfo::default();
         unsafe { (loaded.fns.get_av_info)(&mut info) };
         if !(8000.0..=192000.0).contains(&info.sample_rate) {
