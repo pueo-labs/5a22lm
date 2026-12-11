@@ -178,12 +178,17 @@ fn pixel(x: usize, y: usize, act: usize, gaze: usize) -> u8 {
 }
 
 pub(crate) fn image(repo: &Path, volunteer: Volunteer) -> Result<Vec<u8>, String> {
-    let defines: &[&str] = match volunteer {
+    image_with_flags(repo, volunteer, &[])
+}
+
+fn image_with_flags(repo: &Path, volunteer: Volunteer, flags: &[&str]) -> Result<Vec<u8>, String> {
+    let save_flags: &[&str] = match volunteer {
         Volunteer::Learned => &[],
         Volunteer::Attentive => &["SAVE_START=16"],
         Volunteer::Distracted => &["SAVE_START=32"],
     };
-    let mut rom = rombuild::diagnostic(repo, "examples/vanishing_act/stage.s", defines, MARKER)?;
+    let defines = [save_flags, flags].concat();
+    let mut rom = rombuild::diagnostic(repo, "examples/vanishing_act/stage.s", &defines, MARKER)?;
     let at = rom
         .windows(MARKER.len())
         .position(|s| s == MARKER)
@@ -335,6 +340,28 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
         ));
     }
     let core = flag_path(args, "--core").ok_or("stage requires --core")?;
+    // A message and a hand move keep the room shadow. A gaze change redraws it.
+    let guarded = image_with_flags(repo, volunteer, &["STAGE_SHADOW_GUARD=1"])?;
+    emu::drive_pad_checkpoints(&core, &guarded, |frame| match frame {
+        12 => 1,
+        24 => 1 << 7,
+        36 => 1 << 1,
+        _ => 0,
+    }, &[18, 30, 42], 0x1000, |run| {
+        let ram = run.wram_prefix(0x1000)?;
+        let word = |at| u16::from_le_bytes([ram[at], ram[at + 1]]);
+        let markers = (word(0x800), word(0xffe));
+        let copied = word(0x60);
+        let valid = match run.frames {
+            18 => copied == 64 && markers == (0xdead, 0xbeef),
+            30 => copied == 10 && markers == (0xdead, 0xbeef),
+            42 => copied == 1344 && markers.0 != 0xdead && markers.1 == 0,
+            _ => false,
+        };
+        if valid { Ok(()) } else {
+            Err(format!("stage shadow at field {}: {markers:?}, {copied} bytes", run.frames))
+        }
+    })?;
     // B without a cue, draw gaze left, get caught, recover, then finish all acts.
     let events = [
         1,

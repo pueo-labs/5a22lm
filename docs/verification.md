@@ -324,6 +324,8 @@ For a proposed row schedule, use `tile-spans --setup 48 --cell 16 --dirty 1,2,6,
 
 The Vanishing Act also keeps the stage map resident. Replaying the same wing uploads zero bytes, moving the hand uploads ten, and changing the message alone uploads 64. In the three-act emulator replay the gaze and message together used 1344 bytes. The largest act transition used 1728 bytes, down from the previous full 2048-byte map. The stage now reads the controller during the VBlank reserved for each live upload and dispatches its fresh edges immediately afterwards. All eight sampled transfers started on NTSC scanline 228, after auto-read. The largest finished on line 239 on both Mesen-S and Snes9x. A regression alternates silk, swap and encore on adjacent fields. It checks a caught swap held for four fields, the omitted-cue control, a fresh reveal, an immediate encore and the visible response to a swap on the next field. The earlier cartridge missed that last input. The stage suite also checks the volunteer, sound and interrupted saves.
 
+The stage also keeps the 2048-byte tilemap in WRAM between controller fields. Changing wings rewrites five tile words. A message change writes the new text and clears the rest of its 30-word caption area, so shorter messages erase their predecessors. Either edit previously rebuilt the entire shadow map and all its labels. A diagnostic seeds two untouched tile words after boot. Both survive the message and hand edits, then the next gaze change replaces them. The VRAM transfer sizes above are unchanged. Before and after this change, the curtain-call PNG matched byte for byte on each core and the eight interrupted-save checks passed.
+
 ### Picture Letters, Vanishing Act and Museum battery profiles
 
 Use the profile for the cartridge being checked. Each builder runs the same check before writing its image.
@@ -360,7 +362,7 @@ The first README gallery shows frame 48 of each authored route on Mesen-S (core 
 | Village notices | `cecbaa730f00da08d15baeab0be9e085ff4c6c743ec0a40ab81a5d5f49a0fe50` |
 | Sailboat at dusk | `8afc48658958b6a8afce92cc9813d8e978168437f3acbc318ceaf18e407b5e22` |
 | Sailboat and pine at dusk | `45472ff81ba224a07354c45a1d916810ad1bb18691964b11f38e2263c08ebe55` |
-| Curtain call | `19d09a23cf5795edbe9deb47035e0091b65c31cef2ee46c09eb412a0c534163d` |
+| Curtain call | `1790b6d3e872b7f90dcd7b7559655c5b5981e21981ffb8799df92bc8fb9adaf7` |
 
 ```sh
 cli=tools/5a22lm-cli/target/release/5a22lm-cli
@@ -386,6 +388,26 @@ Build with `build --target action-desk`. Run `action-desk-check --core <library>
 AS accepts Start at frame 110 and offers SEE at frame 2069. On the second route B interrupts AS, restores the draft and lets the player replace S with Q. Start submits AQ at frame 250. HOLD appears at frame 14993. The 14743-frame interval includes tokenizer, inference, the close-call branches and rendering. The check compares the actual framebuffer before commitment, then holds A and verifies only the expected confirmation and observation. A at frame 3000 accepts ON for SEE; A at frame 16500 accepts SET for HOLD. A framebuffer capture of the accepted HOLD is available with `--capture <new.png>`. CI uses synthetic weights to exercise the real keyboard-to-confirmation path with Snes9x.
 
 The first two-turn FastROM was `4237750b3871df53fedc9950185f79f6cbe9f5d8a96b9b5787c337cef0d516e6`. Once the player accepts a nonfinal action, X appends its authored observation IDs to the original keyboard prefix and submits one follow-up. The source table carries at most six IDs per observation. A five-ID draft and six-ID observation leave five positions for the close-call scorer in the 16-slot budget. B returns to the original editable draft. A final WANT action ends the exchange. On AS the accepted ON produced the seven-ID prefix `1 410 447 437 410 321 426`. Its 2,380 KV bytes and the next SEE proposal matched the Rust oracle. The first acceptance and the follow-up each require a separate controller edge. The current cartridge reuses the resident prompt. AQ followed by SET offers SEE with a margin of 343, and all 2720 retained KV bytes match a cold Rust forward pass. [Cold and resident replay measurements](math.md#reusing-the-action-desks-accepted-prefix).
+
+### Held-out station orders on the host
+
+Run `tools --station-holdout` with the stock checkpoint. Repeat with `--model build/student-fit-1.bin --model-sha256 bc618a20d4f661a19c820c845ebe9e9f86aafed7bf181c6e20ef7687c4042a19` for the [first stock-shaped student](model-lab.md#fit-64-independent-gains-on-paired-scenes). Each run calibrates the first-token gap on the original 200 prefixes before it reads the reserved orders. The five choices are SEE, SAY, HOLD, PLAY and WANT. The game supplies the inventory and the order revision. A changed order rejects a proposal at commitment.
+
+The fixture crosses ten orders with five names and four board states. The tools are all ready, one unrelated tool is unavailable, the requested tool is unavailable, or the order changes after scoring. A stale order intentionally has the same visible prompt as its current counterpart. Two orders have no matching tool. Of 200 decisions, 80 require an action and 120 require no action. Authored routing reads the order's structured intent. The model sees the prompt and the visible inventory. These scripted cases measure adherence to station orders. [Order fixture](../test/dialogue/station-actions.tsv)
+
+| Routing policy | Stock correct action / 80 | Student correct action / 80 | Correct final outcome / 200, stock / student | Forward positions per 200 | Host seconds per decision, stock / student |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Authored | 80 | 80 | 200 / 200 | 0 | <0.000001 / <0.000001 |
+| Full phrase | 13 | 11 | 63 / 61 | 10605 | 0.01125 / 0.01430 |
+| First token with phrase fallback | 13 | 11 | 63 / 61 | 10515 | 0.01112 / 0.01428 |
+| Closed IDs, full classifier then mask | 12 | 12 | 62 / 62 | 6105 | 0.00599 / 0.00764 |
+| Closed IDs, indexed classifier | 12 | 12 | 62 / 62 | 6105 | 0.00598 / 0.00733 |
+
+Both calibrations reached 190/200 phrase agreement, at Q9 gaps 1129 for stock and 972 for the student. On the held-out decisions the raw first token agreed on 98/200 and 93/200 respectively. Each checkpoint accepted four shortcuts, two wrong, and sent the other 196 cases to the phrase scorer. Routed agreement was 198/200 for both. The closed classifier could abstain with EOS but proposed an action on every case. Game-state checks rejected all 50 stale model proposals and 40 stale authored proposals. No stale or unavailable action committed. A legal action could still be unhelpful: the stock phrase route missed the required outcome 137 times and the closed route missed it 138 times.
+
+The closed classifier reads rows 394, 336, 381, 337 and 391 when their actions are available, plus abstain row 2. Equal scores prefer abstention, then tool-table order. All 1,100 selected Q9 logits per checkpoint matched the full classifier followed by the same mask. Equal scores and both signed saturation limits have separate synthetic controls. The 200 final classifier calls cover 70,400 indexed weight products against 6,553,600 full-head products. The stock native Action Desk above still uses its original scorer.
+
+Times are the median of three release runs on a Ryzen 7 7840U, using the Rust integer reference and identical decisions. The timer includes cold prompt forwarding, scorer and host state checks. Tokenization and model loading precede it. The indexed comparison verifies its logits as part of the receipt. These host samples give no console speed result. Retain authored controls for the game. A scored controller replay comparing both routing modes on the same native challenges remains open.
 
 ### Native stereo controller diagnostic
 

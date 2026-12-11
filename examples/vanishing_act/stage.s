@@ -101,6 +101,13 @@ MAP = $0800
     rep #$20
     .a16
     jsr paint
+.ifdef STAGE_SHADOW_GUARD
+    ; Test-only markers outside both HUD transfer ranges.
+    lda #$dead
+    sta a:MAP
+    lda #$beef
+    sta a:MAP+2046
+.endif
     sep #$20
     .a8
     lda #1
@@ -326,6 +333,42 @@ MAP = $0800
     bne :+
     rts
 :
+    ; MAP persists in WRAM. A HUD-only change needs neither the room copy
+    ; nor a rewrite of every caption. Draw exactly the changed suffix/row.
+    lda a:MAP_BEGIN
+    beq @whole_scene
+    cmp #20*64
+    bne @hand_only
+    jsr write_message
+    lda #0
+@clear_tail:
+    cpy #21*64
+    bcs @message_ready
+    sta a:MAP,y
+    iny
+    iny
+    bra @clear_tail
+@message_ready:
+    lda a:MAP_BYTES
+    cmp #64
+    bne @hand_only
+    jmp @upload
+@hand_only:
+    ldy #22*64+4+2*(left_side-left)
+    ldx #right_side
+    lda a:WING
+    bne :+
+    ldx #left_side
+:
+    jsr line
+    ; LEFT is one character shorter than RIGHT.
+    cpy #22*64+4+2*(right_end-right)
+    beq :+
+    lda #0
+    sta a:MAP,y
+:
+    jmp @upload
+@whole_scene:
     lda a:ACT
     asl a
     ora a:GAZE
@@ -359,13 +402,7 @@ MAP = $0800
     tax
     ldy #18*64+4
     jsr line
-    lda a:MESSAGE
-    asl a
-    tax
-    lda messages,x
-    tax
-    ldy #20*64+4
-    jsr line
+    jsr write_message
     lda a:ACT
     cmp #3
     beq @record
@@ -497,6 +534,16 @@ MAP = $0800
     sta a:PAINTED_WING
     rts
 .endproc
+.proc write_message
+    .a16
+    lda a:MESSAGE
+    asl a
+    tax
+    lda messages,x
+    tax
+    ldy #20*64+4
+    jmp line
+.endproc
 .proc line
     .a16
 @char:
@@ -537,9 +584,11 @@ spotless: .asciiz "BEST SHOW   NO CAUGHT SWAPS"
 recovered: .asciiz "BEST SHOW   RECOVERED"
 left: .byte "YOUR HAND   "
 left_side: .asciiz "LEFT"
-right: .byte "YOUR HAND   RIGHT"
+right: .byte "YOUR HAND   "
+right_side: .byte "RIGHT"
 right_end: .byte 0
-.assert right_end-right >= left_side-left+4, error, "hand suffix must cover LEFT"
+.assert right_side-right = left_side-left, error, "hand suffixes must align"
+.assert right_end-right_side = 5, error, "hand upload covers five cells"
 hints: .asciiz "LEFT RIGHT MOVE   B SWAP"
 controls: .asciiz "A SILK   Y BELL   SELECT RESET"
 .byte "TOKENS4SNES-STAGE",0
