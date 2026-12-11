@@ -201,6 +201,13 @@ fn held_out(
     Ok(out)
 }
 
+const FACT_DISTANCES: [usize; 3] = [0, 10, 20];
+
+fn fact_prompt(tok: &Tokenizer, prompt: &str, filler: &str) -> Result<Vec<usize>, String> {
+    let (fact, question) = prompt.rsplit_once(". ").ok_or("missing fact boundary")?;
+    Ok(tok.encode(&format!("{fact}.{filler} {question}"), true, false))
+}
+
 /// Compare both sides of the public dialogue pairs after identical intervening
 /// text. Use whole repeated sentences so every history decodes to ordinary text.
 fn fact_retention(tables: &Path, tok: &Tokenizer) -> Result<String, String> {
@@ -210,7 +217,7 @@ fn fact_retention(tables: &Path, tok: &Tokenizer) -> Result<String, String> {
     );
     for mode in [Mode::Nearest, Mode::Apportioned, Mode::Wide] {
         let mut study = Study::new(mode);
-        for repeats in [0, 12, 24] {
+        for repeats in FACT_DISTANCES {
             let filler = " The room was quiet.".repeat(repeats);
             let mut pairs = 0;
             let mut sides = 0;
@@ -224,15 +231,15 @@ fn fact_retention(tables: &Path, tok: &Tokenizer) -> Result<String, String> {
                 let replies = [tok.encode(a, false, true), tok.encode(b, false, true)];
                 let mut matched = 0;
                 for (side, prompt) in [first, second].into_iter().enumerate() {
-                    let (fact, question) =
-                        prompt.rsplit_once(". ").ok_or("missing fact boundary")?;
-                    let ids = tok.encode(&format!("{fact}.{filler} {question}"), true, false);
+                    let ids = fact_prompt(tok, prompt, &filler)?;
                     if ids.is_empty()
                         || replies
                             .iter()
                             .any(|r| r.is_empty() || ids.len() + r.len() - 1 > 256)
                     {
-                        return Err(format!("fact study exceeds the stock context in {case}"));
+                        return Err(format!(
+                            "fact study exceeds the stock context in {case} after {repeats} filler sentences"
+                        ));
                     }
                     lengths.push(ids.len());
                     net.reset_cache();
@@ -369,6 +376,30 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn paired_prompts_and_scored_replies_fit_the_stock_context() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models/tok512.bin");
+        if !path.exists() {
+            return;
+        }
+        let tok = Tokenizer::load(&path).unwrap();
+        for repeats in FACT_DISTANCES {
+            let filler = " The room was quiet.".repeat(repeats);
+            for row in crate::console_bench::CASES.lines() {
+                let cols: Vec<_> = row.split('\t').collect();
+                for prompt in &cols[1..3] {
+                    let ids = fact_prompt(&tok, prompt, &filler).unwrap();
+                    if repeats == 0 {
+                        assert_eq!(ids, tok.encode(prompt, true, false));
+                    }
+                    for reply in &cols[3..5] {
+                        assert!(ids.len() + tok.encode(reply, false, true).len() <= 257);
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn uniform_cliff_and_remainder_ties() {
         for (n, mass) in [(169, 338), (170, 340), (171, 171), (256, 256)] {

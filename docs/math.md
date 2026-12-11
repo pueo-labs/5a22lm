@@ -569,9 +569,23 @@ fresh cache and BOS for each excerpt and no EOS target.
 The wider mode reduced average loss by 0.000772 bits per byte and matched
 208 additional float decisions. Its observed peak fits the wider bound
 above. Exact-mass rounding improved average loss slightly while losing
-eight float agreements. Neither experiment measures recall of a game clue,
-dialogue quality or the 5A22 cost of the wider sum. Stock cartridges retain
-nearest-byte rounding pending those comparisons.
+eight float agreements. The corpus measures next-token prediction. A separate paired recall test
+below measures responses to changing a fact. Stock cartridges retain
+nearest-byte rounding.
+
+Run `mass-study --facts` for the four public lamp, key, boat and bell
+pairs. Repeat the same neutral sentence zero, ten or twenty times between
+the fact and question, then score the correct and foil completions using
+mean log probability through EOS. The three prompt ranges were 14 to 21,
+124 to 131 and 234 to 241 positions. Every arithmetic mode scored **0/4
+pairs at every distance**. Nearest and apportioned each got four of eight
+individual sides right at each distance. Wide got three, four and four.
+Changing which fact the player supplied never reliably selected both
+matching answers in any pair. The loss gain on prose gives no evidence
+of better clue retention on this small fixture. Filler is repetitive and
+the fact always appears first. A middle-position test and independent
+dialogue families would answer different questions. [Research on evidence
+placement in language-model contexts](https://aclanthology.org/2024.tacl-1.9/)
 
 The cartridge computes the softmax numerator as
 `(w << 8) - w + floor(Z/2)` in two words. For at most 256 keys,
