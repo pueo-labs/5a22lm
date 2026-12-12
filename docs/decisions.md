@@ -218,3 +218,19 @@ Ship the compact, counted byte-weight layout with one tied embedding and classif
 The alternative uses 64 windows and capacity $0B. Both packings recover the same 288,067 canonical bytes. The alternative links 63 specialized signed textbook kernels totaling 206,622 bytes. Its row interleave makes one body serve up to 64 data banks. On both emulators its isolated Wq and W2 rows measured exactly the same as the compact control when both used counted code, and again when both used unrolled code. The row speedup came from unrolling. The compact unrolled control specializes only the row under test. The sliced image has a body for every slot, but has no full-token driver. It therefore supplies no measured game latency advantage for the extra 1,572,864 ROM bytes. The compact game already has a five-layer replay and a controller-interruptible live receiver.
 
 The row harness sets D and DBR before the timer. D19 measures the separate cost of changing and restoring them around full projections. If revisiting the sliced board, measure the latch-chain dispatcher, scale fetches, register restoration and controller service over complete tokens. [Measured comparison](65816-optimization.md#compact-and-bank-sliced-checkpoint-rows)
+
+## D21. Custom console-optimized models are the expected default
+
+**Call (Dec 11, 2026, owner):** Custom models designed for the console are the expected default for the features they serve, alongside the stock `stories260K` reference. This answers the D4 question: the ternary and custom track belongs in this repository. It amends D8 for training backends only.
+
+- `stories260K` stays the unmodified, verified reference and the baseline for every comparison. A custom model is separately named, identified by digest, and replaces the stock model in a feature only after it beats the named baseline on a sealed evaluation and passes byte-for-byte parity on both cores.
+- Host tools stay Rust only.
+- GPU training is vendor-neutral through Burn and CubeCL, behind optional cargo features: CUDA, ROCm, Metal, Vulkan or WebGPU, plus a CPU path. The owner approved these dependencies. The default build keeps its current crates, and CI compile-checks every feature.
+- The work runs as a make, eval, refine, repeat loop. Training runs of two days or more per model on the owner's RTX 4090 are acceptable.
+- Data preference is project-made, then CC0 or public domain, then CC BY. No non-commercial, no-derivatives, share-alike or GPL material goes in the ROM.
+- Teachers are Apache-2.0 open-weight models (Olmo 3, Qwen3.5 small). No Llama, Gemma or paid APIs.
+- Commercial game screenshots are local reference only.
+- Teachers run locally through a Rust inference path (Burn or another permissively licensed Rust crate, stated need recorded). No hosted or paid APIs.
+- Synthetic datasets are not stored or published. Each run regenerates them deterministically from the committed recipe and seed, and records SHA-256 fingerprints in the run manifest. Publishing a dataset anywhere is a later opt-in by the owner.
+
+**Why:** The stock model is too slow and too general for most game jobs, and the console rewards models designed backwards from its budgets. Roster, order, loop and open decisions: [Custom models: start here](models/README.md).

@@ -1,0 +1,46 @@
+# Owner's held-out painter prompt set: 22 prompts in 8 groups.
+# SEALED. Never train on it, never tune on it, never use it for selection.
+# Score it once, at the end, for a model that already passed its dev split.
+# Log each sealed run with this file's SHA-256.
+# It is a showcase, too small for statistics on its own.
+# Brand and product names stay generic in output. "an iPhone Duo" is a
+# recency probe for an unknown product, not an asset or a logo.
+# One prompt per line. Lines starting with # are comments.
+
+# action
+robot breakdancing on a New York street
+cat juggling three oranges
+knight slipping on a banana peel
+
+# relations
+fox behind a fence watching chickens
+two boats, the red one in front
+lamp on the left, kettle on the right
+
+# unusual
+hot air balloon shaped like a teapot
+whale flying over a desert
+snowman at the beach
+
+# recent or unknown
+an iPhone Duo
+delivery drone dropping off pizza
+electric scooter in the rain
+
+# light and mood
+lighthouse in a thunderstorm
+campfire at midnight
+city at sunrise after rain
+
+# counting and attributes
+three yellow ducks in a row
+striped umbrella and a spotted dog
+five stars over one tree
+
+# text
+shop sign that says OPEN
+birthday cake with the number 8
+
+# big scenes
+busy harbor at dusk with gulls
+castle on a hill above a village
