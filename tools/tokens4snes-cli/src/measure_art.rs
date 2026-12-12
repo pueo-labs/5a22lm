@@ -379,16 +379,10 @@ impl Canvas {
                 if row == 6 { 12 } else { 10 },
             );
         }
-        // Two instrument silhouettes hang above a low grille amp.
+        // A guitar rack above a low grille amp. The guitar he plays tonight
+        // leaves its hook empty.
         self.rect(190, 25, 52, 3, 6);
-        for (x, y, body) in [(204, 62, 9), (226, 67, 13)] {
-            self.line(x, y, x + 4, 28, 6);
-            self.line(x + 1, y, x + 5, 28, 11);
-            self.rect(x + 3, 24, 4, 9, 9);
-            self.oval(x, y + 8, 7, 10, 6);
-            self.oval(x + 1, y + 8, 5, 8, body);
-            self.oval(x + 1, y + 9, 2, 2, 6);
-        }
+        self.rect(190, 24, 52, 1, 9);
         self.rect(193, 92, 46, 34, 6);
         self.rect(196, 96, 40, 25, 3);
         for yy in (98..121).step_by(3) {
@@ -403,10 +397,6 @@ impl Canvas {
         self.rect(15, 106, 22, 11, 7);
         self.rect(18, 108, 15, 1, 8);
         self.rect(25, 110, 3, 1, 11);
-        self.oval(207, 60, 3, 3, 9);
-        self.oval(222, 66, 3, 5, 13);
-        self.rect(202, 24, 2, 2, 11);
-        self.rect(230, 30, 2, 2, 11);
         self.oval(185, 130, 11, 3, 1);
         self.oval(185, 129, 9, 2, 7);
         self.line(175, 130, 158, 119, 1);
@@ -415,8 +405,70 @@ impl Canvas {
             self.rect(x, 120, 1, 12, 8);
         }
     }
-    fn guitarist(&mut self, pluck: bool) {
-        // Bent denim legs, chair, rolled flannel sleeves, dark glasses and beard.
+    /// The studio wall rack: the three guitars that are not in his hands.
+    fn rack(&mut self, held: Guitar) {
+        for (i, kind) in Guitar::ALL.into_iter().enumerate() {
+            let cx = 200 + 16 * i as i32;
+            self.rect(cx - 1, 27, 3, 2, 11);
+            if kind != held {
+                self.upright(kind, cx);
+            }
+        }
+    }
+    fn upright(&mut self, kind: Guitar, cx: i32) {
+        // Headstock and neck, hanging from the hook.
+        let head = if kind == Guitar::Acoustic { 9 } else { 1 };
+        self.rect(cx - 2, 29, 5, 6, 6);
+        self.rect(cx - 1, 30, 3, 4, head);
+        self.rect(cx, 35, 1, 19, 7);
+        self.rect(cx - 1, 35, 1, 19, 6);
+        self.rect(cx + 1, 35, 1, 19, 6);
+        match kind {
+            Guitar::Acoustic => {
+                self.oval(cx, 59, 6, 6, 6);
+                self.oval(cx, 71, 8, 8, 6);
+                self.oval(cx, 59, 5, 5, 10);
+                self.oval(cx, 71, 7, 7, 10);
+                self.rect(cx - 2, 65, 5, 1, 10);
+                self.oval(cx, 63, 2, 2, 1);
+                self.rect(cx - 2, 74, 5, 1, 6);
+                self.line(cx - 5, 56, cx - 6, 72, 11);
+            }
+            Guitar::Clean => {
+                // Offset double cut in lake blue with a cream guard.
+                self.oval(cx, 70, 7, 8, 6);
+                self.rect(cx - 5, 59, 4, 6, 6);
+                self.rect(cx + 2, 61, 4, 4, 6);
+                self.oval(cx, 70, 6, 7, 4);
+                self.rect(cx - 4, 60, 2, 5, 4);
+                self.rect(cx + 3, 62, 2, 3, 4);
+                self.oval(cx + 2, 70, 3, 5, 12);
+                for y in [63, 67, 71] {
+                    self.rect(cx - 1, y, 3, 1, 1);
+                }
+                self.rect(cx - 1, 75, 3, 1, 6);
+                self.dot(cx + 3, 74, 6);
+                self.dot(cx + 2, 76, 6);
+            }
+            Guitar::Driven => {
+                // Single cut in oxblood with cream binding and pickups.
+                self.oval(cx, 70, 8, 8, 12);
+                self.oval(cx, 70, 7, 7, 13);
+                self.oval(cx - 1, 61, 5, 4, 12);
+                self.oval(cx - 1, 61, 4, 3, 13);
+                self.rect(cx + 2, 58, 6, 4, 8);
+                self.rect(cx + 2, 62, 1, 2, 12);
+                for y in [64, 69] {
+                    self.rect(cx - 2, y, 5, 2, 12);
+                }
+                self.rect(cx - 2, 74, 5, 1, 1);
+                self.dot(cx + 4, 72, 12);
+                self.dot(cx + 4, 75, 12);
+            }
+        }
+    }
+    fn guitarist(&mut self, pluck: bool, guitar: Guitar, sing: bool) {
+        // Bent denim legs and a stool.
         self.rect(118, 110, 4, 19, 6);
         self.rect(144, 110, 4, 19, 6);
         self.rect(114, 107, 36, 4, 9);
@@ -425,46 +477,155 @@ impl Canvas {
         self.rect(137, 106, 7, 16, 3);
         self.rect(115, 122, 11, 4, 6);
         self.rect(138, 120, 12, 4, 6);
-        self.oval(131, 85, 15, 18, 13);
+        // Green flannel with a dark plaid.
+        self.oval(131, 85, 15, 18, 15);
         for y in [75, 82, 89, 96] {
-            self.rect(120, y, 22, 2, 8);
+            self.rect(117, y, 28, 1, 1);
         }
-        for x in [125, 136] {
-            self.rect(x, 73, 2, 23, 7);
+        for x in [124, 135] {
+            self.rect(x, 70, 1, 28, 1);
         }
-        self.rect(127, 68, 7, 6, 9);
-        self.oval(129, 61, 9, 11, 10);
-        self.oval(127, 57, 6, 6, 11);
-        self.rect(120, 60, 17, 3, 1);
-        self.rect(122, 61, 3, 1, 4);
-        self.rect(130, 61, 3, 1, 4);
-        self.oval(131, 66, 6, 5, 13);
-        self.rect(130, 64, 7, 2, 9);
-        self.oval(123, 96, 11, 8, 6);
-        self.oval(124, 95, 10, 7, 10);
-        self.oval(131, 91, 6, 6, 10);
-        self.line(128, 94, 154, 78, 6);
-        self.line(128, 95, 155, 78, 11);
-        self.rect(152, 76, 6, 4, 9);
-        self.rect(123, 94, 4, 2, 6);
-        self.rect(141, 81, 5, 4, 10);
-        self.line(117, 83, 122, 89, 10);
+        self.rect(129, 72, 2, 22, 7);
+        // Matt: a bald round head with a little shade on the far side, a
+        // short sandy fringe low around the ears, dark rectangular frames,
+        // a wide smile and a full ginger beard that goes pale at the chin.
+        self.rect(126, 67, 7, 6, 10);
+        self.oval(129, 57, 9, 10, 11);
+        self.line(137, 52, 138, 60, 10);
+        self.line(136, 49, 137, 51, 10);
+        self.rect(119, 56, 2, 6, 10);
+        self.rect(138, 56, 2, 6, 10);
+        self.rect(120, 53, 2, 4, 9);
+        self.rect(137, 53, 2, 4, 9);
+        self.dot(121, 52, 9);
+        self.dot(137, 52, 9);
+        // Beard: cheeks, jaw and chin, then the mustache over the smile.
+        self.rect(121, 59, 2, 5, 14);
+        self.rect(136, 59, 2, 5, 14);
+        self.oval(129, 65, 8, 5, 14);
+        self.oval(129, 68, 6, 5, 14);
+        self.rect(126, 61, 7, 2, 14);
+        // The mouth rests closed under the mustache and opens on sung notes.
+        if sing {
+            self.rect(127, 63, 5, 3, 1);
+            self.rect(128, 63, 3, 1, 12);
+        } else {
+            self.rect(127, 64, 5, 1, 13);
+            self.dot(126, 63, 13);
+            self.dot(132, 63, 13);
+        }
+        self.rect(126, 70, 7, 2, 9);
+        self.rect(127, 72, 5, 1, 12);
+        self.dot(124, 68, 13);
+        self.dot(134, 68, 13);
+        self.dot(122, 60, 10);
+        self.dot(136, 60, 10);
+        // Nose and glasses: two wide frames joined at the bridge, light
+        // blue eyes behind the glass.
+        self.rect(128, 58, 2, 3, 10);
+        for x in [122, 130] {
+            self.rect(x, 54, 7, 4, 1);
+            self.rect(x + 1, 55, 5, 2, 4);
+            self.dot(x + 3, 56, 3);
+            self.dot(x + 1, 55, 5);
+        }
+        self.rect(119, 55, 3, 1, 1);
+        self.rect(137, 55, 3, 1, 1);
+        self.held(guitar);
+        // The fretting hand and the picking arm.
+        self.rect(141, 81, 5, 4, 11);
+        self.rect(142, 81, 1, 4, 10);
+        self.line(117, 83, 122, 89, 15);
+        self.line(118, 83, 123, 89, 15);
         let hand_y = if pluck { 94 } else { 90 };
         self.line(122, 89, 126, hand_y, 11);
         self.rect(125, hand_y, 3, 2, 11);
     }
+    /// The guitar across his lap: body low on the left, neck up to the right.
+    fn held(&mut self, guitar: Guitar) {
+        match guitar {
+            Guitar::Acoustic => {
+                self.oval(119, 97, 10, 8, 6);
+                self.oval(132, 92, 7, 7, 6);
+                self.oval(119, 97, 9, 7, 10);
+                self.oval(132, 92, 6, 6, 10);
+                self.line(112, 93, 117, 91, 11);
+                self.line(127, 89, 130, 87, 11);
+                self.oval(127, 94, 3, 3, 6);
+                self.oval(127, 94, 2, 2, 1);
+                self.rect(114, 98, 5, 2, 6);
+                self.line(122, 99, 125, 98, 9);
+            }
+            Guitar::Clean => {
+                // Body low on the left, the long upper horn reaching for the neck.
+                self.oval(118, 98, 9, 7, 6);
+                self.oval(126, 95, 5, 5, 6);
+                self.line(127, 91, 135, 87, 6);
+                self.line(127, 92, 135, 88, 6);
+                self.line(128, 100, 133, 99, 6);
+                self.oval(118, 98, 8, 6, 4);
+                self.oval(126, 95, 4, 4, 4);
+                self.line(127, 92, 134, 88, 4);
+                self.line(127, 99, 132, 99, 4);
+                self.oval(117, 99, 5, 3, 12);
+                self.rect(113, 98, 4, 3, 12);
+                for x in [119, 123, 127] {
+                    self.rect(x, 94, 1, 4, 1);
+                }
+                self.rect(112, 97, 1, 4, 6);
+                self.dot(114, 102, 6);
+                self.dot(117, 103, 6);
+            }
+            Guitar::Driven => {
+                // Single cut: a round lower bout, one horn and a flat cutaway.
+                self.oval(119, 98, 10, 8, 12);
+                self.oval(119, 98, 9, 7, 13);
+                self.oval(128, 93, 5, 5, 12);
+                self.oval(128, 93, 4, 4, 13);
+                self.rect(129, 95, 6, 6, 15);
+                self.rect(129, 95, 1, 5, 12);
+                for x in [118, 124] {
+                    self.rect(x, 93, 3, 5, 12);
+                    self.rect(x + 1, 94, 1, 3, 9);
+                }
+                self.rect(112, 96, 2, 5, 1);
+                self.dot(113, 103, 12);
+                self.dot(116, 104, 12);
+            }
+        }
+        let head = if guitar == Guitar::Acoustic { 9 } else { 1 };
+        self.line(130, 93, 154, 78, 6);
+        self.line(130, 94, 155, 78, 7);
+        self.line(131, 94, 155, 79, 11);
+        self.rect(152, 75, 7, 4, 6);
+        self.rect(153, 76, 5, 2, head);
+    }
 }
 
-pub(super) fn studio(pluck: bool) -> Canvas {
+/// The three guitars on the rack, one for each feel of song: a steel-string
+/// acoustic dreadnought, a cream offset electric played clean and a dark red
+/// single-cut played through the drive. The order follows the feel byte.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Guitar {
+    Acoustic,
+    Clean,
+    Driven,
+}
+impl Guitar {
+    pub(super) const ALL: [Guitar; 3] = [Guitar::Acoustic, Guitar::Clean, Guitar::Driven];
+}
+
+pub(super) fn studio(pluck: bool, guitar: Guitar, sing: bool) -> Canvas {
     let mut canvas = Canvas(vec![0; WIDTH * HEIGHT]);
     canvas.studio();
-    canvas.guitarist(pluck);
+    canvas.rack(guitar);
+    canvas.guitarist(pluck, guitar, sing);
     canvas
 }
-pub(super) fn yard(pluck: bool) -> Canvas {
+pub(super) fn yard(pluck: bool, guitar: Guitar, sing: bool) -> Canvas {
     let mut canvas = Canvas(vec![0; WIDTH * HEIGHT]);
     canvas.yard();
-    canvas.guitarist(pluck);
+    canvas.guitarist(pluck, guitar, sing);
     canvas
 }
 
@@ -972,12 +1133,25 @@ mod tests {
     #[test]
     fn hand_patches_stay_small() {
         for room in [studio, yard] {
-            let mut ids = BTreeMap::new();
-            let mut bytes = Vec::new();
-            let rest = tiles_of(&room(false), &mut ids, &mut bytes);
-            let pluck = tiles_of(&room(true), &mut ids, &mut bytes);
-            let dirty = rest.iter().zip(&pluck).filter(|(a, b)| a != b).count();
-            assert!((1..=16).contains(&dirty), "dirty tiles {dirty}");
+            for guitar in Guitar::ALL {
+                let mut ids = BTreeMap::new();
+                let mut bytes = Vec::new();
+                let rest = tiles_of(&room(false, guitar, false), &mut ids, &mut bytes);
+                let pluck = tiles_of(&room(true, guitar, false), &mut ids, &mut bytes);
+                let sing = tiles_of(&room(false, guitar, true), &mut ids, &mut bytes);
+                let both = tiles_of(&room(true, guitar, true), &mut ids, &mut bytes);
+                let hand: Vec<usize> = (0..rest.len()).filter(|&i| rest[i] != pluck[i]).collect();
+                let mouth: Vec<usize> = (0..rest.len()).filter(|&i| rest[i] != sing[i]).collect();
+                assert!((1..=16).contains(&hand.len()), "hand tiles {}", hand.len());
+                assert!((1..=4).contains(&mouth.len()), "mouth tiles {}", mouth.len());
+                // The two patches never share a tile, so either can be
+                // written without the other.
+                assert!(hand.iter().all(|i| !mouth.contains(i)));
+                for i in 0..rest.len() {
+                    let want = if hand.contains(&i) { pluck[i] } else if mouth.contains(&i) { sing[i] } else { rest[i] };
+                    assert_eq!(both[i], want, "tile {i}");
+                }
+            }
         }
     }
 
@@ -986,8 +1160,12 @@ mod tests {
         let mut bytes = Vec::new();
         crate::scene_tiles::tile_id(&mut ids, &mut bytes, |_, _| 0, 0, 0);
         for pluck in [false, true] {
-            tiles_of(&studio(pluck), &mut ids, &mut bytes);
-            tiles_of(&yard(pluck), &mut ids, &mut bytes);
+            for guitar in Guitar::ALL {
+                for sing in [false, true] {
+                    tiles_of(&studio(pluck, guitar, sing), &mut ids, &mut bytes);
+                    tiles_of(&yard(pluck, guitar, sing), &mut ids, &mut bytes);
+                }
+            }
         }
         let mut count = ids.len();
         for c in 0..=255u8 {
@@ -1125,17 +1303,20 @@ mod tests {
         let paint = |canvas: &Canvas, table: &[[u16; 3]; 16]| {
             canvas.0.iter().map(|&i| rgb(table[i as usize])).collect()
         };
-        save("studio", paint(&studio(false), &STUDIO_RGB));
-        save("studio_pluck", paint(&studio(true), &STUDIO_RGB));
-        save("yard_empty", paint(&yard(false), &YARD_RGB));
+        for (g, name) in Guitar::ALL.into_iter().zip(["acoustic", "clean", "driven"]) {
+            save(&format!("studio_{name}"), paint(&studio(false, g, false), &STUDIO_RGB));
+            save(&format!("studio_{name}_pluck"), paint(&studio(true, g, false), &STUDIO_RGB));
+            save(&format!("yard_{name}"), paint(&yard(false, g, false), &YARD_RGB));
+            save(&format!("yard_{name}_sing"), paint(&yard(true, g, true), &YARD_RGB));
+        }
         let crowd = crowd();
         for (pose, name) in ["idle", "bob", "clap", "cheer"].iter().enumerate() {
             save(
                 &format!("yard_{name}"),
-                preview(&yard(pose % 2 == 1), &crowd, |_| pose),
+                preview(&yard(pose % 2 == 1, Guitar::Acoustic, pose == 2), &crowd, |_| pose),
             );
         }
-        save("yard_mixed", preview(&yard(true), &crowd, |i| i % 4));
+        save("yard_mixed", preview(&yard(true, Guitar::Driven, true), &crowd, |i| i % 4));
         eprintln!("bg tiles {}", bg_tile_count());
         eprintln!("obj tiles {}", crowd.tiles.len());
     }

@@ -96,6 +96,14 @@ CARD_SEL   = $96
 SRC        = $98           ; three bytes
 COUNT_IPL  = $9c
 SPOKEN     = $9e
+GUITAR     = $a0           ; 0 acoustic, 1 clean electric, 2 driven electric
+SHOWN_GUITAR = $a2
+COZY       = $a4           ; 1: he walks out to the yard when the song is ready
+NOTE_TIMER = $a6           ; frames left on the cozy note
+MOUTH      = $a8           ; 1 while Matt sings a note
+SHOWN_MOUTH = $aa
+MOUTH_TIMER = $ac
+LAST_ONSETS = $ae
 COUNT_ALIAS = COUNT_IPL
 
 ; Work areas in low WRAM.
@@ -121,6 +129,8 @@ MODE_REST   = 4
 
 PAGE_FRAMES = 168
 CLAP_FRAMES = 300
+NOTE_FRAMES = 150
+MOUTH_FRAMES = 9
 
 .segment "CODE"
 .proc reset
@@ -178,9 +188,13 @@ CLAP_FRAMES = 300
     sta z:SEED
     sep #$20
     .a8
+    lda #1
+    sta z:COZY
     lda #$ff
     sta z:SHOWN_ROOM
+    sta z:SHOWN_GUITAR
     sta z:SHOWN_POSE
+    sta z:SHOWN_MOUTH
     sta z:LAST_STEP
     jsr hide_crowd
     jsr new_song
@@ -225,7 +239,11 @@ CLAP_FRAMES = 300
     .i16
     lda z:ROOM
     cmp z:SHOWN_ROOM
+    bne @room
+    lda z:GUITAR
+    cmp z:SHOWN_GUITAR
     beq :+
+@room:
     jsr room_now
 :
     lda #$80
@@ -360,6 +378,8 @@ CLAP_FRAMES = 300
     .i16
     lda z:ROOM
     sta z:SHOWN_ROOM
+    lda z:GUITAR
+    sta z:SHOWN_GUITAR
     lda #$80
     sta VMAIN
     ldx #0
@@ -368,13 +388,12 @@ CLAP_FRAMES = 300
     sta a:$4300
     lda #$18
     sta a:$4301
-    ldx #studio_map & $ffff
-    lda z:ROOM
-    beq :+
-    ldx #yard_map & $ffff
-:
-    stx a:$4302
-    lda #^studio_map
+    jsr room_index
+    lda f:room_maps,x
+    sta a:$4302
+    lda f:room_maps+1,x
+    sta a:$4303
+    lda #^room_map_0
     sta a:$4304
     ldx #19*64
     stx a:$4305
@@ -398,6 +417,27 @@ CLAP_FRAMES = 300
     sta a:$420b
     lda #$ff
     sta z:SHOWN_POSE
+    sta z:SHOWN_MOUTH
+    rts
+.endproc
+
+; Out: X = (ROOM * 3 + GUITAR) * 2, the offset into room_maps and room_hands.
+.proc room_index
+    .a8
+    .i16
+    lda z:ROOM
+    asl a
+    clc
+    adc z:ROOM
+    clc
+    adc z:GUITAR
+    asl a
+    rep #$20
+    .a16
+    and #$00ff
+    tax
+    sep #$20
+    .a8
     rts
 .endproc
 
@@ -405,25 +445,46 @@ CLAP_FRAMES = 300
 .proc hand_now
     .a8
     .i16
-    lda z:POSE
-    cmp z:SHOWN_POSE
-    beq @done
-    sta z:SHOWN_POSE
     lda #$80
     sta VMAIN
+    lda z:POSE
+    cmp z:SHOWN_POSE
+    beq @mouth
+    sta z:SHOWN_POSE
+    sta z:T8
+    jsr room_index
     rep #$20
     .a16
-    ldx #studio_hand & $ffff
-    lda z:ROOM
-    and #$00ff
-    beq @record
-    ldx #yard_hand & $ffff
+    lda f:room_hands,x
+    jsr patch_tiles
+@mouth:
+    lda z:MOUTH
+    cmp z:SHOWN_MOUTH
+    beq @done
+    sta z:SHOWN_MOUTH
+    sta z:T8
+    jsr room_index
+    rep #$20
+    .a16
+    lda f:room_mouths,x
+    jsr patch_tiles
+@done:
+    rts
+.endproc
+
+; A16 = a record list in the art bank. T8 = 0 writes each rest tile and
+; anything else the changed tile. Records are map address, rest tile,
+; changed tile. Returns with A8.
+.proc patch_tiles
+    .a16
+    .i16
+    tax
 @record:
     lda f:hand_bank_base,x
     cmp #$ffff
     beq @end
     sta VMADD
-    lda z:POSE
+    lda z:T8
     and #$00ff
     beq @rest
     lda f:hand_bank_base+4,x
@@ -440,7 +501,6 @@ CLAP_FRAMES = 300
 @end:
     sep #$20
     .a8
-@done:
     rts
 .endproc
 
@@ -462,6 +522,19 @@ CLAP_FRAMES = 300
     cmp #MODE_REST
     bne :+
     rts
+:
+    lda z:NOTE_TIMER
+    beq :+
+    dec z:NOTE_TIMER
+:
+    lda z:PAD
+    bit #$10
+    beq :+
+    lda z:COZY
+    eor #1
+    sta z:COZY
+    lda #NOTE_FRAMES
+    sta z:NOTE_TIMER
 :
     lda z:CARD
     beq :+
@@ -558,6 +631,13 @@ CLAP_FRAMES = 300
     sep #$20
     .a8
     jsr page_code
+    cmp #2
+    bne :+
+    ; He takes the song's guitar off the rack.
+    lda a:RECIPE+R_FEEL
+    sta z:GUITAR
+    rts
+:
     cmp #3
     beq @chords
     cmp #4
@@ -599,6 +679,19 @@ CLAP_FRAMES = 300
 .proc notebook
     .a8
     .i16
+    ; The last page asks before the concert when cozy mode is off. A takes
+    ; him outside from it either way.
+    jsr last_page
+    bne @timed
+    lda z:PAD
+    bit #$80
+    beq :+
+    jmp take_outside
+:
+    lda z:COZY
+    bne @timed
+    rts
+@timed:
     lda z:TIMER
     cmp #PAGE_FRAMES
     bcs :+
@@ -623,9 +716,20 @@ CLAP_FRAMES = 300
     jmp take_outside
 .endproc
 
+; Out: Z set on the last notebook page.
+.proc last_page
+    .a8
+    lda z:STAGE
+    inc a
+    cmp z:NSTAGES
+    rts
+.endproc
+
 .proc take_outside
     .a8
     .i16
+    lda a:RECIPE+R_FEEL
+    sta z:GUITAR
     jsr compile
     jsr band_load
     lda #1
@@ -979,8 +1083,45 @@ CLAP_FRAMES = 300
 ; -------------------------------------------------------------- animation
 
 ; The picking hand moves on each strum beat and on each sung note.
+; Matt opens his mouth on each sung note in the yard: a new melody onset
+; in a verse or chorus. Licks and the solo are the guitar's, so he keeps it
+; closed for those, between notes and in the studio.
+.proc mouth_pose
+    .a8
+    lda z:MOUTH_TIMER
+    beq :+
+    dec z:MOUTH_TIMER
+    bne :+
+    stz z:MOUTH
+:
+    lda z:ROOM
+    bne :+
+    stz z:MOUTH
+    rts
+:
+    lda z:STARTED
+    beq @done
+    lda z:BAND_ONSETS
+    cmp z:LAST_ONSETS
+    beq @done
+    sta z:LAST_ONSETS
+    lda z:SECTION
+    cmp #1
+    beq @sing
+    cmp #2
+    bne @done
+@sing:
+    lda #1
+    sta z:MOUTH
+    lda #MOUTH_FRAMES
+    sta z:MOUTH_TIMER
+@done:
+    rts
+.endproc
+
 .proc hand_pose
     .a8
+    jsr mouth_pose
     lda z:HAND_TIMER
     beq :+
     dec z:HAND_TIMER
