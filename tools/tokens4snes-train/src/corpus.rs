@@ -83,6 +83,21 @@ pub fn inspect(args: &[String]) -> Result<String, String> {
     Ok(out)
 }
 
+/// Provenance recorded in every corpus manifest: source, revision, license
+/// and, for synthetic text, the teacher model and its license.
+fn provenance(args: &[String]) -> Result<String, String> {
+    let get = |name: &str| flag(args, name).ok_or(format!("missing {name} (provenance is required)"));
+    Ok(format!(
+        "\nsource\t{}\nrevision\t{}\nlicense\t{}\nteacher\t{}\nteacher_license\t{}\nrole\t{}\n",
+        get("--source")?,
+        get("--revision")?,
+        get("--license")?,
+        get("--teacher")?,
+        get("--teacher-license")?,
+        get("--role")?,
+    ))
+}
+
 /// One split's documents: concatenated token IDs, each document BOS..EOS,
 /// plus the start offset of every document and its UTF-8 byte count.
 pub struct Split {
@@ -162,8 +177,9 @@ pub fn build(args: &[String]) -> Result<String, String> {
             exclude.insert(<[u8; 32]>::from(Sha256::digest(story.as_bytes())));
         }
     }
+    let provenance = provenance(args)?;
     if dir.is_file() {
-        return build_text(&dir, &out, &tok, max_docs, &exclude);
+        return build_text(&dir, &out, &tok, max_docs, &exclude, &provenance);
     }
     let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
         .map_err(|e| format!("read {}: {e}", dir.display()))?
@@ -254,6 +270,7 @@ pub fn build(args: &[String]) -> Result<String, String> {
         writeln!(report, "{name}: {} docs, {} tokens", split.starts.len(), split.tokens.len()).unwrap();
     }
     writeln!(manifest, "\ntokenizer\t{EXPECTED_SHA256}\nformats\t{}\nsplit_rule\tsha256(text)[0..2] mod 100: 0 dev, 1 test, else train", formats.join(",")).unwrap();
+    manifest.push_str(&provenance);
     crate::write_new(&out.join("manifest.tsv").to_string_lossy(), manifest.as_bytes())?;
     Ok(report)
 }
@@ -266,6 +283,7 @@ fn build_text(
     tok: &Tokenizer,
     max_docs: usize,
     exclude: &std::collections::HashSet<[u8; 32]>,
+    provenance: &str,
 ) -> Result<String, String> {
     use sha2::{Digest, Sha256};
     let raw = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
@@ -324,6 +342,7 @@ fn build_text(
         writeln!(report, "{name}: {} docs, {} tokens", split.starts.len(), split.tokens.len()).unwrap();
     }
     writeln!(manifest, "\ntokenizer\t{EXPECTED_SHA256}\nsplit_rule\tsha256(text)[0..2] mod 100: 0 dev, 1 test, else train").unwrap();
+    manifest.push_str(provenance);
     crate::write_new(&out.join("manifest.tsv").to_string_lossy(), manifest.as_bytes())?;
     Ok(report)
 }
