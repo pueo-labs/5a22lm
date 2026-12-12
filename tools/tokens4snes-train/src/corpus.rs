@@ -310,10 +310,7 @@ fn build_text(
                             };
                             let digest: [u8; 32] = Sha256::digest(t.as_bytes()).into();
                             let bucket = match key {
-                                Some(k) => {
-                                    let d = Sha256::digest(format!("family:{k}").as_bytes());
-                                    u16::from_be_bytes([d[0], d[1]]) % 100
-                                }
+                                Some(k) => family_bucket(k),
                                 None => u16::from_be_bytes([digest[0], digest[1]]) % 100,
                             };
                             (digest, bucket, tok.encode(t, true, true), t.len())
@@ -363,6 +360,13 @@ fn build_text(
     manifest.push_str(provenance);
     crate::write_new(&out.join("manifest.tsv").to_string_lossy(), manifest.as_bytes())?;
     Ok(report)
+}
+
+/// Split bucket of a generated family: 0 dev, 1 test (sealed), else train.
+pub fn family_bucket(key: &str) -> u16 {
+    use sha2::{Digest, Sha256};
+    let d = Sha256::digest(format!("family:{key}").as_bytes());
+    u16::from_be_bytes([d[0], d[1]]) % 100
 }
 
 /// Count rows by (format, audience, seed_data) across parquet files, to see

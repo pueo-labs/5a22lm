@@ -14,7 +14,7 @@ Start with [README.md](README.md) for the rules (data licensing, teachers, seale
 | 4. Corpus | `tokens4snes-train teach-export`, `corpus` | Rust | token splits and a provenance manifest |
 | 5. Train | `tokens4snes-train train` | Rust (Burn, CPU or GPU) | llama2.c checkpoints, one per eval |
 | 6. Read it | `tokens4snes-train sample` | Rust | sample text (for reading only) |
-| 7. Score it | `tokens4snes-cli eval` | Rust | integer bits per byte against `stories260K` |
+| 7. Score it | `tokens4snes-train score`, `tokens4snes-cli eval` | Rust | dev bits per byte on your text; integer bits per byte on the pinned fixture |
 | 8. Run it on the console | `tokens4snes-cli console-bench --suite inference --emu` | Rust and 65816 | SlowROM and FastROM images checked on Snes9x and Mesen-S |
 
 Only step 1 is outside Rust and assembly, and only because the best open teachers that fit one GPU ship for llama.cpp (D23). Nothing from it is linked into a ROM or run in CI.
@@ -102,7 +102,17 @@ tokens4snes-train sample --model runs/student-a/step0001500.bin --count 3 --toke
 
 This is a float forward pass on the CPU for reading only. It is not a parity or quality gate.
 
-## 7. Score it as the cartridge will run it
+## 7. Score it
+
+On your own text first. `score` reports float dev bits per byte for any checkpoints on one corpus, with the same windows `train` logs, so the parent and every student compare fairly:
+
+```sh
+tokens4snes-train score --corpus corpora/qwen4 --models models/stories260K.bin runs/student-a/step0001500.bin --backend cuda
+```
+
+On the first 5,036 Qwen4 documents, `stories260K` scored 2.44 and the 5.5-minute validation student 1.41: the stock model is far from game text. `teach-export --split dev` writes the dev documents as plain text when you need them outside the trainer (the sealed test split is never exported).
+
+Then as the cartridge will run it, on the pinned TinyStories fixture:
 
 ```sh
 tokens4snes-cli eval --corpus TinyStories-valid.txt                           # stories260K: int BPB 0.823991

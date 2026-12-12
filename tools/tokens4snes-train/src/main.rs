@@ -266,6 +266,7 @@ fn main() {
         Some("check") => check(&args),
         Some("smoke") => smoke(&args),
         Some("sample") => sample(&args),
+        Some("score") => train::score(&args),
         Some("bench") => bench(&args),
         Some("warmup-tsv") => corpus::warmup_tsv(&args),
         Some("inspect") => corpus::inspect(&args),
