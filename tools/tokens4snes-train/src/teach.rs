@@ -25,7 +25,9 @@ use std::time::{Duration, Instant};
 
 /// Bump when any list or template below changes, so a resumed run with a
 /// different grammar is refused.
-const GRAMMAR: &str = "t4s-scenes-2";
+pub const GRAMMAR: &str = "t4s-scenes-5";
+/// Version of the keep/reject rules applied to teacher output.
+pub const FILTER: &str = "t4s-filter-2";
 
 struct Rng(u64);
 impl Rng {
@@ -64,12 +66,14 @@ const SETTINGS: &[&str] = &[
     "a forest path at sunset", "a post office in a small town", "a hot air balloon over green fields",
     "an island with one tall palm tree", "a museum after closing time", "a frozen lake with a skating rink",
     "a radio room at midnight", "a greenhouse full of tomatoes", "a mine cart track inside a hill",
+    "a cliff village joined by rope bridges", "a tea shop at the top of a tower", "a canal town at festival time", "a ruined castle full of birds", "a sheep farm in thick fog", "a lighthouse school for young keepers", "an observatory on a cold night", "a riverboat carrying a circus", "a desert well with one palm", "a bamboo grove after rain", "a whaling museum in winter", "a seaside fair at closing time", "a coal town with one bright window", "a kite festival on the dunes", "a sunken garden under glass", "a stone circle on a moor", "a lumber camp by a lake", "an airship dock above the clouds", "a bell foundry by the sea", "a quiet inn on a mountain road", "a frozen harbor waiting for spring", "a puppet theater before the show", "a salt marsh at low tide", "a tunnel market under the city", "a pumpkin field the night before the fair", "a weather station on a glacier", "a monastery kitchen with a stubborn oven", "a cargo train stuck in the snow", "an island post office with one boat a week", "a watchtower over a sleeping valley",
 ];
 
 const NAMES: &[&str] = &[
     "Mara", "Tom", "Lily", "Ben", "Rosa", "Finn", "Ada", "Leo", "Nell", "Sam", "Ivy", "Jack", "Ruth", "Otto",
     "Mina", "Hugo", "Tess", "Kai", "Elsa", "Max", "June", "Ned", "Pia", "Abe", "Cora", "Gus", "Wren", "Theo",
     "Zara", "Milo", "Bea", "Jonah", "Lena", "Rex", "Dot", "Eli", "Hana", "Ravi", "Yuki", "Omar", "Sofia", "Amos",
+    "Iris", "Fern", "Odo", "Pell", "Sage", "Bram", "Lark", "Moss", "Rook", "Tilda", "Arlo", "Juno", "Kip", "Nia", "Ossie", "Quill", "Rina", "Sol", "Tam", "Vera", "Wade", "Ezra", "Ines", "Kenji", "Malia", "Nils", "Priya", "Ronan", "Saba", "Tobin",
 ];
 
 const KINDS: &[&str] = &[
@@ -77,6 +81,7 @@ const KINDS: &[&str] = &[
     "inventor", "radio operator", "ferryman", "shopkeeper", "grandmother", "grandfather", "painter",
     "small grey gull", "brave little mouse", "sleepy cat", "curious fox", "loyal dog", "old tortoise",
     "tiny robot", "young dragon", "patient owl", "busy beaver", "lost duckling", "clever crow",
+    "apprentice clockmaker", "retired pirate", "young knight", "traveling musician", "village healer", "night watchman", "goatherd", "lamp lighter", "street sweeper", "weather watcher", "stubborn mule", "shy hedgehog", "talking kettle", "snow hare", "harbor seal", "old ship cat", "young witch", "stone giant", "river otter", "marsh frog",
 ];
 
 const OBJECTS: &[&str] = &[
@@ -85,6 +90,7 @@ const OBJECTS: &[&str] = &[
     "a music box", "a basket of apples", "a compass", "a letter with no name on it", "a pair of red boots",
     "a smooth white stone", "a fishing net", "a toy drum", "a little green seed", "an old radio",
     "a feather", "a kettle", "a rope ladder", "a bag of coins", "a painted shell", "a glass bottle",
+    "a cracked hourglass", "a bundle of letters tied with string", "a lantern that will not light", "a crown made of paper", "a wooden flute", "a jar of fireflies", "a heavy iron key", "a recipe with one step missing", "a map drawn on cloth", "a bottle of blue ink", "a lucky button", "a snow globe", "a broken compass", "a kite with no string", "a tin soldier", "a sack of seeds", "a cooking pot", "a ship in a bottle", "a small brass telescope", "a quilt with a star on it",
 ];
 
 const PROBLEMS: &[&str] = &[
@@ -93,6 +99,7 @@ const PROBLEMS: &[&str] = &[
     "a message must arrive before night", "a new friend does not speak the same way", "something breaks",
     "someone tells a small lie", "a gift goes missing", "the boat will not start", "nobody listens",
     "a job is too big for one", "a secret must be kept", "the way home is forgotten",
+    "the bridge washed away in the night", "the bakery oven will not heat", "a festival needs one more song", "the bell rings at the wrong time", "the river is too high to cross", "the mail is mixed up", "a rival says it cannot be done", "the lighthouse lens is cracked", "a guest arrives who nobody expected", "the map leads somewhere strange", "the snow buries the only road", "the animals will not come home", "an old friend has moved away", "a test must be passed by sunset", "the clock tower has stopped", "someone must say sorry", "the last boat is full", "a stranger needs a place to sleep", "the well has gone dry", "the music box plays a song nobody knows", "a plan goes wrong in a funny way", "a small creature is stuck somewhere high",
 ];
 
 const FEATURES: &[&str] = &[
@@ -100,14 +107,30 @@ const FEATURES: &[&str] = &[
     "a phrase that repeats three times", "a hint early on that matters at the end", "a hard choice",
     "a funny moment", "a kind act from a stranger", "a mistake that gets fixed", "a counting game",
     "a sound word like clang or splash", "a wish that comes true in an unexpected way",
+    "a clever trick", "a character who changes their mind", "a moment of quiet before the turn", "a rule that matters later", "a list of three tries, the last one working", "an object passed from hand to hand", "a misunderstanding cleared up", "a helper who is not what they seem", "a race against the clock", "a gentle joke at the end", "a song or rhyme of two lines", "a promise kept at a cost", "an animal who helps in its own way", "a map or sign that is read aloud", "a small brave act by the smallest character", "weather that changes the plan",
 ];
 
-const ENDINGS: &[&str] = &["calm and happy", "warm and funny", "quiet and sleepy", "proud and bright", "gentle and hopeful"];
+const ENDINGS: &[&str] = &["calm and happy", "warm and funny", "quiet and sleepy", "proud and bright", "gentle and hopeful",
+    "bittersweet but kind", "triumphant and loud", "cozy, with everyone eating together", "surprising and clever", "tender and still", "with a new friendship", "with a lesson the reader can feel", "with a celebration in the square", "with the first light of morning", "with a door left open for another adventure",
+];
+
+const STYLES: &[&str] = &[
+    "a classic fairy tale", "a seaside mystery", "a cozy adventure", "a fable with animals", "a tall tale told by an old sailor",
+    "a bedtime story", "a gentle comedy", "a quest tale", "a festival story", "a winter's tale", "a ghost story that turns out kind",
+    "a travel diary story", "a legend the villagers tell", "a story told by a lighthouse keeper", "a friendship story",
+];
+
+const ITEMS: &[&str] = &[
+    "Sea Lantern", "Brass Key", "Storm Cloak", "Honey Bread", "Old Map", "Signal Flare", "Rope Ladder", "Lucky Shell",
+    "Owl Feather", "Iron Kettle", "Spyglass", "Fog Bell", "Silver Whistle", "Tide Chart", "Warm Mittens", "Lamp Oil",
+    "Ferry Ticket", "Music Box", "Pocket Watch", "Herb Tea", "Star Chart", "Snow Boots", "Glass Float", "Copper Coin",
+];
 
 const ROLES: &[&str] = &[
     "harbor master", "gate guard", "lighthouse keeper", "shopkeeper", "ferryman", "old sailor", "baker",
     "radio operator", "innkeeper", "librarian", "farmer", "blacksmith", "station master", "fisher",
     "mapmaker", "tailor", "beekeeper", "captain",
+    "fortune teller", "ship's cook", "toll keeper", "museum guard", "retired adventurer", "postmistress", "weaver", "glassblower", "mushroom forager", "tram driver", "night nurse", "stable hand", "bell ringer", "street musician", "lantern maker", "cartographer's apprentice", "ferry cook", "old witch at the crossroads",
 ];
 
 const SITUATIONS: &[&str] = &[
@@ -115,30 +138,39 @@ const SITUATIONS: &[&str] = &[
     "the traveler asks about a lost item", "the traveler asks when the boat leaves", "a trade of two items",
     "the traveler asks about a strange light", "the gate is closed for the night", "a request for help",
     "the traveler returns with good news", "a rumor about the old tower", "the traveler asks for a room",
+    "the traveler needs a key that someone else has", "the shop is out of the item the traveler wants", "the traveler asks about the person in the portrait", "someone has mistaken the traveler for a thief", "the traveler brings the wrong package", "a festival game the traveler can join", "the traveler asks for a story about the town", "the traveler needs a password", "a gift the traveler should give to someone else", "the traveler asks how to cross the river", "a warning about the forest at night", "the traveler finds the speaker's lost pet", "the speaker wants the traveler to keep a secret", "the speaker is closing up for the day", "the traveler asks where everyone has gone", "a job offer with an odd condition",
 ];
 
 const PLACES: &[&str] = &[
     "under the blue stone", "behind the bakery", "on the top shelf", "at the end of the pier",
     "inside the bell tower", "next to the well", "in the red boat", "under the old bridge",
     "by the north gate", "in the cellar", "on the hill with one tree", "inside the lighthouse",
+    "under the loose floorboard", "in the clock tower", "behind the waterfall", "in the old oak's hollow", "on the lighthouse stairs", "beneath the market stall", "inside the music box", "on the ship's mast", "in the hay loft", "beside the frozen fountain", "in the empty birdcage", "at the bottom of the tea chest",
 ];
 
-const TIMES: &[&str] = &["at dawn", "at noon", "at dusk", "at midnight", "after the rain", "on market day", "when the bell rings twice"];
+const TIMES: &[&str] = &["at dawn", "at noon", "at dusk", "at midnight", "after the rain", "on market day", "when the bell rings twice",
+    "at first frost", "before the festival", "when the tide is out", "at the second bell", "on the full moon", "before sunrise", "after supper", "on the last day of the month",
+];
 
-const COLORS: &[&str] = &["red", "blue", "green", "yellow", "white", "black", "brown", "grey", "orange", "purple"];
+const COLORS: &[&str] = &["red", "blue", "green", "yellow", "white", "black", "brown", "grey", "orange", "purple",
+    "gold", "silver", "pink", "cream", "dark blue", "pale green", "rust red", "sky blue",
+];
 
 const THINGS: &[&str] = &[
     "boat", "house", "tree", "cat", "dog", "lamp", "cart", "tower", "flag", "barrel", "horse", "bird", "fence",
     "bench", "kite", "tent", "well", "wagon", "sheep", "door", "window", "chair", "basket", "ladder",
+    "windmill", "lantern", "statue", "fountain", "bridge", "sign", "cow", "goat", "duck", "bucket", "crate", "sailboat", "umbrella", "bell", "clock", "mailbox", "cart wheel", "haystack", "flower pot", "scarecrow", "lamp post", "rowboat", "birdhouse", "wheelbarrow",
 ];
 
 const RELATIONS: &[&str] = &[
     "to the left of", "to the right of", "in front of", "behind", "on top of", "under", "next to", "far from",
+    "beside", "just above", "leaning on", "inside", "on the far side of", "between the trees and",
 ];
 
 const STATIONS: &[&str] = &[
     "Gull Point", "North Light", "Harbor Nine", "Ridge Station", "Lantern Rock", "Mill Bay", "Grey Cove",
     "Bell Island", "Station Six", "Cedar Watch",
+    "Frost Point", "Owl Reach", "Saltmarsh Light", "Harbor Two", "Kestrel Head", "Lantern Hill", "Whale Rock", "South Signal",
 ];
 
 const EVENTS: &[&str] = &[
@@ -146,6 +178,7 @@ const EVENTS: &[&str] = &[
     "the beam turns slower than usual", "a lost boat asks for the way", "the batteries run low",
     "birds circle the tower", "a message in a bottle washes up", "the sea goes very still",
     "the mail boat is late", "music on an empty channel",
+    "a child visits with a question", "snow covers the windows", "the radio plays an old song", "a seal sleeps on the rocks", "a supply boat brings a letter", "the clock stops for an hour", "a lantern answers from another island", "the keeper fixes the lens", "a flock of geese passes south", "a stranger knocks and asks for tea", "the stars are very bright", "the tide leaves a strange shell",
 ];
 
 pub struct Spec {
@@ -153,6 +186,11 @@ pub struct Spec {
     /// Paired documents share a family; the facts kind flips one fact.
     pub family: u64,
     pub prompt: String,
+    /// A word the output must contain, such as the caption's stated count.
+    pub need: &'static str,
+    /// For line-based kinds: exact line count and a per-line word cap (0 = unchecked).
+    pub lines: usize,
+    pub max_words: usize,
 }
 
 const RULES: &str = "Use plain ASCII text only: straight quotes, no dashes longer than a hyphen, no emoji, \
@@ -167,7 +205,10 @@ pub fn spec(seed: u64, index: u64) -> Spec {
     }
     let roll = r.below(88) + 12;
     let family = index;
-    if roll < 52 {
+    if (60..84).contains(&roll) {
+        return game_text(roll, family, &mut r);
+    }
+    if roll < 42 {
         let name = r.pick(NAMES);
         let who = r.pick(KINDS);
         let mut other = r.pick(NAMES);
@@ -176,26 +217,29 @@ pub fn spec(seed: u64, index: u64) -> Spec {
         }
         let other_kind = r.pick(KINDS);
         let two = r.below(2) == 0;
-        let age = 4 + r.below(6);
         let words = [120, 180, 250, 320][r.below(4)];
         let cast = if two {
             format!("{name}, a {who}, and {other}, a {other_kind}")
         } else {
             format!("{name}, a {who}")
         };
+        let style = r.pick(STYLES);
         let prompt = format!(
-            "Write a story for a child of about {age} to read alone. About {words} words. Use common words a \
-             child of {age} knows; keep sentences short. Setting: {}. Characters: {cast}. Important object: {}. \
-             Problem: {}. Include {}. The ending should be {}. Make every sentence follow from the one before, \
-             and keep the facts consistent from start to end. {RULES}",
+            "Write {style}, about {words} words, in the voice of a good picture book or the story text of \
+             a gentle adventure game: plain everyday words, but natural sentences of varied length, never choppy. \
+             Setting: {}. Characters: {cast}. Important object: {}. Problem: {}. Include {}. The ending should be \
+             {}. Plan the story first in your head: a clear start, a middle where someone tries something and it \
+             changes things, and an end that resolves the problem. Every event must be caused by an earlier one, \
+             objects stay where they were put, and characters want things and act on them. No sentence may be \
+             there only to fill space. {RULES}",
             r.pick(SETTINGS),
             r.pick(OBJECTS),
             r.pick(PROBLEMS),
             r.pick(FEATURES),
             r.pick(ENDINGS),
         );
-        Spec { kind: "story", family, prompt }
-    } else if roll < 74 {
+        Spec { kind: "story", family, prompt, need: "", lines: 0, max_words: 0 }
+    } else if roll < 60 {
         let role = r.pick(ROLES);
         let name = r.pick(NAMES);
         let lines = 4 + r.below(7);
@@ -210,21 +254,33 @@ pub fn spec(seed: u64, index: u64) -> Spec {
             r.pick(SETTINGS),
             r.pick(SITUATIONS),
         );
-        Spec { kind: "dialogue", family, prompt }
-    } else if roll < 86 {
+        Spec { kind: "dialogue", family, prompt, need: "", lines, max_words: 15 }
+    } else if roll < 92 {
         let n = 2 + r.below(3);
-        let a = format!("a {} {}", r.pick(COLORS), r.pick(THINGS));
-        let b = format!("a {} {}", r.pick(COLORS), r.pick(THINGS));
-        let count = 2 + r.below(4);
+        // Three different things: two placed objects and one counted kind.
+        let ta = r.pick(THINGS);
+        let mut tb = r.pick(THINGS);
+        while tb == ta {
+            tb = r.pick(THINGS);
+        }
+        let mut tc = r.pick(THINGS);
+        while tc == ta || tc == tb {
+            tc = r.pick(THINGS);
+        }
+        let a = format!("a {} {ta}", r.pick(COLORS));
+        let b = format!("a {} {tb}", r.pick(COLORS));
+        let count = ["two", "three", "four", "five"][r.below(4)];
         let prompt = format!(
-            "Describe a single picture in {n} short sentences, as a caption a child could read. Setting: {}. \
-             The picture shows {a} {} {b}, and {count} {}s somewhere in the scene. State where things are and \
-             what color they are. Say only what can be seen. {RULES}",
+            "Write the caption for a single picture, like the text under a scene in a storybook or a game. Use \
+             exactly {n} sentences. Setting: {}. The picture shows {a} {} {b}. There are exactly {count} {}s in \
+             the scene; write the word \"{count}\" once when you mention them and never give a different number. \
+             Say where things are and what color they are, in plain words. Say only what can be seen, nothing \
+             about sounds, smells or feelings. {RULES}",
             r.pick(SETTINGS),
             r.pick(RELATIONS),
-            r.pick(THINGS),
+            tc,
         );
-        Spec { kind: "caption", family, prompt }
+        Spec { kind: "caption", family, prompt, need: count, lines: 0, max_words: 0 }
     } else {
         let station = r.pick(STATIONS);
         let entries = 3 + r.below(4);
@@ -237,7 +293,51 @@ pub fn spec(seed: u64, index: u64) -> Spec {
             r.pick(EVENTS),
             r.pick(EVENTS),
         );
-        Spec { kind: "log", family, prompt }
+        Spec { kind: "log", family, prompt, need: "", lines: 0, max_words: 0 }
+    }
+}
+
+/// Short game text: townsfolk remarks, item descriptions, signs and quest
+/// log entries, the kinds of lines a console adventure shows in a text box.
+fn game_text(roll: usize, family: u64, r: &mut Rng) -> Spec {
+    let setting = r.pick(SETTINGS);
+    if roll < 68 {
+        let name = r.pick(NAMES);
+        let role = r.pick(ROLES);
+        let lines = 1 + r.below(3);
+        let prompt = format!(
+            "Write what {name}, a {role} in {setting}, says when the player talks to them in a friendly console \
+             adventure game. Write {lines} line(s), each starting with \"{name}: \" and at most 14 words. Give the \
+             character a clear personality and mention one concrete detail of the place: {}. {RULES}",
+            r.pick(EVENTS),
+        );
+        Spec { kind: "townsfolk", family, prompt, need: "", lines, max_words: 14 }
+    } else if roll < 74 {
+        let item = r.pick(ITEMS);
+        let prompt = format!(
+            "Write the description shown in a console adventure game's item menu for the {item}. The first line is \
+             exactly \"{item}\". Then one or two short sentences, at most 24 words in total, saying what it is and \
+             hinting at a use, with a little charm. {RULES}"
+        );
+        Spec { kind: "item", family, prompt, need: item, lines: 0, max_words: 0 }
+    } else if roll < 78 {
+        let prompt = format!(
+            "Write the text of a sign, note or notice the player reads in {setting} in a friendly console adventure \
+             game. Two to four short lines. It should be useful or funny and fit the place, for example {}. {RULES}",
+            r.pick(SITUATIONS),
+        );
+        Spec { kind: "sign", family, prompt, need: "", lines: 0, max_words: 0 }
+    } else {
+        let name = r.pick(NAMES);
+        let prompt = format!(
+            "Write a quest log entry from a friendly console adventure game. The first line starts with \"Quest: \" \
+             and a short title. Then two or three short sentences: who asked ({name}, a {}), what is needed ({}), \
+             and where to look ({}). {RULES}",
+            r.pick(ROLES),
+            r.pick(OBJECTS),
+            r.pick(PLACES),
+        );
+        Spec { kind: "quest", family, prompt, need: "", lines: 0, max_words: 0 }
     }
 }
 
@@ -262,7 +362,7 @@ fn facts(seed: u64, index: u64) -> Spec {
          once. End with these two lines exactly:\nQ: Where is the {item}?\nA: {cap}.\n{RULES}",
         cap = capitalize(place),
     );
-    Spec { kind: "facts", family: family | (1 << 63), prompt }
+    Spec { kind: "facts", family: family | (1 << 63), prompt, need: "", lines: 0, max_words: 0 }
 }
 
 fn capitalize(s: &str) -> String {
@@ -301,7 +401,19 @@ pub fn clean(text: &str) -> Result<String, &'static str> {
     Ok(out)
 }
 
-fn check_kind(kind: &str, text: &str) -> Result<(), &'static str> {
+/// Format checks, plus exact line count and per-line word cap when given.
+/// Word counts exclude the "Name:" speaker prefix.
+pub fn check_lines(kind: &str, need: &str, text: &str, lines: usize, max_words: usize) -> Result<(), &'static str> {
+    let body: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    if lines > 0 && body.len() != lines {
+        return Err("line-count");
+    }
+    if max_words > 0 && body.iter().any(|l| l.split_once(": ").map_or(*l, |(_, t)| t).split_whitespace().count() > max_words) {
+        return Err("line-too-long");
+    }
+    if !need.is_empty() && !text.to_ascii_lowercase().contains(&need.to_ascii_lowercase()) {
+        return Err("missing-need");
+    }
     match kind {
         "dialogue" => {
             if text.lines().filter(|l| !l.trim().is_empty()).all(|l| l.contains(": ")) {
@@ -311,6 +423,11 @@ fn check_kind(kind: &str, text: &str) -> Result<(), &'static str> {
             }
         }
         "log" => if text.starts_with("Night ") { Ok(()) } else { Err("log-format") },
+        "townsfolk" => {
+            if text.lines().filter(|l| !l.trim().is_empty()).all(|l| l.contains(": ")) { Ok(()) } else { Err("townsfolk-format") }
+        }
+        "quest" => if text.starts_with("Quest: ") { Ok(()) } else { Err("quest-format") },
+        "item" => if text.lines().count() >= 2 { Ok(()) } else { Err("item-format") },
         "facts" => {
             let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
             let n = lines.len();
@@ -397,12 +514,12 @@ fn json_number(body: &str, key: &str) -> Option<u64> {
     rest.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().ok()
 }
 
-struct Server {
-    host: String,
-    model: String,
-    temperature: f64,
-    top_p: f64,
-    max_tokens: u32,
+pub struct Server {
+    pub host: String,
+    pub model: String,
+    pub temperature: f64,
+    pub top_p: f64,
+    pub max_tokens: u32,
 }
 
 impl Server {
@@ -430,10 +547,10 @@ impl Server {
         Ok(text)
     }
 
-    fn complete(&self, prompt: &str, seed: u64) -> Result<(String, u64), String> {
+    pub fn complete(&self, prompt: &str, seed: u64) -> Result<(String, u64), String> {
         let body = format!(
             "{{\"model\":{},\"messages\":[{{\"role\":\"user\",\"content\":{}}}],\"temperature\":{},\"top_p\":{},\
-             \"max_tokens\":{},\"seed\":{seed},\"enable_thinking\":false}}",
+             \"max_tokens\":{},\"seed\":{seed},\"enable_thinking\":false,\"chat_template_kwargs\":{{\"enable_thinking\":false}}}}",
             json_str(&self.model),
             json_str(prompt),
             self.temperature,
@@ -473,7 +590,7 @@ fn manifest(args: &[String], seed: u64, srv: &Server) -> Result<String, String> 
         all.push_str(&spec(seed, i).prompt);
     }
     Ok(format!(
-        "grammar\t{GRAMMAR}\ngrammar_sha256_first4096\t{}\nseed\t{seed}\nteacher\t{}\nteacher_revision\t{}\n\
+        "grammar\t{GRAMMAR}\nfilter\t{FILTER}\ngrammar_sha256_first4096\t{}\nseed\t{seed}\nteacher\t{}\nteacher_revision\t{}\n\
          teacher_license\t{}\nruntime\t{}\nquantization\t{}\nmodel_id\t{}\ntemperature\t{}\ntop_p\t{}\nmax_tokens\t{}\n\
          thinking\toff\nrole\t{}\n",
         crate::ckpt::sha256_hex(all.as_bytes()),
@@ -490,7 +607,7 @@ fn manifest(args: &[String], seed: u64, srv: &Server) -> Result<String, String> 
     ))
 }
 
-fn done_indices(path: &Path) -> HashSet<u64> {
+pub fn done_indices(path: &Path) -> HashSet<u64> {
     let mut set = HashSet::new();
     if let Ok(f) = std::fs::File::open(path) {
         for line in BufReader::new(f).lines().map_while(Result::ok) {
@@ -562,7 +679,7 @@ pub fn run(args: &[String]) -> Result<String, String> {
                     }
                 };
                 let (row, sink, ok, toks) = match result {
-                    Ok((raw, toks)) => match clean(&raw).and_then(|t| check_kind(sp.kind, &t).map(|_| t)) {
+                    Ok((raw, toks)) => match clean(&raw).and_then(|t| check_lines(sp.kind, sp.need, &t, sp.lines, sp.max_words).map(|_| t)) {
                         Ok(text) => (format!("{index}\t{}\t{}\t{digest}\t{}\n", sp.kind, sp.family, escape(&text)), &keep, true, toks),
                         Err(why) => (format!("{index}\t{}\t{}\t{why}\t{}\n", sp.kind, sp.family, escape(&raw)), &rej, false, toks),
                     },
@@ -654,6 +771,27 @@ mod tests {
                 assert_ne!(twin.prompt, s.prompt);
             }
         }
+    }
+
+    #[test]
+    fn captions_must_state_their_count() {
+        let cap = (0..400).map(|i| spec(7, i)).find(|s| s.kind == "caption").unwrap();
+        assert!(!cap.need.is_empty() && cap.prompt.contains(cap.need));
+        let ok = format!("A red kite sits by a blue door. There are {} shells on the sand.", cap.need);
+        assert_eq!(check_lines("caption", cap.need, &ok, 0, 0), Ok(()));
+        assert_eq!(check_lines("caption", cap.need, "A red kite sits by a blue door.", 0, 0), Err("missing-need"));
+        assert!((0..400).map(|i| spec(7, i)).filter(|s| !matches!(s.kind, "caption" | "item")).all(|s| s.need.is_empty()));
+        let item = (0..400).map(|i| spec(7, i)).find(|s| s.kind == "item").unwrap();
+        assert_eq!(check_lines("item", item.need, &format!("{}\nA fine thing.", item.need.to_uppercase()), 0, 0), Ok(()));
+    }
+
+    #[test]
+    fn line_kinds_enforce_count_and_width() {
+        let ok = "Ada: The lamp is lit.\nTraveler: Thank you, Ada.";
+        assert_eq!(check_lines("dialogue", "", ok, 2, 15), Ok(()));
+        assert_eq!(check_lines("dialogue", "", ok, 3, 15), Err("line-count"));
+        assert_eq!(check_lines("dialogue", "", ok, 2, 3), Err("line-too-long"));
+        assert_eq!(check_lines("dialogue", "", "Ada: one two three four", 1, 4), Ok(()));
     }
 
     #[test]

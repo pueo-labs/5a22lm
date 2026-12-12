@@ -248,3 +248,14 @@ The row harness sets D and DBR before the timer. D19 measures the separate cost 
 - **Dependencies and stated need.** `burn` 0.22 with `autodiff` (D21). `sha2` for digests. `parquet` (no default features; Snappy and Zstd only) and `bytes` to read Hugging Face dataset shards without a Python step.
 
 **Why:** Training at GPU speed is only useful if its output is the same artifact the verified CPU and console paths already judge. A separate crate keeps the CLI's dependency rule intact. Gating every backend on the CLI's own fixture catches silent numeric drift, as it did when a TF32 matmul shifted the CUDA loss by 1.5e-4. Recording provenance at corpus-build time keeps every model card answerable.
+
+## D23. Local teachers may use any open-source runner, and hosted teachers are capped
+
+**Call (Dec 12, 2026, owner):** This amends D21 and D22 for the teacher runtime and spend only.
+
+- **Runner.** The local teacher no longer has to run on a Rust inference path. Any open-source runner on the owner's machine is allowed, served on loopback. The first is llama.cpp (MIT) at a pinned release, running pre-quantized GGUF weights. The `teach` and `judge` manifests record runner, release, weights repository, revision, file and quantization, so every corpus stays traceable.
+- **Teachers.** Apache-2.0 open weights, checked at the exact revision, run by the Rust `teach` and `judge` verbs against a loopback server, never vendored and never in CI or the ROM: Qwen4-35B-A3B, Inkling-2-Mini and Qwen3.8-27B. Pilot runs on the same seeded specs and the same judge pick the bulk teacher.
+- **Hosted teachers.** No hosted or paid teacher calls for now. If the owner later approves one, the total spend cap is 50 US dollars, held by a capped key outside the repository.
+- **Judge.** `judge` scores each kept document against its own spec on coherence, adherence, consistency and craft (rubric `t4s-judge-1`), with its own manifest. It refuses a run whose recorded spec digests differ from the specs its build makes. Scores compare teachers and prompt revisions; they never replace the sealed evaluation or the parity gates.
+
+**Why:** The best open teachers that fit one RTX 4090 ship as GGUF quantizations for llama.cpp, and a Rust-only runner left them out of reach. Recorded provenance, not the runner's language, is what keeps a generated corpus answerable.
