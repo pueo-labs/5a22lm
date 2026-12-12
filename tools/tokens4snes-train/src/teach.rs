@@ -26,6 +26,8 @@ use std::time::{Duration, Instant};
 /// Bump when any list or template below changes, so a resumed run with a
 /// different grammar is refused.
 pub const GRAMMAR: &str = "t4s-scenes-5";
+/// Version of the keep/reject rules applied to teacher output.
+pub const FILTER: &str = "t4s-filter-2";
 
 struct Rng(u64);
 impl Rng {
@@ -186,6 +188,9 @@ pub struct Spec {
     pub prompt: String,
     /// A word the output must contain, such as the caption's stated count.
     pub need: &'static str,
+    /// For line-based kinds: exact line count and a per-line word cap (0 = unchecked).
+    pub lines: usize,
+    pub max_words: usize,
 }
 
 const RULES: &str = "Use plain ASCII text only: straight quotes, no dashes longer than a hyphen, no emoji, \
@@ -233,7 +238,7 @@ pub fn spec(seed: u64, index: u64) -> Spec {
             r.pick(FEATURES),
             r.pick(ENDINGS),
         );
-        Spec { kind: "story", family, prompt, need: "" }
+        Spec { kind: "story", family, prompt, need: "", lines: 0, max_words: 0 }
     } else if roll < 60 {
         let role = r.pick(ROLES);
         let name = r.pick(NAMES);
@@ -249,7 +254,7 @@ pub fn spec(seed: u64, index: u64) -> Spec {
             r.pick(SETTINGS),
             r.pick(SITUATIONS),
         );
-        Spec { kind: "dialogue", family, prompt, need: "" }
+        Spec { kind: "dialogue", family, prompt, need: "", lines, max_words: 15 }
     } else if roll < 92 {
         let n = 2 + r.below(3);
         // Three different things: two placed objects and one counted kind.
@@ -275,7 +280,7 @@ pub fn spec(seed: u64, index: u64) -> Spec {
             r.pick(RELATIONS),
             tc,
         );
-        Spec { kind: "caption", family, prompt, need: count }
+        Spec { kind: "caption", family, prompt, need: count, lines: 0, max_words: 0 }
     } else {
         let station = r.pick(STATIONS);
         let entries = 3 + r.below(4);
@@ -288,7 +293,7 @@ pub fn spec(seed: u64, index: u64) -> Spec {
             r.pick(EVENTS),
             r.pick(EVENTS),
         );
-        Spec { kind: "log", family, prompt, need: "" }
+        Spec { kind: "log", family, prompt, need: "", lines: 0, max_words: 0 }
     }
 }
 
@@ -306,7 +311,7 @@ fn game_text(roll: usize, family: u64, r: &mut Rng) -> Spec {
              character a clear personality and mention one concrete detail of the place: {}. {RULES}",
             r.pick(EVENTS),
         );
-        Spec { kind: "townsfolk", family, prompt, need: "" }
+        Spec { kind: "townsfolk", family, prompt, need: "", lines, max_words: 14 }
     } else if roll < 74 {
         let item = r.pick(ITEMS);
         let prompt = format!(
@@ -314,14 +319,14 @@ fn game_text(roll: usize, family: u64, r: &mut Rng) -> Spec {
              exactly \"{item}\". Then one or two short sentences, at most 24 words in total, saying what it is and \
              hinting at a use, with a little charm. {RULES}"
         );
-        Spec { kind: "item", family, prompt, need: item }
+        Spec { kind: "item", family, prompt, need: item, lines: 0, max_words: 0 }
     } else if roll < 78 {
         let prompt = format!(
             "Write the text of a sign, note or notice the player reads in {setting} in a friendly console adventure \
              game. Two to four short lines. It should be useful or funny and fit the place, for example {}. {RULES}",
             r.pick(SITUATIONS),
         );
-        Spec { kind: "sign", family, prompt, need: "" }
+        Spec { kind: "sign", family, prompt, need: "", lines: 0, max_words: 0 }
     } else {
         let name = r.pick(NAMES);
         let prompt = format!(
@@ -332,7 +337,7 @@ fn game_text(roll: usize, family: u64, r: &mut Rng) -> Spec {
             r.pick(OBJECTS),
             r.pick(PLACES),
         );
-        Spec { kind: "quest", family, prompt, need: "" }
+        Spec { kind: "quest", family, prompt, need: "", lines: 0, max_words: 0 }
     }
 }
 
@@ -357,7 +362,7 @@ fn facts(seed: u64, index: u64) -> Spec {
          once. End with these two lines exactly:\nQ: Where is the {item}?\nA: {cap}.\n{RULES}",
         cap = capitalize(place),
     );
-    Spec { kind: "facts", family: family | (1 << 63), prompt, need: "" }
+    Spec { kind: "facts", family: family | (1 << 63), prompt, need: "", lines: 0, max_words: 0 }
 }
 
 fn capitalize(s: &str) -> String {
@@ -396,7 +401,16 @@ pub fn clean(text: &str) -> Result<String, &'static str> {
     Ok(out)
 }
 
-pub fn check_kind(kind: &str, need: &str, text: &str) -> Result<(), &'static str> {
+/// Format checks, plus exact line count and per-line word cap when given.
+/// Word counts exclude the "Name:" speaker prefix.
+pub fn check_lines(kind: &str, need: &str, text: &str, lines: usize, max_words: usize) -> Result<(), &'static str> {
+    let body: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    if lines > 0 && body.len() != lines {
+        return Err("line-count");
+    }
+    if max_words > 0 && body.iter().any(|l| l.split_once(": ").map_or(*l, |(_, t)| t).split_whitespace().count() > max_words) {
+        return Err("line-too-long");
+    }
     if !need.is_empty() && !text.to_ascii_lowercase().contains(&need.to_ascii_lowercase()) {
         return Err("missing-need");
     }
@@ -576,7 +590,7 @@ fn manifest(args: &[String], seed: u64, srv: &Server) -> Result<String, String> 
         all.push_str(&spec(seed, i).prompt);
     }
     Ok(format!(
-        "grammar\t{GRAMMAR}\ngrammar_sha256_first4096\t{}\nseed\t{seed}\nteacher\t{}\nteacher_revision\t{}\n\
+        "grammar\t{GRAMMAR}\nfilter\t{FILTER}\ngrammar_sha256_first4096\t{}\nseed\t{seed}\nteacher\t{}\nteacher_revision\t{}\n\
          teacher_license\t{}\nruntime\t{}\nquantization\t{}\nmodel_id\t{}\ntemperature\t{}\ntop_p\t{}\nmax_tokens\t{}\n\
          thinking\toff\nrole\t{}\n",
         crate::ckpt::sha256_hex(all.as_bytes()),
@@ -665,7 +679,7 @@ pub fn run(args: &[String]) -> Result<String, String> {
                     }
                 };
                 let (row, sink, ok, toks) = match result {
-                    Ok((raw, toks)) => match clean(&raw).and_then(|t| check_kind(sp.kind, sp.need, &t).map(|_| t)) {
+                    Ok((raw, toks)) => match clean(&raw).and_then(|t| check_lines(sp.kind, sp.need, &t, sp.lines, sp.max_words).map(|_| t)) {
                         Ok(text) => (format!("{index}\t{}\t{}\t{digest}\t{}\n", sp.kind, sp.family, escape(&text)), &keep, true, toks),
                         Err(why) => (format!("{index}\t{}\t{}\t{why}\t{}\n", sp.kind, sp.family, escape(&raw)), &rej, false, toks),
                     },
@@ -764,11 +778,20 @@ mod tests {
         let cap = (0..400).map(|i| spec(7, i)).find(|s| s.kind == "caption").unwrap();
         assert!(!cap.need.is_empty() && cap.prompt.contains(cap.need));
         let ok = format!("A red kite sits by a blue door. There are {} shells on the sand.", cap.need);
-        assert_eq!(check_kind("caption", cap.need, &ok), Ok(()));
-        assert_eq!(check_kind("caption", cap.need, "A red kite sits by a blue door."), Err("missing-need"));
+        assert_eq!(check_lines("caption", cap.need, &ok, 0, 0), Ok(()));
+        assert_eq!(check_lines("caption", cap.need, "A red kite sits by a blue door.", 0, 0), Err("missing-need"));
         assert!((0..400).map(|i| spec(7, i)).filter(|s| !matches!(s.kind, "caption" | "item")).all(|s| s.need.is_empty()));
         let item = (0..400).map(|i| spec(7, i)).find(|s| s.kind == "item").unwrap();
-        assert_eq!(check_kind("item", item.need, &format!("{}\nA fine thing.", item.need.to_uppercase())), Ok(()));
+        assert_eq!(check_lines("item", item.need, &format!("{}\nA fine thing.", item.need.to_uppercase()), 0, 0), Ok(()));
+    }
+
+    #[test]
+    fn line_kinds_enforce_count_and_width() {
+        let ok = "Ada: The lamp is lit.\nTraveler: Thank you, Ada.";
+        assert_eq!(check_lines("dialogue", "", ok, 2, 15), Ok(()));
+        assert_eq!(check_lines("dialogue", "", ok, 3, 15), Err("line-count"));
+        assert_eq!(check_lines("dialogue", "", ok, 2, 3), Err("line-too-long"));
+        assert_eq!(check_lines("dialogue", "", "Ada: one two three four", 1, 4), Ok(()));
     }
 
     #[test]
