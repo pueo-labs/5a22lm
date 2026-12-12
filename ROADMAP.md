@@ -40,14 +40,37 @@ Each family has a baseline that already ships, a target, a sealed set and a game
 
 **Where model files live.** Weights and ROM images are never committed. Packages under a few KiB ship as generated source tables made from a committed recipe and seed, the way the gaze and duration models do today. Larger checkpoints are published as versioned model repositories with a model card, digests and their rights manifest (#49). Hugging Face is proposed as the host and is an open owner decision.
 
+## Cartridge work while training runs elsewhere
+
+These increments fit inside Waves 12 to 20. They let the kit, instruments and games advance with authored inputs, fixtures and the pinned checkpoint. The trainer owns data, training, judge changes and candidate exports. A draft or a new checkpoint does not change the default cart. Fetch before starting and again before integration. If main moves, rerun the affected checks on the combined revision. Leave active training branches with their author.
+
+| Increment | What to build next | Evidence before moving on |
+| --- | --- | --- |
+| 12A. Reproducible gallery (#100, #98) | Run the [ten capture routes](docs/verification.md#playable-scene-captures) locally and in CI. Extend the same check to the remaining receipts, harness case inventory and checkpoint provenance. | A changed ROM with an unchanged PNG fails. A changed file reports the first differing byte. Keep model-dependent replays local. |
+| 12B. Controller and boot baseline (#101, #102, #103) | Find the first committed ID in the terminal on each core. Replay B one field earlier, on that field and one later. Repeat in both live story carts, Action Desk and Ferry Post. Record reset to first visible and first controllable fields separately. | Draft, transcript and saved IDs agree at each boundary. Hold through transitions and reverse chord order. Corrupt a bank before considering a faster boot check. |
+| 13A. Compute and memory (#87, #45, #94, #96) | Start with one three-weight lookup row, including table setup, tail, signed bounds and low WRAM use. Compare the stock path at the same dimensions. Test recurrent updates separately. | T0 on both cores and an independent bus accounting. Publish the decision under #87 before committing to a model shape. Keep rounding changes separate with T1, T2 and T3 receipts. |
+| 13B. Loader and boards (#104, #105, #16) | Agree on package fields with the trainer. Exercise synthetic packages first. Check offsets, lengths, bank crossings, hashes, SRAM and map mode before building. | Reject truncated, oversized and wrong-family fixtures. Replay a legal one per family on both cores. Keep ExHiROM an open decision. |
+| 14 to 16. Creative tools (#44, #82, #99, #43) | Start with a Picture Letters recipe that a PC reader can reconstruct. Then cover speech timing and a kept song arrangement with the same save discipline where applicable. | Interrupt every store. Recover the old or new complete recipe. Compare rebuilt pixels or note events. Keep recorded audio comparisons separate from blind listening. |
+| 17 to 19. Games and maker (#55, #19, #20, #97, #26) | Give the maker one reusable cancel and resume route. Port it to an edited village and a second genre. Try a real layer indicator in the terminal before spending sprite and DMA budget in a game. | An edited scene survives cancellation and reload. Check opponent legality, clue truth and player control with inference off. Compare IDs, NMI peak and controller response with the indicator on and off. |
+| 20. Qualification (#68, #49) | Freeze image digests and rights inventory. Test region independently from language. Record physical board, console, video standard and controller. | Compare physical IDs and CRC to the same revision. Keep releases source only until the rights gate is met. |
+
+After each increment, check both GitHub workflows on the resulting main commit. A source patch release makes sense for a reproducible user-facing fix. Group internal checks with the next such release. Preserve older tags and label emulator-only results.
+
+### Research behind the order (2026-12-12)
+
+- [elya-snes](https://github.com/Scottcjn/elya-snes/tree/544ccea550a9923b5d6ff41c9f87c684f2415301) reports a stock platformer with dialogue. [snes-gpt](https://github.com/vabruzzo/snes-gpt/tree/5c082eb009ac9ccb6d3837f99432a168e35142c4) generates names. Neither result establishes the cost of our kernels. The useful platform test is whether a second author can change a game, replay it and recover a save without editing the inference engine.
+- [SNESdev on controller reading](https://snes.nesdev.org/wiki/Controller_reading) describes the gap between VBlank starting and automatic input polling. For #101 record the sampled pad and commit separately. An input callback alone cannot establish which ID the player stopped.
+- [Libretro's Snes9x guide](https://docs.libretro.com/library/snes9x/) lists different PAL and NTSC field rates and different heights with overscan cropping. For #68 retain field counts, region and crop settings with the capture. Recheck music and input at each rate.
+- [StarCharM's modding study](https://arxiv.org/abs/2507.13951) describes creators testing a character in play and returning to revise it. For #20 have a new author change one clue, play it, revise it and open the saved result. Record where they needed help. This is a proposed usability test, not evidence of SNES player preference.
+
 ## Waves
 
 Waves run in order. A later wave can start its host-only parts early, but nothing lands on the cartridge before its prerequisites.
 
 ### Wave 12: release 0.2 and a trustworthy baseline (now)
 - A Good Measure playtest pass: Matt, the guitar rack and cozy mode (#106), then a listening pass (#41, #42).
-- README and roadmap restructure, issue triage, and a source release `v0.2.0`.
-- Fix the T3 gate (#95). Fail CI when a receipt, screenshot or coverage table drifts (#100).
+- Published the restructured README and roadmap with [v0.2.0](https://github.com/pueo-labs/tokens4snes/releases/tag/v0.2.0).
+- The T3 saturation fix landed (#95). Fail CI when a receipt, screenshot or coverage table drifts (#100).
 - **Exit:** one green `main`, a tagged source release whose notes list each claim with its parity tier.
 
 ### Wave 13: the custom-model foundation

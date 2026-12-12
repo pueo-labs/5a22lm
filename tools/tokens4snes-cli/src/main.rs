@@ -3,6 +3,7 @@
 //! prefix, stress, agent, emu, and all.
 
 mod agent;
+mod ci;
 mod agentbench;
 mod padbench;
 mod attnbench;
@@ -101,6 +102,7 @@ fn dispatch() -> Result<(), String> {
     }
     let repo = repo_flag(&args)?;
     match args[0].as_str() {
+        "ci" => finish("ci", json, ci::run(&repo, &args)),
         "doctor" => cmd_doctor(&repo, &args, json),
         "audit" if args.iter().any(|arg| arg == "--native-names") => {
             let core = if args.iter().any(|arg| arg == "--core") {
@@ -758,6 +760,7 @@ VERBS:
   build --target action-desk [--station-policy indexed|full|authored]
   screens --core <libretro.so> --rom <file.sfc> --shots F1,F2 [--press F:a+b/hold,...] [--out-dir <dir>]
             Save PNG frames at chosen fields of a scripted controller replay.
+  ci gallery-mesen|gallery-snes9x --core <libretro.so>
   playtest-kit [--out-dir <dir>] [--authored-only] [--force]
             Build and check every playable cartridge for a hardware playtest.
   terminal-decode-check --core <libretro.so> [--fastrom] [--dry] [--capture <editor.png>]
