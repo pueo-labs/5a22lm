@@ -1,6 +1,7 @@
 .p816
 .smart
 .include "hw.inc"
+.include "ppu_init.inc"
 .segment "CODE"
 ; Fixed bank-15 entry points. Preserve the inference caller's data bank and D.
     jmp new_card
@@ -244,12 +245,9 @@ delivered:
     .a8
     lda #$80
     sta INIDISP
+    ppu_quiet
     stz HDMAEN
     stz TS
-    stz CGWSEL
-    stz CGADSUB
-    stz SETINI
-    stz MOSAIC
     lda #1
     sta NMITIMEN
     sta BGMODE

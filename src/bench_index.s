@@ -3,6 +3,7 @@
 .p816
 .smart
 .include "hw.inc"
+.include "ppu_init.inc"
 .segment "CODE"
 .proc reset
     sei
@@ -24,6 +25,7 @@
     stz a:$420c
     lda #$80
     sta a:$2100
+    ppu_quiet
     sta a:$4201
     lda #$55
     sta a:$07ff

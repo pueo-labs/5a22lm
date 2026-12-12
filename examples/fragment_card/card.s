@@ -3,6 +3,7 @@
 .p816
 .smart
 .include "hw.inc"
+.include "ppu_init.inc"
 RT_FRAGMENT_CAP = 2
 RT_LONG_CALLS = 1
 SCENE = $1240
@@ -69,9 +70,9 @@ STAGING = $1102
 .endif
     lda #$80
     sta INIDISP
+    ppu_quiet
     stz HDMAEN
     stz NMITIMEN
-    stz SETINI
     stz BGMODE
     stz BG12NBA
     lda #$10

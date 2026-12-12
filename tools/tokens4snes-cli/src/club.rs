@@ -189,7 +189,7 @@ fn isolation(run: &emu::EmuRun) -> Result<(), String> {
         &[
             (19, "LAST TRAIN CABARET"),
             (21, "THE UNACCOMPANIED SUITCASE"),
-            (23, "LR PICK A PREMISE   A OPEN"),
+            (23, "[] PICK A PREMISE   A OPEN"),
         ],
     )
 }
@@ -300,7 +300,7 @@ pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, S
                             &view,
                             &[
                                 (23, &format!("[ CALL BACK THE {} ]", NOUNS[pick])),
-                                (26, "LR CHOOSE CALLBACK   A LAND"),
+                                (26, "[] CHOOSE CALLBACK   A LAND"),
                             ],
                         )?;
                     }
@@ -623,7 +623,7 @@ fn check_page(
             (
                 26,
                 if count > 1 {
-                    "LR PAGES   B BACK TO STAGE"
+                    "[] PAGES   B BACK TO STAGE"
                 } else {
                     "B BACK TO STAGE"
                 },

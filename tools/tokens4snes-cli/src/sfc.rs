@@ -10,6 +10,9 @@ use std::fs;
 use std::io::Read;
 use std::path::Path;
 
+#[path = "display_init.rs"]
+mod display_init;
+
 pub const LOROM_HEADER: usize = 0x7FC0;
 pub const MIN_ROM: usize = 32 * 1024;
 pub const MAX_ROM: usize = 8 * 1024 * 1024;
@@ -238,6 +241,13 @@ pub fn inspect(rom: &[u8]) -> Result<SfcReport, String> {
 /// ends that path too. The same bytes later in the image do not count. HDMA
 /// tables, bank-crossing weights, and the save layout are reported as not
 /// checked. An execution trace is issue #17.
+///
+/// The reset path must also write the window, color-math, mosaic and
+/// SETINI registers before it stores a display-on value to INIDISP, because
+/// a console powers on with them undefined. That walk follows calls, jumps
+/// and both sides of every branch, tracks M/X width, the data bank, direct
+/// page and immediate loads, and reports a path it cannot finish as not
+/// checked. See `display_init.rs`.
 pub fn preflight(rom: &[u8]) -> Result<Vec<String>, String> {
     let report = inspect(rom)?;
     check_reset_cld(rom, report.reset)?;
@@ -245,11 +255,15 @@ pub fn preflight(rom: &[u8]) -> Result<Vec<String>, String> {
     check_sram_header(rom)?;
     check_destination(rom)?;
     check_nmi_latch(rom)?;
-    Ok(vec![
+    let mut notes = vec![
         "HDMA tables are not checked; a table is not separable from other bytes without a map or an execution trace".to_string(),
         "weight column bank boundaries are not checked without the converter layout".to_string(),
         "game save allocation is not checked without a game-specific layout".to_string(),
-    ])
+    ];
+    if let display_init::Outcome::NotChecked(why) = display_init::check(rom, report.reset)? {
+        notes.push(format!("display register init is not checked: {why}"));
+    }
+    Ok(notes)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

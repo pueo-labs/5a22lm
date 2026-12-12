@@ -89,7 +89,13 @@ pub(crate) fn bank(echo: bool) -> Result<Vec<u8>, String> {
     let mut setup = String::from("clrp\n");
     let mut dsp =
         |reg: u8, value: u8| writeln!(setup, "mov $f2,#${reg:02x}\nmov $f3,#${value:02x}").unwrap();
+    // Reset leaves FLG muted with echo writes off, so an undefined power-on
+    // ESA never overwrites code or samples. Zero EVOL and EDL while muted,
+    // then unmute, so the power-on ring never reaches the output.
     for (reg, val) in [
+        (0x2c, 0),
+        (0x3c, 0),
+        (0x7d, 0),
         (0x6c, 0x20),
         (0x0c, 104),
         (0x1c, 104),
@@ -134,6 +140,9 @@ pub(crate) fn bank(echo: bool) -> Result<Vec<u8>, String> {
         (0x200, step),
     ] {
         let p = sound::assemble(src)?;
+        if p.len() > 0x100 {
+            return Err(format!("Pulse Deck program at ${:04x} is {} bytes and overlaps the next page", at + 0x200, p.len()));
+        }
         b[at..at + p.len()].copy_from_slice(&p);
     }
     // Pitch tables share identical values across all voicings. Only the

@@ -188,6 +188,8 @@ PAD_CONSUMED=$7e369a
     sta f:$7e3204
     lda #$2100
     tcd
+    phk
+    plb
     sep #$20
     .a8
     lda #$81

@@ -1,24 +1,36 @@
 ; The timer owns the complete twelve-step phrase. $f4 is the acknowledged
 ; epoch, $f6 the actual event table index, and $f7 the note that keyed the DSP.
 clrp
+; Power-on EVOL, EDL and ESA are undefined. Reset leaves FLG muted with echo
+; writes off, so a garbage ring at ESA never overwrites code or samples. Zero
+; EVOL and EDL while muted, then unmute, so the ring never reaches the output. MOVW
+; writes A to $f2 and then Y to $f3, which keeps this driver inside $0200-$02ff.
+mov y,#$00
+mov a,#$2c
+movw $f2,ya
+mov a,#$3c
+movw $f2,ya
+mov a,#$7d
+movw $f2,ya
 mov $f2,#$6c
 mov $f3,#$20
-mov $f2,#$0c
-mov $f3,#$64
-mov $f2,#$1c
-mov $f3,#$64
+mov a,#$05
+movw $f2,ya
+mov a,#$2d
+movw $f2,ya
+mov a,#$3d
+movw $f2,ya
+mov a,#$4d
+movw $f2,ya
+mov y,#$64
+mov a,#$0c
+movw $f2,ya
+mov a,#$1c
+movw $f2,ya
 mov $f2,#$5d
 mov $f3,#$03
-mov $f2,#$05
-mov $f3,#$00
 mov $f2,#$07
 mov $f3,#$68
-mov $f2,#$2d
-mov $f3,#$00
-mov $f2,#$3d
-mov $f3,#$00
-mov $f2,#$4d
-mov $f3,#$00
 mov $f2,#$5c
 mov $f3,#$ff
 mov $01,#$00
@@ -76,11 +88,12 @@ mov $03,#$10
 mov x,$02
 mov a,$0310+x
 apply_event:
+; Key off before every event, including the end of the phrase.
+mov $f2,#$5c
+mov $f3,#$01
 cmp a,#$ff
 beq end
 mov $05,a
-mov $f2,#$5c
-mov $f3,#$01
 cmp a,#$00
 beq report
 mov x,$05
@@ -105,8 +118,6 @@ mov $f6,a
 inc $02
 bra clock
 end:
-mov $f2,#$5c
-mov $f3,#$01
 mov $01,#$00
 mov $f6,#$ff
 bra clock

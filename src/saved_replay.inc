@@ -94,6 +94,19 @@ SAVE_CRC = $7e3720
     sta a:$4200
     rep #$20
     .a16
+    ; Let one auto-read finish, then wait for release, so a button held
+    ; through power-on does not answer the prompt.
+@auto:
+    lda a:$4212
+    and #$0001
+    beq @auto
+@read:
+    lda a:$4212
+    and #$0001
+    bne @read
+@held:
+    lda a:$4218
+    bne @held
 @pad:
     lda a:$4218
     bit #$8000

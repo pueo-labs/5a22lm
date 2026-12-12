@@ -498,7 +498,8 @@ fn verify_callback(core: &Path, rom: &[u8], language: Language, saved: &[u8], en
     for (at, [top, bottom]) in [(20, [hint, ""]), (40, answer), (70, [hint, ""])] {
         let mut battery = saved.to_vec();
         let run = crate::emu::drive_battery(core, rom, at, |f| match f {
-            3..=7 if tape_mode => 1 << 1,
+            // The first pad read is at field 4. A button already down then is held from power-on.
+            4..=8 if tape_mode => 1 << 1,
             10..=14 | 58..=62 => 1 << 8,
             26..=38 => 1 << 9,
             48..=52 => 1,
@@ -725,7 +726,8 @@ pub(crate) fn listen_buttons(frame: u32) -> u16 {
 // confirm selects the row. Only the later, separate A edge may file it.
 pub(crate) fn filing_buttons<const PULSES: bool, const RAW: bool, const TAPE: bool>(frame: u32) -> u16 {
     match frame {
-        3..=7 if TAPE => 1 << 1,
+        // The first pad read is at field 4. A button already down then is held from power-on.
+        4..=8 if TAPE => 1 << 1,
         20..=24 if PULSES => 1 << 5,
         80..=86 if RAW => (1 << 5) | (1 << 8),
         105..=113 => (1 << 8) | (1 << 1), // File even when Y is pressed on the same edge.

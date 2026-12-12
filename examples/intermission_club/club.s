@@ -3,6 +3,7 @@
 .p816
 .smart
 .include "hw.inc"
+.include "ppu_init.inc"
 LAST_PAD=$30
 MAP=$0800
 ROOM=$40
@@ -58,16 +59,16 @@ OBJ_ATTR=$78
     dex
     dex
     bpl @clear
+    ; A button held through power-on is not a press until it is released.
+    lda #$ffff
+    sta a:LAST_PAD
     sep #$20
     .a8
     lda #$8f
     sta INIDISP
+    ppu_quiet
     stz NMITIMEN
     stz HDMAEN
-    stz SETINI
-    stz MOSAIC
-    stz CGWSEL
-    stz CGADSUB
     stz TS
     jsr install_station_audio
     sta a:EPOCH

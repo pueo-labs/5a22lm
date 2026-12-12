@@ -597,7 +597,7 @@ fn verify_filing(
     let shown = frame(&page)?;
     scene_tiles::verify_caption(&shown, 19, "MATINEE   SET TWO OF TWO")?;
     scene_tiles::verify_caption(&shown, 24, caption)?;
-    scene_tiles::verify_caption(&shown, 26, "LR PAGES  R REPRISE  B BACK")?;
+    scene_tiles::verify_caption(&shown, 26, "[] PAGES  R REPRISE  B BACK")?;
     let play_reprise = |f| match f {
         36 => 1 << 9,
         52 | 100 => RIGHT,

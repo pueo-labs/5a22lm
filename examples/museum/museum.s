@@ -3,6 +3,7 @@
 .p816
 .smart
 .include "hw.inc"
+.include "ppu_init.inc"
 .segment "CODE"
 .ifdef MUSEUM_GAME
     jmp reset
@@ -48,20 +49,20 @@ READY = $0010
 .else
     jsr read_case
 .endif
-    stz a:LAST_PAD
+    rep #$20
+    .a16
+    ; A button held through power-on is not a press until it is released.
+    lda #$ffff
+    sta a:LAST_PAD
     sep #$20
     .a8
     lda #$8f
     sta INIDISP
+    ppu_quiet
     stz NMITIMEN
     stz HDMAEN
     stz a:READY
-    stz SETINI
-    stz MOSAIC
-    stz CGWSEL
-    stz CGADSUB
     stz TS
-    stz TMW
     stz BG1SC
     lda #1
     sta BGMODE

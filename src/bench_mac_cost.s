@@ -3,6 +3,7 @@
 .p816
 .smart
 .include "hw.inc"
+.include "ppu_init.inc"
 .include "mac_cost_input.inc"
 .segment "CODE"
 .include "mac_visible_marks.inc"
@@ -218,21 +219,20 @@ weight:
     lda #$80
     sta INIDISP
     stz HDMAEN
-    stz SETINI
+    lda #FAST
+    sta a:$420d
+    jml f:@caller+CODE_BANK*$10000
+@caller:
+    ; The FastROM proof must stay in the first 96 reset bytes.
+    ppu_quiet
 .if ::NMI_TEST
     lda #1
     sta a:$2105
     stz a:$212c
     stz a:$212d
-    stz a:$2130
-    stz a:$2131
     lda #15
     sta INIDISP
 .endif
-    lda #FAST
-    sta a:$420d
-    jml f:@caller+CODE_BANK*$10000
-@caller:
     lda #$80
     sta NMITIMEN
     ldx #0

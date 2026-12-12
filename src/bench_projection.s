@@ -4,6 +4,7 @@
 .p816
 .smart
 .include "hw.inc"
+.include "ppu_init.inc"
 .ifdef STATION_PLAY
 .include "station_play_layout.inc"
 .endif
@@ -750,6 +751,7 @@ body:
     stz a:$0021
     lda #$80
     sta a:$2100
+    ppu_quiet
 .ifdef DISPLAY
     lda #1
     sta a:$2105
@@ -1046,7 +1048,12 @@ resume_night:
     jml f:$008000
 .endif
 abort_night:
+    ; Return through the same mirror the reset used to enter bank 15.
+.ifdef FASTPATH
+    jml f:$8f8006
+.else
     jml f:$0f8006
+.endif
 .endif
 layer_body = reset::body
 .ifdef SCORE_PHRASES

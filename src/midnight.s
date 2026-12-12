@@ -2,6 +2,7 @@
 .p816
 .smart
 .include "hw.inc"
+.include "ppu_init.inc"
 .include "night_beam.inc"
 PAGE = $1540
 PICK = $1542
@@ -100,21 +101,20 @@ NIGHT_FONT_BYTES = 480
     stz a:PICK
     stz a:CLUE
     stz a:ARCHIVE
-    stz a:PREV
+    ; A button held through power-on is not a press until it is released.
+    lda #$ffff
+    sta a:PREV
     lda #0
     sta f:$7e3310
     sep #$20
     .a8
     lda #$8f
     sta INIDISP
+    ppu_quiet
     stz NMITIMEN
     stz HDMAEN
     stz TM
     stz TS
-    stz SETINI
-    stz MOSAIC
-    stz CGWSEL
-    stz CGADSUB
     lda #9
     sta BGMODE
     stz BG1SC

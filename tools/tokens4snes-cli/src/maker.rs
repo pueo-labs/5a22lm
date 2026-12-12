@@ -13,6 +13,7 @@ const FILES: &[(&str, &[u8])] = &[
         include_bytes!("../../../cfg/lorom32.cfg"),
     ),
     ("src/hw.inc", include_bytes!("../../../src/hw.inc")),
+    ("src/ppu_init.inc", include_bytes!("../../../src/ppu_init.inc")),
     (
         "src/story_runtime.inc",
         include_bytes!("../../../src/story_runtime.inc"),

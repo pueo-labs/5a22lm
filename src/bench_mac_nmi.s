@@ -3,6 +3,7 @@
 .p816
 .smart
 .include "hw.inc"
+.include "ppu_init.inc"
 .segment "CODE"
 
 .ifdef NIGHT_ENTRY
@@ -161,13 +162,11 @@ visible:
     bne @stack
     lda #$80
     sta INIDISP
-    stz SETINI
+    ppu_quiet
     lda #1
     sta BGMODE
     stz TM
     stz TS
-    stz CGWSEL
-    stz CGADSUB
     stz CGADD
     lda #$c2
     sta CGDATA

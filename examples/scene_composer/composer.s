@@ -15,6 +15,7 @@
 .p816
 .smart
 .include "hw.inc"
+.include "ppu_init.inc"
 
 ; ---------------------------------------------------------------- memory
 ; Direct page. D is zero throughout.
@@ -371,6 +372,9 @@ ROW25 = TEXT+320
     dex
     dex
     bpl @clear
+    ; A button held through power-on is not a press until it is released.
+    lda #$ffff
+    sta LAST_PAD
     jsr init_ppu
     jmp menu
 .endproc
@@ -388,9 +392,9 @@ ROW25 = TEXT+320
     stz a:NMI_ON
     stz a:TIMER_RUN
     stz a:PAINTER_ON
+    ppu_quiet
     lda #$09                   ; mode 1, BG3 tiles with priority in front
     sta BGMODE
-    stz MOSAIC
     lda #$50
     sta BG1SC
     lda #$54
@@ -413,15 +417,7 @@ ROW25 = TEXT+320
     inx
     cpx #6
     bne @scroll
-    stz W12SEL
-    stz W34SEL
-    stz WOBJSEL
-    stz TMW
-    stz TSW
     stz TS
-    stz CGWSEL
-    stz CGADSUB
-    stz SETINI
     lda #$04
     sta TM                     ; menu shows BG3 only
     ; Clear all VRAM, all CGRAM and hide every sprite.

@@ -423,3 +423,16 @@ pub(crate) fn battery(core: &Path, rom: &[u8], trace: &[u8]) -> Result<(), Strin
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    /// EPOCH zero means the audio driver never answered, and the call path
+    /// skips a zero epoch. Every advance must step over zero on a wrap.
+    #[test]
+    fn audio_epoch_advances_skip_zero() {
+        let source = include_str!("../../../examples/turtle/turtle.s");
+        assert!(!source.contains("inc a:EPOCH"), "a bare increment can wrap EPOCH to zero");
+        let advance = "    lda a:EPOCH\n    inc a\n    bne :+\n    inc a\n:\n    sta a:EPOCH\n";
+        assert_eq!(source.matches(advance).count(), 2);
+    }
+}

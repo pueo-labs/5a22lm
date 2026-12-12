@@ -2,6 +2,7 @@
 .p816
 .smart
 .include "hw.inc"
+.include "ppu_init.inc"
 .segment "CODE"
 .ifdef NOTICE_GAME
     jmp reset
@@ -125,19 +126,18 @@ unknown: .asciiz "NO SUCH POSTING"
     stz z:FILED
     stz z:MAP_READY
     stz z:UPLOAD_PEAK
-    stz z:PREVIOUS
+    ; A button held through power-on is not a press until it is released.
+    lda #$ffff
+    sta z:PREVIOUS
     sep #$20
     .a8
     lda #$8f
     sta a:$2100
+    ppu_quiet
     stz a:$4200
     lda #$80
     sta a:$4201
     stz a:$420c
-    stz a:$2133
-    stz a:$2106
-    stz a:$2130
-    stz a:$2131
     stz a:$212d
     lda #1
     sta a:$2105

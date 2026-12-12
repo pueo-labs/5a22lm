@@ -31,6 +31,57 @@ use crate::macbench;
 use crate::rombuild;
 
 const SYSTEM_RAM: u32 = 2;
+const VIDEO_RAM: u32 = 3;
+
+/// Power-on memory for every emulator run in this process.
+///
+/// A console powers on with WRAM, VRAM, CGRAM, OAM and ARAM holding
+/// whatever the chips settled to. `Zero` is the harness default. `Random`
+/// and `Ones` exist to prove that a cartridge's results do not depend on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PowerOn {
+    Zero,
+    Random(u64),
+    Ones,
+}
+
+static POWER_ON: Mutex<PowerOn> = Mutex::new(PowerOn::Zero);
+
+pub(crate) fn set_power_on(mode: PowerOn) {
+    if let Ok(mut held) = POWER_ON.lock() {
+        *held = mode;
+    }
+}
+
+fn power_on() -> PowerOn {
+    POWER_ON.lock().map_or(PowerOn::Zero, |held| *held)
+}
+
+/// `zero`, `ones`, or `random:SEED` with a decimal seed.
+pub(crate) fn parse_power_on(text: &str) -> Result<PowerOn, String> {
+    match text {
+        "zero" => Ok(PowerOn::Zero),
+        "ones" => Ok(PowerOn::Ones),
+        _ => text
+            .strip_prefix("random:")
+            .and_then(|seed| seed.parse().ok())
+            .map(PowerOn::Random)
+            .ok_or_else(|| format!("--power-on expects zero, ones or random:SEED, not {text:?}")),
+    }
+}
+
+/// SplitMix64 bytes for one memory, so each memory gets its own stream.
+fn power_on_bytes(seed: u64, memory: u64, out: &mut [u8]) {
+    let mut state = seed ^ memory.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    for chunk in out.chunks_mut(8) {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^= z >> 31;
+        chunk.copy_from_slice(&z.to_le_bytes()[..chunk.len()]);
+    }
+}
 const DEVICE_JOYPAD: u32 = 1;
 
 const ENV_GET_CAN_DUPE: u32 = 3;
@@ -225,6 +276,9 @@ type RetroRun = unsafe extern "C" fn();
 type RetroSetPort = unsafe extern "C" fn(u32, u32);
 type RetroGetMemoryData = unsafe extern "C" fn(u32) -> *mut c_void;
 type RetroGetMemorySize = unsafe extern "C" fn(u32) -> usize;
+type RetroSerializeSize = unsafe extern "C" fn() -> usize;
+type RetroSerialize = unsafe extern "C" fn(*mut c_void, usize) -> bool;
+type RetroUnserialize = unsafe extern "C" fn(*const c_void, usize) -> bool;
 
 struct CoreFns {
     init: RetroInit,
@@ -243,6 +297,9 @@ struct CoreFns {
     set_port: RetroSetPort,
     memory_data: RetroGetMemoryData,
     memory_size: RetroGetMemorySize,
+    serialize_size: RetroSerializeSize,
+    serialize: RetroSerialize,
+    unserialize: RetroUnserialize,
 }
 
 pub struct EmuFrame {
@@ -2447,6 +2504,9 @@ fn load_core(path: &Path) -> Result<Loaded, String> {
             set_port: sym(handle, "retro_set_controller_port_device")?,
             memory_data: sym(handle, "retro_get_memory_data")?,
             memory_size: sym(handle, "retro_get_memory_size")?,
+            serialize_size: sym(handle, "retro_serialize_size")?,
+            serialize: sym(handle, "retro_serialize")?,
+            unserialize: sym(handle, "retro_unserialize")?,
         }
     };
     let version: RetroApiVersion = unsafe { sym(handle, "retro_api_version")? };
@@ -2512,7 +2572,11 @@ unsafe fn execute(
     if !loaded_ok {
         return Err(format!("core rejected the ROM ({})", tail_log()));
     }
-    let outcome = run_loaded(loaded, done, budget, clear_wram, pad);
+    // Snes9x exposes live WRAM and VRAM before the first frame. Mesen-S does
+    // not, and takes its power-on contents from a core option instead.
+    let snes9x = !info.library_name.is_null()
+        && unsafe { CStr::from_ptr(info.library_name) }.to_bytes().eq_ignore_ascii_case(b"snes9x");
+    let outcome = run_loaded(loaded, done, budget, clear_wram, pad, snes9x);
     unsafe { (loaded.fns.unload)() };
     outcome
 }
@@ -2523,6 +2587,7 @@ fn run_loaded(
     mut budget: Budget<'_>,
     clear_wram: bool,
     pad: Option<&dyn Fn(u32) -> u16>,
+    snes9x: bool,
 ) -> Result<EmuRun, String> {
     struct StopCapture;
     impl Drop for StopCapture {
@@ -2541,8 +2606,12 @@ fn run_loaded(
     // Do not ask Mesen-S for system RAM before the first frame. That call makes
     // later queries stay at size 0. Snes9x fills work RAM with $55 at load, and
     // the pointer is already live, so the clear below runs only for that core.
-    if clear_wram {
-        wipe_wram(loaded);
+    match power_on() {
+        PowerOn::Zero if clear_wram => wipe_wram(loaded),
+        PowerOn::Zero => {}
+        mode if snes9x => fill_power_on(loaded, mode)?,
+        // Mesen-S fills all five memories from its ramstate option.
+        _ => {}
     }
     // Long attention visits all earlier keys at each position. Bound each
     // individual layer/classifier transition and the whole run separately.
@@ -2590,8 +2659,7 @@ fn run_loaded(
         {
             // Match drive_pad's final view when the core exposes no WRAM.
             // Callers retain the checkpoint field and report the missing bytes.
-            let wram = with_wram(loaded, |bytes| bytes[..bytes.len().min(*wram_prefix)].to_vec())
-                .unwrap_or_default();
+            let wram = with_wram(loaded, |bytes| bytes[..bytes.len().min(*wram_prefix)].to_vec())?;
             let view = finish(frames, wram);
             observe(&view)?;
             *remaining = &remaining[1..];
@@ -2649,7 +2717,6 @@ fn run_loaded(
                     }
                 }
                 Ok(None) => {}
-                Err(_) if frames == 1 => return Ok(finish(frames, Vec::new())),
                 Err(err) => return Err(err),
             }
         }
@@ -2678,7 +2745,7 @@ fn run_loaded(
     if let Budget::Battery(_, save) = &mut budget {
         read_battery(loaded, save)?;
     }
-    let wram = with_wram(loaded, |bytes| bytes.to_vec()).unwrap_or_default();
+    let wram = with_wram(loaded, |bytes| bytes.to_vec())?;
     Ok(finish(frames, wram))
 }
 
@@ -2715,7 +2782,11 @@ fn variable(data: *mut c_void) -> bool {
             if HOST.lock().ok().is_some_and(|host| host.as_ref().is_some_and(|h| h.cold_title)) {
                 b"Random Values (Default)\0"
             } else {
-                b"All 0s\0"
+                match power_on() {
+                    PowerOn::Zero => b"All 0s\0",
+                    PowerOn::Ones => b"All 1s\0",
+                    PowerOn::Random(_) => b"Random Values (Default)\0",
+                }
             }
         }
         b"bsnes_entropy" => b"None\0",
@@ -2741,6 +2812,54 @@ fn battery_ptr(loaded: &Loaded, expected: usize) -> Result<*mut u8, String> {
         return Err(format!("expected {expected} battery bytes, core exposed {size}"));
     }
     Ok(data.cast())
+}
+
+/// Snes9x: write WRAM and VRAM through the live libretro pointers, and ARAM
+/// through the first 64 KiB of the `SND` block of a save state taken before
+/// the first frame. Snes9x exposes no CGRAM or OAM, so those keep the core's
+/// reset contents in this mode.
+fn fill_power_on(loaded: &Loaded, mode: PowerOn) -> Result<(), String> {
+    let fill = |memory: u64, out: &mut [u8]| match mode {
+        PowerOn::Random(seed) => power_on_bytes(seed, memory, out),
+        _ => out.fill(0xff),
+    };
+    for (id, want) in [(SYSTEM_RAM, 128 * 1024), (VIDEO_RAM, 64 * 1024)] {
+        let data = unsafe { (loaded.fns.memory_data)(id) };
+        let size = unsafe { (loaded.fns.memory_size)(id) };
+        if data.is_null() || size != want {
+            return Err(format!("power-on fill: core memory {id} is {size} bytes, expected {want}"));
+        }
+        let bytes = unsafe { std::slice::from_raw_parts_mut(data.cast::<u8>(), size) };
+        fill(u64::from(id), bytes);
+    }
+    let size = unsafe { (loaded.fns.serialize_size)() };
+    let mut state = vec![0u8; size];
+    if size == 0 || !unsafe { (loaded.fns.serialize)(state.as_mut_ptr().cast(), size) } {
+        return Err("power-on fill: core refused a save state before the first frame".into());
+    }
+    const SND: &[u8] = b"SND:066560:";
+    let at = state
+        .windows(SND.len())
+        .position(|w| w == SND)
+        .ok_or("power-on fill: save state has no Snes9x SND block")?
+        + SND.len();
+    let aram = state.get_mut(at..at + 0x10000).ok_or("power-on fill: truncated SND block")?;
+    fill(4, aram);
+    if !unsafe { (loaded.fns.unserialize)(state.as_ptr().cast(), size) } {
+        return Err("power-on fill: core rejected the filled save state".into());
+    }
+    // Read the state back so a core that ignores the block cannot pass.
+    let mut check = vec![0u8; size];
+    if !unsafe { (loaded.fns.serialize)(check.as_mut_ptr().cast(), size) } || check[at..at + 0x10000] != state[at..at + 0x10000] {
+        return Err("power-on fill: ARAM did not take the filled bytes".into());
+    }
+    let wram = with_wram(loaded, |bytes| bytes.to_vec())?;
+    let mut want = vec![0u8; wram.len()];
+    fill(u64::from(SYSTEM_RAM), &mut want);
+    if wram != want {
+        return Err("power-on fill: WRAM did not take the filled bytes".into());
+    }
+    Ok(())
 }
 
 fn wipe_wram(loaded: &Loaded) {
@@ -3192,6 +3311,86 @@ pub(crate) fn index_read(repo: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod blind_core {
+        use super::super::*;
+        pub(super) unsafe extern "C" fn none() {}
+        pub(super) unsafe extern "C" fn info(_: *mut RetroSystemInfo) {}
+        pub(super) unsafe extern "C" fn av(_: *mut RetroAvInfo) {}
+        pub(super) unsafe extern "C" fn env(_: Option<unsafe extern "C" fn(u32, *mut c_void) -> bool>) {}
+        pub(super) unsafe extern "C" fn video(_: Option<unsafe extern "C" fn(*const c_void, u32, u32, usize)>) {}
+        pub(super) unsafe extern "C" fn audio(_: Option<unsafe extern "C" fn(i16, i16)>) {}
+        pub(super) unsafe extern "C" fn batch(_: Option<unsafe extern "C" fn(*const i16, usize) -> usize>) {}
+        pub(super) unsafe extern "C" fn poll(_: Option<unsafe extern "C" fn()>) {}
+        pub(super) unsafe extern "C" fn state(_: Option<unsafe extern "C" fn(u32, u32, u32, u32) -> i16>) {}
+        pub(super) unsafe extern "C" fn load(_: *const RetroGameInfo) -> bool { true }
+        pub(super) unsafe extern "C" fn port(_: u32, _: u32) {}
+        pub(super) unsafe extern "C" fn data(_: u32) -> *mut c_void { ptr::null_mut() }
+        pub(super) unsafe extern "C" fn size(_: u32) -> usize { 0 }
+        pub(super) unsafe extern "C" fn ser_size() -> usize { 0 }
+        pub(super) unsafe extern "C" fn ser(_: *mut c_void, _: usize) -> bool { false }
+        pub(super) unsafe extern "C" fn unser(_: *const c_void, _: usize) -> bool { false }
+    }
+
+    /// A core that never exposes system RAM.
+    fn blind_core() -> Loaded {
+        use blind_core::*;
+        Loaded {
+            handle: ptr::null_mut(),
+            fns: CoreFns {
+                init: none, deinit: none, get_system_info: info, get_av_info: av,
+                set_environment: env, set_video: video, set_audio: audio,
+                set_audio_batch: batch, set_input_poll: poll, set_input_state: state,
+                load_game: load, unload: none, run: none, set_port: port,
+                memory_data: data, memory_size: size,
+                serialize_size: ser_size, serialize: ser, unserialize: unser,
+            },
+        }
+    }
+
+    #[test]
+    fn unreadable_wram_is_an_error_not_an_empty_success() {
+        let core = blind_core();
+        let flagged = run_loaded(&core, Some((0x10, 1)), Budget::Frames(4), false, None, false);
+        assert!(flagged.as_ref().is_err_and(|e| e.contains("system RAM is unavailable")), "{:?}", flagged.map(|r| r.frames));
+        let timed = run_loaded(&core, None, Budget::Frames(2), false, None, false);
+        assert!(timed.is_err(), "a run that ends without WRAM must not return an empty view");
+        let mut seen = 0;
+        let mut observe = |_: &EmuRun| -> Result<(), String> {
+            seen += 1;
+            Ok(())
+        };
+        let checkpoints = run_loaded(
+            &core,
+            None,
+            Budget::PadCheckpoints { last: 3, remaining: &[1, 2], wram_prefix: 16, observe: &mut observe },
+            false,
+            None,
+            false,
+        );
+        assert!(checkpoints.is_err());
+        assert_eq!(seen, 0);
+    }
+
+    #[test]
+    fn power_on_modes_parse_and_fill_reproducibly() {
+        assert_eq!(parse_power_on("zero"), Ok(PowerOn::Zero));
+        assert_eq!(parse_power_on("ones"), Ok(PowerOn::Ones));
+        assert_eq!(parse_power_on("random:7"), Ok(PowerOn::Random(7)));
+        for bad in ["random", "random:", "random:-1", "noise"] {
+            assert!(parse_power_on(bad).is_err(), "{bad}");
+        }
+        let mut a = [0u8; 37];
+        let mut b = [0u8; 37];
+        power_on_bytes(7, 2, &mut a);
+        power_on_bytes(7, 2, &mut b);
+        assert_eq!(a, b);
+        power_on_bytes(8, 2, &mut b);
+        assert_ne!(a, b);
+        power_on_bytes(7, 3, &mut b);
+        assert_ne!(a, b);
+        assert!(a.iter().any(|&v| v != 0) && a.iter().any(|&v| v != a[0]));
+    }
 
     #[test]
     fn receipt_core_keeps_selected_bytes_across_replacement() {

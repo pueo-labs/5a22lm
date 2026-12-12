@@ -21,6 +21,7 @@
 .p816
 .smart
 .include "hw.inc"
+.include "ppu_init.inc"
 .ifdef STATION_PLAY
 .include "station_play_layout.inc"
 .endif
@@ -881,6 +882,7 @@ punctuation_glyphs:
     .i8
     lda #$8f
     sta INIDISP
+    ppu_quiet
     sta a:$0417
     stz NMITIMEN
     stz HDMAEN
