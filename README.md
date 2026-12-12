@@ -70,7 +70,7 @@ Public CI builds pinned Snes9x and Mesen-S cores and replays controller input, k
 
 ## Roadmap
 
-Waves 1 to 11 built and proved the platform. Waves 12 to 20 bring console-made models for text, pictures, speech, music and decisions into the games, then qualify hardware and regions. [Roadmap](ROADMAP.md) · [Open issues](https://github.com/pueo-labs/tokens4snes/issues)
+Waves 1 to 11 built and proved the platform. Waves 12 to 20 bring console-made models for text, pictures, speech, music and decisions into the games, then qualify hardware and regions. [Cartridge work plan](ROADMAP.md#cartridge-work-while-training-runs-elsewhere) · [Roadmap](ROADMAP.md) · [Open issues](https://github.com/pueo-labs/tokens4snes/issues)
 
 ## Learn more
 
