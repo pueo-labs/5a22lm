@@ -264,6 +264,7 @@ fn main() {
     let result = match args.first().map(String::as_str) {
         Some("check") => check(&args),
         Some("smoke") => smoke(&args),
+        Some("sample") => sample(&args),
         Some("bench") => bench(&args),
         Some("warmup-tsv") => corpus::warmup_tsv(&args),
         Some("inspect") => corpus::inspect(&args),
@@ -285,4 +286,68 @@ fn main() {
             std::process::exit(1);
         }
     }
+}
+
+/// Read what a checkpoint writes: `sample --model ckpt.bin [--prompt text]
+/// [--tokens 200] [--temperature 0.8] [--seed 1] [--count 3]`. Float forward
+/// pass on the chosen backend (CPU by default); for reading only, never a
+/// parity or quality gate.
+fn sample(args: &[String]) -> Result<String, String> {
+    let backend = flag(args, "--backend").unwrap_or("cpu".into());
+    let dev = device(&backend)?;
+    let path = flag(args, "--model").ok_or("missing --model checkpoint")?;
+    let ckpt = Checkpoint::parse(std::fs::read(&path).map_err(|e| format!("read {path}: {e}"))?)?;
+    let tok = corpus::tokenizer(args)?;
+    let prompt = flag(args, "--prompt").unwrap_or_default();
+    let max: usize = flag(args, "--tokens").and_then(|v| v.parse().ok()).unwrap_or(200).min(ckpt::CONTEXT - 1);
+    let temp: f64 = flag(args, "--temperature").and_then(|v| v.parse().ok()).unwrap_or(0.8);
+    let count: usize = flag(args, "--count").and_then(|v| v.parse().ok()).unwrap_or(3);
+    let mut state: u64 = flag(args, "--seed").and_then(|v| v.parse().ok()).unwrap_or(1) | 1;
+    let flat = model::upload(&ckpt.families(), &dev);
+    let p = Params::view(&flat);
+    let mut out = String::new();
+    for n in 0..count {
+        let mut ids: Vec<u16> = tok.encode(&prompt, true, false);
+        let start = ids.len();
+        while ids.len() < start + max && ids.len() < ckpt::CONTEXT {
+            let t = ids.len();
+            let x = Tensor::<2, Int>::from_data(TensorData::new(ids.iter().map(|&i| i as i64).collect::<Vec<_>>(), [1, t]), &dev);
+            let logits = model::forward(&p, x, &Rope::new(t, &dev));
+            let last: Vec<f32> = logits.slice(t - 1..t).into_data().iter::<f32>().collect();
+            let next = if temp <= 0.0 {
+                last.iter().enumerate().fold((0, f32::MIN), |a, (i, &v)| if v > a.1 { (i, v) } else { a }).0
+            } else {
+                let m = last.iter().cloned().fold(f32::MIN, f32::max) as f64;
+                let w: Vec<f64> = last.iter().map(|&v| ((v as f64 - m) / temp).exp()).collect();
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                let mut r = (state >> 11) as f64 / (1u64 << 53) as f64 * w.iter().sum::<f64>();
+                w.iter().position(|&v| { r -= v; r <= 0.0 }).unwrap_or(w.len() - 1)
+            };
+            // EOS ends a document; a BOS after text starts the next one.
+            if next == 2 || (next == 1 && ids.len() > start) {
+                break;
+            }
+            if next == 1 {
+                continue;
+            }
+            ids.push(next as u16);
+        }
+        let mut text = Vec::new();
+        for (k, &id) in ids.iter().enumerate().skip(1) {
+            let piece = &tok.vocab[id as usize];
+            // Byte-fallback pieces look like <0x0A>.
+            if let Some(b) = (piece.len() == 6 && piece.starts_with(b"<0x") && piece.ends_with(b">"))
+                .then(|| u8::from_str_radix(std::str::from_utf8(&piece[3..5]).unwrap_or("x"), 16).ok())
+                .flatten()
+            {
+                text.push(b);
+                continue;
+            }
+            text.extend_from_slice(if k == 1 { piece.strip_prefix(b" ").unwrap_or(piece) } else { piece });
+        }
+        out.push_str(&format!("--- sample {} ({} tokens)\n{}\n", n + 1, ids.len() - start, String::from_utf8_lossy(&text)));
+    }
+    Ok(out)
 }
