@@ -1266,7 +1266,7 @@ pad_fault:
 ; instruction on a data line and does not read a later instruction in those
 ; bytes. Keep each glyph and each table on one line.
 marker:
-    .byte "5A22LM-PADSCREEN", 0
+    .byte "TOKENS4SNES-PADSCREEN", 0
 script:
     .byte 28
     ; Tile 0 is blank. Tiles 1..26 are A..Z and tile 27 marks the key cursor.

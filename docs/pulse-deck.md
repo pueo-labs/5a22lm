@@ -19,15 +19,15 @@ Try pinning the bass with X, then pressing A just before the end of a bar. The Q
 From the repository root:
 
 ```sh
-cargo build --release --manifest-path tools/5a22lm-cli/Cargo.toml
-cli=tools/5a22lm-cli/target/release/5a22lm-cli
+cargo build --release --manifest-path tools/tokens4snes-cli/Cargo.toml
+cli=tools/tokens4snes-cli/target/release/tokens4snes-cli
 "$cli" build --target pulse-deck
 "$cli" pulse-check --core /path/to/core_libretro.so --capture build/deck.png --wav build/deck.wav
 ```
 
 The build produces `build/pulse-deck.sfc` without model files. A separate native SPC700 program reads its own timer, selects pitches and keys four finite BRR samples on the S-DSP. Timer 0 divides the nominal 8 kHz input by 125. Eight 64 Hz ticks make one sixteenth, for 120 BPM. Eight bars contain 128 steps. The 65816 reads the joypad and draws the SPC's committed state in Mode 1. An epoch on the audio ports publishes a complete requested voicing. The SPC applies the last accepted request on a bar boundary. [S-SMP timer and ports](https://snes.nesdev.org/wiki/S-SMP) · [S-DSP registers](https://snes.nesdev.org/wiki/S-DSP_registers)
 
-The score and samples are original. The 6,000-byte audio RAM upload includes 2,160 BRR bytes, including one silent END block for each instrument. The remaining space holds code, the directory, control and pitch tables, and padding. Voices use dry stereo. The cartridge needs no SRAM. The linker rejects a graphics or audio image that reaches the cartridge header. The NES sibling puts its synthesizer in the NMI; the SNES composition keeps playing on its independent sound processor. [NES counterpart](https://github.com/pueo-labs/ricohlm/tree/main/examples/pulse_deck)
+The score and samples are original. The 6,000-byte audio RAM upload includes 2,160 BRR bytes, including one silent END block for each instrument. The remaining space holds code, the directory, control and pitch tables, and padding. Voices use dry stereo. The cartridge needs no SRAM. The linker rejects a graphics or audio image that reaches the cartridge header. The NES sibling puts its synthesizer in the NMI; the SNES composition keeps playing on its independent sound processor. [NES counterpart](https://github.com/pueo-labs/Tokens4NES/tree/main/examples/pulse_deck)
 
 ## Emulator receipts
 

@@ -12,7 +12,7 @@ use crate::cpu::{Cpu, RunOptions};
 use crate::ref_model::{crc16_ccitt, lfsr16_next};
 use crate::sfc;
 
-const MARKER: &[u8] = b"5A22LM-T0KERNEL\0";
+const MARKER: &[u8] = b"TOKENS4SNES-T0KERNEL\0";
 
 pub fn check(repo: &Path) -> Result<String, String> {
     let rom = link_bench(repo)?;
@@ -67,7 +67,7 @@ fn link_bench(repo: &Path) -> Result<Vec<u8>, String> {
     run_tool(&ld65, &["-C", &cfg_s, "-o", link_s, obj_s])?;
     let mut rom = fs::read(&linked).map_err(|e| format!("read linked bench: {e}"))?;
     if !rom.windows(MARKER.len()).any(|w| w == MARKER) {
-        return Err("linked bench ROM is missing the 5A22LM-T0KERNEL marker".to_string());
+        return Err("linked bench ROM is missing the TOKENS4SNES-T0KERNEL marker".to_string());
     }
     sfc::fix_lorom_checksum(&mut rom)?;
     Ok(rom)

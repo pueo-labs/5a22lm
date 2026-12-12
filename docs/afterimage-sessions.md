@@ -9,8 +9,8 @@ The River Room plays an original sixteen-bar house set on a stock 32 KiB LoROM. 
 ## Build and replay
 
 ```sh
-cargo build --release --manifest-path tools/5a22lm-cli/Cargo.toml
-cli=tools/5a22lm-cli/target/release/5a22lm-cli
+cargo build --release --manifest-path tools/tokens4snes-cli/Cargo.toml
+cli=tools/tokens4snes-cli/target/release/tokens4snes-cli
 "$cli" build --target afterimage-sessions
 "$cli" afterimage-check --core /usr/lib/libretro/snes9x_libretro.so
 "$cli" afterimage-check --core /usr/lib/libretro/mesen-s_libretro.so

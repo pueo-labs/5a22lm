@@ -1068,7 +1068,7 @@ seq_prompt_len: .word 1
 seq_prompt_ids: .res 16 * 2
     .endif
 .endif
-.byte "5A22LM-PROJECTIONS", 0
+.byte "TOKENS4SNES-PROJECTIONS", 0
 .ifdef BANKED
     .assert WQ_ADDR >= $8000 && WQ_ADDR + 64*64 <= $10000, error, "Wq bank crossing"
     .assert W2_ADDR >= $8000 && W2_ADDR + 64*172 <= $10000, error, "W2 bank crossing"

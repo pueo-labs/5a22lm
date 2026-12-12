@@ -774,7 +774,7 @@
 .endproc
 
 marker:
-    .byte "5A22LM-RESCALE", 0
+    .byte "TOKENS4SNES-RESCALE", 0
 
 dir:
     .byte 12

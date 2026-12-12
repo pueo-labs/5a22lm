@@ -27,7 +27,7 @@ use crate::cpu::{Cpu, RunOptions};
 use crate::mac::{self, decode_acc};
 use crate::sfc;
 
-const MARKER: &[u8] = b"5A22LM-MACBENCH\0";
+const MARKER: &[u8] = b"TOKENS4SNES-MACBENCH\0";
 /// Counted delays before the first latch. Each value is one slow-path start
 /// phase. The reset image has no delay.
 pub(crate) const SPIN_COUNTS: [u16; 2] = [2_000, 7_000];
@@ -153,7 +153,7 @@ fn link_bench(
     run_tool(&ld65, &["-C", &cfg_s, "-o", link_s, obj_s])?;
     let mut rom = fs::read(&linked).map_err(|e| format!("read linked bench: {e}"))?;
     if !rom.windows(MARKER.len()).any(|w| w == MARKER) {
-        return Err("linked bench ROM is missing the 5A22LM-MACBENCH marker".to_string());
+        return Err("linked bench ROM is missing the TOKENS4SNES-MACBENCH marker".to_string());
     }
     sfc::fix_lorom_checksum(&mut rom)?;
     Ok(rom)
@@ -369,7 +369,7 @@ pub(crate) fn vblank_interrupt(repo: &Path, core: &Path) -> Result<String, Strin
         (&["NIGHT_ENTRY"][..], false, false),
     ] {
         let rom =
-            crate::rombuild::diagnostic(repo, "bench_mac_nmi.s", defines, b"5A22LM-MAC-NMI\0")?;
+            crate::rombuild::diagnostic(repo, "bench_mac_nmi.s", defines, b"TOKENS4SNES-MAC-NMI\0")?;
         let flash = defines.contains(&"NIGHT_ENTRY");
         let buttons: Option<fn(u32) -> u16> = flash.then_some(|_| 1 << 1);
         let run = crate::emu::drive(core, &rom, Some((0x10, 1)), 12, false, buttons)?;

@@ -1,8 +1,8 @@
-# Lessons from `ricohlm`
+# Lessons from `Tokens4NES`
 
-Reviewed live on the `main` branch of [pueo-labs/ricohlm](https://github.com/pueo-labs/ricohlm) on Dec 8, 2026 (PT): README, ROADMAP, PRINCIPLES, every document under `docs/`, the file tree, and all open and closed issues and pull requests.
+Reviewed live on the `main` branch of [pueo-labs/Tokens4NES](https://github.com/pueo-labs/Tokens4NES) on Dec 8, 2026 (PT): README, ROADMAP, PRINCIPLES, every document under `docs/`, the file tree, and all open and closed issues and pull requests.
 
-## What `ricohlm` is
+## What `Tokens4NES` is
 
 - **Purpose:** run the unmodified TinyStories `stories260K` checkpoint, quantized to int8 by a fixed written rule, on a stock NES in hand-written 6502 assembly: no cloud, no microcontroller, no FPGA coprocessor, only the mapper chip of a period cartridge (MMC1 "SXROM" or MMC5 "EWROM").
 - **Goals (PRINCIPLES):** a published checkpoint with zero training; every token proven against a host integer reference; honest real-hardware claims; period mapper hardware only; readable 6502.
@@ -12,7 +12,7 @@ Reviewed live on the `main` branch of [pueo-labs/ricohlm](https://github.com/pue
 
 ## Key technical insights
 
-| Topic | What it does | Source in `ricohlm` |
+| Topic | What it does | Source in `Tokens4NES` |
 | --- | --- | --- |
 | Model | dim 64, hidden 172, 5 layers, 8 heads, 4 KV heads, vocab 512, 259,328 matrix weights | `docs/math.md` section 1 |
 | MACs per token | 259,328 + 640 (t + 1) | `docs/math.md` section 1 |
@@ -53,7 +53,7 @@ Reviewed live on the `main` branch of [pueo-labs/ricohlm](https://github.com/pue
 7. **A large host tool.** The Rust CLI is far bigger than the cartridge kernels it checks, which is a lot of surface for a project that says "no dependencies"; a `Cargo.lock` is committed and we did not audit its contents.
 8. **The 84-position context cap** is a real RAM limit, but nothing in the docs ranks it against the cost of other features.
 
-## What carries over to `5a22lm`
+## What carries over to Tokens4SNES
 
 | Carries over | How |
 | --- | --- |
@@ -85,4 +85,4 @@ Reviewed live on the `main` branch of [pueo-labs/ricohlm](https://github.com/pue
 
 The first thing to avoid copying is the size of the host tool. This repo adds one thing at a time, in the order the roadmap gives, and each addition has to remove an uncertainty.
 
-**Superseded (Dec 8, 2026, 7:00 and 7:02 PM PT).** The owner asked for feature parity with ricohlm, including its host CLI, kit and agent tooling, and for Rust-only host tooling like ricohlm. The host CLI is therefore mirrored, not cut; see [decisions.md](decisions.md), D8 and D11.
+**Superseded (Dec 8, 2026, 7:00 and 7:02 PM PT).** The owner asked for feature parity with Tokens4NES, including its host CLI, kit and agent tooling, and for Rust-only host tooling like Tokens4NES. The host CLI is therefore mirrored, not cut; see [decisions.md](decisions.md), D8 and D11.

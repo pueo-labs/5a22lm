@@ -1,7 +1,6 @@
 # Build output
 /build/
-/tools/5a22lm-cli/target/
-/tools/ricohlm-cli/target/
+/tools/tokens4snes-cli/target/
 *.o
 *.lst
 *.map

@@ -329,6 +329,6 @@ unknown_glyph: .byte $e0,$20,$40,0,$40,0,0,0
     .byte 0, $81, <($ff00 >> ((I+1)/2)), <($ff00 >> (I/2)), $81, 0, 0, 0
 .endrepeat
 budget_glyph_end:
-.byte "5A22LM-DISPLAY",0
+.byte "TOKENS4SNES-DISPLAY",0
 display_offsets: .res 1024,0
 display_pieces: .res 8192,0

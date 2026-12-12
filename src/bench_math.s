@@ -2762,7 +2762,7 @@ RECIP_OFF = 13824
 .endproc
 
 marker:
-    .byte "5A22LM-MATHBENCH", 0
+    .byte "TOKENS4SNES-MATHBENCH", 0
 
 dir:
     .byte 6

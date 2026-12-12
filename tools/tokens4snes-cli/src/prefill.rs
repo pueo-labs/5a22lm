@@ -224,7 +224,7 @@ pub fn format_report(report: &PrefillReport) -> String {
          prompts {} held-out tokens {} generated {} per run\n\
          skipped prompt tokens {}. Each skip drops final RMSNorm and {CLASSIFIER_MACS} classifier MACs\n\
          classifier share of a position-50 token: {}.{}% of {POS50_MACS} MACs\n\
-         ricohlm reports about 7.5% of steady-state cycles, a different base\n\
+         Tokens4NES reports about 7.5% of steady-state cycles, a different base\n\
          host prefill wall time, integer reference, not a console time: full {} ms, skip {} ms\n\
          held-out prefill wall time, same host reference: full {} ms, skip {} ms\n\
          final RMSNorm is skipped with the classifier and is not part of the {CLASSIFIER_MACS} MACs",

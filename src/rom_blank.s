@@ -1,4 +1,4 @@
-; Blank SlowROM LoROM. Boots to "5A22LM" in cream on a blue field.
+; Blank SlowROM LoROM. Boots to "TOKENS4SNES" in cream on a blue field.
 ; No model, no multiply, no NMI work. Reset still enters emulation mode.
 ; CLC / XCE switches to native mode. CLD clears decimal mode. The stack is
 ; set with a 16-bit index, then A, X and Y return to 8 bits before any I/O
@@ -58,8 +58,10 @@
     stz BG34NBA
 
     ; Two writes: the scroll registers share a write-twice latch.
-    ; Vertical $FF is the displayed offset 0.
-    stz BG1HOFS
+    ; Vertical $FF is the displayed offset 0. BG1 scrolls 4 pixels left
+    ; so the eleven title tiles from column 11 sit centered.
+    lda #$04
+    sta BG1HOFS
     stz BG1HOFS
     lda #$ff
     sta BG1VOFS
@@ -148,7 +150,7 @@ clear_map:
     cpx #$0400
     bne clear_map
 
-    lda #$ad
+    lda #$ab
     sta VMADD
     lda #$01
     sta VMADD+1
@@ -158,7 +160,7 @@ write_name:
     sta VMDATAL
     stz VMDATAL+1
     inx
-    cpx #$0006
+    cpx #NAME_TILES
     bne write_name
 
     lda #$00
@@ -186,28 +188,31 @@ forever:
     bra forever
 .endproc
 
-; Tile 0 is blank. Then '5','A','2','L','M'. 2bpp.
+; Tile 0 is blank. Then 'T','O','K','E','N','S','4'. 2bpp.
 ; Plane 0 is the stroke. Plane 1 is that stroke one row lower, where the stroke is clear.
 tiles:
     .repeat 16
         .byte $00
     .endrepeat
-    .byte $7e,$00, $40,$3e, $40,$00, $7c,$00, $02,$7c, $02,$00, $7c,$02, $00,$7c
-    .byte $38,$00, $44,$38, $44,$00, $7c,$00, $44,$38, $44,$00, $44,$00, $00,$44
-    .byte $7c,$00, $04,$78, $04,$00, $7c,$00, $40,$3c, $40,$00, $7c,$00, $00,$7c
-    .byte $40,$00, $40,$00, $40,$00, $40,$00, $40,$00, $40,$00, $7c,$00, $00,$7c
-    .byte $42,$00, $66,$00, $5a,$24, $42,$18, $42,$00, $42,$00, $42,$00, $00,$42
+    .byte $7c,$00, $10,$6c, $10,$00, $10,$00, $10,$00, $10,$00, $10,$00, $00,$10
+    .byte $38,$00, $44,$38, $44,$00, $44,$00, $44,$00, $44,$00, $38,$44, $00,$38
+    .byte $44,$00, $48,$04, $50,$08, $60,$10, $50,$20, $48,$10, $44,$08, $00,$44
+    .byte $7c,$00, $40,$3c, $40,$00, $78,$00, $40,$38, $40,$00, $7c,$00, $00,$7c
+    .byte $44,$00, $64,$00, $54,$20, $4c,$10, $44,$08, $44,$00, $44,$00, $00,$44
+    .byte $3c,$00, $40,$3c, $40,$00, $38,$40, $04,$38, $04,$00, $78,$04, $00,$78
+    .byte $44,$00, $44,$00, $44,$00, $7c,$00, $04,$78, $04,$00, $04,$00, $00,$04
 TILE_BYTES = * - tiles
 
 name_tiles:
-    .byte 1, 2, 3, 3, 4, 5
+    .byte 1, 2, 3, 4, 5, 6, 7, 6, 5, 4, 6
+NAME_TILES = * - name_tiles
 
 marker:
-    .byte "5A22LM-BLANK", 0
+    .byte "TOKENS4SNES-BLANK", 0
 
 .segment "HEADER"
 title:
-    .byte "5A22LM"
+    .byte "TOKENS4SNES"
     .res 21 - (* - title), $20
     .byte $20, $00, $05, $00, $01, $00, $00
     .word $0000

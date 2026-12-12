@@ -298,7 +298,7 @@ mod tests {
             .unwrap();
         assert!(init.status.success());
         let link = dir.join("note.md");
-        std::os::unix::fs::symlink("/no/such/5a22lm-hygiene-target", &link).unwrap();
+        std::os::unix::fs::symlink("/no/such/tokens4snes-hygiene-target", &link).unwrap();
         let err = run_hygiene(&dir).unwrap_err();
         assert!(err.contains("symlink"), "{err}");
         assert!(!err.contains("No such file"), "{err}");

@@ -1,12 +1,12 @@
 # Tokens4SNES roadmap
 
-> **Starting-point rule.** For every component, refer to the NES one (`ricohlm`) and use all of that as a starting point, then use the SNES hardware as fully as possible: super everything. Each wave below names the `ricohlm` part it starts from and the SNES hardware it pushes: the PPU multiplier, FastROM, DMA and HDMA, WRAM, SRAM, Mode 7 and layers, SPC700 audio, and SA-1 where it is optional. [docs/feature-parity.md](docs/feature-parity.md) lists every `ricohlm` feature with its counterpart here.
+> **Starting-point rule.** For every component, refer to the NES one (`Tokens4NES`) and use all of that as a starting point, then use the SNES hardware as fully as possible: super everything. Each wave below names the `Tokens4NES` part it starts from and the SNES hardware it pushes: the PPU multiplier, FastROM, DMA and HDMA, WRAM, SRAM, Mode 7 and layers, SPC700 audio, and SA-1 where it is optional. [docs/feature-parity.md](docs/feature-parity.md) lists every `Tokens4NES` feature with its counterpart here.
 
 **Super Midnight Signal** is the working direction: the SNES itself runs a tiny open-weight transformer, and the player meets an original night-shift radio host in a polished controller-first cartridge. Give them a useful creative prompt or a short adventure worth replaying, not a text benchmark wearing a title screen. The 65816 owns real-time state, valid choices and display; the model generates bounded dialogue and flavor, never game authority. Stock cartridge hardware, original 65816 product code and no external compute remain hard constraints. Host-only conversion, training and emulation keep their own boundaries. No weights or ROM images in git.
 
 Super Midnight Signal also proves a second deliverable: a **reusable 65816 game-AI kit**, with the stock transformer runtime, a bounded game harness and an independent example ROM. The kit is source and a reproducible integration recipe, not a bundled service.
 
-Order of the waves follows `ricohlm`: the platform first, then one good scene, then the small game, then the kit and the other cartridges. Wave 6 freezes the reproducible emulator baseline. The owner will test that image on a physical console later. Development continues through the later waves while that test is pending.
+Order of the waves follows `Tokens4NES`: the platform first, then one good scene, then the small game, then the kit and the other cartridges. Wave 6 freezes the reproducible emulator baseline. The owner will test that image on a physical console later. Development continues through the later waves while that test is pending.
 
 ## Playable checkpoint and upcoming waves
 
@@ -42,7 +42,7 @@ Why this order: a converter that freezes 512 KiB banks, or 2 MiB sliced banks, b
 | #36 | Documentation complete | D5 cites Nintendo, fullsnes and SnesLab. The optional board uses a SlowROM S-CPU budget for game-pak fetches. |
 | #29 | Compact cartridge direct page selected | D19, rule 8, the real NMI operand-write probes and radio stack replays establish the register and memory contract. |
 | #21 and #23 | Stock target decided, candidate research open | The first [paired tiny1m study](docs/math.md#paired-tiny1m-candidate-study) shows a quality gain and a cache cost. A [weight-only control](docs/math.md#raw-story-weight-only-control) reproduces the raw-story float loss in #21. The two byte denominators and the scope of row quantization now reproduce all four reported rows. The larger model still needs a viable board configuration and game evidence for promotion under D18. A [long-story eviction comparison](docs/qwen-study.md#what-happens-after-the-cache-fills) covers 1,536 targets beyond that candidate's stock-sized cache. The [Qwen2 board study](docs/math.md#qwen2-stock-board-and-bias-study) found a 192-position bank-local cache limit and 14 biases outside their proposed scale range. |
-| #38 | Repository renamed in place | Tokens4SNES keeps the existing CLI, ROM filenames and release tag. [Cutover checks](https://github.com/pueo-labs/tokens4snes/issues/38). |
+| #38 | Repository renamed in place | The CLI, ROM identifiers and docs now use the Tokens4SNES name. The v0.1.0 tag keeps its published contents. [Cutover checks](https://github.com/pueo-labs/tokens4snes/issues/38). |
 | #39 | Stock-shaped candidates | Expand the model lab from gain calibration to training additional model parameters, then measure independent dialogue quality and native parity. The 64-gain optimizer resumes byte for byte. |
 | #16, #17 | Kernels, then preflight | The host reference, T3, the scalar kernels, `rom-check`, the attention bench (#33), the fix-up count (#35), and the classifier skip (#34) are in. A local libretro harness has matched the matrix bench, the scripted agent round, the pad upload, the period picture, and the scalar kernel result windows. CI runs the Snes9x cold boot, seven kernel images and live prompt replay. The live tokenizer feeds all five layers, and Snes9x CI checks a scrolling 17-position keyboard replay. Remaining platform work includes the packed-ROM multiply choice, native auditor parity, dynamic HDMA and the save layout. Receipts are in [docs/feature-parity.md](docs/feature-parity.md). |
 | #37 and #54 | Source comparison and emulator experiment complete | The programming manual and the datasheet differ on same-page indexed reads with X=0. Section 9 of [the optimization study](docs/65816-optimization.md) records both sources. Both emulators price the same-page 16-bit index like a crossing read in the isolated #54 test. |
@@ -93,43 +93,43 @@ After the cartridge list is built, Waves 26 to 28 run the bug hunt, the security
 ## Baseline and engineering envelope
 
 - The Wave 2 platform is on main: blank SlowROM, the Rust CLI, and CI. A local libretro harness has receipts for the matrix bench, the scripted agent round, the pad upload, the period picture, and the scalar kernel result windows. Those receipts are emulator results. They are not in CI, they are not MesenCE or ares, and they are not a console run. No per-MAC figure is published from them. Every speed here is an **[estimate]** from [docs/math.md](docs/math.md), at the 5% overhead assumption unless a sentence says 15%.
-- Lead with plain LoROM (SlowROM and FastROM builds) for player acceptance. There is no mapper chip to program: the cartridge decodes addresses directly. The counterpart of `ricohlm`'s SXROM and MMC5 pair is the SlowROM and FastROM pair of one LoROM image.
-- Estimated speed at position 50 for `stories260K`, at the 5% overhead assumption: about 2.6 s/token (FastROM, tuned PPU multiplier) to 4.8 s/token (SlowROM, textbook form). At ricohlm's 15% the same clocks are about 2.8 to 5.2 s. ricohlm measured 15.1 to 21.9 s/token in emulation. Title and authored setup should be immediate; avoid making controls, essential clues, or progression wait for inference. Measure **confirm to useful visible fragment**, not just steady-state tokens/s.
+- Lead with plain LoROM (SlowROM and FastROM builds) for player acceptance. There is no mapper chip to program: the cartridge decodes addresses directly. The counterpart of `Tokens4NES`'s SXROM and MMC5 pair is the SlowROM and FastROM pair of one LoROM image.
+- Estimated speed at position 50 for `stories260K`, at the 5% overhead assumption: about 2.6 s/token (FastROM, tuned PPU multiplier) to 4.8 s/token (SlowROM, textbook form). At Tokens4NES's 15% the same clocks are about 2.8 to 5.2 s. Tokens4NES measured 15.1 to 21.9 s/token in emulation. Title and authored setup should be immediate; avoid making controls, essential clues, or progression wait for inference. Measure **confirm to useful visible fragment**, not just steady-state tokens/s.
 - RAM: 128 KiB WRAM against the NES's 2 KiB plus 32 KiB banked PRG-RAM. KV is 320 to 340 bytes per position, so 256 positions fit with room to spare ([docs/math.md](docs/math.md) section 3).
 - The NMI handler must not touch the PPU multiplier's operand registers, and neither may HDMA ([docs/decisions.md](docs/decisions.md), D3).
 - NTSC only; do not extrapolate to PAL.
 
 ## Wave 1 (Stage 0): docs, research and architecture [DONE for the docs; primitive cost table open]
 
-Starts from: [`ricohlm` Wave 1](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md), and its [research](https://github.com/pueo-labs/ricohlm/blob/main/docs/research.md), [math](https://github.com/pueo-labs/ricohlm/blob/main/docs/math.md) and [architecture](https://github.com/pueo-labs/ricohlm/blob/main/docs/architecture.md). Pushes: the PPU signed multiplier, FastROM, WRAM, DMA.
+Starts from: [`Tokens4NES` Wave 1](https://github.com/pueo-labs/Tokens4NES/blob/main/ROADMAP.md), and its [research](https://github.com/pueo-labs/Tokens4NES/blob/main/docs/research.md), [math](https://github.com/pueo-labs/Tokens4NES/blob/main/docs/math.md) and [architecture](https://github.com/pueo-labs/Tokens4NES/blob/main/docs/architecture.md). Pushes: the PPU signed multiplier, FastROM, WRAM, DMA.
 
-- Done: README, roadmap, principles, agent rules, [platform research](docs/research.md) with sources, [prior art](docs/prior-art.md), [math and model sizing](docs/math.md), [architecture](docs/architecture.md), [decisions](docs/decisions.md), [ricohlm review](docs/ricohlm-review.md) and [feature parity](docs/feature-parity.md).
+- Done: README, roadmap, principles, agent rules, [platform research](docs/research.md) with sources, [prior art](docs/prior-art.md), [math and model sizing](docs/math.md), [architecture](docs/architecture.md), [decisions](docs/decisions.md), [Tokens4NES review](docs/tokens4nes-review.md) and [feature parity](docs/feature-parity.md).
 - Earlier per-row measurement (issue #22, now closed). The current ROM latches each row. The spans the cores agreed on are in [docs/65816-optimization.md](docs/65816-optimization.md). Those spans are not a per-MAC figure and not a console measurement. `mac-check --row-costs` now measures the complete signed rows and separately prepared loops, with exact parity on both emulators.
 
 **Exit:** docs and architecture are complete, internally consistent, and every claim is tagged `[source]`, `[reported]`, `[measured]`, `[derived]` or `[estimate]`; the per-MAC table is replaced by `[measured]` numbers from two emulator lineages that agree within 1%. Decide D3 on the data.
 
 ## Wave 2 (Stage 1): language-rule auditor, converter and blank boot ROM [platform in CI; logical tables in the CLI]
 
-Starts from: [`ricohlm` Wave 2](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md): the pure-6502 auditor, the converter and the blank NES 2.0 boot ROM. Pushes: 24-bit addressing and LoROM layout; Rust-only host tooling.
+Starts from: [`Tokens4NES` Wave 2](https://github.com/pueo-labs/Tokens4NES/blob/main/ROADMAP.md): the pure-6502 auditor, the converter and the blank NES 2.0 boot ROM. Pushes: 24-bit addressing and LoROM layout; Rust-only host tooling.
 
-- **65816 language-rule auditor** with planted violations. `sim65` cannot run 65816. The rules run in `5a22lm-cli audit` now, and `tools/audit/auditor.s` assembles. The pinned emulator runs that binary in Wave 5 (D14).
-- **Blank LoROM boot ROM** with a valid SNES header and checksum, booting to a period title screen. The README picture is a mesen-s frame of that title and of the pad bench. It is not a game, not a model run, and not a console photo. `build --target blank` and `rom-check` cover the ROM. CI on GitHub-hosted runners runs `cargo test`, clippy, and `5a22lm-cli all`, which includes `mac-check`.
+- **65816 language-rule auditor** with planted violations. `sim65` cannot run 65816. The rules run in `tokens4snes-cli audit` now, and `tools/audit/auditor.s` assembles. The pinned emulator runs that binary in Wave 5 (D14).
+- **Blank LoROM boot ROM** with a valid SNES header and checksum, booting to a period title screen. The README picture is a mesen-s frame of that title and of the pad bench. It is not a game, not a model run, and not a console photo. `build --target blank` and `rom-check` cover the ROM. CI on GitHub-hosted runners runs `cargo test`, clippy, and `tokens4snes-cli all`, which includes `mac-check`.
 - **Weight and tokenizer converter** in Rust. `convert` writes canonical-v1 signed row-major tables, SHA-256 pins for `stories260K.bin` and `tok512.bin`, no MMC5 row-sum table, no quarter-square table, and no ROM bank map (D18, [docs/math.md](docs/math.md) section 2.1). The production packer uses the compact D20 allocation.
 
 **Exit:** auditor passes on the tree and catches all planted violations (met for R1-R6); blank LoROM assembles with a valid header and checksum (met); converter manifest is byte-for-byte reproducible across two runs (met on the host, including a synthetic checkpoint in CI; the pinned checkpoint runs when `models/` is present and is skipped when it is not). The per-MAC bench from Wave 1 is still open for the kernel comparison and final layout decision. The compact layout already runs the stock checkpoint.
 
 ## Wave 3 (Stages 2 and 3): T3 integer reference and T0 65816 kernels [host reference in the CLI; kernels open]
 
-Starts from: [`ricohlm` Wave 3](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md) and its kernels (`src/kernels/`). Pushes: the PPU signed multiplier (no offset-binary correction), 16-bit accumulator and index registers, DMA for bulk copies.
+Starts from: [`Tokens4NES` Wave 3](https://github.com/pueo-labs/Tokens4NES/blob/main/ROADMAP.md) and its kernels (`src/kernels/`). Pushes: the PPU signed multiplier (no offset-binary correction), 16-bit accumulator and index registers, DMA for bulk copies.
 
-- **Float and integer host references** in Rust, the same rules as `ricohlm`'s (`ref_model.rs`). `t3` runs the gate. It is not part of `all`, because CI has no weight file.
+- **Float and integer host references** in Rust, the same rules as `Tokens4NES`'s (`ref_model.rs`). `t3` runs the gate. It is not part of `all`, because CI has no weight file.
 - **65816 kernels**: `t0` runs CRC-16/CCITT, the 16-bit LFSR, signed argmax, unsigned division, a signed 16-by-16 shift-add, round-half-up shifts, softmax, SwiGLU, RoPE, RMSNorm, the sampler, a synthetic BPE tokenizer, and a 512-logit sampler scan on the Rust 65816 core. The vectors and the canonical LUT bytes live in the math bench ROM. The tokenizer bench is a second ROM with a 12-piece vocabulary and does not hold `tok512.bin`. The scan bench is a third ROM. It walks nine rows of 512 logits, and the kept top-k list is at most 8. There is no model and no bank map. The shift-add proves the scalar kernels. It is not the production matrix product. The short sampler rows are at most 8 logits: greedy ties, the repetition penalty (including a duplicate recent token and a negative logit), and an LFSR top-k draw. A fourth bench rescales a textbook PPU dot on rows of at most 4 and matches `rescale_acc`. Local `emu` compares those result windows to the host on mesen-s and snes9x and is not in CI. Still open: choosing the packed-ROM matvec (the three forms in `mac-check` are not a choice) and integrating the checked 512-piece cartridge encoder with live input.
 
 **Exit:** T3 passes its gate with zero residual saturation (met on the host when the pinned checkpoint is present; CI skips that test when `models/` is absent); T0 passes for every kernel (open: the scalar kernels above match, including RMSNorm, the short-row sampler, the synthetic tokenizer, a 512-logit scan whose kept list is at most 8, and a short-row textbook rescale; the packed-ROM matvec is not chosen, and the full-vocabulary encoder is verified separately by `tokenize`); measured cycles/MAC replace estimates in `docs/math.md` (per-form row and loop timings are available in the closed #22 report; physical measurements remain deferred); the PPU-multiplier latch rules are tested with an NMI firing between operand writes (met in `mac-check`).
 
 ## Wave 4 (Stages 4 and 5): full LoROM ROMs, modern UX and T1/T2 parity [IN PROGRESS]
 
-Starts from: [`ricohlm` Wave 4](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md): story terminal, model inspector, palette toggle, progress bar, prompt presets, decoding controls, settings persistence, boot self-test. Pushes: 128 KiB WRAM (256-position context), DMA and HDMA for display updates, more colors and background layers for the terminal, FastROM.
+Starts from: [`Tokens4NES` Wave 4](https://github.com/pueo-labs/Tokens4NES/blob/main/ROADMAP.md): story terminal, model inspector, palette toggle, progress bar, prompt presets, decoding controls, settings persistence, boot self-test. Pushes: 128 KiB WRAM (256-position context), DMA and HDMA for display updates, more colors and background layers for the terminal, FastROM.
 
 - **Story Terminal and Model Inspector**, the period palette, live progress bar, prompt presets and an on-screen pad keyboard with the on-cart tokenizer, sampling and repetition controls, optional SPC700 telemetry audio.
 - **SlowROM and FastROM builds** of the stock terminal.
@@ -139,16 +139,16 @@ Starts from: [`ricohlm` Wave 4](https://github.com/pueo-labs/ricohlm/blob/main/R
 
 ## Wave 5: verification infrastructure [two emulator workflows running]
 
-Starts from: [`ricohlm` Wave 5](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md) and [`.github/workflows/ci.yml`](https://github.com/pueo-labs/ricohlm/blob/main/.github/workflows/ci.yml). Pushes: nothing hardware-specific; this is tooling.
+Starts from: [`Tokens4NES` Wave 5](https://github.com/pueo-labs/Tokens4NES/blob/main/ROADMAP.md) and [`.github/workflows/ci.yml`](https://github.com/pueo-labs/Tokens4NES/blob/main/.github/workflows/ci.yml). Pushes: nothing hardware-specific; this is tooling.
 
-- The verify half is already on main. `.github/workflows/ci.yml` runs `cargo test`, clippy, and `5a22lm-cli all` (auditor, blank ROM, `mac-check`, `t0`, hygiene) on GitHub-hosted runners, with cc65 pinned. The same workflow builds or restores Snes9x and replays the model-free cartridge fixtures. A second hosted workflow builds Mesen-S from its pinned source revision, checks the title and kernels and replays the live controller. Stock checkpoint runs use separately supplied model files. No `cancel-in-progress`.
+- The verify half is already on main. `.github/workflows/ci.yml` runs `cargo test`, clippy, and `tokens4snes-cli all` (auditor, blank ROM, `mac-check`, `t0`, hygiene) on GitHub-hosted runners, with cc65 pinned. The same workflow builds or restores Snes9x and replays the model-free cartridge fixtures. A second hosted workflow builds Mesen-S from its pinned source revision, checks the title and kernels and replays the live controller. Stock checkpoint runs use separately supplied model files. No `cancel-in-progress`.
 - ROM preflight (`rom-check`), `.sfc` inspection and payload packing, controller replay with negative controls, hygiene check, all in Rust.
 
 **Exit:** CI is green on `main` at the revision being claimed; each check has a planted failure it rejects.
 
 ## Wave 6: freeze the reproducible platform [emulator evidence available, physical check deferred]
 
-Starts from: [`ricohlm` Wave 6](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md) and its open physical-board issue [#3](https://github.com/pueo-labs/ricohlm/issues/3). Pushes: real console timing, SlowROM and FastROM on a flash cart.
+Starts from: [`Tokens4NES` Wave 6](https://github.com/pueo-labs/Tokens4NES/blob/main/ROADMAP.md) and its open physical-board issue [#3](https://github.com/pueo-labs/Tokens4NES/issues/3). Pushes: real console timing, SlowROM and FastROM on a flash cart.
 
 - Strict mode-separated independent-emulator suite (token-only and controller) with fail-closed negative controls.
 - Run the frozen ROM on a real console through a flash cart; record console region and revision, cart, ROM speed and the ROM's SHA-256.
@@ -157,7 +157,7 @@ Starts from: [`ricohlm` Wave 6](https://github.com/pueo-labs/ricohlm/blob/main/R
 
 ## Wave 7: play one good scene [authored route playable]
 
-Starts from: [`ricohlm` Wave 7](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md), Midnight Signal Act 1. Pushes: shorter waits for generated lines (estimated 3x to 9x faster), more colors and layers for the scene.
+Starts from: [`Tokens4NES` Wave 7](https://github.com/pueo-labs/Tokens4NES/blob/main/ROADMAP.md), Midnight Signal Act 1. Pushes: shorter waits for generated lines (estimated 3x to 9x faster), more colors and layers for the scene.
 
 The standalone Midnight Signal build now provides the English and Japanese operator-stamp and maintenance-cadence routes with both authored endings. The Mode 1 landscape and interface run on independent emulators. An optional stock image now generates an eight-token radio fragment. While it runs, D-pad changes the selection, A files the chosen ending, and B skips the radio. Both emulator lineages match the reference. The four-phase lighthouse beam sweeps during play and during native inference. Both editions retain the last four filings across resets. The live cartridge now lets the player switch between model and tape at the title with Y. All four clue and ending combinations produce identical saved logbooks on the standalone tape cartridge and in both modes of the live cartridge. The receiver now streams up to 23 tiles as the model generates them. Its eight-token T1/T2 replay shows a first nonblank piece by frame 648 on FastROM and 766 on SlowROM, from X at frame 55. A word and then the entire line can be read while the two filing choices stay available. Both languages pass the same controller and save checks. The Japanese build carries its own kana font and identifies the live model as English.
 
@@ -166,21 +166,21 @@ Zero-wait controller-first title, Act 1 choice, bounded live bursts, safe layer-
 
 ## Wave 8: finish the small game [two endings and byte-cut save replays verified]
 
-Starts from: [`ricohlm` Wave 8](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md): two-path adventure, two endings, checksummed battery save. Pushes: 32 KiB battery SRAM, DMA save copies, SPC700 music.
+Starts from: [`Tokens4NES` Wave 8](https://github.com/pueo-labs/Tokens4NES/blob/main/ROADMAP.md): two-path adventure, two endings, checksummed battery save. Pushes: 32 KiB battery SRAM, DMA save copies, SPC700 music.
 
 Two-path adventure with Act 2 decision and two distinct endings, separate world and narration seeds, model inspector, power-loss-safe dual-slot save.
 Both endings are reachable by replay. The diagnostic stops the filing routine after every byte written, then the regular cartridge displays the old or new log on reboot. Testing covers the first five filings and counter wrap. Generated-line history and the model inspector remain open. [Save recovery receipts](docs/verification.md#interrupting-the-logbook-writer).
 
 ## Wave 9: package the claimed scope [EN and JA replays and captures available]
 
-Starts from: [`ricohlm` Wave 9](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md): English and Japanese editions and provenance-labeled captures. Pushes: larger font capacity in VRAM, more palettes.
+Starts from: [`Tokens4NES` Wave 9](https://github.com/pueo-labs/Tokens4NES/blob/main/ROADMAP.md): English and Japanese editions and provenance-labeled captures. Pushes: larger font capacity in VRAM, more palettes.
 
 English and Japanese editions sharing the interaction contract; captures labeled with emulator and ROM digest, never presented as console photos.
 **Exit:** EN and JA editions pass the same replay suite; every capture names its emulator and ROM SHA-256.
 
 ## Wave 10: share the reusable core [authored starter and maker available]
 
-Starts from: [`ricohlm` Wave 10](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md) and its [kit guide](https://github.com/pueo-labs/ricohlm/blob/main/docs/kit-guide.md). Pushes: WRAM for the runtime's workspace, DMA for save and display copies.
+Starts from: [`Tokens4NES` Wave 10](https://github.com/pueo-labs/Tokens4NES/blob/main/ROADMAP.md) and its [kit guide](https://github.com/pueo-labs/Tokens4NES/blob/main/docs/kit-guide.md). Pushes: WRAM for the runtime's workspace, DMA for save and display copies.
 
 Versioned 65816 transformer runtime and ABI, an unrelated starter ROM (Village Notice Board), kit guide with memory, frame and cancel contracts, and the Rust host CLI verbs `doctor`, `inspect`, `pack`, `convert`, `build`.
 The relocatable 65816 lifecycle controller now passes all eight shared ABI cases at two WRAM direct pages on the Rust CPU, Mesen-S and Snes9x. Super Village Notice Board uses the same controller at D=$1200 in an independent cartridge. Its authored archive and invalid-source replay pass. The [kit guide](docs/kit-guide.md) covers prompt banks, cancellation at backend return and fragment ownership. Cape Orion consumes one token at a time through the same ABI and publishes its live row with DMA. [Pinned-model replay](docs/verification.md#live-model-through-the-game-kit). [Calling convention](docs/feature-parity.md#using-the-stock-lifecycle-controller).
@@ -191,16 +191,16 @@ Active Notice Board HUD updates peak at 80 bytes on the tested route. The [VBlan
 
 ## Wave 11: grow by using the kit in different games [Museum and Comet Dispatch playable]
 
-Starts from: [`ricohlm` Wave 11](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md): Museum of Missing Things and Comet Dispatch. Pushes: see the Super games table below.
+Starts from: [`Tokens4NES` Wave 11](https://github.com/pueo-labs/Tokens4NES/blob/main/ROADMAP.md): Museum of Missing Things and Comet Dispatch. Pushes: see the Super games table below.
 
 Museum and Comet Dispatch each have an authored cartridge and a FastROM edition with an optional live two-word response. Museum files the inspected evidence. Comet keeps the orbital score when the receiver opens. Further cases and control comparisons remain open. [Museum replay](docs/ferry-chest.md) · [Orbital replay](docs/comet-dispatch.md)
 **Exit:** Super Museum and Super Comet Dispatch build on the unmodified kit and give identical solutions and scores with MODEL ON and OFF.
 
-## Super games: one SNES counterpart for every ricohlm cartridge
+## Super games: one SNES counterpart for every Tokens4NES cartridge
 
-Every ricohlm cartridge gets a "Super" SNES version. Game and showcase work follows emulator parity and its kit prerequisites; the Super stock terminals in Wave 4 are the platform itself, not a showcase. The kit-based showcase cartridges also wait until the kit (Wave 10) is proven by the two reference games (Wave 11). Details are in [docs/feature-parity.md](docs/feature-parity.md), games section.
+Every Tokens4NES cartridge gets a "Super" SNES version. Game and showcase work follows emulator parity and its kit prerequisites; the Super stock terminals in Wave 4 are the platform itself, not a showcase. The kit-based showcase cartridges also wait until the kit (Wave 10) is proven by the two reference games (Wave 11). Details are in [docs/feature-parity.md](docs/feature-parity.md), games section.
 
-| Super version | Starts from (ricohlm) | SNES hardware it pushes | Wave |
+| Super version | Starts from (Tokens4NES) | SNES hardware it pushes | Wave |
 | --- | --- | --- | --- |
 | Super stock terminals (SlowROM and FastROM) | `stock-sxrom`, `stock-mmc5` | PPU multiplier, FastROM, 128 KiB WRAM, DMA | 4 |
 | Super Midnight Signal (EN, JA) | `midnight-sxrom`, `midnight-mmc5`, `midnight-ja` | WRAM context, 32 KiB SRAM, background layers, SPC700 audio | 7 to 9 |
@@ -212,18 +212,18 @@ Every ricohlm cartridge gets a "Super" SNES version. Game and showcase work foll
 
 ## Optional research lanes and later waves
 
-These mirror `ricohlm`'s later waves. Each follows its listed software and kit prerequisites.
+These mirror `Tokens4NES`'s later waves. Each follows its listed software and kit prerequisites.
 
 | Lane | Status and plan |
 | --- | --- |
-| **Wave 12: Rust host cutover** | Not needed as a cutover: host tooling is Rust from the first commit (D8). Starts from [ricohlm Wave 12](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md). Pushes: no hardware. |
-| **Wave 13:** Super Midnight Desk (original-character chat) | Planned. Starts from [`signal_chat`](https://github.com/pueo-labs/ricohlm/tree/main/examples/signal_chat). Pushes: WRAM context, SPC700 host motif. |
-| **Wave 14:** Super Prompt Painter | Picture Letters draws four-ink prints from editable captions and reopens three saved postcards. Spatial composition, multi-layer scenes and idle rotation remain open. Starts from [`prompt_painter`](https://github.com/pueo-labs/ricohlm/tree/main/examples/prompt_painter). Pushes: 4bpp tiles, more palettes, Mode 7 outside inference. |
-| **Wave 15:** Super Signal Voice | A separate stock diagnostic plays two orders of shared speech units while a portrait follows the SPC700. Free-text pronunciation and audio during live inference remain open. Starts from [`signal_voice`](https://github.com/pueo-labs/ricohlm/tree/main/examples/signal_voice). Pushes: SPC700 sampled speech in place of 2A03 formant synthesis. |
-| **Wave 16:** Custom-model utility (foundry) | Issue #39 has a corpus preparer, scalar and 64-channel gain fits, matched fact-choice training and native replay. Both supervised trials lost a development fact pair. A full student trainer and blind comparison remain open. Starts from [`ricohlm` #2](https://github.com/pueo-labs/ricohlm/issues/2). Pushes: no hardware. |
-| **Waves 17 to 20:** independent emulator suite, 65816 performance, evals, KV-prefix cache, constrained agent | Snes9x and Mesen-S run in CI. Stock caches and tool choices have controller replays. The native auditor, broader evals and agent studio remain open. Starts from [`docs/harness-and-evals.md`](https://github.com/pueo-labs/ricohlm/blob/main/docs/harness-and-evals.md). Pushes: 128 KiB WRAM, which makes KV-prefix caching more useful. |
-| **Waves 21 to 25:** hardened runtime, power-loss-safe save, full-game emulator suite, preflight, playtest and speedrun, game-maker skill, remaining Super games | The maker scaffolds and verifies a complete Notice Board route. Cape Orion, the stage, Picture Letters and The Ferry Chest have battery recovery replays. The remaining games and route comparisons are open. Starts from the same waves in [`ricohlm`](https://github.com/pueo-labs/ricohlm/blob/main/ROADMAP.md). Pushes: 32 KiB battery SRAM, DMA, SPC700, Mode 7 where a game uses it. |
-| SA-1 track | Optional and separately labeled. Starts from the stock 5A22 kernel (no ricohlm coprocessor counterpart exists). Pushes: SA-1's 10.74 MHz 65C816 and 40-bit multiply-sum. Estimate 0.33 to 0.65 s/token on the SA-1's own cycles, with neither overhead. S-CPU ROM fetches on that board use the documented SlowROM budget (D5, issue #36). Needs the owner's decision. |
+| **Wave 12: Rust host cutover** | Not needed as a cutover: host tooling is Rust from the first commit (D8). Starts from [Tokens4NES Wave 12](https://github.com/pueo-labs/Tokens4NES/blob/main/ROADMAP.md). Pushes: no hardware. |
+| **Wave 13:** Super Midnight Desk (original-character chat) | Planned. Starts from [`signal_chat`](https://github.com/pueo-labs/Tokens4NES/tree/main/examples/signal_chat). Pushes: WRAM context, SPC700 host motif. |
+| **Wave 14:** Super Prompt Painter | Picture Letters draws four-ink prints from editable captions and reopens three saved postcards. Spatial composition, multi-layer scenes and idle rotation remain open. Starts from [`prompt_painter`](https://github.com/pueo-labs/Tokens4NES/tree/main/examples/prompt_painter). Pushes: 4bpp tiles, more palettes, Mode 7 outside inference. |
+| **Wave 15:** Super Signal Voice | A separate stock diagnostic plays two orders of shared speech units while a portrait follows the SPC700. Free-text pronunciation and audio during live inference remain open. Starts from [`signal_voice`](https://github.com/pueo-labs/Tokens4NES/tree/main/examples/signal_voice). Pushes: SPC700 sampled speech in place of 2A03 formant synthesis. |
+| **Wave 16:** Custom-model utility (foundry) | Issue #39 has a corpus preparer, scalar and 64-channel gain fits, matched fact-choice training and native replay. Both supervised trials lost a development fact pair. A full student trainer and blind comparison remain open. Starts from [`Tokens4NES` #2](https://github.com/pueo-labs/Tokens4NES/issues/2). Pushes: no hardware. |
+| **Waves 17 to 20:** independent emulator suite, 65816 performance, evals, KV-prefix cache, constrained agent | Snes9x and Mesen-S run in CI. Stock caches and tool choices have controller replays. The native auditor, broader evals and agent studio remain open. Starts from [`docs/harness-and-evals.md`](https://github.com/pueo-labs/Tokens4NES/blob/main/docs/harness-and-evals.md). Pushes: 128 KiB WRAM, which makes KV-prefix caching more useful. |
+| **Waves 21 to 25:** hardened runtime, power-loss-safe save, full-game emulator suite, preflight, playtest and speedrun, game-maker skill, remaining Super games | The maker scaffolds and verifies a complete Notice Board route. Cape Orion, the stage, Picture Letters and The Ferry Chest have battery recovery replays. The remaining games and route comparisons are open. Starts from the same waves in [`Tokens4NES`](https://github.com/pueo-labs/Tokens4NES/blob/main/ROADMAP.md). Pushes: 32 KiB battery SRAM, DMA, SPC700, Mode 7 where a game uses it. |
+| SA-1 track | Optional and separately labeled. Starts from the stock 5A22 kernel (no Tokens4NES coprocessor counterpart exists). Pushes: SA-1's 10.74 MHz 65C816 and 40-bit multiply-sum. Estimate 0.33 to 0.65 s/token on the SA-1's own cycles, with neither overhead. S-CPU ROM fetches on that board use the documented SlowROM budget (D5, issue #36). Needs the owner's decision. |
 | PAL timing | Independent compatibility work with separate receipts, not inferred from NTSC. |
 | **Wave 26: second bug hunt** | After the cartridge list builds. Replay every planted failure, add a regression for each new defect, and do not weaken a check to get green. |
 | **Wave 27: second security review** | Re-read the CLI, the CI workflow, and the ROM for the gate in "How a wave lands". Fix causes. No new crate without a stated need. |
@@ -231,7 +231,7 @@ These mirror `ricohlm`'s later waves. Each follows its listed software and kit p
 
 ## The parity ladder
 
-The float reference (`FloatTransformer`) and integer reference (`IntTransformer`) are implemented in Rust under `tools/5a22lm-cli/`, the same as `ricohlm`'s `ref_model.rs`. `FloatTransformer` matches llama2.c `run.c` on `stories260K.bin` + `tok512.bin`; `IntTransformer` implements [docs/math.md](docs/math.md) bit for bit. Neither is linked into any ROM.
+The float reference (`FloatTransformer`) and integer reference (`IntTransformer`) are implemented in Rust under `tools/tokens4snes-cli/`, the same as `Tokens4NES`'s `ref_model.rs`. `FloatTransformer` matches llama2.c `run.c` on `stories260K.bin` + `tok512.bin`; `IntTransformer` implements [docs/math.md](docs/math.md) bit for bit. Neither is linked into any ROM.
 
 1. **T0 kernel parity:** each 65816 kernel (PPU-multiplier matvec, RMSNorm, softmax, SiLU, RoPE, argmax, sampler, CRC-16, tokenizer) matches `IntTransformer` bit for bit on randomized and edge-case vectors (all-127, all-minus-127, zeros, single nonzero).
 2. **T1 layer parity:** per-layer activations of the built `.sfc` ROMs, dumped from the emulator harness, match `IntTransformer` bit for bit.
@@ -240,7 +240,7 @@ The float reference (`FloatTransformer`) and integer reference (`IntTransformer`
 
 **No speed number without its parity status next to it.** **No real-hardware claim without a real-hardware run.**
 
-**CI.** Because this repository is public, GitHub Actions CI runs on GitHub-hosted runners (`ubuntu-latest`) with no self-hosted runners, building pinned cc65 V2.19 from source or cache and never needing Nintendo ROMs or commercial firmware. The workflow is `.github/workflows/ci.yml`. It runs the Rust tests, clippy, and `5a22lm-cli all`. There is no `cancel-in-progress`.
+**CI.** Because this repository is public, GitHub Actions CI runs on GitHub-hosted runners (`ubuntu-latest`) with no self-hosted runners, building pinned cc65 V2.19 from source or cache and never needing Nintendo ROMs or commercial firmware. The workflow is `.github/workflows/ci.yml`. It runs the Rust tests, clippy, and `tokens4snes-cli all`. There is no `cancel-in-progress`.
 
 ## New creative tracks
 

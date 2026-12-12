@@ -2,14 +2,14 @@
 
 Run these commands from the repository root. The host requires Rust and the
 project's ca65 and ld65. The executable is under the CLI crate's target
-directory. The [lineage verification guide](https://github.com/pueo-labs/ricohlm/blob/main/docs/verification.md)
+directory. The [lineage verification guide](https://github.com/pueo-labs/Tokens4NES/blob/main/docs/verification.md)
 is the starting point for the parity tiers.
 
 ```sh
-cargo test --manifest-path tools/5a22lm-cli/Cargo.toml
-cargo clippy --manifest-path tools/5a22lm-cli/Cargo.toml --all-targets -- -D warnings
-cargo build --release --manifest-path tools/5a22lm-cli/Cargo.toml
-cli=tools/5a22lm-cli/target/release/5a22lm-cli
+cargo test --manifest-path tools/tokens4snes-cli/Cargo.toml
+cargo clippy --manifest-path tools/tokens4snes-cli/Cargo.toml --all-targets -- -D warnings
+cargo build --release --manifest-path tools/tokens4snes-cli/Cargo.toml
+cli=tools/tokens4snes-cli/target/release/tokens4snes-cli
 "$cli" all
 "$cli" rom-check build/blank.sfc
 ```
@@ -74,7 +74,7 @@ The reset preflight walks at most 96 bytes of the linked reset routine. To count
 The workflow builds the libretro core from [Snes9x 1.63](https://github.com/snes9xgit/snes9x/releases/tag/1.63), commit `921f9f7b83660eb44ad263022a57a4a029057c37`. This is a host test tool. To repeat with the core built by `make -C libretro` in that checkout, run:
 
 ```sh
-cargo run --release --manifest-path tools/5a22lm-cli/Cargo.toml -- snes9x-check --core /absolute/path/to/snes9x_libretro.so
+cargo run --release --manifest-path tools/tokens4snes-cli/Cargo.toml -- snes9x-check --core /absolute/path/to/snes9x_libretro.so
 ```
 
 The Rust frontend gives each boot an isolated directory and uses the core defaults. On frame eight it checks every active pixel against the six intended glyphs, their shadows and the field. A second valid-checksum ROM swaps the first two glyphs. It must reach the pixel mismatch. These two boots preserve ordinary power-on WRAM. The seven kernel images use explicitly cleared WRAM so the unwritten tail guards have defined values. Receipts include core and ROM SHA-256, frames, WRAM offsets and the exact bytes matched against the Rust runner. This job uses model-free vectors. The packed-model sequence receipts and D14 emulator pair have separate evidence.
@@ -178,7 +178,7 @@ must fail at the fourth position, fifth layer.
 | Cold scene prefix | 3016 | 4825 | 7435 |
 | DMA scene prefix | 592 | 2401 | 5011 |
 
-Mesen-S and Snes9x both observed the accepted request at field 56. Two fields after the caption-length change the verifier checked the actual screen for `LIVE  L` and `LIVE  LOUD N`. The 2,424-field saving applies to both visible milestones. Both routes reproduced all eight IDs, CRC F8AC, all 4,420 active KV bytes and the final 512 logits. The cold ROM SHA-256 was `87c90bcdf2818d1ff681d352f0af2f69c4b35213cab2496d235cf787a33f4a8e` and the shipped DMA ROM was `3ae5cb6865f54b924e583f9f669d81c9f362b75005a0e136994c894ec8bcaaf6`. These are NTSC emulator playback measurements.
+Mesen-S and Snes9x both observed the accepted request at field 56. Two fields after the caption-length change the verifier checked the actual screen for `LIVE  L` and `LIVE  LOUD N`. The 2,424-field saving applies to both visible milestones. Both routes reproduced all eight IDs, CRC F8AC, all 4,420 active KV bytes and the final 512 logits. The cold ROM SHA-256 was `5ab17e9ff8026f105dcaa089b3159c91536c890a646ec359715a474c3f48823b` and the shipped DMA ROM was `99623cdf90ce066556eb2f5feabc00c87472c458ea8884d2c98357cdfe36b375`. These are NTSC emulator playback measurements.
 
 ### Interrupting a live turn
 
@@ -376,7 +376,7 @@ The first README gallery shows frame 48 of each authored route on Mesen-S (core 
 | Curtain call | `7ca1a8465390ba0b0e6104ca265e1a0cf830325cb65f0ecc7be1318878faf70d` |
 
 ```sh
-cli=tools/5a22lm-cli/target/release/5a22lm-cli
+cli=tools/tokens4snes-cli/target/release/tokens4snes-cli
 core=/usr/lib/libretro/mesen-s_libretro.so
 snes9x=/usr/lib/libretro/snes9x_libretro.so
 shots=$(mktemp -d)
@@ -388,9 +388,9 @@ shots=$(mktemp -d)
 for frame in "$shots"/*.png; do cmp "$frame" "docs/screens/${frame##*/}" || exit 1; done
 ```
 
-The four boot and pad diagnostics are generated with `A22LM_SHOT_DIR="$shots" "$cli" emu`. Their checked-in PNGs are compressed differently and match the new captures pixel for pixel. The [terminal inspector](#terminal-cache-inspector) uses the real model and a separate cancel-and-edit replay.
+The four boot and pad diagnostics are generated with `TOKENS4SNES_SHOT_DIR="$shots" "$cli" emu`. Their checked-in PNGs are compressed differently and match the new captures pixel for pixel. The [terminal inspector](#terminal-cache-inspector) uses the real model and a separate cancel-and-edit replay.
 
-The full FastROM two-prompt controller replay (`sequence --live-pad --count 256 --mapping fast`) completed on both cores with one ROM, SHA256 `c21c3824d663c2c34517609f44f912b75b576ba972d829be3b2eeeaa932d9aba`, the same image as playtest-kit image 29. AS encoded as 1,410,447,437 and first displayed “ar” by frame 2070 after Start at 110. QQ encoded as 1,410,473,473 and first displayed “u” by frame 2045 after Start at 80. Both cores matched the full scrolled framebuffer, 253 generated IDs and all 87040 final KV bytes for each prompt. The cancel-and-replace AQ route above has its own cartridge digest.
+The full FastROM two-prompt controller replay (`sequence --live-pad --count 256 --mapping fast`) completed on both cores with one ROM, SHA256 `1aa3e6c400d37aa49413a128be56c081dac6f543ff583e8e7dac535b2fc97155`, the same image as playtest-kit image 29. AS encoded as 1,410,447,437 and first displayed “ar” by frame 2070 after Start at 110. QQ encoded as 1,410,473,473 and first displayed “u” by frame 2045 after Start at 80. Both cores matched the full scrolled framebuffer, 253 generated IDs and all 87040 final KV bytes for each prompt. The cancel-and-replace AQ route above has its own cartridge digest.
 
 ### Station action desk
 
@@ -440,7 +440,7 @@ Build the opt-in two-order cartridge with `build --target action-desk --station-
 
 ![Station Shift offering SEE for the call-sign order with a score of zero](screens/station-shift.png)
 
-Snes9x captured the indexed cartridge at field 2450, after SEE appeared at field 2144 and before the player tried to file it. ROM SHA-256 is `90f687b5f58357cd5821c3074fbad8d51e3929024e196132b71a27ece059dfaf`. The stock Snes9x replay compares this published frame pixel for pixel.
+Snes9x captured the indexed cartridge at field 2450, after SEE appeared at field 2144 and before the player tried to file it. ROM SHA-256 is `79992431794962032a84b4382c2a05f351c1a12842485938bc131ed240e56a71`. The stock Snes9x replay compares this published frame pixel for pixel.
 
 Type **AS** and press Start to answer the call-sign order. Left and Right move through legal actions, A files the selected action, and B returns to the draft or interrupts inference. The first order requires SAY. Filing it awards one point and takes SAY off duty. Type **AQ** for the dial order and file HOLD to finish with two points. The editor names the open order without its action, for example TYPE AS  FOR THE CALL SIGN. The panel shows its initial proposal separately from the player's selection. An incorrect legal choice displays “CHECK THE ORDER” and leaves the ledger alone. A direction pressed with A only moves the cursor. A filing clears the proposal and selection and shows FILED. A draft that is not the open order shows NOT THE OPEN ORDER in their place. After the shift the classifier still answers WAIT, which ends the replay, and the board shows ALL ORDERS FILED and permits no more filings.
 
@@ -562,7 +562,7 @@ Run `sequence --live-pad --count 6 --mapping fast` with the pinned model and bot
 
 ![Terminal cache inspector showing six positions in each of five layers](screens/terminal-inspector.png)
 
-This Mesen-S capture follows cancellation, replacement of AS with AQ, a completed six-position FastROM turn and one Y press. Both Mesen-S and Snes9x matched the integer reference and the returned draft for ROM `68e9a913896efe77eecffd6ca9033f9c1869bf5534540282d5cd3d671600df41`, and both displayed the first piece "u" at field 2208 after Start at 250. To reproduce the image, set `A22LM_SHOT_DIR` to a fresh directory and run `sequence --cancel-pad --count 6 --mapping fast`. The replay saves the native 256 by 224 frame after checking the navigation.
+This Mesen-S capture follows cancellation, replacement of AS with AQ, a completed six-position FastROM turn and one Y press. Both Mesen-S and Snes9x matched the integer reference and the returned draft for ROM `0a9307bc15e6160532ef1d1cb1e9288ae6d6ba6402a197c10754d24299973419`, and both displayed the first piece "u" at field 2208 after Start at 250. To reproduce the image, set `TOKENS4SNES_SHOT_DIR` to a fresh directory and run `sequence --cancel-pad --count 6 --mapping fast`. The replay saves the native 256 by 224 frame after checking the navigation.
 
 ### Terminal starter prompts
 
@@ -570,7 +570,7 @@ The terminal opens with an empty draft and FOG selected. L and R cycle through F
 
 ![Terminal editor with FOG in the draft and OWL selected](screens/terminal-starters.png)
 
-Run `sequence --starter-pad --mapping fast` with the pinned checkpoint. The controller replay submits each seed, checks its token IDs and compares all five layers, the cache, 512 logits, first decoded piece and completed transcript with the host integer reference. Separate frame checks hold each shoulder, wrap in both directions, browse OWL while retaining FOG, and edit KEY to KEQ with B and A. The image shows frame 40 of that browsing script on Mesen-S. To reproduce it, point `A22LM_SHOT_DIR` at a fresh directory before running the command.
+Run `sequence --starter-pad --mapping fast` with the pinned checkpoint. The controller replay submits each seed, checks its token IDs and compares all five layers, the cache, 512 logits, first decoded piece and completed transcript with the host integer reference. Separate frame checks hold each shoulder, wrap in both directions, browse OWL while retaining FOG, and edit KEY to KEQ with B and A. The image shows frame 40 of that browsing script on Mesen-S. To reproduce it, point `TOKENS4SNES_SHOT_DIR` at a fresh directory before running the command.
 
 On the six-position stock FastROM, Start was supplied on zero-based input frame 65. Both emulator lineages matched T1/T2. FOG first showed "l" on field 2547, OWL showed "ily" on field 2020 and KEY showed "e" on field 2546. The same replay with `--mapping slow` matched T1/T2 on both cores and showed the first pieces on fields 3039, 2405 and 3038, respectively. These fields include one progress mark per prompt position. Both mappings completed the short continuations "lu", "ily and B" and "ear".
 
@@ -584,7 +584,7 @@ The live editor uses eight glyph bytes at $0440. Submission writes the length at
 
 Run `sequence --phrase-pad --mapping fast` or select `slow`. The controller copies FOG, types a space and WALL, tries an extra space and an extra letter, submits, cancels during prefill, erases and replaces the final L, then resubmits. Mesen-S and Snes9x matched T1/T2 in both mappings. Both read the ten prompt IDs `1 410 453 441 463 410 448 447 438 438` and generated `310 269`, displayed as "ily and". The second Start was supplied on zero-based input frame 492. The first piece "ily" appeared on field 5846 in FastROM and on field 6918 in SlowROM on both cores. These fields include the writing footer's progress marks, which wait for one VBlank at each prompt position. The inspector showed eleven cached positions per layer and the editor reopened with the complete draft. The editor at field 338, after the cancel, shows STOPPED  DRAFT KEPT under the draft. The next edit at field 348 removes the note.
 
-The earlier eleven-position ROMs, before the decoding control, had digests `5340eef686763762f9b9c506a0e60a816023c0b86ed95e007f9792544000a7eb` (FastROM) and `9f39832fb62649c2354d5744629811cea8e08924a2a0ee53d97a5e958ac02e39` (SlowROM). Set `A22LM_SHOT_DIR` to a fresh directory during the FastROM replay to reproduce the Mesen-S field 338 image above.
+The earlier eleven-position ROMs, before the decoding control, had digests `5340eef686763762f9b9c506a0e60a816023c0b86ed95e007f9792544000a7eb` (FastROM) and `9f39832fb62649c2354d5744629811cea8e08924a2a0ee53d97a5e958ac02e39` (SlowROM). Set `TOKENS4SNES_SHOT_DIR` to a fresh directory during the FastROM replay to reproduce the Mesen-S field 338 image above.
 
 ### Kit cancellation and prompt banks
 
@@ -628,7 +628,7 @@ The most frequent continuations of the two alternative prompts were `DRAWINGS. S
 
 On a later night, press X at the clue selection screen to answer the day watch. Which call arrives depends on the clue and ending of the newest valid filing. A corrected voice stamp moves the date on the chart. Keeping the same voice raw gives Mira a chance to identify the watchkeeper. The pulse endings return different reports about the cleared channel and the breath on the tape. B leaves the call, and either investigation remains available.
 
-The English and Japanese Snes9x controller replays filed all four clue and ending combinations, cold-booted the same battery, checked the two rendered lines and backed out. They compared all 32768 battery bytes before and after the call. The standalone tape, the live build and its switchable archive route use the same journal fields as earlier cartridges. A separate replay corrupted the newest slot and got the preceding call, then corrupted both and found no call. Run `midnight-check --model-on --fastrom --core <libretro.so>` or add `--language ja`. English FastROM SHA-256 is `3ae5cb6865f54b924e583f9f669d81c9f362b75005a0e136994c894ec8bcaaf6`. Japanese FastROM is `1b106656cb59315b337650632c9cee354093ab7e9b77f01f22b7eb25fb81f477`. On these images the reply occupies rows 19 and 20 below the relay line on row 17, with blank rows on both sides, and every line ends by safe column 29.
+The English and Japanese Snes9x controller replays filed all four clue and ending combinations, cold-booted the same battery, checked the two rendered lines and backed out. They compared all 32768 battery bytes before and after the call. The standalone tape, the live build and its switchable archive route use the same journal fields as earlier cartridges. A separate replay corrupted the newest slot and got the preceding call, then corrupted both and found no call. Run `midnight-check --model-on --fastrom --core <libretro.so>` or add `--language ja`. English FastROM SHA-256 is `99623cdf90ce066556eb2f5feabc00c87472c458ea8884d2c98357cdfe36b375`. Japanese FastROM is `f07ea52a0d1a7e7ae473726574f4509c990193f7aa067252c89c9a83c10abbdb`. On these images the reply occupies rows 19 and 20 below the relay line on row 17, with blank rows on both sides, and every line ends by safe column 29.
 
 ### Cold continuation from cartridge SRAM
 
@@ -653,7 +653,7 @@ A separate positive control changes a generated history ID and the saved state, 
 | Second boot, Start then replay and continue | 3,216 | 3,216 |
 | Second boot, B then fresh generation | 3,217 | 3,217 |
 
-The controller pulses begin at field 6. These are end-to-end diagnostic fields, including the controller wait. Both cores ran ROM SHA-256 `b088be0c9566e8c1a61e402388e6b33d9bc973c322e960eadfd2ee4651ed6a12`. This fixture covers one fixed prompt and one checkpoint. General terminal saves, replacement of an existing filing with torn-write recovery, and a same-prompt three-way timing comparison including a live WRAM hit remain open.
+The controller pulses begin at field 6. These are end-to-end diagnostic fields, including the controller wait. Both cores ran ROM SHA-256 `1a577aa0c26a7dbbc00be2af1d885257a28e8fb0703ad19a7bdff9879b17f088`. This fixture covers one fixed prompt and one checkpoint. General terminal saves, replacement of an existing filing with torn-write recovery, and a same-prompt three-way timing comparison including a live WRAM hit remain open.
 
 ### Ferry Post
 
@@ -667,7 +667,7 @@ While the model runs at sea, zero to three dots after RECEIVING HARBOR RADIO adv
 
 The Snes9x capture is field 3,275 after power-on. The controller pressed Start at field 12. The four radio pieces, 343, 269, 410 and 447, display as **MY AND A** under RADIO COPY. The dock wraps the copy at word breaks over rows 20, 22, 24 and 26. The last two were generated after restoring sampler state $7138. The game reads its destination from the validated route card. The model supplies the radio text and has no delivery authority.
 
-Run `ferry-check --core <libretro.so>` with the pinned checkpoint and tokenizer. Add `--capture <new.png>` to capture the dock. Both emulators used ROM SHA-256 `e88e134f4e539365deec48e6fe3c75fd74dbe37ccb923254fda75faf6174f210`. The check also reads the sea dots at fields 1,200 and 1,216 of the restored trip and requires one step between them, and reads all five rows of the receipt screen before and after a reset.
+Run `ferry-check --core <libretro.so>` with the pinned checkpoint and tokenizer. Add `--capture <new.png>` to capture the dock. Both emulators used ROM SHA-256 `c88dca35adc7da3248518649ac460ac139c5e7146ea892659fa7fa1bfa616588`. The check also reads the sea dots at fields 1,200 and 1,216 of the restored trip and requires one step between them, and reads all five rows of the receipt screen before and after a reset.
 
 | T1/T2 six-position check | Native result |
 | --- | --- |
@@ -696,7 +696,7 @@ The filing contains processed IDs 1, 410, 447 and 343, pending ID 269 and sample
 
 Both Snes9x and Mesen-S matched the T1/T2 replay. Start is pressed at field 12 of the second boot. The first controllable reply appears at field 2,657. A reaches the dock at field 12,525 and X at 12,543. The uninterrupted A control reaches it at 12,706, including the scripted wait before sailing. Five fields after each restored route docks, the check reads the whole radio copy. A shows MY AND AMY WERE TWINS THEY / LIKED TO PLAY WITH on two rows. X shows MY AND BEN ARE PLAYING IN / THE PARK THEY WANT TO PLAY. Punctuation pieces print as spaces.
 
-The long game has its own replay identity and ROM SHA-256 `8322b185744d88b011c5129fab1240a5efd9612233ece9008ecf64190fa8cf40`. Its battery still occupies 56 bytes on the 2 KiB board. The older six-position diagnostic retains its published hash.
+The long game has its own replay identity and ROM SHA-256 `f65fb3c92c95055e89f30e5fbb3e2cc05926a7fe7a7e3e896ccfdc1526c22b95`. Its battery still occupies 56 bytes on the 2 KiB board. The older six-position diagnostic retains its published hash.
 
 Both Ferry Post images run SEI, CLC, XCE and CLD before restoring bank zero with PHK and PLB, and restate bank zero after the save check, so `rom-check` proves their FastROM enable. The earlier images, `eab01645...` and `42d398c5...`, put PHK and PLB before CLD and failed that preflight. Their token IDs, fields and screenshots were unchanged by the fix on both cores.
 
@@ -712,7 +712,7 @@ Run `context-ring-check --core <libretro.so>` with the pinned stock inputs. The 
 
 The first two replies occupy positions 29 and 74 in the 108-position stream. The four sinks survive. At the end, positions 44 through 107 fill the 64 recent slots. Original positions 4 through 43 have been physically overwritten in each layer. The verifier compares all 108 native decisions, 23,120 resident KV bytes and all 512 final Q9 logits with the Rust W64+4 forward pass. Full attention over the same input IDs differs in all 512 final logits. These checks establish integer parity for the window policy. The test does not score the semantic correctness of the proposed pier.
 
-Snes9x and Mesen-S each completed the three-turn T1/T2 run in 97,406 emulator fields. The cartridge uses ROM SHA-256 `63c7b67e4a4a9f9785c995532419377aab1a45a4086bc91936b39650dee6cc67`. The check starts from normal core power-on WRAM. The source-only `first_overflow_replaces_slot_four_and_preserves_the_sinks` test seeds 68 synthetic positions, executes the first overwriting position on the Rust 65816 core, and compares all retained bytes and final logits. [Ring layout and bounds](math.md#stock-four-sink-attention-ring)
+Snes9x and Mesen-S each completed the three-turn T1/T2 run in 97,406 emulator fields. The cartridge uses ROM SHA-256 `7e829fb3d518adaa98966ab80af97a8f8a9f2597489dad1709d53485aff8945e`. The check starts from normal core power-on WRAM. The source-only `first_overflow_replaces_slot_four_and_preserves_the_sinks` test seeds 68 synthetic positions, executes the first overwriting position on the Rust 65816 core, and compares all retained bytes and final logits. [Ring layout and bounds](math.md#stock-four-sink-attention-ring)
 
 Together, the long Ferry and ring cartridges cover #26's sixteen-token save criterion on stock and the stock half of the three-turn window-overflow criterion. The two-model sweep at windows 64, 112, 144, 206 and 256, with and without sinks, and the larger model's three-turn native overflow remain outside these receipts. The sixteen-draw game and the 108-position study use separate cartridges.
 
@@ -733,7 +733,7 @@ The Snes9x FastROM image is field 59 of the editor replay, after Y copies FOG an
 
 T1/T2 covers all eleven input positions, 3,740 KV bytes across the five layers, all 512 final Q9 logits, the generated IDs, final sampler and rendered transcript. Seven draws leave the LFSR at $ED89. Greedy consumes zero draws. With temperature two selected, B pressed during generation at field 2,574 on FastROM restored the draft and selection at field 2,579. On SlowROM the corresponding fields were 3,066 and 3,071. The restored editor matches the editor before the first submission pixel for pixel except row 4, which reads STOPPED  DRAFT KEPT. Both cores then resubmitted the same FOG draft, reproduced all seven IDs and matched the entire displayed answer.
 
-The default eleven-position ROMs are 524,288 bytes: FastROM `8d07b1a785b0cfa1b09306f4a2d210d633b6b64a2fcf2d40d32cc37ef2ec023a` and SlowROM `21ca6b476479ae3596c2bceb991fce64013a86c882c64cd412b74c0e5fb141e0`. The FastROM build with `--count 256` passes stock preflight at 524,288 bytes, SHA-256 `c21c3824d663c2c34517609f44f912b75b576ba972d829be3b2eeeaa932d9aba`. Its 256-position limit remains a separate run from the eleven-position interactive proof. Arbitrary top-k, an independent player-controlled repetition multiplier, and the 512-position SRAM board remain open.
+The default eleven-position ROMs are 524,288 bytes: FastROM `9e197c92b98fc59133ce26d4a19845263b5f5d8fb971914e59acb0a2c701124c` and SlowROM `130468a31af7d21f0ac98b49a389236d468eba987150daa69c4bc4ccee51007a`. The FastROM build with `--count 256` passes stock preflight at 524,288 bytes, SHA-256 `1aa3e6c400d37aa49413a128be56c081dac6f543ff583e8e7dac535b2fc97155`. Its 256-position limit remains a separate run from the eleven-position interactive proof. Arbitrary top-k, an independent player-controlled repetition multiplier, and the 512-position SRAM board remain open.
 
 ### Terminal and desk legibility
 
@@ -743,4 +743,4 @@ Start replaces the terminal's starter, space and decoding hints with B STOPS AND
 
 The desk editor shows STATION ACTION DESK and ORDER  TWO OR THREE LETTERS. Start on a shorter draft shows ORDER NEEDS TWO LETTERS and stays in the editor. The proposal names its route CLEAR CHOICE for an accepted first token or CLOSE CALL for full phrase scoring. Replies read REPLY  ON. X replaces both hints with SCORING     B  EDIT until the next proposal. The synthetic CI desk checks the title, goal, refusal, labels and the follow-up wait at field 3090. `action-desk-check` checks the labels and the wait 30 fields after each X on the stock model.
 
-On the stock model, `action-desk-check` saw AS offer SEE at field 2066 on both cores and AQ offer HOLD at field 14943 on Snes9x and 14944 on Mesen-S. Both cores matched every desk screen and token score. The ROM was `66d58d2a5e76ca727364ed8b58bd431ef2463db272bb47f8aa3e1a950a97a611`.
+On the stock model, `action-desk-check` saw AS offer SEE at field 2066 on both cores and AQ offer HOLD at field 14943 on Snes9x and 14944 on Mesen-S. Both cores matched every desk screen and token score. The ROM was `5fc45085120cb3bd2c035478b14ff11ef9c583b67e7ed97ff8654cc59bec6048`.

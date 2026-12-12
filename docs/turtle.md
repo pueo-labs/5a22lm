@@ -66,7 +66,7 @@ mode written to BGMODE and the dive flag immediately before the model
 writes its first multiplier operand. Both the underwater and surface
 requests reach that write in Mode 1 with the dive flag clear.
 [Shared-latch rules](optimization.md) |
-[Source artwork and transform checks](../tools/5a22lm-cli/src/turtle_dive.rs)
+[Source artwork and transform checks](../tools/tokens4snes-cli/src/turtle_dive.rs)
 
 ## Cartridge
 
@@ -75,7 +75,7 @@ of the NES sibling. This cartridge has original native-size pond and turtle
 art, two joined shorelines, a scrolling layer of water beneath the reeds
 and lilies, and a two-pitch SPC700 call that falls or rises with the route.
 The 65816 handles the direction pad and the journal. The SPC700 plays
-through the console DSP while walking continues. The default cartridge uses authored observations and callbacks. The optional live cartridge adds a short model reflection on two actual visits. [NES sibling](https://github.com/pueo-labs/ricohlm/tree/main/examples/turtle)
+through the console DSP while walking continues. The default cartridge uses authored observations and callbacks. The optional live cartridge adds a short model reflection on two actual visits. [NES sibling](https://github.com/pueo-labs/Tokens4NES/tree/main/examples/turtle)
 | [Super TURTLE issue](https://github.com/pueo-labs/tokens4snes/issues/12)
 
 ```sh
@@ -94,7 +94,7 @@ invalidates the destination, fills it and writes its commit byte last.
 Opening the journal and booting the cartridge are read-only.
 [Game source](../examples/turtle/turtle.s) |
 [Journal writer and reader](../examples/turtle/journal.inc) |
-[Artwork](../tools/5a22lm-cli/src/turtle_art.rs)
+[Artwork](../tools/tokens4snes-cli/src/turtle_art.rs)
 
 
 ## A thought at the willow
@@ -155,9 +155,9 @@ pixels in a 12,800-byte area at $7E:C800, beyond the model cache.
 The fixture substitutes synthetic model parameters and shorter inputs so
 the same control, math and journal checks can run without a checkpoint.
 The authentic ROM SHA-256 is
-`1ef191aec4f589e5dfa69d1829cdfcae411d1190cdcd64f443d585bab748dd68`.
+`dbd8e90aabe8157a96b8218e38ad2440644d6fc0a89e8bc1d604b9d3b7add25e`.
 [Native thought and site validation](../examples/turtle/thought.inc) |
-[Cartridge and host comparison](../tools/5a22lm-cli/src/turtle_live.rs)
+[Cartridge and host comparison](../tools/tokens4snes-cli/src/turtle_live.rs)
 
 ## Replay evidence
 
@@ -190,4 +190,4 @@ cartridge, then boots the normal cartridge with each intermediate battery
 image. The 39 cut points cover an empty journal, its second slot and
 replacement of an older slot. Separate cases scroll back, discard a note,
 fall back from a corrupted record, and select day zero after day 255.
-[Stereo, framebuffer and journal checks](../tools/5a22lm-cli/src/turtle.rs)
+[Stereo, framebuffer and journal checks](../tools/tokens4snes-cli/src/turtle.rs)

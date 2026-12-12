@@ -42,7 +42,7 @@ pub fn build_blank(
             out.display()
         );
         return Ok(SfcReport {
-            title: "5A22LM".to_string(),
+            title: "TOKENS4SNES".to_string(),
             map_mode: 0x20,
             chipset: 0,
             rom_size_byte: 5,
@@ -82,14 +82,14 @@ pub fn build_blank(
         ],
     )?;
     let mut rom = fs::read(&linked).map_err(|e| format!("read linked ROM: {e}"))?;
-    let marker: &[u8] = b"5A22LM-BLANK";
+    let marker: &[u8] = b"TOKENS4SNES-BLANK";
     if !rom.windows(marker.len()).any(|w| w == marker) {
-        return Err("linked ROM is missing the 5A22LM-BLANK marker".to_string());
+        return Err("linked ROM is missing the TOKENS4SNES-BLANK marker".to_string());
     }
     sfc::fix_lorom_checksum(&mut rom)?;
     let report = sfc::inspect(&rom)?;
     sfc::preflight(&rom)?;
-    if report.title != "5A22LM" || report.fastrom || report.country != 1 {
+    if report.title != "TOKENS4SNES" || report.fastrom || report.country != 1 {
         return Err(format!(
             "blank header drifted: title {} fastrom {} country {}",
             report.title, report.fastrom, report.country
@@ -239,8 +239,8 @@ mod tests {
         assert_eq!(bytes.len(), 32 * 1024);
         assert!(
             bytes
-                .windows(b"5A22LM-BLANK".len())
-                .any(|w| w == b"5A22LM-BLANK")
+                .windows(b"TOKENS4SNES-BLANK".len())
+                .any(|w| w == b"TOKENS4SNES-BLANK")
         );
         assert!(publish_file(&out, b"other", false).is_err());
         assert_eq!(fs::read(&out).unwrap(), bytes);

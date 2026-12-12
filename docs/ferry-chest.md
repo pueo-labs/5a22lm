@@ -19,14 +19,14 @@ Three objects from the same quay are in the museum. One belongs to a ferry shipm
 The default cartridge is a 32 KiB stock LoROM with 2 KiB of battery SRAM. It runs all input, inspection, clue, claim and ending logic in 65816 assembly. The Mode 1 hall and inspection plates use original 4bpp art with a shared tile bank. The curator uses the story kit's begin, step and consume calls with a bounded authored response. Asking the curator is optional.
 
 ```sh
-cli=tools/5a22lm-cli/target/release/5a22lm-cli
+cli=tools/tokens4snes-cli/target/release/tokens4snes-cli
 "$cli" build --target museum --out build/ferry-chest.sfc
 "$cli" museum-check --core "$core" --capture build/ferry-hall.png --turn-capture build/ferry-turntable.png
 ```
 
 ## Case and evidence
 
-The museum follows the three-exhibit inspection and claim structure of the NES Museum of Missing Things. The ferry case, objects, clue plates, comparisons and cartridge code were written for the SNES version. [NES museum source](https://github.com/pueo-labs/ricohlm/blob/main/examples/museum/museum.inc)
+The museum follows the three-exhibit inspection and claim structure of the NES Museum of Missing Things. The ferry case, objects, clue plates, comparisons and cartridge code were written for the SNES version. [NES museum source](https://github.com/pueo-labs/Tokens4NES/blob/main/examples/museum/museum.inc)
 
 <details>
 <summary>Case solution</summary>
@@ -68,7 +68,7 @@ The live turn generates two vocabulary tokens. The five-layer transformer reads 
 | Lantern and key | 1, 298, 425, 306 | 1390 / 3008 | 1057 / 807 | 382, 394 |
 | Bell and key | 1, 280, 323, 419 | 2129 / 5708 | 959 / 425 | 382, 394 |
 
-Mesen-S and Snes9x ran identical live ROM `f36a273e2b27aeb245afd2a1cdcf3f82d9fb0d14a9a6c63e818efac7e905f12d`. Both prompts produced the same two model words, **WE SAW**, with different logits. For each turn the emulator matched the integer reference on the two emitted IDs, four candidate scores, all 512 final logits and all five layers' KV records at every used position. It checked the printed line, cancellation, the missing-pair refusal and the independent solve. `--fixture-model` exercises the same link and replay using deterministic synthetic weights for environments without the checkpoint. `--turn-capture` remains part of the default authored replay.
+Mesen-S and Snes9x ran identical live ROM `2fce1ba91a21279ae288de857eebfe21100e59a79507032ec3b2bc555d5dc6bc`. Both prompts produced the same two model words, **WE SAW**, with different logits. For each turn the emulator matched the integer reference on the two emitted IDs, four candidate scores, all 512 final logits and all five layers' KV records at every used position. It checked the printed line, cancellation, the missing-pair refusal and the independent solve. `--fixture-model` exercises the same link and replay using deterministic synthetic weights for environments without the checkpoint. `--turn-capture` remains part of the default authored replay.
 
 The Snes9x capture of the first live comparison has PNG SHA256 `c7dce42e073a1b4cbe6eddace7ef823815d09be9b499fc57a5eff8bf4d7ba9f4`.
 

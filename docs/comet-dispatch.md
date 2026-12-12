@@ -30,7 +30,7 @@ objects or sprite slivers. The 65816 sends gate and redirect events to the
 SPC700, which plays a low or high cue. Each tone lasts six game frames
 unless the next cue replaces it sooner.
 [Cartridge source](../examples/comet_dispatch/dispatch.s) |
-[Chart art and controller replay](../tools/5a22lm-cli/src/comet.rs) |
+[Chart art and controller replay](../tools/tokens4snes-cli/src/comet.rs) |
 [NES routing reference](https://github.com/pueo-labs/Tokens4NES/blob/117d738/examples/comet_dispatch/comet_dispatch.inc) |
 [Mode 7 tilemap layout](https://snes.nesdev.org/wiki/Tilemaps)
 
@@ -69,7 +69,7 @@ the receiver. The Mode 7 orbital chart gives way to a Mode 1 listening card
 so the signed inference kernel can use the same PPU registers. The card
 keeps the title, the number of comets saved and the listening status on
 screen until the reply arrives. B stops it
-and restores the chart and full flight log. [Sign-off assembly](../examples/comet_dispatch/signoff.inc) | [Native model replay](../tools/5a22lm-cli/src/comet_live.rs)
+and restores the chart and full flight log. [Sign-off assembly](../examples/comet_dispatch/signoff.inc) | [Native model replay](../tools/tokens4snes-cli/src/comet_live.rs)
 
 ```sh
 "$CLI" build --target comet-dispatch --model-on --out build/comet-dispatch-live.sfc
@@ -96,7 +96,7 @@ Both cores received X at frame 231. Both completed at the frames shown with
 T1/T2 parity against the integer reference for both IDs, four candidate
 scores, all 512 final logits and each live five-layer KV record. The pinned
 512 KiB cartridge SHA-256 is
-`f1bad2e8c4f5ec3f9752b25636b3f1060530d736ac67e654daafff6774862a2a`.
+`b802e0331cc4611021fd6cd56e09ced21c5a513f3774469a298f4c3b297b1cc4`.
 The suite also presses X during the 180-frame alternating-steering test, checks
 that the model cartridge takes every edge, and compares its score with the
 32 KiB game. Separate replays cancel the listening card before a word and

@@ -22,7 +22,7 @@ impl Scratch {
         loop {
             let seq = NEXT.fetch_add(1, Ordering::Relaxed);
             let path =
-                parent.join(format!("a22lm-{label}-{}-{seq}", std::process::id()));
+                parent.join(format!("tokens4snes-{label}-{}-{seq}", std::process::id()));
             match builder.create(&path) {
                 Ok(()) => return Ok(Self(path)),
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,

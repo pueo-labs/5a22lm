@@ -1,4 +1,4 @@
-; 5a22lm language-rule auditor (65816).
+; Tokens4SNES language-rule auditor (65816).
 ;
 ; The rules enforced on this tree:
 ;   R1  CPU source ends in .s or .inc. Rust separately checks src/audio/*.spcasm.

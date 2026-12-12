@@ -48,7 +48,7 @@ pub(super) fn preview(core: &Path, rom: &[u8], capture: bool) -> Result<(), Stri
         if capture
             && frame == 40
             && core.file_name() == Some(std::ffi::OsStr::new("mesen-s_libretro.so"))
-            && let Some(dir) = std::env::var_os("A22LM_SHOT_DIR")
+            && let Some(dir) = std::env::var_os("TOKENS4SNES_SHOT_DIR")
         {
             let hash = crate::sfc::sha256_hex(rom);
             let path = Path::new(&dir).join(format!("terminal-starters-{}.png", &hash[..12]));
@@ -194,7 +194,7 @@ pub(super) fn check_phrase(
             }
             if frame == 338
                 && core.file_name() == Some(std::ffi::OsStr::new("mesen-s_libretro.so"))
-                && let Some(dir) = std::env::var_os("A22LM_SHOT_DIR")
+                && let Some(dir) = std::env::var_os("TOKENS4SNES_SHOT_DIR")
             {
                 let digest = crate::sfc::sha256_hex(rom);
                 let path = Path::new(&dir).join(format!("terminal-phrase-{}.png", &digest[..12]));

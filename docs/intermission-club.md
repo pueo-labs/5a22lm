@@ -28,7 +28,7 @@ reaction when the callback lands. [Listen to the matinee set](audio/intermission
 
 ## Cartridge
 
-The [NES Intermission Club](https://github.com/pueo-labs/ricohlm/tree/main/examples/intermission_club)
+The [NES Intermission Club](https://github.com/pueo-labs/Tokens4NES/tree/main/examples/intermission_club)
 supplies the three-press performance, separate all-ages and late rooms,
 and immediate cancellation. This 32 KiB LoROM has original sets, two Mode 1
 background layers, a 16 by 16 emcee, ten audience sprites with two costume
@@ -107,7 +107,7 @@ passes on words for the same set.
 
 The pinned
 two-piece cartridge SHA-256 is
-`3b52d6a75974434a224fe76a359f800bafd87815d4874e02709ed3e6f542f853`.
+`088abc0766dd88df154829fca74bfde50edd934e45fac4b5da752b2235224593`.
 
 The benchmark changes only the last selection for each timing comparison.
 For the same premise, the generated tag, a strong authored tag naming the
@@ -186,7 +186,7 @@ during the forced-blank room transition. The 38,912 independently composed
 stage pixels still match the source art.
 
 Pinned long-cartridge SHA-256
-`e937fb8043dcab81444b8bf9d351cf9a431ad36d40afcd4a5e81908ae312c165`.
+`dfe9c6a1cd213a3764bfe5bf82f9d78045506b333f8c6b15b5e4edfd188b4288`.
 
 The live NMI handler falls through to its return and omits the generic B path, which the club handler never reaches. The whole handler now fits the 256-byte window that `rom-check` reads for multiplier-latch writes. The earlier long image, `edde6c48...`, failed that preflight. Both live editions matched their previous replays and published Snes9x captures after the change.
 
@@ -232,6 +232,6 @@ unmeasured.
 
 [Native performance](../examples/intermission_club/club.s) |
 [Set list format](../examples/intermission_club/club_list.inc) |
-[Two-core replay](../tools/5a22lm-cli/src/club.rs) |
-[Live controls and comparisons](../tools/5a22lm-cli/src/club_live.rs) |
+[Two-core replay](../tools/tokens4snes-cli/src/club.rs) |
+[Live controls and comparisons](../tools/tokens4snes-cli/src/club_live.rs) |
 [Game issue](https://github.com/pueo-labs/tokens4snes/issues/9)

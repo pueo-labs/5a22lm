@@ -191,7 +191,7 @@ visible:
     bra @done
 .endproc
 rti_stub: rti
-.byte "5A22LM-MAC-NMI",0
+.byte "TOKENS4SNES-MAC-NMI",0
 .segment "HEADER"
 .byte "MATRIX VBLANK PROBE  "
 .byte $20,0,5,0,1,0,0

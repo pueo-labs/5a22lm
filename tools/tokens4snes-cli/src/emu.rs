@@ -474,7 +474,7 @@ pub(crate) fn inspected_turn(
     terminal_text_row(frame, 3, draft)?;
     // B after a finished turn is not an interruption.
     terminal_text_row(frame, 4, "")?;
-    if let Some(dir) = std::env::var_os("A22LM_SHOT_DIR")
+    if let Some(dir) = std::env::var_os("TOKENS4SNES_SHOT_DIR")
         && core.file_name() == Some(std::ffi::OsStr::new("mesen-s_libretro.so"))
     {
         let digest = crate::sfc::sha256_hex(rom);
@@ -1000,7 +1000,8 @@ fn cross_kernels(
     Ok(lines)
 }
 
-/// Check the six title glyphs at tile (13, 13), including the one-row shadow.
+/// Check the eleven title glyphs on tile row 13, starting at pixel 84 after
+/// the 4-pixel BG1 scroll, including the one-row shadow.
 fn exact_title(frame: &EmuFrame) -> Result<(), String> {
     picture_title(frame)?;
     let active = crop_black(frame);
@@ -1010,17 +1011,20 @@ fn exact_title(frame: &EmuFrame) -> Result<(), String> {
             active.width, active.height
         ));
     }
-    const FIVE: [u8; 8] = [0x7e, 0x40, 0x40, 0x7c, 0x02, 0x02, 0x7c, 0];
-    const A: [u8; 8] = [0x38, 0x44, 0x44, 0x7c, 0x44, 0x44, 0x44, 0];
-    const TWO: [u8; 8] = [0x7c, 0x04, 0x04, 0x7c, 0x40, 0x40, 0x7c, 0];
-    const L: [u8; 8] = [0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x7c, 0];
-    const M: [u8; 8] = [0x42, 0x66, 0x5a, 0x42, 0x42, 0x42, 0x42, 0];
-    let title = [FIVE, A, TWO, TWO, L, M];
+    const T: [u8; 8] = [0x7c, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0];
+    const O: [u8; 8] = [0x38, 0x44, 0x44, 0x44, 0x44, 0x44, 0x38, 0];
+    const K: [u8; 8] = [0x44, 0x48, 0x50, 0x60, 0x50, 0x48, 0x44, 0];
+    const E: [u8; 8] = [0x7c, 0x40, 0x40, 0x78, 0x40, 0x40, 0x7c, 0];
+    const N: [u8; 8] = [0x44, 0x64, 0x54, 0x4c, 0x44, 0x44, 0x44, 0];
+    const S: [u8; 8] = [0x3c, 0x40, 0x40, 0x38, 0x04, 0x04, 0x78, 0];
+    const FOUR: [u8; 8] = [0x44, 0x44, 0x44, 0x7c, 0x04, 0x04, 0x04, 0];
+    let title = [T, O, K, E, N, S, FOUR, S, N, E, S];
+    const LEFT: usize = 84;
     for (i, &px) in active.rgb.iter().enumerate() {
         let (x, y) = (i % 256, i / 256);
-        let matches = if (104..152).contains(&x) && (104..112).contains(&y) {
-            let glyph = title[(x - 104) / 8];
-            let mask = 0x80 >> (x % 8);
+        let matches = if (LEFT..LEFT + 8 * title.len()).contains(&x) && (104..112).contains(&y) {
+            let glyph = title[(x - LEFT) / 8];
+            let mask = 0x80 >> ((x - LEFT) % 8);
             let row = y - 104;
             if glyph[row] & mask != 0 {
                 is_cream(px)
@@ -1055,14 +1059,14 @@ fn platform_check(repo: &Path, snapshot: &CoreSnapshot, name: &'static str) -> R
     };
     cold(&rom)?;
     // Swap two title glyphs without changing the histogram or the reset path.
-    let marker = b"5A22LM-BLANK";
+    let marker = b"TOKENS4SNES-BLANK";
     let at = rom
         .windows(marker.len())
         .position(|w| w == marker)
         .ok_or("missing title marker")?;
     let mut wrong = rom.clone();
-    let start = at.checked_sub(6).ok_or("missing title directory")?;
-    if wrong[start..at] != [1, 2, 3, 3, 4, 5] {
+    let start = at.checked_sub(11).ok_or("missing title directory")?;
+    if wrong[start..at] != [1, 2, 3, 4, 5, 6, 7, 6, 5, 4, 6] {
         return Err("unexpected title directory".into());
     }
     wrong.swap(start, start + 1);
@@ -1075,7 +1079,7 @@ fn platform_check(repo: &Path, snapshot: &CoreSnapshot, name: &'static str) -> R
     let clear = name == "snes9x";
     let ram = if clear { "host-cleared WRAM" } else { "mesen-s_ramstate=All 0s" };
     let mut lines = vec![format!(
-        "{name} core {}, cold boot, ordinary WRAM, frame 8, title 5A22LM matched. ROM {}, swapped title {} rejected. Kernel cases use {ram}.",
+        "{name} core {}, cold boot, ordinary WRAM, frame 8, title TOKENS4SNES matched. ROM {}, swapped title {} rejected. Kernel cases use {ram}.",
         snapshot.sha256,
         crate::sfc::sha256_hex(&rom),
         crate::sfc::sha256_hex(&wrong)
@@ -1085,7 +1089,7 @@ fn platform_check(repo: &Path, snapshot: &CoreSnapshot, name: &'static str) -> R
         &[(name, core.to_str().ok_or("invalid core path")?)],
         1,
     )?);
-    let planted = |flag| rombuild::diagnostic(repo, "bench_t0.s", &[flag], b"5A22LM-T0KERNEL\0");
+    let planted = |flag| rombuild::diagnostic(repo, "bench_t0.s", &[flag], b"TOKENS4SNES-T0KERNEL\0");
     let wrong_crc = planted("T0_WRONG_CRC")?;
     let corrupt = run_core(core, &wrong_crc, 0x10, 1, 8, clear)?;
     match crate::t0::prove(&wrong_crc, &corrupt.wram) {
@@ -1646,7 +1650,7 @@ pub fn check(repo: &Path) -> Result<String, String> {
         ("the outer pair", &outers),
     ]);
     let mut shots = String::new();
-    if let Ok(dir) = std::env::var("A22LM_SHOT_DIR") {
+    if let Ok(dir) = std::env::var("TOKENS4SNES_SHOT_DIR") {
         let blank_frame = blank_mesen.ok_or("mesen-s drew no blank frame")?;
         let pad_frame = pad_mesen.ok_or("mesen-s drew no pad frame")?;
         write_readme_shots(Path::new(&dir), &blank_frame, &pad_frame)?;

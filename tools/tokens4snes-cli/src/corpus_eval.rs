@@ -4,7 +4,7 @@ use std::{fmt::Write, path::Path};
 
 pub(crate) const SOURCE: &str = "94e431816c4cce81ff71e4408ff8d3bda9a42e8d2663986697c3954288cb38b4";
 const FIXTURE: &str = "8be04e94de0435810c751e86ab8fe9e1566144da600446a3383316bfb57796ab";
-const RICOHLM_EVAL1: &str = "9153df6219061d114ed7be2c5263ede76b63465a58bfac44897de7993054db68";
+const TOKENS4NES_EVAL1: &str = "9153df6219061d114ed7be2c5263ede76b63465a58bfac44897de7993054db68";
 
 pub(crate) fn stories(bytes: &[u8]) -> Result<Vec<&str>, String> {
     let digest = crate::sfc::sha256_hex(bytes);
@@ -218,7 +218,7 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     };
     let bytes = crate::sfc::read_capped(&corpus, 20_000_000)?;
     let source_hash = crate::sfc::sha256_hex(&bytes);
-    let lineage = source_hash == RICOHLM_EVAL1;
+    let lineage = source_hash == TOKENS4NES_EVAL1;
     let records = if lineage {
         std::str::from_utf8(&bytes)
             .map_err(|e| e.to_string())?
@@ -289,7 +289,7 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     } else {
         "stock-fit candidate"
     };
-    let fixture = if lineage { RICOHLM_EVAL1 } else { FIXTURE };
+    let fixture = if lineage { TOKENS4NES_EVAL1 } else { FIXTURE };
     let identity = format!(
         "{label} model {} tokenizer {} fixture {fixture}",
         meta.model_sha256, meta.tok_sha256
@@ -393,9 +393,9 @@ mod tests {
     #[test]
     fn lineage_eval_matches_the_eight_passage_receipt() {
         let repo = crate::rombuild::repo_root_from_manifest();
-        let corpus = repo.join("test/corpus/ricohlm-eval1.txt");
+        let corpus = repo.join("test/corpus/tokens4nes-eval1.txt");
         let fixture = std::fs::read(&corpus).unwrap();
-        assert_eq!(crate::sfc::sha256_hex(&fixture), RICOHLM_EVAL1);
+        assert_eq!(crate::sfc::sha256_hex(&fixture), TOKENS4NES_EVAL1);
         if !repo.join("models/stories260K.bin").is_file()
             || !repo.join("models/tok512.bin").is_file()
         {
@@ -406,7 +406,7 @@ mod tests {
             report.contains("8/8 stories, 814 bytes, 394 positions"),
             "{report}"
         );
-        // ricohlm's recorded float and integer perplexities, to four decimals.
+        // Tokens4NES's recorded float and integer perplexities, to four decimals.
         let pair = report
             .split_once("token PPL ")
             .unwrap()

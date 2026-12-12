@@ -6,7 +6,7 @@ use std::path::Path;
 
 use crate::cpu::{Cpu, RunOptions};
 
-const MARKER: &[u8] = b"5A22LM-PADSCREEN\0";
+const MARKER: &[u8] = b"TOKENS4SNES-PADSCREEN\0";
 const GLYPHS: usize = 28;
 /// Tile 27 is the gold mark drawn in the cell left of the selected key.
 const KEY_MARK: u8 = 27;
@@ -437,7 +437,7 @@ pub(crate) fn display_glyph(c: char) -> [u8; 8] {
 }
 
 pub(crate) fn install_piece_tiles(rom: &mut [u8], tok: &crate::ref_model::Tokenizer, punctuation: fn(char) -> u8) -> Result<(), String> {
-    let marker = b"5A22LM-DISPLAY\0";
+    let marker = b"TOKENS4SNES-DISPLAY\0";
     let start = rom
         .windows(marker.len())
         .position(|b| b == marker)

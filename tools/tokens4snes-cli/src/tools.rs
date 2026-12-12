@@ -4,7 +4,7 @@
 //! one leading space, so the dispatch token is the next id. The chooser reads
 //! that token's classifier logit. A gap of at least half a nat, 256 at Q6.9,
 //! keeps the higher token. A smaller gap scores the whole phrase under Q6.9
-//! log-likelihood, which is what ricohlm does for every phrase. The tuner
+//! log-likelihood, which is what Tokens4NES does for every phrase. The tuner
 //! raises the gap only until 95 percent of the scripted points agree.
 //! Observations are fixed strings from the tool table, not from the model.
 //! The encoder's leading space belongs to the whole step. The observation is

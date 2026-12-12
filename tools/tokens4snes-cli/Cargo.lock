@@ -3,13 +3,6 @@
 version = 4
 
 [[package]]
-name = "a22lm-cli"
-version = "0.1.0"
-dependencies = [
- "sha2",
-]
-
-[[package]]
 name = "block-buffer"
 version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -83,6 +76,13 @@ dependencies = [
  "cfg-if",
  "cpufeatures",
  "digest",
+]
+
+[[package]]
+name = "tokens4snes-cli"
+version = "0.1.0"
+dependencies = [
+ "sha2",
 ]
 
 [[package]]

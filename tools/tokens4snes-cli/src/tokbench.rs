@@ -13,7 +13,7 @@ use crate::cpu::{Cpu, RunOptions};
 use crate::ref_model::bpe_encode;
 use crate::sfc;
 
-const MARKER: &[u8] = b"5A22LM-TOKBENCH\0";
+const MARKER: &[u8] = b"TOKENS4SNES-TOKBENCH\0";
 
 /// Hand-traced ids for the directory in `src/bench_tok.s`.
 const EXPECTED: [&[usize]; 8] = [
@@ -75,7 +75,7 @@ fn link_bench(repo: &Path) -> Result<Vec<u8>, String> {
     run_tool(&ld65, &["-C", &cfg_s, "-o", link_s, obj_s])?;
     let mut rom = fs::read(&linked).map_err(|e| format!("read linked bench: {e}"))?;
     if !rom.windows(MARKER.len()).any(|w| w == MARKER) {
-        return Err("linked bench ROM is missing the 5A22LM-TOKBENCH marker".to_string());
+        return Err("linked bench ROM is missing the TOKENS4SNES-TOKBENCH marker".to_string());
     }
     sfc::fix_lorom_checksum(&mut rom)?;
     Ok(rom)

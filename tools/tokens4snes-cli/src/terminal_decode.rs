@@ -193,7 +193,7 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
     )?;
     sfc::preflight(&rom)?;
     controls(&core, &rom, flag_path(args, "--capture").as_deref())?;
-    if std::env::var_os("A22LM_SHOT_DIR").is_some() {
+    if std::env::var_os("TOKENS4SNES_SHOT_DIR").is_some() {
         terminal_starters::preview(&core, &rom, true)?;
         terminal_starters::check_phrase(&core, &rom, None)?;
     }

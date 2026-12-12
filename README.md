@@ -51,8 +51,8 @@ The [speaking portrait research](docs/voice-and-portrait.md) measures recorded s
 From the repository root, use stable Rust with Cargo and the cc65 V2.19 assemblers `ca65` and `ld65` on your path. The authored night watch builds offline once the toolchain and Rust crate sources are available.
 
 ```sh
-cargo build --release --manifest-path tools/5a22lm-cli/Cargo.toml
-cli=tools/5a22lm-cli/target/release/5a22lm-cli
+cargo build --release --manifest-path tools/tokens4snes-cli/Cargo.toml
+cli=tools/tokens4snes-cli/target/release/tokens4snes-cli
 "$cli" build --target midnight
 "$cli" rom-check build/midnight.sfc --midnight-tape
 ```
@@ -106,7 +106,7 @@ For a different transmission, choose **Count the service pulses**, then press **
 ## Verify or contribute
 
 ```sh
-cargo test --manifest-path tools/5a22lm-cli/Cargo.toml
+cargo test --manifest-path tools/tokens4snes-cli/Cargo.toml
 "$cli" all
 ```
 
@@ -118,9 +118,9 @@ Public CI checks the cold title, seven model-free kernel cartridges and controll
 | Design a game around an on-console model or a bounded agent | [Game design field guide](docs/model-game-design.md) · [Native agent research](docs/native-agent-research.md) · [65816 kit guide and live radio example](docs/kit-guide.md) · [Offline maker](docs/game-maker.md) |
 | Train and compare stock-fit models on game tasks | [Model lab and held-out results](docs/model-lab.md) · [Station action evaluation](docs/verification.md#held-out-station-orders-on-the-host) |
 | Understand the cartridge layout, integer arithmetic and timing | [Architecture](docs/architecture.md) · [Math and bounds](docs/math.md) · [Optimization rules](docs/optimization.md) · [Measured kernels](docs/65816-optimization.md) |
-| Trace a design choice or compare related work | [Decisions](docs/decisions.md) · [Principles](PRINCIPLES.md) · [Hardware research](docs/research.md) · [Prior art](docs/prior-art.md) · [NES lineage review](docs/ricohlm-review.md) |
+| Trace a design choice or compare related work | [Decisions](docs/decisions.md) · [Principles](PRINCIPLES.md) · [Hardware research](docs/research.md) · [Prior art](docs/prior-art.md) · [NES lineage review](docs/tokens4nes-review.md) |
 
-Tokens4SNES (formerly `5a22lm`) shares the checkpoint, quantization rule and verification ladder of its NES sibling. The SNES runtime uses its own PPU multiplier kernels, WRAM layout, DMA display updates and native audio. The game code owns clues, controller decisions and saves. [NES sibling](https://github.com/pueo-labs/ricohlm) · [Comparison with other SNES model projects](docs/prior-art.md)
+Tokens4SNES shares the checkpoint, quantization rule and verification ladder of its NES sibling. The SNES runtime uses its own PPU multiplier kernels, WRAM layout, DMA display updates and native audio. The game code owns clues, controller decisions and saves. [NES sibling](https://github.com/pueo-labs/Tokens4NES) · [Comparison with other SNES model projects](docs/prior-art.md)
 
 ## License and independent homebrew
 

@@ -13,18 +13,18 @@ We found no SNES handwritten-digit or other image-classification network on a 65
 
 ## Neighbours
 
-`ricohlm`'s own [prior-art table](https://github.com/pueo-labs/ricohlm/blob/main/docs/prior-art.md) covers the NES, Game Boy Color, Commodore 64 and Apple II (elya-nes, Seance, bigram-nes, llama2.c64, BitNet6502 and others). This repo does not repeat it. NES neural-net demos that run an MNIST-style classifier on a 6502 are [ErikPelli/nes-ai](https://github.com/ErikPelli/nes-ai) and [sadovsky/mNESt](https://github.com/sadovsky/mNESt) (the latter reports 98.62% on the MNIST test set, in emulation).
+`Tokens4NES`'s own [prior-art table](https://github.com/pueo-labs/Tokens4NES/blob/main/docs/prior-art.md) covers the NES, Game Boy Color, Commodore 64 and Apple II (elya-nes, Seance, bigram-nes, llama2.c64, BitNet6502 and others). This repo does not repeat it. NES neural-net demos that run an MNIST-style classifier on a 6502 are [ErikPelli/nes-ai](https://github.com/ErikPelli/nes-ai) and [sadovsky/mNESt](https://github.com/sadovsky/mNESt) (the latter reports 98.62% on the MNIST test set, in emulation).
 
 ## What is new here
 
-1. **The same unmodified checkpoint and rule as the NES version.** elya-snes trains a model for the console. This project asks the opposite question and gets directly comparable numbers with `ricohlm`.
+1. **The same unmodified checkpoint and rule as the NES version.** elya-snes trains a model for the console. This project asks the opposite question and gets directly comparable numbers with `Tokens4NES`.
 2. **Parity first.** A host integer reference with published fidelity gates, then bit-exact tokens, before any speed claim.
 3. **Two emulator lineages and a console-side timer** from the start, and an explicit "not run on hardware" label until it has.
 
 ### Where the agent runner comes from
 
 The direct predecessor is [Tokens4NES](https://github.com/pueo-labs/Tokens4NES).
-Its [Rust runner](https://github.com/pueo-labs/Tokens4NES/blob/main/tools/ricohlm-cli/src/agent.rs)
+Its [Rust runner](https://github.com/pueo-labs/Tokens4NES/blob/main/tools/tokens4nes-cli/src/agent.rs)
 already caches a prefix, scores a bounded set of tool phrases and executes
 deterministic tools under an 84-token budget. Tokens4SNES carries that design
 and the published stories260K checkpoint forward. The SNES host checks a
@@ -51,7 +51,7 @@ effect. [Action Desk controller replay](verification.md#station-action-desk).
 
 ## Experiments for the first packed token
 
-The NES sibling compares layer activations as well as token IDs. For the SNES port, retain the first differing layer, position and element in the receipt. A matching greedy token alone can hide a changed logit. Use the published checkpoint and the local Rust reference for that comparison. [ricohlm verification](https://github.com/pueo-labs/ricohlm)
+The NES sibling compares layer activations as well as token IDs. For the SNES port, retain the first differing layer, position and element in the receipt. A matching greedy token alone can hide a changed logit. Use the published checkpoint and the local Rust reference for that comparison. [Tokens4NES verification](https://github.com/pueo-labs/Tokens4NES)
 
 The elya-snes authors identify operand traffic as a significant cost on their ternary model. Test that hypothesis on our int8 rows by holding the operands, row results and interrupt policy fixed while moving code and data between the slow and fast mappings. Record fetch addresses, useful bytes and complete row time. Our different checkpoint, precision and vocabulary require a separate throughput measurement. [elya-snes experiments](https://github.com/Scottcjn/elya-snes)
 

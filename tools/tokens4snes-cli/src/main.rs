@@ -1,4 +1,4 @@
-//! Offline host CLI for 5a22lm. Verbs: doctor, audit, hygiene, build,
+//! Offline host CLI for Tokens4SNES. Verbs: doctor, audit, hygiene, build,
 //! rom-check, mac-check, layout, tokenize, index-read, attention-replay, sequence, first-token, projection, convert, t3, t0, fixup, prefill, context, tools,
 //! prefix, stress, agent, emu, and all.
 
@@ -560,10 +560,10 @@ fn read_capped(path: &Path, cap: usize) -> Result<Vec<u8>, String> {
 
 fn print_help() -> Result<(), String> {
     output_line(format_args!(
-        "5a22lm-cli 0.1.0 - offline Rust developer CLI for Tokens4SNES
+        "tokens4snes-cli 0.1.0 - offline Rust developer CLI for Tokens4SNES
 
 USAGE:
-  5a22lm-cli <VERB> [OPTIONS]
+  tokens4snes-cli <VERB> [OPTIONS]
 
 VERBS:
   doctor    [--model <path>] [--tokenizer <path>] [--allow-custom-hashes] [--json]

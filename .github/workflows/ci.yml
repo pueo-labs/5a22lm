@@ -37,7 +37,7 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-          key: cargo-sources-v1-${{ runner.os }}-${{ hashFiles('tools/5a22lm-cli/Cargo.lock') }}
+          key: cargo-sources-v1-${{ runner.os }}-${{ hashFiles('tools/tokens4snes-cli/Cargo.lock') }}
 
       - name: Cache pinned cc65 toolchain
         id: cc65-cache
@@ -64,11 +64,11 @@ jobs:
 
       - name: Test, lint, and run the Wave 2 pipeline
         run: |
-          cargo test --locked --manifest-path tools/5a22lm-cli/Cargo.toml
-          cargo clippy --locked --manifest-path tools/5a22lm-cli/Cargo.toml --all-targets -- -D warnings
-          cargo build --release --locked --manifest-path tools/5a22lm-cli/Cargo.toml
-          tools/5a22lm-cli/target/release/5a22lm-cli all
-          tools/5a22lm-cli/target/release/5a22lm-cli rom-check build/blank.sfc
+          cargo test --locked --manifest-path tools/tokens4snes-cli/Cargo.toml
+          cargo clippy --locked --manifest-path tools/tokens4snes-cli/Cargo.toml --all-targets -- -D warnings
+          cargo build --release --locked --manifest-path tools/tokens4snes-cli/Cargo.toml
+          tools/tokens4snes-cli/target/release/tokens4snes-cli all
+          tools/tokens4snes-cli/target/release/tokens4snes-cli rom-check build/blank.sfc
           sha256sum build/blank.sfc
 
       - name: Cache independent Snes9x 1.63 test core
@@ -87,11 +87,11 @@ jobs:
           install -Dm755 "$RUNNER_TEMP/snes9x/libretro/snes9x_libretro.so" "$HOME/.local/libretro/snes9x_libretro.so"
 
       - name: Verify title, kernels and controller-to-text inference in Snes9x
-        run: tools/5a22lm-cli/target/release/5a22lm-cli snes9x-check --core "$HOME/.local/libretro/snes9x_libretro.so"
+        run: tools/tokens4snes-cli/target/release/tokens4snes-cli snes9x-check --core "$HOME/.local/libretro/snes9x_libretro.so"
 
       - name: Replay an edited maker scaffold with an offline fixture model
         run: |
-          cli="$GITHUB_WORKSPACE/tools/5a22lm-cli/target/release/5a22lm-cli"
+          cli="$GITHUB_WORKSPACE/tools/tokens4snes-cli/target/release/tokens4snes-cli"
           cd "$RUNNER_TEMP"
           "$cli" game-maker scaffold --project edited-village --with-pin
           printf 'SPOTTED\nBORROWED\n' > edited-village/test/notice/pin-action.txt
@@ -104,7 +104,7 @@ jobs:
 
       - name: Build and preflight every authored playtest cartridge
         run: |
-          cli=tools/5a22lm-cli/target/release/5a22lm-cli
+          cli=tools/tokens4snes-cli/target/release/tokens4snes-cli
           "$cli" playtest-kit --authored-only --out-dir "$RUNNER_TEMP/playtest"
           test "$(wc -l < "$RUNNER_TEMP/playtest/SHA256SUMS")" -eq 21
           for set in "" --long-set; do
@@ -115,12 +115,12 @@ jobs:
       - name: Compare native picture inference and the displayed pixels with the Rust decoder
         run: |
           for prompt in "a little sailboat" "a bell at dawn" "a bell at dusk"; do
-            tools/5a22lm-cli/target/release/5a22lm-cli console-bench --suite picture --prompt "$prompt" --core "$HOME/.local/libretro/snes9x_libretro.so"
+            tools/tokens4snes-cli/target/release/tokens4snes-cli console-bench --suite picture --prompt "$prompt" --core "$HOME/.local/libretro/snes9x_libretro.so"
           done
 
       - name: Check the published picture and curtain call against native frames
         run: |
-          cli=tools/5a22lm-cli/target/release/5a22lm-cli
+          cli=tools/tokens4snes-cli/target/release/tokens4snes-cli
           core="$HOME/.local/libretro/snes9x_libretro.so"
           "$cli" console-bench --suite picture --prompt "a little sailboat at dusk" --core "$core" --capture "$RUNNER_TEMP/picture-letters.png"
           "$cli" console-bench --suite picture --prompt "a sailboat and a pine tree at dusk" --core "$core" --capture "$RUNNER_TEMP/picture-pair.png"
@@ -185,16 +185,16 @@ jobs:
           for show in "$RUNNER_TEMP"/rehearsal/show-{A,B,C}.sfc; do "$cli" rom-check "$show" --vanishing-act; done
 
       - name: Check native playback of a quantized four-part audio envelope
-        run: tools/5a22lm-cli/target/release/5a22lm-cli console-bench --suite voice --core "$HOME/.local/libretro/snes9x_libretro.so"
+        run: tools/tokens4snes-cli/target/release/tokens4snes-cli console-bench --suite voice --core "$HOME/.local/libretro/snes9x_libretro.so"
 
       - name: Replay controller text entry and native pronunciation
         run: |
-          tools/5a22lm-cli/target/release/5a22lm-cli voice-pronounce --core "$HOME/.local/libretro/snes9x_libretro.so" --screenshot "$RUNNER_TEMP/voice-workshop.png" --auditions "$RUNNER_TEMP/voice-listening"
+          tools/tokens4snes-cli/target/release/tokens4snes-cli voice-pronounce --core "$HOME/.local/libretro/snes9x_libretro.so" --screenshot "$RUNNER_TEMP/voice-workshop.png" --auditions "$RUNNER_TEMP/voice-listening"
           cmp "$RUNNER_TEMP/voice-listening/clip-2.wav" docs/audio/workshop-moo-pap.wav
           cmp "$RUNNER_TEMP/voice-workshop.png" docs/screens/voice-workshop.png
 
       - name: Replay both native syllable orders and interrupt playback
-        run: tools/5a22lm-cli/target/release/5a22lm-cli voice-compose --core "$HOME/.local/libretro/snes9x_libretro.so"
+        run: tools/tokens4snes-cli/target/release/tokens4snes-cli voice-compose --core "$HOME/.local/libretro/snes9x_libretro.so"
 
       - name: Verify the native tile and palette dictionary on an unseen room
-        run: tools/5a22lm-cli/target/release/5a22lm-cli picture-codebook --shape-palettes --core "$HOME/.local/libretro/snes9x_libretro.so"
+        run: tools/tokens4snes-cli/target/release/tokens4snes-cli picture-codebook --shape-palettes --core "$HOME/.local/libretro/snes9x_libretro.so"

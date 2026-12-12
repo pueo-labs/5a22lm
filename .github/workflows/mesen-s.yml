@@ -60,14 +60,14 @@ jobs:
           ld65 --version
           echo "cc65 $CC65_COMMIT, Mesen-S $MESEN_COMMIT"
           sha256sum "$prefix/bin/"{ca65,ld65} "$prefix/mesen-s_libretro.so"
-          cargo run --locked --release --manifest-path tools/5a22lm-cli/Cargo.toml -- mesen-s-check --core "$prefix/mesen-s_libretro.so"
+          cargo run --locked --release --manifest-path tools/tokens4snes-cli/Cargo.toml -- mesen-s-check --core "$prefix/mesen-s_libretro.so"
 
       - name: Replay published Mesen-S screens
         run: |
           prefix="$HOME/.local/tokens4snes-verification"
           export PATH="$prefix/bin:$PATH"
           core="$prefix/mesen-s_libretro.so"
-          cli=tools/5a22lm-cli/target/release/5a22lm-cli
+          cli=tools/tokens4snes-cli/target/release/tokens4snes-cli
           "$cli" lifecycle --core "$core" --capture "$RUNNER_TEMP/fragment-card.png"
           cmp "$RUNNER_TEMP/fragment-card.png" docs/screens/fragment-card.png
           "$cli" museum-check --core "$core"
@@ -110,7 +110,7 @@ jobs:
           prefix="$HOME/.local/tokens4snes-verification"
           export PATH="$prefix/bin:$PATH"
           core="$prefix/mesen-s_libretro.so"
-          cli="$GITHUB_WORKSPACE/tools/5a22lm-cli/target/release/5a22lm-cli"
+          cli="$GITHUB_WORKSPACE/tools/tokens4snes-cli/target/release/tokens4snes-cli"
           "$cli" game-maker self-test --core "$core"
           cd "$RUNNER_TEMP"
           "$cli" game-maker scaffold --project edited-village --with-pin

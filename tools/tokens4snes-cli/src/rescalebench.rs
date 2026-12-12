@@ -12,7 +12,7 @@ use crate::mac;
 use crate::ref_model::rescale_acc;
 use crate::sfc;
 
-const MARKER: &[u8] = b"5A22LM-RESCALE\0";
+const MARKER: &[u8] = b"TOKENS4SNES-RESCALE\0";
 
 pub fn check(repo: &Path) -> Result<String, String> {
     let rom = link_bench(repo)?;
@@ -62,7 +62,7 @@ fn link_bench(repo: &Path) -> Result<Vec<u8>, String> {
     run_tool(&ld65, &["-C", &cfg_s, "-o", link_s, obj_s])?;
     let mut rom = fs::read(&linked).map_err(|e| format!("read linked bench: {e}"))?;
     if !rom.windows(MARKER.len()).any(|w| w == MARKER) {
-        return Err("linked bench ROM is missing the 5A22LM-RESCALE marker".to_string());
+        return Err("linked bench ROM is missing the TOKENS4SNES-RESCALE marker".to_string());
     }
     sfc::fix_lorom_checksum(&mut rom)?;
     Ok(rom)

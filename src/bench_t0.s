@@ -256,7 +256,7 @@ v_all:
     .word 7, 7, 7
 
 marker:
-    .byte "5A22LM-T0KERNEL", 0
+    .byte "TOKENS4SNES-T0KERNEL", 0
     .byte 5
     .word m_empty
     .byte LEN_EMPTY
