@@ -5,7 +5,7 @@
 ; metatiles under edge constraints, places subjects, scatters details and
 ; runs a critic that revises its own work. Every loop stops on a work
 ; count, so both emulator cores reach the same state. The Rust reference
-; in tools/5a22lm-cli/src/composer_ref.rs is the specification.
+; in tools/tokens4snes-cli/src/composer_ref.rs is the specification.
 ;
 ; Mode 1. BG1 near layer and BG2 far layer are 4bpp, BG3 carries text.
 ; VRAM words: BG CHR $0000, BG3 CHR $4000, BG1 map $5000, BG2 map $5400,

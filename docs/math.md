@@ -850,7 +850,7 @@ The [cold continuation diagnostic](verification.md#cold-continuation-from-cartri
 
 ## Scene Composer tables and bounds
 
-The Scene Composer cartridge has no language model. Its ROM tables are written by `tools/5a22lm-cli/src/composer_kit.rs`, and `composer_ref.rs` is the integer reference that the cartridge must match byte for byte.
+The Scene Composer cartridge has no language model. Its ROM tables are written by `tools/tokens4snes-cli/src/composer_kit.rs`, and `composer_ref.rs` is the integer reference that the cartridge must match byte for byte.
 
 - **Random numbers.** A 16-bit xorshift mix, `rnd(seed, a) = mix(seed XOR mix(a))`. The caption seed is `$5A22 + 101 * caption` modulo 2^16. The far and near fills use that seed XOR `$AA` and XOR `$55`.
 - **Metatiles.** Each metatile record is 32 bytes. It holds four BG tile words, four socket bytes, an eight-bit zone mask, flags, a weight byte, eight packed 4-pixel material samples and two offsets into sorted east and south adjacency lists. A cell domain keeps at most 16 candidates. Candidate cost is the count of nonzero nibbles over the eight samples, at most 16 per metatile.
