@@ -7,9 +7,11 @@
 
 use std::fmt::Write as _;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::sfc::{self, BoardProfile, MidnightBoard};
+mod verify;
+pub(crate) use verify::verify;
 
 /// How a cartridge is produced.
 #[derive(Clone, Copy)]
@@ -152,14 +154,20 @@ fn kib(n: usize) -> String {
     if n == 0 { "none".into() } else { format!("{} KiB", n / 1024) }
 }
 
+fn checksums(built: &[Built]) -> String {
+    built.iter().map(|b| format!("{}  {}\n", b.sha256, b.cart.file)).collect()
+}
+
+const GUIDE: &str = include_str!("../../../docs/playtest.md");
+
 fn manifest(built: &[Built], skipped: &[Cart]) -> String {
     let mut m = String::from("# Tokens4SNES playtest kit\n\n");
-    m.push_str("Every image is plain LoROM. A flash cartridge reads the mapping, ROM speed and battery size from each header, so no manual mapper setting is needed. Battery SRAM is listed per image. Controls, a short script for each game and the feedback form are in docs/playtest.md in the source tree.\n\n");
-    m.push_str("| File | Game | Edition | Model | Speed | ROM | Battery SRAM | Header title | Guide |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
+    m.push_str("Every image is plain LoROM. [Before you start](#before-you-start) | [Feedback form](#feedback-form) | [SHA-256](#sha-256)\n\n");
+    m.push_str("| File | Game | Edition | External checkpoint | Speed | ROM | Battery SRAM | Header title | Guide |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
     for b in built {
         let _ = writeln!(
             m,
-            "| `{}` | {} | {} | {} | {} | {} | {} | `{}` | docs/playtest.md#{} |",
+            "| `{}` | {} | {} | {} | {} | {} | {} | `{}` | [Controls](#{}) |",
             b.cart.file,
             b.cart.game,
             b.cart.edition,
@@ -172,7 +180,7 @@ fn manifest(built: &[Built], skipped: &[Cart]) -> String {
         );
     }
     if !skipped.is_empty() {
-        m.push_str("\nNot built, because `models/stories260K.bin` and `models/tok512.bin` were absent:\n\n");
+        m.push_str("\nLive editions omitted from this kit:\n\n");
         for c in skipped {
             let _ = writeln!(m, "- `{}`: {}, {}", c.file, c.game, c.edition);
         }
@@ -187,14 +195,27 @@ fn manifest(built: &[Built], skipped: &[Cart]) -> String {
     for b in built {
         let _ = writeln!(m, "- `{}` `{}`", b.sha256, b.cart.file);
     }
+    // Keep one copy of each game's directions even when it spans several editions.
+    for section in GUIDE.split("\n## ").skip(1) {
+        let heading = section.lines().next().unwrap_or_default();
+        let anchor = heading.to_ascii_lowercase().replace(' ', "-");
+        if matches!(heading, "Before you start" | "Feedback form")
+            || built.iter().any(|b| b.cart.guide == anchor)
+        {
+            let _ = writeln!(m, "\n## {}", section.trim_end());
+        }
+    }
     m
 }
 
 /// `playtest-kit [--out-dir <dir>] [--authored-only] [--force]`
 pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
-    let dir = crate::flag_path(args, "--out-dir").unwrap_or_else(|| repo.join("build/playtest"));
+    let dir = if args.iter().any(|a| a == "--out-dir") {
+        crate::flag_path(args, "--out-dir").ok_or("missing --out-dir path")?
+    } else { repo.join("build/playtest") };
     let force = args.iter().any(|a| a == "--force");
     let authored_only = args.iter().any(|a| a == "--authored-only");
+    let mut previous = Vec::new();
     if dir.exists() {
         let meta = fs::symlink_metadata(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         if !meta.is_dir() {
@@ -207,7 +228,6 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
         if occupied {
             // Remove only what an earlier kit wrote, and only after every
             // entry has been checked. Anything else stops the run untouched.
-            let mut ours = Vec::new();
             for entry in fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))? {
                 let path = entry.map_err(|e| e.to_string())?.path();
                 let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_owned();
@@ -217,14 +237,13 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
                 if !known || !fs::symlink_metadata(&path).map_err(|e| e.to_string())?.is_file() {
                     return Err(format!("{} holds {name}, which the kit did not write; remove it first", dir.display()));
                 }
-                ours.push(path);
-            }
-            for path in ours {
-                fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                previous.push(name);
             }
         }
     }
     fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    // Preserve the previous kit on build, preflight or manifest failures.
+    let staging = crate::scratch::Scratch::in_dir(&dir, "kit")?;
     let models = has_models(repo) && !authored_only;
     let mut built = Vec::new();
     let mut skipped = Vec::new();
@@ -234,23 +253,31 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
             skipped.push(*cart);
             continue;
         }
-        let path: PathBuf = dir.join(cart.file);
+        let path = staging.path().join(cart.file);
         produce(repo, cart, &path).map_err(|e| format!("{}: {e}", cart.file))?;
         let b = check(*cart, &path).map_err(|e| format!("{}: {e}", cart.file))?;
         lines.push(format!("{} {} {}", &b.sha256[..16], b.cart.file, if b.fastrom { "FastROM" } else { "SlowROM" }));
         built.push(b);
     }
-    let sums: String = built.iter().map(|b| format!("{}  {}\n", b.sha256, b.cart.file)).collect();
-    // Rename into place so a planted symlink is replaced, never followed.
-    crate::rombuild::publish_file(&dir.join("SHA256SUMS"), sums.as_bytes(), true)?;
-    crate::rombuild::publish_file(&dir.join("MANIFEST.md"), manifest(&built, &skipped).as_bytes(), true)?;
+    let sums = checksums(&built);
+    crate::rombuild::publish_file(&staging.path().join("SHA256SUMS"), sums.as_bytes(), true)?;
+    crate::rombuild::publish_file(&staging.path().join("MANIFEST.md"), manifest(&built, &skipped).as_bytes(), true)?;
+    // Publish complete files on the same filesystem. Write the checksums last.
+    for name in built.iter().map(|b| b.cart.file).chain(["MANIFEST.md", "SHA256SUMS"]) {
+        fs::rename(staging.path().join(name), dir.join(name)).map_err(|e| format!("publish {name}: {e}"))?;
+    }
+    for name in previous {
+        if skipped.iter().any(|c| c.file == name) {
+            fs::remove_file(dir.join(&name)).map_err(|e| format!("remove omitted {name}: {e}"))?;
+        }
+    }
     let mut summary = format!(
         "playtest kit: {} cartridges built and checked in {}",
         built.len(),
         dir.display()
     );
     if !skipped.is_empty() {
-        let _ = write!(summary, "; {} live editions skipped without the pinned model", skipped.len());
+        let _ = write!(summary, "; {} live editions omitted", skipped.len());
     }
     for l in lines {
         summary.push('\n');
@@ -262,6 +289,38 @@ pub(crate) fn run(repo: &Path, args: &[String]) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn portable_manifest_has_one_section_per_included_game() {
+        let built: Vec<_> = CARTS.iter().filter(|c| !c.model).map(|&cart| Built {
+            cart, sha256: "a".repeat(64), bytes: 32768, fastrom: false,
+            sram: 0, title: "TEST".into(), board: None,
+        }).collect();
+        assert_eq!(built.len(), 22);
+        let doc = manifest(&built, &[]);
+        assert_eq!(doc.matches("## Picture Letters\n").count(), 1);
+        assert_eq!(doc.matches("[Controls](#picture-letters)").count(), 2);
+        assert!(!doc.contains("## Super story terminal\n"));
+        assert!(doc.contains("## Feedback form\n"));
+        for b in built {
+            assert!(doc.lines().any(|line| line.strip_prefix("## ").is_some_and(|s|
+                s.to_ascii_lowercase().replace(' ', "-") == b.cart.guide)), "{}", b.cart.file);
+        }
+    }
+
+    #[test]
+    fn failed_rebuild_keeps_the_existing_kit() {
+        let scratch = crate::scratch::Scratch::new("kit-rebuild").unwrap();
+        let dir = scratch.path().join("kit");
+        fs::create_dir(&dir).unwrap();
+        let image = dir.join(CARTS[0].file);
+        fs::write(&image, b"previous image").unwrap();
+        let args = vec!["playtest-kit".into(), "--out-dir".into(), dir.display().to_string(), "--force".into()];
+        // An empty source tree cannot assemble the first cartridge.
+        assert!(run(scratch.path(), &args).unwrap_err().contains(CARTS[0].file));
+        assert_eq!(fs::read(image).unwrap(), b"previous image");
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+    }
 
     #[test]
     fn kit_names_are_unique_ordered_and_guided() {

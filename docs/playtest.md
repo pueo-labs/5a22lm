@@ -6,7 +6,16 @@ This guide goes with the playtest kit. One command builds and checks every playa
 "$cli" playtest-kit
 ```
 
-The kit writes numbered images, `MANIFEST.md` and `SHA256SUMS` to `build/playtest/`. Every image passes the generic `rom-check` preflight, and each image with a game board profile also passes that profile. Live editions need `models/stories260K.bin` and `models/tok512.bin`. Without them, or with `--authored-only`, the kit builds the authored cartridges and lists the skipped live editions. Use `--force` to replace an earlier kit. The kit refuses to delete a file it did not write.
+The kit writes numbered images, `MANIFEST.md` and `SHA256SUMS` to `build/playtest/`. Take the manifest with you. It includes the controls for the games in the kit, the feedback form and the board settings. Live editions need `models/stories260K.bin` and `models/tok512.bin`. Without them, or with `--authored-only`, the kit builds the 22 editions that need no external checkpoint. Use `--force` to replace an earlier kit. A failed build or preflight leaves the earlier kit intact. Files are replaced individually, so recheck the kit after an interrupted copy. The kit refuses to delete an unrecognized file.
+
+To check a copy, use the same CLI revision that built it. For the full 38-image kit, omit `--authored-only`. This reads the images without rebuilding them and compares their preflight results and digests with both files. Keep a trusted original of the checksums for comparison. A matching kit alone cannot establish its origin.
+
+```sh
+"$cli" playtest-check --out-dir build/playtest --authored-only
+"$cli" playtest-check --out-dir build/playtest --authored-only --core /usr/lib/libretro/snes9x_libretro.so
+```
+
+With a core, the check also cold-boots each of the 22 checkpoint-free images four times. It uses Start for Picture Letters and A Good Measure, X for Pulse Deck and A elsewhere. It compares idle against a button held from reset until field 80, then compares a one-field tap at field 90 with the same tap after that hold and release. The screens at fields 78, 89, 95 and 106 must agree within each pair. Image 25 shifts the release, tap and screen checks 60 fields later for the guitar sample upload. The tap must change at least one later screen. This tests one opening control per image. Later actions, live editions, sound and saves still need their own routes.
 
 Every image is a plain LoROM cartridge. A flash cartridge reads the map mode, ROM speed and battery size from the header. FastROM images need a board and console that run FastROM. The manifest lists the speed and battery size of each image.
 

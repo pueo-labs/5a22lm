@@ -107,6 +107,7 @@ jobs:
           cli=tools/tokens4snes-cli/target/release/tokens4snes-cli
           "$cli" playtest-kit --authored-only --out-dir "$RUNNER_TEMP/playtest"
           test "$(wc -l < "$RUNNER_TEMP/playtest/SHA256SUMS")" -eq 22
+          "$cli" playtest-check --authored-only --out-dir "$RUNNER_TEMP/playtest" --core "$HOME/.local/libretro/snes9x_libretro.so"
           for set in "" --long-set; do
             "$cli" build --target intermission-club --fixture-model $set --out "$RUNNER_TEMP/club-fixture.sfc" --force
             "$cli" rom-check "$RUNNER_TEMP/club-fixture.sfc" --intermission
