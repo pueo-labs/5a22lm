@@ -6,6 +6,7 @@
 
 mod ckpt;
 mod corpus;
+mod decide;
 mod judge;
 mod model;
 mod teach;
@@ -274,7 +275,8 @@ fn main() {
         Some("teach-export") => teach::export(&args),
         Some("judge") => judge::run(&args),
         Some("judge-report") => judge::report(&args),
-        _ => Err("usage: tokens4snes-train check|smoke|bench [--backend cuda|cpu] [--parent models/stories260K.bin] [--out file]".into()),
+        Some("decide") => decide::run(&args),
+        _ => Err("usage: tokens4snes-train check|smoke|bench|decide [--backend cuda|cpu] [--parent models/stories260K.bin] [--out file]".into()),
     };
     match result {
         Ok(msg) => println!("{msg}"),
