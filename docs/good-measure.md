@@ -1,36 +1,166 @@
 # A Good Measure
 
-Boot into the home studio and let the first take play. Rain sits on the window
-behind the desk. The guitarist picks three rising notes, leaves a space and
-lets the bass answer. Once you have heard the whole take, you can keep it for
-the family or try another. A keeper lasts for this powered session.
+Put the controller down and watch a guitarist write a song. He opens his
+notebook in the home studio and works through it one page at a time: a
+topic, a title, a key and a feel, the chords, a hook lick and a melody, the
+words, and a read-back where he fixes what does not rhyme. Then he takes the
+song outside and plays it for the neighbors under the string lights, with
+the words on screen as he sings them. When the applause dies down he goes
+back inside and starts the next one.
 
-[Listen to the studio take and the backyard performance](audio/measure-session.wav).
-The recording is the unedited stereo output of a 500-frame controller replay
-on Snes9x 1.63. The first note starts about 0.07 seconds in. The backyard take
-starts at about 4.33 seconds.
+If you want, hand him an idea. Press X for the idea card and give him a
+topic word, or press Y on the card and hum a short lick with the pad. He
+runs with it.
 
-| Home studio | Family set |
+| The notebook | The backyard |
 | --- | --- |
-| ![A musician with a guitar in a lamp-lit studio beside a rain-streaked window](screens/measure-studio.png) | ![The same guitarist on a wooden backyard platform beneath a string of lights, with four family members listening](screens/measure-yard.png) |
+| ![A seated guitarist in a lamp-lit studio. The panel below reads PAGE 4  CHORDS with the verse and chorus chords](screens/measure-studio.png) | ![The guitarist on a small wooden stage under string lights, with twelve neighbors clapping on the lawn and the chorus line lit gold as he sings it](screens/measure-yard.png) |
 
-## One evening
+[Listen to four bars of a chorus](audio/measure-session.wav). The recording is
+the unedited stereo output of Snes9x 1.63, cut from the first song the
+cartridge writes on a cold boot.
+
+## What he does
+
+Each song follows the same notebook. The pages stay up for about three
+seconds each; the chord and lick pages also play a short audition.
+
+| Page | What appears |
+| --- | --- |
+| Topic | The topic, and whether it was his idea, your word or your lick. A lick that climbs, falls or stays level points to a pair of topics. |
+| Title | One of three titles that belong to the topic. |
+| Key and feel | Steel string strum, clean electric picking or driven electric chugs, the key and the tempo. |
+| Chords | The verse and chorus progressions, strummed once each. |
+| Melody and lick | The hook lick as note names, and the verse and chorus tunes. The hook opens every chorus. |
+| Words to the tune | The chorus hook and the first verse line. Every line has one note per syllable. |
+| Read it back | One page for each rhyme that missed and the line that replaced it, or EVERY RHYME LANDS. If the chorus sits under the verse he lifts it. |
+| Take it outside | The title and the song's length. |
+
+The song itself has an intro on the hook lick, two verses, three choruses
+(four for a driven song), a bridge with a guitar solo, and an outro that
+lands on the home chord. Over 2,000 seeds his own songs ran from 2 minutes
+17 seconds to 3 minutes 10 seconds. The panel shows the title, the line being sung with the sung
+syllables in gold, the next line in dusk blue, and the section and chord.
+The neighbors sway through the verses, clap in the choruses and cheer for
+the solo and at the end.
 
 | When | Controller action |
 | --- | --- |
-| While the take plays | Listen hands-free. X opens or closes the notebook. The picking hand follows the actual notes. |
-| After the last note | A keeps the take. B culls it and starts the alternate riff. Pressing both chooses Cull. The choice waits until you press a button. |
-| With a keeper in the studio | A takes it outside. B culls it and returns to writing. |
-| After the family hears it | A plays the complete keeper again, with a fresh lead-in. B returns home with it. |
-| In either room | Start rests or wakes the musician. Rest stops playback, dims the room and keeps the caption readable. Waking starts the current take from its first note. |
+| Any time | Start rests or wakes him. Resting stops the band and dims the room. Waking starts a new song. |
+| Writing or playing | X opens the idea card. Left and Right choose a topic word, A hands it over and B closes the card. Y switches to humming. |
+| Humming | Down, Left, Up and Right hum four notes of the scale, one per eighth note, up to eight. A hands it over. Y switches back to a word. |
+| In the notebook | Select opens the songbook. Select steps back through the last four songs, A plays one again outside and B closes it. |
 
-Unattended, the studio holds the A or B choice after a take and stays quiet.
-Nothing replays on its own. Rest and wake with Start to hear the same take
-again. The family show starts only when you ask. There are two authored takes, Rain on Tin and
-Hollow Oak. Each has twelve steps, nine attacks and three rests. Cold boot
-starts with Rain on Tin and an empty keeper. The cartridge has no SRAM.
+An idea handed over in the studio starts a new song at once. During a
+performance the band finishes first, the footer reads NEXT SONG   YOUR IDEA,
+and the next notebook starts from it.
 
-![The lamp and room colors are dimmed while the musician rests, with the wake control still legible](screens/measure-rest.png)
+| Your word | Your lick |
+| --- | --- |
+| ![The idea card showing the word STARS between brackets, with its topic line beneath](screens/measure-idea-word.png) | ![The idea card showing five hummed notes, A D A E C](screens/measure-idea-lick.png) |
+
+![The room dimmed while the guitarist rests, with THE ROOM IS RESTING on the panel](screens/measure-rest.png)
+
+## How the song is made
+
+Every stage is a rule, and the footer says so: RULE WRITER   MODEL OFF.
+No trained model chooses anything on this cartridge.
+[Songwriter on the 65816](../examples/good_measure/writer.inc) |
+[Rust reference](../tools/tokens4snes-cli/src/measure_song.rs) |
+[Word lists](../tools/tokens4snes-cli/src/measure_words.rs)
+
+1. **Seed.** A cold boot starts from seed `$ACE1`. Each song continues the
+   same 16-bit Galois LFSR (taps `$B400`), so the next song follows from the
+   last. A draw in 0..n takes the low byte of the next state times n, and
+   keeps the high byte of the product from the 65816 multiplier.
+2. **Topic and title.** Six topics (rain, the road, home, the river, the
+   stars and the kitchen) each have a card word, two feels to choose from,
+   three titles and 23 lyric lines. A hummed lick picks its topic pair from
+   its first and last notes.
+3. **Feel, key and tempo.** Each feel has five keys that sit well on its
+   guitar and a tempo range.
+4. **Chords.** Four-bar verse and chorus progressions come from short
+   lists per feel, and the bridge from three more. Driven songs play power
+   chords.
+5. **Melody.** Verse, chorus and bridge tunes are contours over nine
+   degrees of the major pentatonic scale. The hook lick is either one of
+   three one-bar rhythms on the chorus contour, or your hummed notes, and it
+   opens every chorus. Each lyric line gets one note per syllable on a
+   rhythm chosen by its syllable count. Strong beats and the last syllable
+   move to the nearest chord tone, and the answering second and fourth
+   lines come home to the tonic.
+6. **Words.** The draft picks lines without checking them: free lines for
+   the first and third lines of a verse and lines from rhyme sets for the
+   second and fourth. The chorus opens with the title hook.
+7. **Read it back.** Four rhyme checks (both verses, the chorus and the
+   bridge) and one lift check. A missed rhyme is fixed by the smallest
+   rewrite: swap the second line for an unused partner of the first, or
+   failing that, the first for a partner of the second. A chorus whose
+   highest note does not climb above the verse is raised by up to the
+   difference.
+8. **Arrange and play.** A form template for each feel names every bar's
+   strum, drum and bass patterns and dynamics. The 65816 compiles the recipe
+   into a 578-byte song image and sends it to the sound CPU, which plays
+   every bar on its own timer and reports bar, sixteenth step and melody
+   onsets back for the karaoke.
+
+Each stage stores its choice in a 48-byte recipe record, laid out for the
+session songbook and for issue #82 to adopt for saves:
+
+| Bytes | Field |
+| --- | --- |
+| 0 | Record version, 1 |
+| 1 | Source: 0 his idea, 1 your word, 2 your lick |
+| 2-3 | Seed, little-endian |
+| 4-8 | Topic, title, feel, key, ticks per sixteenth |
+| 9-11 | Verse, chorus and bridge progressions |
+| 12-15 | Verse, chorus and bridge contours, chorus lift |
+| 16-26 | Lick note count, onset mask (2 bytes), up to eight degrees |
+| 27-39 | Lyric line numbers: two verses of four, chorus lines 2 to 4, two bridge lines |
+| 40-41 | Revision count and the last check that failed |
+| 42-47 | Zero |
+
+The record holds no text and no notes. Replaying it through the compiler
+reproduces the performance exactly; the encore does that. The songbook is
+a ring of the last four records in powered WRAM. The cartridge has no SRAM,
+by design for this title, so songs last for the session (#40, #82).
+
+Any stage can be swapped for a learned one later. A model that proposes the
+topic, the lines or the melody only has to fill the same recipe fields, and
+the compiler, the band and the screens stay as they are. Issue #83 tracks
+that songwriter. Until it lands, the footer keeps saying MODEL OFF.
+
+## The band
+
+The sound CPU owns the time. Timer 0 ticks every 2 ms and each sixteenth note
+lasts the song's tempo in ticks: 66 to 104, which is 72 to 113 beats per
+minute. [SPC700 band driver](../src/audio/measure_band.spcasm) |
+[Samples and tables](../tools/tokens4snes-cli/src/measure_band.rs) |
+[SPC700 assembler](../tools/tokens4snes-cli/src/spc700.rs)
+
+- **Guitars.** All eleven BRR samples are synthesized by the Rust builder,
+  with no recorded audio. The steel string and clean electric guitars use
+  Karplus-Strong plucked strings with a pick-position comb, body
+  resonances and, for the electric, a pickup comb. The driven guitar adds a
+  soft clipper and a speaker-cabinet lowpass. Each guitar has a low and a
+  high sample whose attack is 192 ms, followed by one exact loop period.
+- **Strums.** Five DSP voices strum each chord. The strings start 4 or 6 ms
+  apart, downstrokes low to high and upstrokes high to low. Chugs are palm
+  muted with a short release, and the last chord rings with a slow strum.
+- **Voice.** The sung melody is a lead guitar on voice 6, centered and on
+  top of the mix. The first note of every chorus slides up a whole step,
+  and driven licks slide into leaps.
+- **Bass and drums.** Voice 5 plays a synthesized bass on roots, fifths and
+  octaves. Voice 7 plays kick, snare, hat, shaker, brushes and a crash, with
+  fills at the end of each section.
+- **Rooms.** The studio is dry and close. The backyard pans wider and adds
+  more echo with a four-tap FIR on the 64 ms echo buffer.
+
+The driver, the patterns, the pitch tables and the samples take 43,464
+bytes of ARAM from `$0200`. The song image goes to `$1400` and the echo
+buffer sits at `$C000`. The 65816 uploads the bank through the IPL in two
+blocks at power-on, then talks to the driver through an acknowledged epoch
+on port 0.
 
 ## Build and replay
 
@@ -39,42 +169,67 @@ Use the repository CLI and the path to a staged SNES libretro core.
 ```sh
 "$CLI" build --target good-measure --out build/good-measure.sfc
 "$CLI" console-bench --suite measure --core "$CORE" \
-  --capture build/measure-studio.png --rest-capture build/measure-rest.png \
-  --yard-capture build/measure-yard.png --wav build/measure-session.wav
+  --capture build/measure-studio.png --yard-capture build/measure-yard.png \
+  --rest-capture build/measure-rest.png --wav build/measure-session.wav \
+  --word-capture build/measure-idea-word.png \
+  --lick-capture build/measure-idea-lick.png \
+  --pages build/measure-pages --songs build/measure-songs
 ```
 
-The stock 32 KiB SlowROM cartridge is
-`aa7b043298f320cbd13dda9c1919598395a4965af2ea5425a974f3ee28f38f44`.
-Snes9x 1.63 and Mesen-S both replayed the studio, family performance and full
-encore. They also exercised an early Keep, Cull with conflicting buttons, an
-alternate take, sleep during a note, waking, returning home with the keeper,
-and an unattended studio that holds its choice for 520 frames without
-replaying. Each checked room frame also verifies the footer controls. The
-screenshots come from the Snes9x framebuffer.
+`--pages` writes every notebook page, both idea cards, a chorus and the
+applause for each route. `--songs` writes the three performances in full.
 
-The sound CPU owns the time. Timer 0 divides its nominal 8 kHz clock by 125,
-then advances the phrase every 16 ticks. The 65816 sends a venue and take
-through an acknowledged command port. The SPC700 keys the DSP directly,
-then reports its event index and actual note to the game. On the backyard
-route, both emulators reported steps at video frames 1, 16, 31, 46, 61, 76,
-91, 106, 121, 136, 151 and 166 relative to the start command.
-[SPC700 score player](../src/audio/measure.spcasm) |
-[Game and controller source](../examples/good_measure/measure.s) |
-[S-SMP timers and ports](https://snes.nesdev.org/wiki/S-SMP)
+The cartridge is a 256 KiB (2 Mbit) SlowROM LoROM with no SRAM:
+`d27204275612593ca4cad2a0af77958f6e7ac981ab72981f948e506f97fbfa25`.
+Code and text are in bank 0, the two halves of the sound bank in banks 1
+and 2, the songwriter's tables and words in bank 3, the 619 background tiles
+in bank 4, and the maps, palettes and the 160 crowd sprite tiles in bank 5.
+Banks 6 and 7 are fill.
 
-An independent stereo check detects the attacks in the recorded audio,
-measures their times against the score and compares pitch energy at the
-five possible notes. Rain on Tin runs A3, C4, E4, rest, C4, A3, G2, rest,
-A3, E4, A2, rest. The yard uses the same notes with a quieter left channel.
-Snes9x peak levels were 5120/5120 at the desk and 3901/5729 outside.
-Mesen-S measured 5247/5247 and 3997/5872. Each captured note cleared the
-audibility floor, stayed below clipping and left a quiet tail. Changing the
-first note in the resident score to C4 made the listener reject the altered
-cartridge at the first attack. The ears still decide whether the tone and
-arrangement are worth keeping.
-[PCM checks](../tools/tokens4snes-cli/src/measure_listen.rs)
+The bench plays the real cartridge in the core. It checks:
+
+- **Three songs.** It plays the unattended first song (his idea) and the
+  first song from each idea route. It reads the 65816's recipe and page
+  list from work RAM and compares them byte for byte with the Rust
+  reference. The compiled song image and both audition images get the same
+  comparison.
+- **Every page and card.** Each notebook page, both idea cards, the
+  songbook and every yard picture are read back pixel by pixel against
+  panel text built independently in Rust, in the right ink.
+- **The words as sung.** At every sampled moment of the performance, the
+  gold part of the sung line must end on a syllable.
+- **The crowd.** Each of the twelve neighbors must show lit, colored pixels
+  and no dark silhouette.
+- **Length.** Each song must play within a second of its planned length.
+- **The melody.** It listens for the sung melody in the PCM: on the notes
+  that are not in the chord under them, the expected pitch must stand at
+  least twice over both semitone neighbors. A copy of the cartridge with its
+  scale table one semitone sharp sings every note wrong. On that copy the
+  same listener must fail.
+- **Rest, wake and the songbook.** Rest must go quiet and dim. Wake must
+  write the next song. The songbook must replay the first song.
+
+| Route | Song | Feel | Length | Pages | Melody heard | Peak |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| His idea | PORCH LIGHT ON | Steel string | 169.4 s (2:49) | 10 | 84% of 43 | 24664 |
+| Word STARS | BIG DIPPER BLUES | Driven electric | 143.4 s (2:23) | 9 | 97% of 101 | 28844 |
+| Hummed lick | PUDDLE LIGHT | Clean electric | 149.4 s (2:29) | 9 | 91% of 47 | 25442 |
+
+The semitone-sharp control was heard on 7% of 43 of the same notes.
+Snes9x 1.63 and Mesen-S both passed every route. The pictures and the
+recording come from Snes9x. The checks show that the notes, words and pages
+are the ones the rules wrote. Whether the songs are good is for a listener
+to decide; no listening study has been run yet (#41).
 
 ## Play with the cadence
+
+The earlier two-room build is kept as an optional composition cartridge. It
+compares a learned bass answer with an authored contour rule on a 2-bar
+phrase. It has its own room art and score player.
+[Cadence cartridge](../examples/good_measure/cadence_room.s) |
+[Its builder and bench](../tools/tokens4snes-cli/src/measure_cadence.rs) |
+[Its art](../tools/tokens4snes-cli/src/measure_cadence_art.rs) |
+[Its score player](../src/audio/measure.spcasm)
 
 The optional composition cartridge extends each studio take to two bars of
 eighth notes. Listen once, press X to open the notebook, then press Left to
@@ -149,24 +304,15 @@ space control. Human preference results have yet to be collected. This set cover
 thumbpicked style. Section returns, softer endings and a full song with a
 recognizable recurring motif remain open in issue #42.
 
-## Cartridge budget and remaining work
+## Remaining work
 
-The music bank uses 2,080 bytes of ARAM at $0200-$0A1F. That includes the
-driver, two event lists, pitch and venue tables, the DSP directory, and 1,728
-bytes for the two original one-shot BRR sounds. The Rust packer synthesizes
-their attacks and decays. One DSP voice alternates the guitar and bass
-patches, with echo disabled. A frame can change one 2-byte tilemap entry
-for the picking hand. Scene changes transfer 1,216 bytes of background map
-under forced blank. The two rooms and lettering share 544 Mode 1 tiles
-(17,408 bytes), with a separate caption palette for the resting room.
-[Original artwork](../tools/tokens4snes-cli/src/measure_art.rs) |
-[Instrument and cartridge packer](../tools/tokens4snes-cli/src/measure.rs) |
-[BRR format and end flags](https://snes.nesdev.org/wiki/BRR_samples)
-
-The playable slice establishes one volatile keeper and a family show with a
-repeatable score. The longer concert, thirteen distinct arrangements, a
-listener preference study, edits beyond one bass event and a measured session
-under concurrent inference remain on the roadmap. [Game design](https://github.com/pueo-labs/tokens4snes/issues/40) |
+- A human listening comparison of the three feels and of fixed against
+  unfixed drafts (#41).
+- A learned songwriter that fills the same recipe (#83), and saves for the
+  songbook if the owner decides this title should keep songs (#82).
+- Bigger word lists, more forms, and a key change for the last chorus.
+- Audio timing under concurrent inference (#43).
+[Game design](https://github.com/pueo-labs/tokens4snes/issues/40) |
 [Art and listening](https://github.com/pueo-labs/tokens4snes/issues/41) |
 [Composition comparison](https://github.com/pueo-labs/tokens4snes/issues/42) |
 [Runtime and memory](https://github.com/pueo-labs/tokens4snes/issues/43)

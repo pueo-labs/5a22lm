@@ -58,6 +58,7 @@ mod picture_tiles;
 mod stage;
 mod console_bench;
 mod sound;
+mod spc700;
 mod voice;
 mod voice_duration;
 mod t0;

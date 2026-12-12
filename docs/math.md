@@ -959,6 +959,14 @@ The Rust 65816 bus model executed the linked code at positions 1, 50 and 255. Ea
 
 A Good Measure can score a rest and two legal bass replies using 14 rows of three signed 16-bit coefficients. The 65816 adds six coefficients per class. Requiring `12 * max_abs(weight) <= 32767` at build time bounds the difference between any two six-term scores in signed 16-bit arithmetic. Playback and the locked notes remain under the sequencer's control. [Guitar game and audio comparisons](good-measure.md)
 
+### Rule songwriter and band tables
+
+A Good Measure's songwriter draws from a 16-bit Galois LFSR, shifting right and XORing `$B400` after a set low bit. A draw in 0 through n-1 is `(low_byte(state) * n) >> 8`, computed by the 65816 multiplier at `$4202`-`$4203` with the high byte read from `$4217`. With n at most 23 and the low byte at most 255, the product is at most 5,865 and the draw is at most n-1. A seed of zero never occurs: the cold-boot seed is `$ACE1`, and a nonzero state stays nonzero.
+
+Melody pitches are `24 + (key + 8) mod 12` plus one of the nine pentatonic offsets 0, 2, 4, 7, 9, 12, 14, 16 and 19. The note numbers are 24 through 54, where note 0 is MIDI 28 and frequency is `440 * 2^((note + 28 - 69) / 12)` Hz. Chord roots are 12 through 23. The DSP pitch is `round(4096 * f / f_sample)` against the sample that covers the note. Notes from 30 upward use the high sample. Every pitch in the tables is at most `$3FFF`; the builder clamps and a unit test checks every note the writer can produce.
+
+The band timer counts 2 ms ticks. A song of `b` bars at `t` ticks per sixteenth lasts `32 * t * b` ms. The cartridge shows `floor(t * b * 4 / 125)` seconds, which stays within 16-bit arithmetic for `t <= 104` and `b <= 65` (at most 27,040 before the divide). The 578-byte song image occupies `$1400` through `$1641`, below the samples at `$2000`. The samples end below the echo buffer at `$C000`. BRR uses filters 0 to 3 and shifts 0 to 11, chosen per block by least squared error. Block 0 and each loop block use filter 0. [Guitar game](good-measure.md#the-band)
+
 ### Picture caption order
 
 The optional two-half subject encoder remaps each second-half feature index with XOR 32. The byte-pair index stays between 0 and 63. A 64-byte caption contributes at most 65 features including its intercept. Signed sums lie between -8320 and 8255. The cartridge stores biased weights in 0 through 255 and compares their sum (at most 16575) with 128 times the feature count. The intercept and lighting input keep their original representation. [Native flag-order experiment](model-lab.md#teaching-the-cartridge-which-flag-flies-higher)

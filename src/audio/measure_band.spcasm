@@ -1,0 +1,898 @@
+; A Good Measure band driver. Original SPC700 code for this project.
+; The sound CPU owns the time: timer 0 ticks every 2 ms. A song image at
+; $1400 lists bars (chord, strum, drum, bass, melody phrase) and phrases
+; (onset mask and notes). Five voices strum a chord with a few ms between
+; strings, voice 5 plays bass, voice 6 the sung melody and voice 7 drums.
+; Ports out: $f5 bar, $f6 sixteenth step, $f7 melody onset count.
+; Commands in: $f4 epoch, $f5 1 play (venue in $f6), 2 stop, 3 load
+; ($f6/$f7 pair count, then pairs), 4 one lead note ($f6 note, $f7 lead).
+org $0200
+voicing = $0f00
+inst_adsr1 = $0f20
+inst_adsr2 = $0f21
+inst_mute = $0f22
+inst_vel = $0f23
+inst_page = $0f24
+kit_srcn = $0f60
+kit_vel = $0f61
+kit_lo = $0f62
+kit_hi = $0f63
+ven_pl = $0f80
+ven_pr = $0f88
+ven_mvol = $0f90
+ven_evol = $0f91
+ven_efb = $0f92
+ven_eon = $0f93
+ven_fir = $0f94
+dynf = $0fc0
+bits = $0fc8
+stroke = $0fd0
+bass_step = $0fe0
+strum_pat = $0d00
+pat_page = $0e00
+basslo = $1300
+basshi = $1340
+basssrc = $1380
+epoch = $00
+playing = $01
+step = $02
+bar = $03
+countdown = $04
+tempo = $05
+nbars = $06
+onsets = $07
+barptr = $08
+barptrh = $09
+chord = $0a
+spat = $0b
+dpat = $0c
+bpat = $0d
+phrase = $0e
+flags = $0f
+pptr = $10
+pk = $12
+rinst = $13
+linst = $14
+stagger = $15
+kon = $16
+koff = $17
+pend = $18
+pnote = $1d
+pvel = $22
+pmute = $27
+rlo = $2c
+rloh = $2d
+rhi = $2e
+rhih = $2f
+rsrc = $30
+rsrch = $31
+llo = $32
+lloh = $33
+lhi = $34
+lhih = $35
+lsrc = $36
+lsrch = $37
+dyn = $38
+venue = $39
+gcur = $3a
+gcurh = $3b
+gdelta = $3c
+gdeltah = $3d
+gcount = $3e
+tmp = $40
+tmph = $41
+tmp2 = $42
+tmp2h = $43
+vbase = $44
+vel = $45
+ticks = $46
+seq = $47
+lptr = $48
+lptrh = $49
+lcount = $4a
+lcounth = $4b
+code = $4c
+rootn = $4d
+quality8 = $4e
+gtarget = $50
+gtargeth = $51
+waitc = $52
+pbase = $54
+pbaseh = $55
+q_dir = $56
+q_stag = $57
+q_mute = $58
+q_count = $59
+q_delay = $5a
+start:
+    clrp
+    mov x,#$ef
+    mov sp,x
+    mov $f2,#$6c        ; FLG: mute, echo writes off while setting up
+    mov $f3,#$60
+    mov $f2,#$5c        ; release every voice
+    mov $f3,#$ff
+    mov $f2,#$5d        ; sample directory at $0c00
+    mov $f3,#$0c
+    mov $f2,#$2d
+    mov $f3,#$00
+    mov $f2,#$3d
+    mov $f3,#$00
+    mov $f2,#$4d
+    mov $f3,#$00
+    mov $f2,#$0c
+    mov $f3,#$00
+    mov $f2,#$1c
+    mov $f3,#$00
+    mov $f2,#$2c
+    mov $f3,#$00
+    mov $f2,#$3c
+    mov $f3,#$00
+    mov $f2,#$0d
+    mov $f3,#$00
+    mov $f2,#$6d        ; echo buffer at $c000, 64 ms
+    mov $f3,#$c0
+    mov $f2,#$7d
+    mov $f3,#$04
+    mov $fa,#$10        ; timer 0: 8 kHz / 16 = one tick per 2 ms
+    mov $f1,#$01
+    mov waitc,#$7d      ; let a previous echo length drain, 250 ms
+settle:
+    mov a,$fd
+    beq settle
+    dbnz waitc,settle
+    mov tmp,#$00
+    mov tmph,#$c0
+    mov a,#$00
+    mov y,#$00
+clear:
+    mov [tmp]+y,a
+    inc y
+    bne clear
+    inc tmph
+    mov x,tmph
+    cmp x,#$e0
+    bne clear
+    mov $f2,#$5c
+    mov $f3,#$00
+    mov $f2,#$6c        ; unmute and let the echo write
+    mov $f3,#$00
+    mov x,#$5f
+    mov a,#$00
+zero:
+    mov $00+x,a
+    dec x
+    bne zero
+    mov pbase,#$20      ; phrases start at $1520
+    mov pbaseh,#$15
+    mov a,$f4
+    mov epoch,a
+    mov $f4,a
+    mov $f5,#$ff
+    mov $f6,#$00
+    mov $f7,#$a5
+main:
+    mov a,$f4
+    cmp a,epoch
+    beq clock
+    call command
+clock:
+    mov a,$fd
+    beq main
+    mov ticks,a
+tickloop:
+    call tick
+    dbnz ticks,tickloop
+    bra main
+
+command:
+    mov epoch,a
+    mov a,$f5
+    cmp a,#$01
+    bne c_stop
+    call play
+    bra ack
+c_stop:
+    cmp a,#$02
+    bne c_load
+    call silence
+    bra ack
+c_load:
+    cmp a,#$03
+    bne c_note
+    call load
+    bra ack
+c_note:
+    cmp a,#$04
+    bne ack
+    call note
+ack:
+    mov a,epoch
+    mov $f4,a
+    ret
+
+silence:
+    mov $f2,#$5c
+    mov $f3,#$ff
+    mov playing,#$00
+    mov gcount,#$00
+    mov kon,#$00
+    mov koff,#$00
+    mov a,#$00
+    mov x,#$04
+sil:
+    mov pend+x,a
+    dec x
+    bpl sil
+    mov $f5,#$ff
+    ret
+
+; Acknowledge, then take two bytes per handshake into the song area.
+load:
+    mov a,$f6
+    mov lcount,a
+    mov a,$f7
+    mov lcounth,a
+    mov lptr,#$00
+    mov lptrh,#$14
+    mov a,epoch
+    mov $f4,a
+    mov seq,a
+lload:
+    mov a,lcount
+    or a,lcounth
+    beq ldone
+lwait:
+    mov a,$f4
+    cmp a,seq
+    beq lwait
+    mov seq,a
+    mov y,#$00
+    mov a,$f6
+    mov [lptr]+y,a
+    inc y
+    mov a,$f7
+    mov [lptr]+y,a
+    mov a,seq
+    mov $f4,a
+    incw lptr
+    incw lptr
+    decw lcount
+    bra lload
+ldone:
+    mov a,seq
+    mov epoch,a
+    ret
+
+play:
+    call silence
+    mov a,$f6
+    and a,#$01
+    xcn a
+    asl a
+    mov venue,a
+    call mix
+    mov a,$1400
+    mov tempo,a
+    mov a,$1401
+    mov nbars,a
+    mov a,$1402
+    call rhythm_ptrs
+    mov a,$1403
+    call lead_ptrs
+    mov a,$1405
+    mov stagger,a
+    mov bar,#$00
+    mov step,#$00
+    mov onsets,#$00
+    mov countdown,#$01
+    mov barptr,#$10
+    mov barptrh,#$14
+    mov playing,#$01
+    ret
+
+rhythm_ptrs:
+    asl a
+    asl a
+    asl a
+    mov rinst,a
+    mov x,a
+    mov a,inst_page+x
+    mov rloh,a
+    mov rhih,a
+    mov rsrch,a
+    mov rlo,#$00
+    mov rhi,#$40
+    mov rsrc,#$80
+    ret
+
+lead_ptrs:
+    asl a
+    asl a
+    asl a
+    mov linst,a
+    mov x,a
+    mov a,inst_page+x
+    mov lloh,a
+    mov lhih,a
+    mov lsrch,a
+    mov llo,#$00
+    mov lhi,#$40
+    mov lsrc,#$80
+    ret
+
+mix:
+    mov x,venue
+    mov a,ven_mvol+x
+    mov $f2,#$0c
+    mov $f3,a
+    mov $f2,#$1c
+    mov $f3,a
+    mov a,ven_evol+x
+    mov $f2,#$2c
+    mov $f3,a
+    mov $f2,#$3c
+    mov $f3,a
+    mov a,ven_efb+x
+    mov $f2,#$0d
+    mov $f3,a
+    mov a,ven_eon+x
+    mov $f2,#$4d
+    mov $f3,a
+    mov y,#$0f
+fir:
+    mov a,ven_fir+x
+    mov $f2,y
+    mov $f3,a
+    inc x
+    mov a,y
+    clrc
+    adc a,#$10
+    mov y,a
+    cmp y,#$8f
+    bne fir
+    ret
+
+note:
+    mov a,$f7
+    call lead_ptrs
+    mov dyn,#$02
+    mov a,$f6
+    mov tmp,a
+    call lead_on
+    ret
+
+; Voice 6 sings the melody. A note with bit 6 set slides up two semitones
+; over 64 ms. tmp holds the note byte.
+lead_on:
+    mov a,tmp
+    and a,#$3f
+    mov y,a
+    mov a,[lsrc]+y
+    mov $f2,#$64
+    mov $f3,a
+    mov a,[llo]+y
+    mov gtarget,a
+    mov a,[lhi]+y
+    mov gtargeth,a
+    mov x,linst
+    mov a,inst_adsr1+x
+    mov $f2,#$65
+    mov $f3,a
+    mov a,inst_adsr2+x
+    mov $f2,#$66
+    mov $f3,a
+    mov x,dyn
+    mov a,dynf+x
+    mov y,a
+    mov x,linst
+    mov a,inst_vel+x
+    mul ya
+    mov vel,y
+    mov a,venue
+    clrc
+    adc a,#$06
+    mov x,a
+    mov a,ven_pl+x
+    mov y,vel
+    mul ya
+    mov $f2,#$60
+    mov $f3,y
+    mov a,ven_pr+x
+    mov y,vel
+    mul ya
+    mov $f2,#$61
+    mov $f3,y
+    mov a,tmp
+    and a,#$40
+    beq exact
+    mov a,tmp
+    and a,#$3f
+    setc
+    sbc a,#$02
+    mov y,a
+    mov a,[llo]+y
+    mov gcur,a
+    mov a,[lhi]+y
+    mov gcurh,a
+    movw ya,gtarget
+    subw ya,gcur
+    movw gdelta,ya
+    lsr gdeltah
+    ror gdelta
+    lsr gdeltah
+    ror gdelta
+    lsr gdeltah
+    ror gdelta
+    lsr gdeltah
+    ror gdelta
+    lsr gdeltah
+    ror gdelta
+    mov gcount,#$20
+    movw ya,gcur
+    call lead_pitch
+    bra keyon6
+exact:
+    mov gcount,#$00
+    movw ya,gtarget
+    call lead_pitch
+keyon6:
+    or kon,#$40
+    ret
+
+lead_pitch:
+    mov $f2,#$62
+    mov $f3,a
+    mov $f2,#$63
+    mov $f3,y
+    ret
+
+glide:
+    mov a,gcount
+    beq gdone
+    dec gcount
+    beq gexact
+    movw ya,gcur
+    addw ya,gdelta
+    movw gcur,ya
+    call lead_pitch
+    ret
+gexact:
+    movw ya,gtarget
+    call lead_pitch
+gdone:
+    ret
+
+tick:
+    mov a,playing
+    beq flush
+    mov x,#$00
+tpend:
+    mov a,pend+x
+    beq tnext
+    dec pend+x
+    bne tnext
+    call string_on
+tnext:
+    inc x
+    cmp x,#$05
+    bne tpend
+    call glide
+    dec countdown
+    bne flush
+    call step_event
+flush:
+    mov a,koff
+    mov $f2,#$5c
+    mov $f3,a
+    mov koff,#$00
+    mov a,kon
+    beq tdone
+    mov $f2,#$4c
+    mov $f3,a
+    mov kon,#$00
+tdone:
+    ret
+
+; Key one string of the strum. X is the string, and is kept.
+string_on:
+    mov a,pnote+x
+    mov y,a
+    mov a,x
+    xcn a
+    mov vbase,a
+    or a,#$04
+    mov $f2,a
+    mov a,[rsrc]+y
+    mov $f3,a
+    mov a,vbase
+    or a,#$02
+    mov $f2,a
+    mov a,[rlo]+y
+    mov $f3,a
+    mov a,vbase
+    or a,#$03
+    mov $f2,a
+    mov a,[rhi]+y
+    mov $f3,a
+    mov a,pmute+x
+    mov tmp,a
+    mov a,pvel+x
+    mov vel,a
+    mov a,x
+    clrc
+    adc a,venue
+    mov tmp2,a
+    push x
+    mov x,rinst
+    mov a,vbase
+    or a,#$05
+    mov $f2,a
+    mov a,inst_adsr1+x
+    mov $f3,a
+    mov a,vbase
+    or a,#$06
+    mov $f2,a
+    mov a,tmp
+    beq sring
+    mov a,inst_mute+x
+    bra sadsr
+sring:
+    mov a,inst_adsr2+x
+sadsr:
+    mov $f3,a
+    mov x,tmp2
+    mov a,ven_pl+x
+    mov y,vel
+    mul ya
+    mov a,vbase
+    mov $f2,a
+    mov $f3,y
+    mov a,ven_pr+x
+    mov y,vel
+    mul ya
+    mov a,vbase
+    or a,#$01
+    mov $f2,a
+    mov $f3,y
+    pop x
+    mov a,bits+x
+    or a,kon
+    mov kon,a
+    ret
+
+step_event:
+    mov a,tempo
+    mov countdown,a
+    mov a,step
+    bne sbody
+    call load_bar
+    mov a,playing
+    bne sbody
+    ret
+sbody:
+    call strum
+    call drums
+    call bassline
+    call melody
+    mov a,onsets
+    mov $f7,a
+    mov a,bar
+    mov $f5,a
+    mov a,step
+    mov $f6,a
+    inc step
+    mov a,step
+    cmp a,#$10
+    bne sret
+    mov step,#$00
+    inc bar
+    mov a,barptr
+    clrc
+    adc a,#$04
+    mov barptr,a
+    bcc sret
+    inc barptrh
+sret:
+    ret
+
+load_bar:
+    mov a,bar
+    cmp a,nbars
+    bcc lb_ok
+    call silence
+    ret
+lb_ok:
+    mov y,#$00
+    mov a,[barptr]+y
+    mov chord,a
+    inc y
+    mov a,[barptr]+y
+    mov tmp,a
+    and a,#$0f
+    xcn a
+    mov spat,a
+    mov a,tmp
+    and a,#$70
+    mov dpat,a
+    inc y
+    mov a,[barptr]+y
+    mov phrase,a
+    cmp a,#$ff
+    beq lb_flags
+    mov tmp,a
+    and a,#$01
+    bne lb_half
+    mov pk,#$00
+lb_half:
+    mov a,tmp
+    lsr a
+    mov y,#$10
+    mul ya
+    addw ya,pbase
+    movw pptr,ya
+lb_flags:
+    mov y,#$03
+    mov a,[barptr]+y
+    mov flags,a
+    and a,#$07
+    xcn a
+    or a,#$80
+    mov bpat,a
+    mov a,flags
+    lsr a
+    lsr a
+    lsr a
+    and a,#$03
+    mov dyn,a
+    ret
+
+strum:
+    mov a,chord
+    cmp a,#$ff
+    bne st_on
+    ret
+st_on:
+    mov a,spat
+    or a,step
+    mov x,a
+    mov a,strum_pat+x
+    bne st_code
+    ret
+st_code:
+    mov code,a
+    cmp a,#$09
+    bne st_vel
+    or koff,#$1f
+    ret
+st_vel:
+    mov x,dyn
+    mov a,dynf+x
+    mov y,a
+    mov x,rinst
+    mov a,inst_vel+x
+    mul ya
+    mov x,code
+    mov a,stroke+x
+    mul ya
+    mov vel,y
+    mov a,chord
+    and a,#$3f
+    mov rootn,a
+    mov a,chord
+    and a,#$c0
+    lsr a
+    lsr a
+    lsr a
+    mov quality8,a
+    mov q_mute,#$00
+    mov q_dir,#$01
+    mov a,stagger
+    mov q_stag,a
+    mov a,code
+    cmp a,#$02
+    bne st_chug
+    mov q_dir,#$ff
+    mov q_count,#$03
+    mov x,#$04
+    jmp queue
+st_chug:
+    cmp a,#$03
+    bne st_pick
+    mov q_mute,#$01
+    mov q_stag,#$01
+    mov q_count,#$03
+    mov x,#$00
+    jmp queue
+st_pick:
+    cmp a,#$04
+    bcc st_down
+    cmp a,#$09
+    bcs st_ring
+    setc
+    sbc a,#$04
+    mov x,a
+    mov q_count,#$01
+    jmp queue
+st_ring:
+    cmp a,#$0b
+    bne st_down
+    mov a,stagger
+    asl a
+    asl a
+    asl a
+    mov q_stag,a
+st_down:
+    mov q_count,#$05
+    mov x,#$00
+queue:
+    mov q_delay,#$01
+qloop:
+    mov a,x
+    clrc
+    adc a,quality8
+    mov y,a
+    mov a,voicing+y
+    cmp a,#$ff
+    beq qskip
+    clrc
+    adc a,rootn
+    mov pnote+x,a
+    mov a,q_delay
+    mov pend+x,a
+    mov a,vel
+    mov pvel+x,a
+    mov a,q_mute
+    mov pmute+x,a
+qskip:
+    mov a,q_delay
+    clrc
+    adc a,q_stag
+    mov q_delay,a
+    mov a,x
+    clrc
+    adc a,q_dir
+    mov x,a
+    dbnz q_count,qloop
+    ret
+
+drums:
+    mov a,dpat
+    or a,step
+    mov x,a
+    mov a,pat_page+x
+    bne dr_hit
+    ret
+dr_hit:
+    asl a
+    asl a
+    mov x,a
+    mov a,kit_srcn+x
+    mov $f2,#$74
+    mov $f3,a
+    mov a,kit_lo+x
+    mov $f2,#$72
+    mov $f3,a
+    mov a,kit_hi+x
+    mov $f2,#$73
+    mov $f3,a
+    mov $f2,#$75
+    mov $f3,#$8f
+    mov $f2,#$76
+    mov $f3,#$e0
+    mov a,kit_vel+x
+    mov tmp,a
+    mov x,dyn
+    mov a,dynf+x
+    mov y,a
+    mov a,tmp
+    mul ya
+    mov $f2,#$70
+    mov $f3,y
+    mov $f2,#$71
+    mov $f3,y
+    or kon,#$80
+    ret
+
+bassline:
+    mov a,chord
+    cmp a,#$ff
+    bne bs_on
+    ret
+bs_on:
+    mov a,bpat
+    or a,step
+    mov x,a
+    mov a,pat_page+x
+    bne bs_code
+    ret
+bs_code:
+    cmp a,#$04
+    bne bs_note
+    or koff,#$20
+    ret
+bs_note:
+    mov code,a
+    mov x,a
+    mov a,bass_step+x
+    mov tmp,a
+    mov a,chord
+    and a,#$3f
+    setc
+    sbc a,#$0c
+    clrc
+    adc a,tmp
+    mov y,a
+    mov a,basssrc+y
+    mov $f2,#$54
+    mov $f3,a
+    mov a,basslo+y
+    mov $f2,#$52
+    mov $f3,a
+    mov a,basshi+y
+    mov $f2,#$53
+    mov $f3,a
+    mov x,#$18
+    mov a,inst_adsr1+x
+    mov $f2,#$55
+    mov $f3,a
+    mov a,code
+    cmp a,#$05
+    bne bs_ring
+    mov a,inst_mute+x
+    bra bs_adsr
+bs_ring:
+    mov a,inst_adsr2+x
+bs_adsr:
+    mov $f2,#$56
+    mov $f3,a
+    mov a,inst_vel+x
+    mov tmp,a
+    mov x,dyn
+    mov a,dynf+x
+    mov y,a
+    mov a,tmp
+    mul ya
+    mov $f2,#$50
+    mov $f3,y
+    mov $f2,#$51
+    mov $f3,y
+    or kon,#$20
+    ret
+
+melody:
+    mov a,phrase
+    cmp a,#$ff
+    bne me_on
+    ret
+me_on:
+    and a,#$01
+    asl a
+    mov tmp,a
+    mov a,step
+    lsr a
+    lsr a
+    lsr a
+    clrc
+    adc a,tmp
+    mov y,a
+    mov a,[pptr]+y
+    mov tmp,a
+    mov a,step
+    and a,#$07
+    mov x,a
+    mov a,bits+x
+    and a,tmp
+    bne me_note
+    ret
+me_note:
+    mov a,pk
+    clrc
+    adc a,#$04
+    mov y,a
+    mov a,[pptr]+y
+    mov tmp,a
+    inc pk
+    inc onsets
+    call lead_on
+    ret

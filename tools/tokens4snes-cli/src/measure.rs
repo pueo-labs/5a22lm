@@ -1,430 +1,392 @@
-//! A powered-session guitar keeper and a native two-room rehearsal.
-use crate::{emu, flag_path, rombuild, scene_tiles, sfc, sound};
-use std::{collections::BTreeMap, path::Path};
+//! A Good Measure: a guitarist writes a song in a notebook, then plays it
+//! for the neighbors in the backyard. The songwriter is a rule pipeline on
+//! the 65816, the band is an SPC700 driver, and both are original. This
+//! module builds the cartridge, keeps the Rust reference of the writer, and
+//! runs the console bench.
+use crate::{flag_path, rombuild, sfc};
+use std::fmt::Write as _;
+use std::path::Path;
 #[path = "measure_art.rs"]
 mod art;
-#[path = "measure_listen.rs"]
-mod listen;
-#[path = "measure_policy.rs"]
-mod policy;
+#[path = "measure_band.rs"]
+mod band;
+#[path = "measure_bench.rs"]
+mod bench;
+#[path = "measure_cadence.rs"]
+mod cadence;
+#[path = "measure_song.rs"]
+mod song;
+#[path = "measure_words.rs"]
+mod words;
 
-const MARKER: &[u8] = b"TOKENS4SNES-MEASURE\0";
-const AUDIO: &[u8] = b"TOKENS4SNES-AUDIO\0";
-const A: u16 = 1 << 8;
-const B: u16 = 1;
-const X: u16 = 1 << 9;
-const START: u16 = 1 << 3;
-const TAKES: [[u8; 12]; 2] = [
-    [1, 2, 3, 0, 2, 1, 4, 0, 1, 3, 5, 0],
-    [3, 2, 1, 0, 3, 2, 5, 0, 2, 1, 4, 0],
-];
+const MARKER: &[u8] = b"TOKENS4SNES-MEASURE-SONGS\0";
+const SOURCE: &str = "examples/good_measure/measure.s";
+const DRIVER: &str = "src/audio/measure_band.spcasm";
+const CONFIG: &str = "cfg/lorom256.cfg";
+/// Page code base for a failed check, as in `song::Stage::code`.
+const STAGE_FIX: u8 = 16;
+/// Line records in the WORDS bank: 28 text bytes, the syllable count, and
+/// up to 11 syllable end columns.
+const LINE_RECORD: usize = 40;
+const LINE_N: usize = 28;
+const LINE_ENDS: usize = 29;
+/// Characters the panel can print. Glyph tiles follow the blank tile.
+const CHARSET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#m.,'-?!:/[]*";
 
-// An integer triangle supplies the plucked string and a brighter
-// attack. The finite decay and final non-looping BRR block guarantee a tail.
-fn triangle(phase: usize, period: usize) -> i32 {
-    let p = (phase % period) as i32;
-    let n = period as i32;
-    if 4 * p < n {
-        p * 1024 / n
-    } else if 4 * p < 3 * n {
-        512 - p * 1024 / n
-    } else {
-        p * 1024 / n - 1024
+/// WRAM addresses the bench reads. They match the cartridge's direct page.
+pub(super) mod ram {
+    pub const EPOCH: usize = 0x06;
+    pub const MODE: usize = 0x0a;
+    pub const CARD: usize = 0x0c;
+    pub const STAGE: usize = 0x10;
+    pub const NSTAGES: usize = 0x12;
+    pub const BAND_BAR: usize = 0x66;
+    pub const STARTED: usize = 0x6c;
+    pub const ROOM: usize = 0x70;
+    pub const SONGS: usize = 0x8e;
+    pub const RECIPE: usize = 0x300;
+    pub const STAGES: usize = 0x330;
+    pub const STAGE_LOG: usize = 0x390;
+    pub const SONG: usize = 0x500;
+    pub const END: usize = 0xd00;
+    pub const STAGE_MODE: u8 = 1;
+    pub const YARD_MODE: u8 = 2;
+    pub const CLAP_MODE: u8 = 3;
+    pub const REST_MODE: u8 = 4;
+}
+
+fn bytes(out: &mut String, label: &str, data: &[u8]) {
+    let _ = writeln!(out, "{label}:");
+    for chunk in data.chunks(16) {
+        let row: Vec<String> = chunk.iter().map(|b| format!("${b:02x}")).collect();
+        let _ = writeln!(out, "    .byte {}", row.join(","));
     }
 }
 
-fn bank(model: Option<&policy::Model>) -> Result<Vec<u8>, String> {
-    let base = include_str!("../../../src/audio/measure.spcasm");
-    let mut bytes = if model.is_some() {
-        let (transport, reader) = base.split_once("\nnext:\n").ok_or("missing score reader")?;
-        let (_, events) = reader
-            .split_once("\napply_event:\n")
-            .ok_or("missing event player")?;
-        let feed = include_str!("../../../src/audio/measure_edit_feed.spcasm");
-        sound::assemble(&format!("{transport}\nnext:\n{feed}apply_event:\n{events}"))?
-    } else {
-        sound::assemble(base)?
-    };
-    if bytes.len() > 0x110 {
-        return Err(format!("measure driver is {} bytes and overlaps its take table at $0310", bytes.len()));
+fn words16(out: &mut String, label: &str, data: &[u16]) {
+    let _ = writeln!(out, "{label}:");
+    for chunk in data.chunks(8) {
+        let row: Vec<String> = chunk.iter().map(|w| format!("${w:04x}")).collect();
+        let _ = writeln!(out, "    .word {}", row.join(","));
     }
-    bytes.resize(0x160, 0);
-    for (i, notes) in TAKES.iter().enumerate() {
-        let begin = 0x110 + i * 16;
-        bytes[begin..begin + 12].copy_from_slice(notes);
-        bytes[begin + 12] = 255;
-    }
-    let pitch: [u16; 6] = [0, 1802, 2143, 2700, 1606, 1802];
-    for (index, value) in pitch.into_iter().enumerate() {
-        let [lo, hi] = value.to_le_bytes();
-        bytes[0x130 + index] = lo;
-        bytes[0x136 + index] = hi;
-        bytes[0x13c + index] = u8::from(index > 3);
-    }
-    bytes[0x150..0x155].copy_from_slice(&[0, 0, 16, 0, 16]);
-    bytes[0x155..0x15a].copy_from_slice(&[0, 84, 84, 64, 64]);
-    bytes[0x15a..0x15f].copy_from_slice(&[0, 84, 84, 94, 94]);
-    for instrument in 0..2 {
-        let addr = (0x200 + bytes.len() as u16).to_le_bytes();
-        bytes[0x100 + 4 * instrument..0x104 + 4 * instrument]
-            .copy_from_slice(&[addr[0], addr[1], addr[0], addr[1]]);
-        let period = 64 * (instrument + 1);
-        for start in (0..1536).step_by(16) {
-            let pcm: [i16; 16] = std::array::from_fn(|i| {
-                let t = start + i;
-                let remaining = (1535 - t) as i32;
-                let attack = (t as i32).min(15);
-                let base = triangle(t, period) * if instrument == 0 { 40 } else { 54 };
-                let overtone = triangle(t * 2, period) * if instrument == 0 { 17 } else { 4 }
-                    + triangle(t * 3, period) * if instrument == 0 { 11 } else { 2 };
-                let bright = overtone * (512 - t.min(512)) as i32 / 512;
-                (((base + bright) * remaining / 1536) * remaining / 1536 * attack / 15) as i16
-            });
-            let (mut block, _) = crate::voice::block(&pcm);
-            if start + 16 == 1536 {
-                block[0] |= 1;
-            }
-            bytes.extend(block);
-        }
-    }
-    if bytes.len() != 2080 {
-        return Err("unexpected guitar sample bank size".into());
-    }
-    if let Some(model) = model {
-        bytes[0x150..0x155].copy_from_slice(&[0, 0, 32, 0, 32]);
-        bytes.resize(2208, 0);
-        let read = sound::assemble(include_str!("../../../src/audio/measure_edit_score.spcasm"))?;
-        if read.len() > 64 {
-            return Err("cadence score reader exceeds its ARAM slot".into());
-        }
-        bytes[2144..2144 + read.len()].copy_from_slice(&read);
-        for i in 0..2 {
-            let start = 2080 + i * 32;
-            bytes[start..start + 16].copy_from_slice(model.score(i)?);
-            bytes[start + 16] = 255;
-        }
-    }
-    Ok(bytes)
 }
 
-fn image(
-    repo: &Path,
-    model: Option<&policy::Model>,
-    fault: Option<&str>,
-) -> Result<Vec<u8>, String> {
-    let bytes = bank(model)?;
-    let apu_size = format!("APU_IMAGE_BYTES={}", bytes.len());
-    let mut defines = vec![apu_size.as_str()];
-    if model.is_some() {
-        defines.push("COMPOSITION=1");
-    }
-    defines.extend(fault);
-    let mut rom = rombuild::diagnostic(repo, "examples/good_measure/measure.s", &defines, MARKER)?;
-    let at = rom
-        .windows(MARKER.len())
-        .position(|w| w == MARKER)
-        .ok_or("missing room artwork")?
-        + MARKER.len();
-    for (id, [r, g, b]) in art::RGB.iter().copied().enumerate() {
-        rom[at + 2 * id..at + 2 * id + 2].copy_from_slice(&(r | g << 5 | b << 10).to_le_bytes());
-    }
-    for (id, [r, g, b]) in art::RGB.iter().copied().enumerate() {
-        let color = (r * 2 / 5) | (g * 2 / 5) << 5 | (b * 3 / 5) << 10;
-        let off = at + 32 + id * 2;
-        rom[off..off + 2].copy_from_slice(&color.to_le_bytes());
-    }
-    let mut tiles = Vec::new();
-    for glyph in scene_tiles::lettering() {
-        let mut tile = [0; 32];
-        for y in 0..8 {
-            tile[16 + 2 * y] = glyph[2 * y];
-            tile[17 + 2 * y] = glyph[2 * y];
-        }
-        tiles.extend(tile);
-    }
-    let mut index = BTreeMap::new();
-    let maps = at + 64;
-    let patches = maps + 2432;
-    let tile_base = patches + 192;
-    for venue in 0..2 {
-        let idle = art::scene(venue == 1, false);
-        let active = art::scene(venue == 1, true);
-        let mut motion = Vec::new();
-        for y in 0..19 {
-            for x in 0..32 {
-                let id = |scene: &art::Canvas,
-                          ids: &mut BTreeMap<[u8; 32], u16>,
-                          data: &mut Vec<u8>| {
-                    scene_tiles::tile_id(ids, data, |px, py| scene.0[py * art::WIDTH + px], x, y)
-                };
-                let before = id(&idle, &mut index, &mut tiles);
-                let after = id(&active, &mut index, &mut tiles);
-                let address = y * 32 + x;
-                let off = maps + venue * 1216 + address * 2;
-                rom[off..off + 2].copy_from_slice(&before.to_le_bytes());
-                if before != after {
-                    motion.extend([address as u16, before, after]);
+pub(super) fn bgr(c: [u16; 3]) -> u16 {
+    c[0] | c[1] << 5 | c[2] << 10
+}
+
+fn planar(pixels: &[u8; 64]) -> [u8; 32] {
+    let mut t = [0u8; 32];
+    for y in 0..8 {
+        for x in 0..8 {
+            let p = pixels[y * 8 + x];
+            let bit = 0x80 >> x;
+            for plane in 0..4 {
+                if p >> plane & 1 != 0 {
+                    t[(plane / 2) * 16 + y * 2 + plane % 2] |= bit;
                 }
             }
         }
-        motion.push(u16::MAX);
-        if motion.len() * 2 > 96 {
-            return Err("picking pose exceeds its dirty tile budget".into());
+    }
+    t
+}
+
+/// The tile set, the two room maps, the picking-hand patches and the
+/// character map.
+pub(super) struct Tiles {
+    pub tiles: Vec<[u8; 32]>,
+    pub maps: [Vec<u16>; 2],
+    pub hands: [Vec<[u16; 3]>; 2],
+    pub charmap: [u8; 128],
+}
+
+pub(super) fn tiles() -> Result<Tiles, String> {
+    let mut tiles: Vec<[u8; 32]> = vec![[0; 32]];
+    let mut charmap = [0u8; 128];
+    for &c in CHARSET {
+        let g = art::glyph(c).ok_or_else(|| format!("no glyph for {}", c as char))?;
+        let mut px = [0u8; 64];
+        for (y, row) in g.iter().enumerate() {
+            for x in 0..8 {
+                if row & (0x80 >> x) != 0 {
+                    px[y * 8 + x] = 1;
+                }
+            }
         }
-        for (i, word) in motion.into_iter().enumerate() {
-            let off = patches + venue * 96 + i * 2;
-            rom[off..off + 2].copy_from_slice(&word.to_le_bytes());
+        charmap[usize::from(c)] = tiles.len() as u8;
+        tiles.push(planar(&px));
+    }
+    let mut index = std::collections::HashMap::new();
+    for (i, t) in tiles.iter().enumerate() {
+        index.entry(*t).or_insert(i);
+    }
+    let mut map_of = |canvas: &art::Canvas| -> Vec<u16> {
+        let mut map = Vec::with_capacity(19 * 32);
+        for ty in 0..art::HEIGHT / 8 {
+            for tx in 0..art::WIDTH / 8 {
+                let mut px = [0u8; 64];
+                for y in 0..8 {
+                    for x in 0..8 {
+                        px[y * 8 + x] = canvas.0[(ty * 8 + y) * art::WIDTH + tx * 8 + x];
+                    }
+                }
+                let t = planar(&px);
+                let id = *index.entry(t).or_insert_with(|| {
+                    tiles.push(t);
+                    tiles.len() - 1
+                });
+                map.push(id as u16);
+            }
+        }
+        map
+    };
+    let studio = [map_of(&art::studio(false)), map_of(&art::studio(true))];
+    let yard = [map_of(&art::yard(false)), map_of(&art::yard(true))];
+    if tiles.len() > 1024 || tiles.len() * 32 > 0x8000 {
+        return Err(format!("{} background tiles overflow a bank", tiles.len()));
+    }
+    let hands = [&studio, &yard].map(|pair| {
+        pair[0]
+            .iter()
+            .zip(&pair[1])
+            .enumerate()
+            .filter(|(_, (a, b))| a != b)
+            .map(|(i, (&a, &b))| [i as u16, a, b])
+            .collect::<Vec<_>>()
+    });
+    let [studio_rest, _] = studio;
+    let [yard_rest, _] = yard;
+    Ok(Tiles { tiles, maps: [studio_rest, yard_rest], hands, charmap })
+}
+
+fn line_record(line: &str) -> [u8; LINE_RECORD] {
+    let (text, ends) = words::syllables(line);
+    let mut rec = [0u8; LINE_RECORD];
+    rec[..text.len()].copy_from_slice(text.as_bytes());
+    rec[LINE_N] = ends.len() as u8;
+    rec[LINE_ENDS..LINE_ENDS + ends.len()].copy_from_slice(&ends);
+    rec
+}
+
+fn padded(text: &str, width: usize) -> Vec<u8> {
+    let mut v = text.as_bytes().to_vec();
+    v.resize(width, 0);
+    v
+}
+
+/// The generated include: sound image, writer tables, words and artwork.
+pub(super) fn data(repo: &Path) -> Result<String, String> {
+    use song::*;
+    let driver = std::fs::read_to_string(repo.join(DRIVER)).map_err(|e| format!("read {DRIVER}: {e}"))?;
+    let bank = band::bank(&driver)?;
+    let mut s = String::from("; Generated by the A Good Measure builder. Do not edit.\n");
+    let split = bank.image.len().min(0x8000);
+    let consts: Vec<(&str, usize)> = vec![
+        ("SOUND_ONE_BYTES", split),
+        ("SOUND_TWO_BYTES", bank.image.len() - split),
+        ("SONG_BYTES", IMAGE_BYTES),
+        ("SONG_HEADER", HEADER),
+        ("PHRASES", PHRASES),
+        ("PHRASE_COUNT", PHRASE_COUNT),
+        ("LINE_MAP", LINE_MAP),
+        ("RECIPE_BYTES", RECIPE_BYTES),
+        ("RECIPE_VERSION", usize::from(RECIPE_VERSION)),
+        ("R_SOURCE", R_SOURCE),
+        ("R_SEED", R_SEED),
+        ("R_TOPIC", R_TOPIC),
+        ("R_TITLE", R_TITLE),
+        ("R_FEEL", R_FEEL),
+        ("R_KEY", R_KEY),
+        ("R_TEMPO", R_TEMPO),
+        ("R_VPROG", R_VPROG),
+        ("R_CPROG", R_CPROG),
+        ("R_BPROG", R_BPROG),
+        ("R_VCON", R_VCON),
+        ("R_CCON", R_CCON),
+        ("R_BCON", R_BCON),
+        ("R_LIFT", R_LIFT),
+        ("R_LICK_N", R_LICK_N),
+        ("R_LICK_MASK", R_LICK_MASK),
+        ("R_LICK", R_LICK),
+        ("R_VERSE1", R_VERSE1),
+        ("R_VERSE2", R_VERSE2),
+        ("R_CHORUS", R_CHORUS),
+        ("R_BRIDGE", R_BRIDGE),
+        ("R_REVISIONS", R_REVISIONS),
+        ("R_LAST_FIX", R_LAST_FIX),
+        ("TOP_DEGREE", usize::from(TOP_DEGREE)),
+        ("STAGE_FIX", usize::from(STAGE_FIX)),
+        ("LINE_N", LINE_N),
+        ("LINE_ENDS", LINE_ENDS),
+        ("KIND_CHORUS", 2),
+        ("KIND_BRIDGE", 3),
+        ("CHORUS_RHYTHM_OFFSET", VERSE_RHYTHMS.as_flattened().len()),
+        ("TOPIC_COUNT", words::TOPICS.len()),
+    ];
+    for (name, value) in consts {
+        let _ = writeln!(s, "{name} = {value}");
+    }
+    let _ = writeln!(s, ".segment \"SOUND1\"");
+    bytes(&mut s, "sound_one", &bank.image[..split]);
+    let _ = writeln!(s, ".segment \"SOUND2\"");
+    bytes(&mut s, "sound_two", &bank.image[split..]);
+
+    // Writer tables and words.
+    let _ = writeln!(s, ".segment \"WORDS\"");
+    let _ = writeln!(s, "words_base:");
+    let topics = &words::TOPICS;
+    let mut lines = Vec::new();
+    let mut topic_lines = Vec::new();
+    for t in topics {
+        topic_lines.push(lines.len());
+        for l in t.lines {
+            lines.extend_from_slice(&line_record(l));
         }
     }
-    if tiles.len() > 17408 {
-        return Err(format!("studio and yard need {} tile bytes", tiles.len()));
+    bytes(&mut s, "line_data", &lines);
+    let _ = writeln!(s, "topic_lines:");
+    for off in topic_lines {
+        let _ = writeln!(s, "    .word .loword(line_data)+{off}");
     }
-    rom[tile_base..tile_base + tiles.len()].copy_from_slice(&tiles);
-    let apu = rom
-        .windows(AUDIO.len())
-        .position(|w| w == AUDIO)
-        .ok_or("missing resident music bank")?
-        + AUDIO.len();
-    rom[apu..apu + bytes.len()].copy_from_slice(&bytes);
-    if let Some(model) = model {
-        model.install(&mut rom)?;
+    words16(&mut s, "line_offset", &(0..23).map(|i| (i * LINE_RECORD) as u16).collect::<Vec<_>>());
+    bytes(&mut s, "topic_words", &topics.iter().flat_map(|t| padded(t.word, 16)).collect::<Vec<_>>());
+    bytes(&mut s, "topic_names", &topics.iter().flat_map(|t| padded(t.name, 32)).collect::<Vec<_>>());
+    bytes(
+        &mut s,
+        "titles",
+        &topics.iter().flat_map(|t| t.titles.iter().flat_map(|x| padded(x, 32))).collect::<Vec<_>>(),
+    );
+    bytes(&mut s, "rhyme_class", &(0..23).map(words::rhyme_class).collect::<Vec<_>>());
+    bytes(&mut s, "topic_feels", &topics.iter().flat_map(|t| t.feels).collect::<Vec<_>>());
+    bytes(&mut s, "keys", KEYS.as_flattened());
+    bytes(&mut s, "tempo_low", &TEMPO.map(|t| t[0]));
+    bytes(&mut s, "tempo_span", &TEMPO.map(|t| t[1]));
+    bytes(&mut s, "verse_progs", VERSE_PROGS.as_flattened());
+    bytes(&mut s, "chorus_progs", CHORUS_PROGS.as_flattened());
+    bytes(&mut s, "bridge_progs", &BRIDGE_PROGS);
+    words16(&mut s, "lick_rhythms", &LICK_RHYTHMS);
+    bytes(&mut s, "lick_topics", LICK_TOPICS.as_flattened());
+    bytes(&mut s, "verse_contours", VERSE_CONTOURS.as_flattened());
+    bytes(&mut s, "chorus_contours", CHORUS_CONTOURS.as_flattened());
+    bytes(&mut s, "bridge_contours", BRIDGE_CONTOURS.as_flattened());
+    let mut rhythms = VERSE_RHYTHMS.as_flattened().to_vec();
+    rhythms.extend_from_slice(CHORUS_RHYTHMS.as_flattened());
+    bytes(&mut s, "rhythms", &rhythms);
+    bytes(&mut s, "prog_semi", &PROGRESSIONS.iter().flat_map(|p| p.map(|c| c.0)).collect::<Vec<_>>());
+    bytes(&mut s, "prog_minor", &PROGRESSIONS.iter().flat_map(|p| p.map(|c| c.1)).collect::<Vec<_>>());
+    bytes(&mut s, "mod12", &(0..64).map(|i| (i % 12) as u8).collect::<Vec<_>>());
+    bytes(&mut s, "penta", &PENTA);
+    let mut near = Vec::new();
+    for id in 0..24u8 {
+        let mask = chord_tones(Chord(id % 12, id / 12));
+        for d in 0..=TOP_DEGREE {
+            near.push(nearest(mask, d));
+        }
     }
-    sfc::fix_lorom_checksum(&mut rom)?;
-    sfc::preflight(&rom)?;
+    bytes(&mut s, "nearest", &near);
+    bytes(&mut s, "bit8", &[1, 2, 4, 8, 16, 32, 64, 128]);
+    words16(&mut s, "bit16", &(0..16).map(|i| 1u16 << i).collect::<Vec<_>>());
+    bytes(&mut s, "stagger", &STAGGER);
+    let plans: Vec<Vec<[u8; 4]>> = (0..3).map(plan).collect();
+    bytes(&mut s, "plan_bars", &plans.iter().map(|p| p.len() as u8).collect::<Vec<_>>());
+    let mut starts = Vec::new();
+    let mut flat = Vec::new();
+    for p in &plans {
+        starts.push(flat.len() as u16);
+        flat.extend(p.iter().flatten());
+    }
+    words16(&mut s, "plan_start", &starts);
+    bytes(&mut s, "plan_data", &flat);
+    bytes(&mut s, "phrase_plan", phrase_plan().as_flattened());
+    let checks: [[u8; 5]; 4] = [
+        [1, (R_VERSE1 + 1) as u8, (R_VERSE1 + 3) as u8, 4, 10],
+        [2, (R_VERSE2 + 1) as u8, (R_VERSE2 + 3) as u8, 4, 10],
+        [3, R_CHORUS as u8, (R_CHORUS + 2) as u8, 12, 16],
+        [4, R_BRIDGE as u8, (R_BRIDGE + 1) as u8, 16, 20],
+    ];
+    bytes(&mut s, "rhyme_checks", checks.as_flattened());
+    let names: Vec<u8> = NOTE_NAMES
+        .iter()
+        .flat_map(|n| {
+            let mut v = n.as_bytes().to_vec();
+            v.resize(2, b' ');
+            v
+        })
+        .collect();
+    bytes(&mut s, "note_names", &names);
+
+    // Artwork.
+    let t = tiles()?;
+    let _ = writeln!(s, ".segment \"TILES\"");
+    let _ = writeln!(s, "BG_TILE_BYTES = {}", t.tiles.len() * 32);
+    bytes(&mut s, "bg_tiles", t.tiles.as_flattened());
+    let _ = writeln!(s, ".segment \"ART\"");
+    let _ = writeln!(s, "hand_bank_base := $050000");
+    bytes(&mut s, "charmap", &t.charmap);
+    words16(&mut s, "studio_map", &t.maps[0]);
+    words16(&mut s, "yard_map", &t.maps[1]);
+    words16(&mut s, "studio_colors", &art::STUDIO_RGB.map(bgr));
+    words16(&mut s, "yard_colors", &art::YARD_RGB.map(bgr));
+    for (name, hand) in ["studio_hand", "yard_hand"].iter().zip(&t.hands) {
+        let mut flat: Vec<u16> = hand.iter().flatten().copied().collect();
+        flat.push(0xffff);
+        words16(&mut s, name, &flat);
+    }
+    let mut text = Vec::new();
+    for ink in TEXT_INKS {
+        let mut pal = [0u16; 16];
+        pal[1] = bgr(ink);
+        text.extend(pal);
+    }
+    words16(&mut s, "text_colors_data", &text);
+    let crowd = art::crowd();
+    let _ = writeln!(s, "OBJ_TILE_BYTES = {}", crowd.tiles.len() * 32);
+    let _ = writeln!(s, "PERSON_COUNT = {}", crowd.people.len());
+    bytes(&mut s, "obj_tiles", crowd.tiles.as_flattened());
+    words16(&mut s, "obj_colors", &crowd.palettes.iter().flat_map(|p| p.map(bgr)).collect::<Vec<_>>());
+    let mut people = Vec::new();
+    for p in &crowd.people {
+        let x = u8::try_from(p.x).map_err(|_| "person off screen")?;
+        let y = u8::try_from(p.y).map_err(|_| "person off screen")?;
+        people.extend([x, y, p.palette, u8::from(p.flip)]);
+        for pose in p.poses {
+            for tile in pose {
+                people.extend(tile.to_le_bytes());
+            }
+        }
+    }
+    bytes(&mut s, "people", &people);
+    Ok(s)
+}
+
+/// Cream ink, gold for sung words and fixes, dusk for the next line.
+pub(super) const TEXT_INKS: [[u16; 3]; 3] = [[28, 26, 20], [31, 24, 8], [18, 17, 23]];
+
+pub(super) fn image(repo: &Path) -> Result<Vec<u8>, String> {
+    let include = data(repo)?;
+    let rom = rombuild::diagnostic_layout(repo, SOURCE, &[], MARKER, Some(("measure_data.inc", &include)), CONFIG)?;
+    if rom.len() != 0x40000 {
+        return Err(format!("A Good Measure links to {} bytes, not 256 KiB", rom.len()));
+    }
     Ok(rom)
 }
 
-fn route(f: u32) -> u16 {
-    match f {
-        40 => A,
-        60 | 100 => X,
-        250 | 260 => A,
-        _ => 0,
-    }
-}
-
 pub(crate) fn run(repo: &Path, args: &[String], bench: bool) -> Result<String, String> {
-    let model = if args.iter().any(|a| a == "--composition") {
-        Some(policy::Model::fit()?)
-    } else {
-        None
-    };
-    let rom = image(repo, model.as_ref(), None)?;
-    if bench && let Some(model) = model.as_ref() {
-        return policy::check(repo, args, &rom, model);
+    if args.iter().any(|a| a == "--composition") {
+        return cadence::run(repo, args, bench);
     }
+    let rom = image(repo)?;
     let hash = sfc::sha256_hex(&rom);
     if !bench {
-        let out = flag_path(args, "--out").unwrap_or_else(|| {
-            repo.join(if model.is_some() {
-                "build/good-measure-composition.sfc"
-            } else {
-                "build/good-measure.sfc"
-            })
-        });
+        let out = flag_path(args, "--out").unwrap_or_else(|| repo.join("build/good-measure.sfc"));
         if out.extension().and_then(|s| s.to_str()) != Some("sfc") {
             return Err("expected .sfc output".into());
         }
         if !args.iter().any(|s| s == "--dry-run") {
             rombuild::publish_file(&out, &rom, args.iter().any(|s| s == "--force"))?;
         }
-        return Ok(format!("A Good Measure, 32 KiB LoROM {hash}"));
+        return Ok(format!("A Good Measure, 256 KiB LoROM {hash}"));
     }
     let core = flag_path(args, "--core").ok_or("measure requires --core")?;
-    let (end, audio) =
-        emu::drive_audio_views(&core, &rom, 500, route, &[55, 75, 245, 255, 310, 480])?;
-    let ram = end.wram_prefix(0x630)?;
-    let word = |i: usize| u16::from_le_bytes([ram[i], ram[i + 1]]);
-    if (word(0x40), word(0x44), word(0x64), word(0x66)) != (1, 1, 2, 12) {
-        return Err(format!(
-            "missing completed family set: state {:02x?}, trace {:02x?}",
-            &ram[0x40..0x68],
-            &ram[0x600..0x630]
-        ));
-    }
-    let mut captures = Vec::new();
-    for (f, frame) in &audio.views {
-        let picture = emu::crop_black(frame);
-        let (title, caption) = match f {
-            55 => ("A GOOD MEASURE   HOME STUDIO", "GUITAR RIFF   BASS ANSWERS"),
-            75 => ("A GOOD MEASURE   HOME STUDIO", "NOTEBOOK   RAIN ON TIN"),
-            245 => ("A GOOD MEASURE   HOME STUDIO", "LET THE LAST NOTE SETTLE"),
-            255 => ("A GOOD MEASURE   HOME STUDIO", "ONE KEEPER FOR TONIGHT"),
-            310 => ("A GOOD MEASURE   BACK YARD", "THE FIRST ROW IS FAMILY"),
-            480 => ("A GOOD MEASURE   BACK YARD", "A LITTLE QUIET AFTER THE SET"),
-            _ => return Err("unexpected room capture".into()),
-        };
-        scene_tiles::verify_caption(&picture, 20, title)?;
-        scene_tiles::verify_caption(&picture, 22, caption)?;
-        let footer = match f {
-            55 | 75 => "X NOTEBOOK   START REST",
-            245 => "A KEEP   B TRY ANOTHER",
-            255 => "A PLAY THE YARD   B CULL",
-            310 => "X NOTEBOOK   START REST",
-            _ => "A PLAY AGAIN   B GO HOME",
-        };
-        scene_tiles::verify_caption(&picture, 25, footer)?;
-        scene_tiles::verify_caption(&picture, 26, "")?;
-        // Compare every scenery pixel independently of the assembled tilemap.
-        let yard = *f >= 310;
-        let matching = [false, true].iter().any(|&strum| {
-            let canvas = art::scene(yard, strum);
-            canvas.0.iter().zip(&picture.rgb).all(|(&id, pixel)| {
-                art::RGB[id as usize]
-                    .iter()
-                    .zip(pixel)
-                    .all(|(c, &v)| ((*c * 255 / 31) as u8).abs_diff(v) <= 6)
-            })
-        });
-        if !matching {
-            return Err(format!("wrong room or picking pose at frame {f}"));
-        }
-        let path = match f {
-            55 => flag_path(args, "--capture"),
-            310 => flag_path(args, "--yard-capture"),
-            _ => None,
-        };
-        if let Some(path) = path {
-            captures.push((picture, path));
-        }
-    }
-    let notes: Vec<_> = (0..12).map(|i| word(0x602 + i * 4) as u8).collect();
-    if notes != TAKES[0] {
-        return Err(format!("wrong yard arrangement {notes:?}"));
-    }
-    let times: Vec<_> = (0..12).map(|i| word(0x600 + i * 4)).collect();
-    if !times
-        .windows(2)
-        .all(|p| matches!(p[1].checked_sub(p[0]), Some(14..=16)))
-    {
-        return Err(format!("bad SPC spacing {times:?}"));
-    }
-    let mixes = listen::verify(&audio, &TAKES[0], &[false, true])?;
-    let interrupted = |f| match f {
-        24 => A,
-        35 => START,
-        100 => START,
-        _ => 0,
-    };
-    let (rest, quiet) = emu::drive_audio_views(&core, &rom, 85, interrupted, &[70])?;
-    let w = rest.wram_prefix(0x68)?;
-    if w[0x44] != 0 || w[0x4a] != 1 || w[0x48] != 0 || w[0x64] != 0 {
-        return Err("premature keeper or sleeping transport".into());
-    }
-    scene_tiles::verify_caption(
-        &emu::crop_black(&quiet.views[0].1),
-        22,
-        "THE ROOM IS RESTING",
-    )?;
-    let resting = emu::crop_black(&quiet.views[0].1);
-    for (x, y) in [(31, 76), (130, 57), (24, 19), (210, 94)] {
-        let idx = y * art::WIDTH + x;
-        let color = art::RGB[art::scene(false, false).0[idx] as usize];
-        let dark = [color[0] * 2 / 5, color[1] * 2 / 5, color[2] * 3 / 5];
-        if !dark
-            .iter()
-            .zip(resting.rgb[idx])
-            .all(|(v, c)| ((*v * 255 / 31) as u8).abs_diff(c) <= 6)
-        {
-            return Err(format!("sleep did not darken the room at {x},{y}"));
-        }
-    }
-    if let Some(path) = flag_path(args, "--rest-capture") {
-        captures.push((resting, path));
-    }
-    sound::verify_windows(&quiet, &[(45, 80, 0)])?;
-    let wake = emu::drive_pad(&core, &rom, None, 290, interrupted)?;
-    let w = wake.wram_prefix(0x68)?;
-    if w[0x4a] != 0 || w[0x64] != 1 || w[0x56] != 2 || w[0x44] != 0 {
-        return Err("wake did not settle the interrupted studio take".into());
-    }
-    let cull = |f| match f {
-        250 => A | B,
-        445 | 455 => A,
-        _ => 0,
-    };
-    let (alternate, alternate_audio) = emu::drive_audio_views(&core, &rom, 445, cull, &[])?;
-    let w = alternate.wram_prefix(0x630)?;
-    if w[0x42] != 1 || w[0x44] != 0 || w[0x64] != 2 || w[0x66] != 12 {
-        return Err(format!("cull/new song state {:?}", &w[0x40..0x68]));
-    }
-    for (i, &note) in TAKES[1].iter().enumerate() {
-        if w[0x602 + 4 * i] != note {
-            return Err("alternate hook differs".into());
-        }
-    }
-    // Verify the alternate's sound separately from the earlier take.
-    let start = alternate_audio.ends[248];
-    let excerpt = emu::AudioTrace {
-        sample_rate: alternate_audio.sample_rate,
-        samples: alternate_audio.samples[start..].to_vec(),
-        ..Default::default()
-    };
-    listen::verify(&excerpt, &TAKES[1], &[false])?;
-    let home = emu::drive_pad(
-        &core,
-        &rom,
-        None,
-        500,
-        |f| if f == 475 { B } else { route(f) },
-    )?;
-    let w = home.wram_prefix(0x68)?;
-    if w[0x40] != 0 || w[0x44] != 1 || w[0x48] != 0 || w[0x64] != 2 {
-        return Err("yard did not return its keeper to the studio".into());
-    }
-    scene_tiles::verify_caption(
-        &emu::crop_black(home.frame.as_ref().ok_or("missing studio return")?),
-        22,
-        "ONE KEEPER FOR TONIGHT",
-    )?;
-    // An unattended studio holds the A or B choice after one take. It never
-    // replays on its own, and the room stays quiet while it waits.
-    let (idle, waiting) = emu::drive_audio_views(&core, &rom, 520, |_| 0, &[515])?;
-    let w = idle.wram_prefix(0x68)?;
-    if w[0x40] != 0 || w[0x44] != 0 || w[0x48] != 0 || w[0x56] != 1 || w[0x64] != 1 {
-        return Err(format!("unattended studio did not hold its choice: {:02x?}", &w[0x40..0x68]));
-    }
-    let held = emu::crop_black(&waiting.views[0].1);
-    scene_tiles::verify_caption(&held, 22, "LET THE LAST NOTE SETTLE")?;
-    scene_tiles::verify_caption(&held, 25, "A KEEP   B TRY ANOTHER")?;
-    sound::verify_windows(&waiting, &[(330, 515, 0)])?;
-    let encore = |f| match f {
-        195 | 202 | 398 => A,
-        _ => 0,
-    };
-    let (finish, encore_audio) = emu::drive_audio_views(&core, &rom, 595, encore, &[])?;
-    let w = finish.wram_prefix(0x68)?;
-    if w[0x40] != 1 || w[0x64] != 3 {
-        return Err("family encore failed to finish".into());
-    }
-    listen::verify(&encore_audio, &TAKES[0], &[false, true, true])?;
-    // Wrong note in the resident score, still a valid playable cartridge.
-    // The PCM listener must identify the changed pitch independently of WRAM.
-    let mut wrong = rom.clone();
-    let score = wrong
-        .windows(AUDIO.len())
-        .position(|w| w == AUDIO)
-        .ok_or("missing resident bank")?
-        + AUDIO.len()
-        + 0x110;
-    wrong[score] = 2;
-    sfc::fix_lorom_checksum(&mut wrong)?;
-    let (_, spoiled) = emu::drive_audio_views(&core, &wrong, 230, |_| 0, &[])?;
-    match listen::verify(&spoiled, &TAKES[0], &[false]) {
-        Err(e) if e.contains("audible take 0 step 0 closest to 261.63 Hz") => (),
-        other => {
-            return Err(format!(
-                "wrong-note control did not identify C4 in place of A3: {other:?}"
-            ));
-        }
-    }
-    for (frame, path) in captures {
-        scene_tiles::publish_capture(&frame, &path)?;
-    }
-    if let Some(out) = flag_path(args, "--wav") {
-        sound::publish_wav(&audio, &out)?;
-    }
-    Ok(format!(
-        "A Good Measure {hash}, studio to yard, notes {notes:?}, step frames {times:?}, studio/yard stereo peaks {mixes:?}"
-    ))
+    bench::run(repo, args, &rom, &core).map(|report| format!("A Good Measure {hash}, {report}"))
 }
