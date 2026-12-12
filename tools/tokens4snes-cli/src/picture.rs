@@ -21,7 +21,7 @@ fn score(row: &[i8], input: &[usize]) -> i16 {
 }
 
 // The two labels select complete, original SNES CGRAM palettes.
-const INKS: [[u16; 4]; 2] = [
+pub(crate) const INKS: [[u16; 4]; 2] = [
     [0x571c, 0x3e5b, 0x35ac, 0x18c7],
     [0x732c, 0x6627, 0x48e5, 0x2463],
 ];

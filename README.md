@@ -52,6 +52,8 @@ Open `build/midnight.sfc` or `build/good-measure.sfc` in any SNES emulator. To a
 | Voice Workshop, Signal Voice | Type a phrase and hear it, with a portrait that follows the sound CPU. | Duration model | [Voice](docs/voice-and-portrait.md) |
 | Story terminal, Action Desk | The model as an instrument: decoding controls, a cache inspector and legal-action scoring. | `stories260K` | [Verification](docs/verification.md#playable-terminal-decoding-settings) |
 
+You can [export Picture Letters saves](docs/save-format.md) as PNG artwork, full captions and single-card batteries, or restore a complete backup.
+
 ## How it is verified
 
 | Tier | Check |

@@ -277,6 +277,22 @@ MAP = $0800
 @view:
     jsr pad_edge
     .a16
+    ; A full gallery needs a second, isolated X edge. B wins any chord.
+    ldy a:G_TAG
+    cpy #4
+    bne @normal
+    bit #$8000
+    beq @confirm
+    stz a:G_TAG
+    jmp @display
+@confirm:
+    cmp #$0040
+    bne @view
+    cpx #$0040
+    bne @view
+    jsr gallery_save
+    jmp @display
+@normal:
 .ifdef POSTCARD_TURN
     bit #$0080
     beq :+
@@ -325,20 +341,21 @@ MAP = $0800
     lda a:G_DATA+3
     and #255
     cmp a:G_KEEP
-    beq @view
-    bcc @view
+    bcc @stay
+    beq @stay
     inc a:G_INDEX
     bra @load_card
 @newer:
     bit #$0020
-    beq @view
+    beq @stay
     ldx a:G_INDEX
-    beq @view
+    beq @stay
     dec a:G_INDEX
     bra @load_card
 @start_editor:
     bit #$1000
     bne :+
+@stay:
     jmp @view
 :
     stz a:G_TAG

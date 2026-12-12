@@ -383,8 +383,8 @@ The README features six of the captures below. Mesen-S supplies the two watch lo
 | [cape-orion](screens/cape-orion.png) | Mesen-S | `57656cdca0da8e8dd64cc3d83de98a2dfcdd5db79ab0b1b22e8d81664e8009df` |
 | [cape-orion-ja](screens/cape-orion-ja.png) | Mesen-S | `0adc85a698c49fbe501242d6a75dcb2265a3d4fa658ee0267c99d999e4b7226c` |
 | [notices](screens/notices.png) | Mesen-S | `0ed17bd38a6063113b6b975004673395c948c5465bf83634cffb62af951a7a88` |
-| [picture-letters](screens/picture-letters.png) | Snes9x | `0f8a4440076196bed72679ae49386bb81c26f50ef0eae62e93885a94e1c33c38` |
-| [picture-pair](screens/picture-pair.png) | Snes9x | `01db6787e7bd49c03bad6809364e1223153e108bacee69b74d030c2329ac6712` |
+| [picture-letters](screens/picture-letters.png) | Snes9x | `0e9f7e3b8b4859014b5c465099a3a72a3f7e65d59ef8162812717eee9522a25e` |
+| [picture-pair](screens/picture-pair.png) | Snes9x | `cceb8c1f889f4a5d884ee4f1759f41c405a66af82a459549a3afe8bf735cd4c1` |
 | [vanishing-act](screens/vanishing-act.png) | Snes9x | `bf2082e3719ca68f36da60d2b92ee9fc203051db7a8a989ec19df57a12f01e45` |
 | [intermission-matinee](screens/intermission-matinee.png) | Snes9x | `e98831102f4ac62d63926b9259dbe96c331dcd37fd55c495ef9e09a2815999dc` |
 | [turtle-dive](screens/turtle-dive.png) | Snes9x | `51f27794e353cf6b1f235f16ddbb094c66ddcce1305946c008bc8a8471daaf5f` |
