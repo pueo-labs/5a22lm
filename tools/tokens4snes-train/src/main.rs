@@ -7,6 +7,7 @@
 mod ckpt;
 mod corpus;
 mod decide;
+mod g2p;
 mod judge;
 mod model;
 mod teach;
@@ -273,6 +274,7 @@ fn main() {
         Some("teach") => teach::run(&args),
         Some("specs") => teach::specs(&args),
         Some("teach-export") => teach::export(&args),
+        Some("g2p") => g2p::run(&args),
         Some("judge") => judge::run(&args),
         Some("judge-report") => judge::report(&args),
         Some("decide") => decide::run(&args),
