@@ -405,13 +405,15 @@ fn cmd_t3(repo: &Path, args: &[String], json: bool) -> Result<(), String> {
         "t3",
         json,
         Ok(format!(
-            "T3 passed: top-1 {}/{} ({pct:.2}%) KL mean {:.6} max {:.6} logit diff {:.4} residual sat {}",
+            "T3 passed: top-1 {}/{} ({pct:.2}%) KL mean {:.6} max {:.6} logit diff {:.4} residual sat {} other sat {} (all prompts); RMSNorm output clamps {} (named row, docs/math.md)",
             report.top1_matches,
             report.positions,
             report.kl_mean,
             report.kl_max,
             report.max_logit_diff,
-            report.residual_sat
+            report.residual_sat,
+            report.other_sat,
+            report.norm_sat
         )),
     )
 }

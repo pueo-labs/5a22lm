@@ -980,6 +980,9 @@ pub struct IntTransformer {
     window: AttentionWindow,
     pub residual_sat: usize,
     pub other_sat: usize,
+    /// The RMSNorm output clamps, also counted in `other_sat`. T3 names
+    /// them separately: the cartridge rule clamps there by design.
+    pub norm_sat: usize,
     pub max_abs_res_q11: i32,
     pub max_abs_qk_q9: i32,
     /// Prompt tokens whose final RMSNorm and classifier were not run.
@@ -1055,6 +1058,7 @@ impl IntTransformer {
             window: AttentionWindow::FULL,
             residual_sat: 0,
             other_sat: 0,
+            norm_sat: 0,
             max_abs_res_q11: 0,
             max_abs_qk_q9: 0,
             logits_skipped: 0,
@@ -1088,6 +1092,7 @@ impl IntTransformer {
             window: AttentionWindow::FULL,
             residual_sat: 0,
             other_sat: 0,
+            norm_sat: 0,
             max_abs_res_q11: 0,
             max_abs_qk_q9: 0,
             logits_skipped: 0,
@@ -1119,6 +1124,7 @@ impl IntTransformer {
         self.v_cache_e.fill(0);
         self.residual_sat = 0;
         self.other_sat = 0;
+        self.norm_sat = 0;
         self.max_abs_res_q11 = 0;
         self.max_abs_qk_q9 = 0;
         self.logits_skipped = 0;
@@ -1428,7 +1434,9 @@ impl IntTransformer {
         for i in 0..n {
             let norm_q11 = rshift_round_signed((u[i] as i64) * r, k + 1);
             let yv = rshift_round_signed(norm_q11 * (gain_q11[i] as i64), 11);
+            let before = self.other_sat;
             y_q11.push(clamp_i16(yv, &mut self.other_sat));
+            self.norm_sat += self.other_sat - before;
         }
         self.quantize_vec_i16(&y_q11, Q_RES)
     }
@@ -2007,7 +2015,22 @@ pub struct T3Report {
     pub kl_mean: f64,
     pub kl_max: f64,
     pub max_logit_diff: f64,
+    /// Residual-stream clamps summed over every prompt and both passes.
     pub residual_sat: usize,
+    /// Every other clamp (rotary, activations, attention, projections),
+    /// summed the same way. RMSNorm output clamps are not included.
+    pub other_sat: usize,
+    /// RMSNorm output clamps, a named row: the rule clamps the normalized
+    /// value to int16, and the cartridge does the same.
+    pub norm_sat: usize,
+}
+
+/// Add the integer model's clamp counters to the running totals. Call it
+/// before every `reset_cache`, which zeroes them.
+fn take_saturation(model: &IntTransformer, residual: &mut usize, other: &mut usize, norm: &mut usize) {
+    *residual += model.residual_sat;
+    *other += model.other_sat - model.norm_sat;
+    *norm += model.norm_sat;
 }
 
 pub fn run_t3_fidelity_suite(
@@ -2023,8 +2046,11 @@ pub fn run_t3_fidelity_suite(
     let mut top1_matches = 0_usize;
     let mut kl_vals = Vec::new();
     let mut max_logit_diff = 0.0_f64;
+    let (mut residual_sat, mut other_sat, mut norm_sat) = (0_usize, 0_usize, 0_usize);
+    i_model.reset_cache();
     for &(_name, text) in &RECEIPT_PROMPTS {
         f_model.reset_cache();
+        take_saturation(&i_model, &mut residual_sat, &mut other_sat, &mut norm_sat);
         i_model.reset_cache();
         let prompt_ids = tok.encode(text, true, false);
         let mut tf_ids = prompt_ids.clone();
@@ -2070,6 +2096,7 @@ pub fn run_t3_fidelity_suite(
                 tf_ids.push(f_top1);
             }
         }
+        take_saturation(&i_model, &mut residual_sat, &mut other_sat, &mut norm_sat);
         i_model.reset_cache();
         let mut free_i = prompt_ids;
         let mut crc = 0xFFFF_u16;
@@ -2084,6 +2111,7 @@ pub fn run_t3_fidelity_suite(
         let decoded = tok.decode_ids(&free_i);
         let _ = (crc, decoded.len());
     }
+    take_saturation(&i_model, &mut residual_sat, &mut other_sat, &mut norm_sat);
     let top1_pct = (top1_matches as f64) * 100.0 / (total_pos as f64);
     let kl_mean = kl_vals.iter().sum::<f64>() / (kl_vals.len() as f64);
     let kl_max = kl_vals.iter().copied().fold(0.0_f64, f64::max);
@@ -2093,7 +2121,9 @@ pub fn run_t3_fidelity_suite(
         kl_mean,
         kl_max,
         max_logit_diff,
-        residual_sat: i_model.residual_sat,
+        residual_sat,
+        other_sat,
+        norm_sat,
     };
     if top1_pct < 92.0 {
         return Err(format!(
@@ -2106,10 +2136,10 @@ pub fn run_t3_fidelity_suite(
     if kl_max > 0.50 {
         return Err(format!("T3 max KL gate failed: {kl_max:.6} > 0.50"));
     }
-    if i_model.residual_sat != 0 {
+    if residual_sat != 0 || other_sat != 0 {
         return Err(format!(
-            "T3 residual saturation gate failed: {}",
-            i_model.residual_sat
+            "T3 saturation gate failed over all {} prompts: residual {residual_sat}, other {other_sat}",
+            RECEIPT_PROMPTS.len()
         ));
     }
     Ok(report)
@@ -2231,6 +2261,23 @@ mod tests {
         assert_eq!(model.matvec_rows(&m, &[127], (0,0), Q_QK, &mut indexed_clamps, [0,1].into_iter()), [0,0]);
     }
 
+    #[test]
+    fn t3_saturation_sums_every_prompt_and_names_norm_clamps() {
+        // A clamp on an early prompt must still reach the gate after the
+        // cache resets for the next prompt, and RMSNorm clamps are counted
+        // apart from the rest.
+        let mut model = empty_for_argmax();
+        let (mut residual, mut other, mut norm) = (0, 0, 0);
+        model.residual_sat = 2;
+        model.other_sat = 5;
+        model.norm_sat = 3;
+        take_saturation(&model, &mut residual, &mut other, &mut norm);
+        model.reset_cache();
+        assert_eq!((model.residual_sat, model.other_sat, model.norm_sat), (0, 0, 0));
+        take_saturation(&model, &mut residual, &mut other, &mut norm);
+        assert_eq!((residual, other, norm), (2, 2, 3));
+    }
+
     fn empty_for_argmax() -> IntTransformer {
         IntTransformer {
             sq256: vec![],
@@ -2259,6 +2306,7 @@ mod tests {
             window: AttentionWindow::FULL,
             residual_sat: 0,
             other_sat: 0,
+            norm_sat: 0,
             max_abs_res_q11: 0,
             max_abs_qk_q9: 0,
             logits_skipped: 0,
