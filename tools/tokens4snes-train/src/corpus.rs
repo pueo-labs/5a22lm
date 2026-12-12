@@ -152,6 +152,19 @@ pub fn build(args: &[String]) -> Result<String, String> {
         .collect();
     let max_docs: usize = flag(args, "--max-docs").and_then(|v| v.parse().ok()).unwrap_or(usize::MAX);
     let tok = tokenizer(args)?;
+    // Texts that must never be trained on, such as an eval source.
+    let mut exclude = std::collections::HashSet::new();
+    if let Some(path) = flag(args, "--exclude") {
+        let raw = std::fs::read(&path).map_err(|e| format!("read {path}: {e}"))?;
+        let text = std::str::from_utf8(&raw).map_err(|_| "exclude file needs UTF-8")?;
+        for story in text.split("<|endoftext|>").map(str::trim).filter(|s| !s.is_empty()) {
+            use sha2::{Digest, Sha256};
+            exclude.insert(<[u8; 32]>::from(Sha256::digest(story.as_bytes())));
+        }
+    }
+    if dir.is_file() {
+        return build_text(&dir, &out, &tok, max_docs, &exclude);
+    }
     let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
         .map_err(|e| format!("read {}: {e}", dir.display()))?
         .filter_map(|e| e.ok().map(|e| e.path()))
@@ -217,7 +230,7 @@ pub fn build(args: &[String]) -> Result<String, String> {
             if docs_total >= max_docs {
                 break;
             }
-            if !seen.insert(digest) {
+            if exclude.contains(&digest) || !seen.insert(digest) {
                 dupes += 1;
                 continue;
             }
@@ -241,6 +254,76 @@ pub fn build(args: &[String]) -> Result<String, String> {
         writeln!(report, "{name}: {} docs, {} tokens", split.starts.len(), split.tokens.len()).unwrap();
     }
     writeln!(manifest, "\ntokenizer\t{EXPECTED_SHA256}\nformats\t{}\nsplit_rule\tsha256(text)[0..2] mod 100: 0 dev, 1 test, else train", formats.join(",")).unwrap();
+    crate::write_new(&out.join("manifest.tsv").to_string_lossy(), manifest.as_bytes())?;
+    Ok(report)
+}
+
+/// A plain text file of stories separated by <|endoftext|>, as TinyStories
+/// ships. Same dedupe and content-hash split as the parquet path.
+fn build_text(
+    path: &std::path::Path,
+    out: &std::path::Path,
+    tok: &Tokenizer,
+    max_docs: usize,
+    exclude: &std::collections::HashSet<[u8; 32]>,
+) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let raw = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let hash = sha256_hex(&raw);
+    let text = std::str::from_utf8(&raw).map_err(|_| "input needs UTF-8")?;
+    let stories: Vec<&str> =
+        text.split("<|endoftext|>").map(str::trim).filter(|s| !s.is_empty()).take(max_docs).collect();
+    let threads = std::thread::available_parallelism().map_or(8, |n| n.get());
+    let chunk = stories.len().div_ceil(threads).max(1);
+    let encoded: Vec<Vec<([u8; 32], Vec<u16>, usize)>> = std::thread::scope(|s| {
+        let handles: Vec<_> = stories
+            .chunks(chunk)
+            .map(|part| {
+                s.spawn(move || {
+                    part.iter()
+                        .map(|t| (Sha256::digest(t.as_bytes()).into(), tok.encode(t, true, true), t.len()))
+                        .collect()
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    let mut seen = std::collections::HashSet::new();
+    let (mut train, mut dev, mut test) = (Split::new(), Split::new(), Split::new());
+    let (mut dupes, mut excluded) = (0, 0);
+    for (digest, ids, bytes) in encoded.into_iter().flatten() {
+        if exclude.contains(&digest) {
+            excluded += 1;
+            continue;
+        }
+        if !seen.insert(digest) {
+            dupes += 1;
+            continue;
+        }
+        match u16::from_be_bytes([digest[0], digest[1]]) % 100 {
+            0 => dev.push(&ids, bytes),
+            1 => test.push(&ids, bytes),
+            _ => train.push(&ids, bytes),
+        }
+    }
+    let mut manifest = format!(
+        "file\tsha256\tstories\tduplicates\texcluded\n{}\t{hash}\t{}\t{dupes}\t{excluded}\n",
+        path.display(),
+        stories.len()
+    );
+    let mut report = format!(
+        "{} stories, {dupes} duplicates dropped, {excluded} excluded ({} texts in the exclude list)\n",
+        stories.len(),
+        exclude.len()
+    );
+    writeln!(manifest, "\nsplit\ttok_sha256\tidx_sha256\ttokens\tdocs").unwrap();
+    for (name, split) in [("train", &train), ("dev", &dev), ("test", &test)] {
+        let line = split.write(out, name)?;
+        writeln!(manifest, "{name}\t{line}\t{}", split.starts.len()).unwrap();
+        writeln!(report, "{name}: {} docs, {} tokens", split.starts.len(), split.tokens.len()).unwrap();
+    }
+    writeln!(manifest, "\ntokenizer\t{EXPECTED_SHA256}\nsplit_rule\tsha256(text)[0..2] mod 100: 0 dev, 1 test, else train").unwrap();
     crate::write_new(&out.join("manifest.tsv").to_string_lossy(), manifest.as_bytes())?;
     Ok(report)
 }
