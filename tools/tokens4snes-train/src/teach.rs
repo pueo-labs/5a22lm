@@ -452,7 +452,7 @@ impl Server {
     pub fn complete(&self, prompt: &str, seed: u64) -> Result<(String, u64), String> {
         let body = format!(
             "{{\"model\":{},\"messages\":[{{\"role\":\"user\",\"content\":{}}}],\"temperature\":{},\"top_p\":{},\
-             \"max_tokens\":{},\"seed\":{seed},\"enable_thinking\":false}}",
+             \"max_tokens\":{},\"seed\":{seed},\"enable_thinking\":false,\"chat_template_kwargs\":{{\"enable_thinking\":false}}}}",
             json_str(&self.model),
             json_str(prompt),
             self.temperature,
