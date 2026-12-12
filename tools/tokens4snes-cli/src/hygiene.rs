@@ -288,6 +288,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // symlinks, FIFOs or raw OsStr bytes
     fn a_text_symlink_or_fifo_is_rejected_without_opening() {
         let scratch_dir = crate::scratch::Scratch::new("hyg-link").unwrap();
         let dir = scratch_dir.path().to_path_buf();
@@ -357,6 +358,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // symlinks, FIFOs or raw OsStr bytes
     fn a_newline_in_the_name_cannot_hide_a_dash_or_a_weight() {
         let scratch_dir = crate::scratch::Scratch::new("hyg-nl").unwrap();
         let dir = scratch_dir.path().to_path_buf();

@@ -1,4 +1,6 @@
 //! Offline Notice Board starter. All inputs are named explicitly.
+#[allow(unused_imports)]
+use crate::sfc::PlainCanonical;
 use crate::{flag_path, notice, rombuild, sfc};
 use std::{fs, path::Path};
 
@@ -177,7 +179,7 @@ fn check_assembler_paths(text: &str) -> Result<(), String> {
 fn verify_mode7_schedule(project: &Path, scratch: &Path, core: &Path) -> Result<String, String> {
     let source = scratch.join("mode7.s");
     fs::write(&source, include_bytes!("../../../test/notice/mode7.s")).map_err(|e| e.to_string())?;
-    let source = source.canonicalize().map_err(|e| e.to_string())?;
+    let source = source.plain_canonicalize().map_err(|e| e.to_string())?;
     let rom = rombuild::diagnostic(
         project,
         source.to_str().ok_or("source encoding")?,

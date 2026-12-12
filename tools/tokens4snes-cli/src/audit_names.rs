@@ -1,4 +1,6 @@
 //! Independent 65816 check of the ASCII basename part of the R5 rule.
+#[allow(unused_imports)]
+use crate::sfc::PlainCanonical;
 use crate::{audit, cpu, emu, rombuild, sfc};
 use std::path::Path;
 
@@ -26,7 +28,7 @@ fn verify_ram(ram: &[u8], expected: &[u8]) -> Result<(), String> {
 pub(crate) fn check(repo: &Path, core: Option<&Path>) -> Result<String, String> {
     let source = repo
         .join("tools/audit/auditor.s")
-        .canonicalize()
+        .plain_canonicalize()
         .map_err(|e| e.to_string())?;
     let base = rombuild::diagnostic(
         repo,

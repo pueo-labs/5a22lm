@@ -1,5 +1,7 @@
 //! Assemble the blank SlowROM LoROM and patch its checksum.
 
+#[allow(unused_imports)]
+use crate::sfc::PlainCanonical;
 use std::fs;
 use std::path::Path;
 #[cfg(test)]
@@ -215,7 +217,7 @@ fn run(bin: &Path, args: &[&str]) -> Result<(), String> {
 pub fn repo_root_from_manifest() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
-        .canonicalize()
+        .plain_canonicalize()
         .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."))
 }
 

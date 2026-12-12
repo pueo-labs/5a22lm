@@ -13,6 +13,7 @@ impl Scratch {
 
     pub fn in_dir(parent: &Path, label: &str) -> Result<Self, String> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {

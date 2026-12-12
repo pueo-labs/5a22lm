@@ -812,6 +812,28 @@ fn check_geometry(rom: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// `canonicalize`, but on Windows without the `\\?\` verbatim prefix that
+/// ca65, ld65 and libretro cores cannot open. UNC verbatim paths are kept.
+pub trait PlainCanonical {
+    fn plain_canonicalize(&self) -> std::io::Result<std::path::PathBuf>;
+}
+
+impl PlainCanonical for std::path::Path {
+    fn plain_canonicalize(&self) -> std::io::Result<std::path::PathBuf> {
+        let canon = self.canonicalize()?;
+        #[cfg(windows)]
+        {
+            let text = canon.to_string_lossy();
+            if let Some(rest) = text.strip_prefix(r"\\?\")
+                && !rest.starts_with("UNC\\")
+            {
+                return Ok(std::path::PathBuf::from(rest));
+            }
+        }
+        Ok(canon)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -834,6 +856,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // symlinks, FIFOs or raw OsStr bytes
     fn capped_read_rejects_a_fifo_without_opening_it() {
         let scratch_dir = crate::scratch::Scratch::new("cap-fifo").unwrap();
         let dir = scratch_dir.path().to_path_buf();
@@ -1894,3 +1917,4 @@ mod tests {
         assert!(err.contains("outside the ROM window"), "{err}");
     }
 }
+
