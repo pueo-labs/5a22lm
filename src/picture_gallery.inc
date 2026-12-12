@@ -291,6 +291,14 @@ G_MAGIC = $a7
     sta a:G_TAG
     rts
 @save:
+    lda a:G_DATA+3
+    and #255
+    cmp #3
+    bcc @room
+    lda #4
+    sta a:G_TAG
+    rts
+@room:
     jmp gallery_save
 .endproc
 
@@ -345,6 +353,15 @@ G_MAGIC = $a7
     ldy #26*64+4
     lda a:G_MODE
     bne @album
+    lda a:G_TAG
+    cmp #4
+    bne @normal
+    ldx #confirm_hint
+    jsr gallery_text
+    ldy #1*64+4
+    ldx #full_hint
+    jmp gallery_text
+@normal:
     ldx #picture_hint
     jsr gallery_text
     ldy #1*64+4
@@ -449,6 +466,8 @@ turn_hint: .asciiz "A POSTCARD TURNTABLE"
 saved_hint: .asciiz "POSTCARD SAVED"
 empty_hint: .asciiz "GALLERY EMPTY"
 same_hint: .asciiz "ALREADY SAVED"
+full_hint: .asciiz "GALLERY FULL"
+confirm_hint: .asciiz "X REPLACE OLDEST   B CANCEL"
 browse_hint: .asciiz "  L R  B BACK"
 of_hint: .asciiz " OF "
 

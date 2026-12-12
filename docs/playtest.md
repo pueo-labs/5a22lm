@@ -160,12 +160,14 @@ Images 20 and 21. A small image model on the console draws a four-ink print from
 
 | Screen | Buttons |
 | --- | --- |
-| Print | Start edits the caption. X saves a postcard, and the top line says POSTCARD SAVED. X again on the same print says ALREADY SAVED and files nothing. Y opens the gallery, or says GALLERY EMPTY. Image 21: A shows the print on the turntable. |
+| Print | Start edits the caption. X saves a postcard, and the top line says POSTCARD SAVED. When full, release X and press X again to replace the oldest card, or B to cancel. X on the newest saved print says ALREADY SAVED and files nothing. Y opens the gallery, or says GALLERY EMPTY. Image 21: A shows the print on the turntable. |
 | Editor | D-pad Left and Right choose a letter. A adds it. B deletes. Select clears. Start prints. Start or B on an empty caption shows THE CAPTION IS EMPTY. |
 | Gallery | The caption is on top, and the bottom line reads, for example, TWO OF THREE. R shows older cards and L newer ones. B leaves. Image 21: A shows the card on the turntable. |
 | Turntable | D-pad Left and Right rotate. B returns. Start edits that card's caption. |
 
 **Try this:** print `A BELL AT DAWN`, then `A BELL AT DUSK`. Print `A SAILBOAT AND A PINE TREE AT DUSK`, then swap the two subjects. Save four postcards, power off and open the gallery.
+
+To copy the gallery to a computer, run `"$cli" save export picture.srm postcards`. Share a single card from the new directory. Keep `gallery.t4s` private. Restore it with `"$cli" save import postcards/gallery.t4s restored.srm`.
 
 **Battery** 2 KiB: the three newest postcards. **Waits** none. All text starts two tiles in from the left edge. Check whether the top or bottom line is cut off on your TV. The gallery shows up to 28 letters of a long caption.
 

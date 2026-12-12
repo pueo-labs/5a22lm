@@ -141,7 +141,10 @@ pub(super) fn gallery_replay(
             keys.push((50 + 12 * i, RIGHT));
         }
         keys.extend([(82, A), (96, START), (114, SAVE)]);
-        play(core, rom, &mut battery, 146, &keys)?;
+        if letter == 2 {
+            keys.push((136, SAVE));
+        }
+        play(core, rom, &mut battery, 168, &keys)?;
         let cards: &[&str] = match letter {
             0 => &["A", prompt],
             1 => &["B", "A", prompt],
@@ -151,6 +154,28 @@ pub(super) fn gallery_replay(
     }
 
     let clean = battery.clone();
+    let held = emu::drive_battery(core, rom, 80, |f| if f >= 24 { SAVE } else { 0 }, &mut battery)?;
+    let view = emu::crop_black(held.frame.as_ref().ok_or("missing full gallery prompt")?);
+    let cells = postcard(weights, prompt);
+    let cool = u8::from(score(&fit_lighting(), &features(prompt)) >= 0);
+    check_display(&view, &cells, cool, &[
+        (1, 2, b"GALLERY FULL"), (26, 2, b"X REPLACE OLDEST   B CANCEL")
+    ])?;
+    if battery != clean {
+        return Err("holding X replaced the oldest postcard".into());
+    }
+    for cancel in [1, 1 | SAVE] {
+        let run = play(core, rom, &mut battery, 80, &[(24, SAVE), (42, cancel)])?;
+        check(&run, weights, prompt, None, turn)?;
+        if battery != clean {
+            return Err("cancelling replacement modified the gallery".into());
+        }
+    }
+    // Export the actual four-save journal. Reopen the middle card alone on a
+    // fresh cartridge so a wrong page, slot or generation cannot pass unnoticed.
+    let mut shared = crate::save::round_trip(&clean)?;
+    let opened = play(core, rom, &mut shared, 78, &[(24, OPEN)])?;
+    check(&opened, weights, "B", Some((0, 1)), turn)?;
     for (keys, text, index) in [
         (vec![(24, OPEN)], "C", 0),
         (vec![(24, OPEN), (40, NEXT)], "B", 1),
@@ -163,6 +188,9 @@ pub(super) fn gallery_replay(
     ] {
         let run = play(core, rom, &mut battery, 94, &keys)?;
         check(&run, weights, text, Some((index, 3)), turn)?;
+        crate::save::compare(&battery, usize::from(index), &emu::crop_black(
+            run.frame.as_ref().ok_or("missing gallery export frame")?
+        ))?;
     }
     let closed = play(
         core,
@@ -180,9 +208,9 @@ pub(super) fn gallery_replay(
     // store invalidates the older page. Reboot using the bytes exported by
     // the emulator while the cartridge was still writing.
     let mut interrupted = None;
-    for frame in 29..44 {
+    for frame in 49..64 {
         let mut candidate = clean.clone();
-        play(core, rom, &mut candidate, frame, &[(28, SAVE)])?;
+        play(core, rom, &mut candidate, frame, &[(28, SAVE), (48, SAVE)])?;
         if candidate[0] == 0 && candidate[PAGE..] == clean[PAGE..] {
             interrupted = Some(candidate);
             break;
@@ -191,6 +219,9 @@ pub(super) fn gallery_replay(
     let mut interrupted = interrupted.ok_or("missed native postcard save interruption")?;
     let recovered = play(core, rom, &mut interrupted, 76, &[(24, OPEN)])?;
     check(&recovered, weights, "C", Some((0, 3)), turn)?;
+    crate::save::compare(&interrupted, 0, &emu::crop_black(
+        recovered.frame.as_ref().ok_or("missing recovered gallery")?
+    ))?;
 
     // Images model a power loss after invalidation, and after copying a
     // prefix. The final marker is a single byte; either cut must select
@@ -212,6 +243,9 @@ pub(super) fn gallery_replay(
         }
         let loaded = play(core, rom, &mut broken, 60, &[(24, OPEN)])?;
         check(&loaded, weights, "B", Some((0, 3)), turn)?;
+        crate::save::compare(&broken, 0, &emu::crop_black(
+            loaded.frame.as_ref().ok_or("missing fallback gallery")?
+        ))?;
     }
     Ok(())
 }

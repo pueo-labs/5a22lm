@@ -39,6 +39,7 @@ mod lifecycle;
 mod lineage;
 mod projection;
 mod scratch;
+mod save;
 mod screens;
 mod mathbench;
 mod prefill;
@@ -161,6 +162,7 @@ fn dispatch() -> Result<(), String> {
         "sound-check" => finish("sound-check",json,sound::check_capture(&repo,&flag_path(&args,"--core").ok_or("sound-check needs --core")?,flag_path(&args,"--capture").as_deref())),
         cmd @ ("ferry-post" | "ferry-check") => finish(cmd, json, projection::ferry_post::run(&repo, &args, cmd == "ferry-check")),
         "screens" => finish("screens",json,screens::run(&repo,&args)),
+        "save" => finish("save",json,save::run(&args)),
         "playtest-check" => finish("playtest-check",json,playtest::verify(&repo,&args)),
         "playtest-kit" => finish("playtest-kit",json,playtest::run(&repo,&args)),
         "terminal-decode-check" => finish("terminal-decode-check",json,projection::terminal_decode::run(&repo,&args)),
@@ -762,6 +764,8 @@ VERBS:
   screens --core <libretro.so> --rom <file.sfc> --shots F1,F2 [--press F:a+b/hold,...] [--out-dir <dir>]
             Save PNG frames at chosen fields of a scripted controller replay.
   ci gallery-mesen|gallery-snes9x --core <libretro.so>
+  save export <picture.srm> <new-directory>
+  save import <gallery.t4s> <new.srm>
   playtest-check [--out-dir <dir>] [--authored-only] [--core <libretro.so>]
   playtest-kit [--out-dir <dir>] [--authored-only] [--force]
             Build and check every playable cartridge for a hardware playtest.
