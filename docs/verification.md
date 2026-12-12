@@ -376,28 +376,27 @@ The [published screen inventory](screenshot-sha256.txt) records the exact PNG by
 
 The [recording inventory](audio-sha256.txt) covers every published WAV under `docs/audio/`. Snes9x CI regenerates a chorus from A Good Measure's first song, both bass-edit comparisons, the two pond calls and an English workshop phrase from controller input and compares each complete file. After a reviewed change to the instruments, score or route, regenerate the recordings with the guide commands and run `LC_ALL=C sha256sum docs/audio/*.wav > docs/audio-sha256.txt`. The guides identify the native instrument sources and controls. [Guitar recordings](good-measure.md) · [Pond recording](turtle.md)
 
-The first README gallery shows frame 48 of each authored route on Mesen-S (core SHA256 `019a4ff2cd8d8c5284dc707934f6663d04ca674030ab0e54ae4adab8526739d7`). The second gallery shows the opening Picture Letters print and frame 162 of the stage rehearsal in Snes9x. The CLI removes overscan and writes native 256 by 224 RGB. Different cores expand the five-bit colors differently. Use the specified core for exact PNG comparison. All five captures use the project's own art and need no external model.
+The README features six of the captures below. Mesen-S supplies the two watch logs and Notice Board at frame 48. Snes9x supplies the other seven routes. The CLI removes overscan and writes native 256 by 224 RGB. The cores expand five-bit colors differently, so use the indicated core for byte comparisons. Each stage checks the ROM digest from the replay as well as the published file bytes. No external model is needed.
 
-| Screenshot | Cartridge SHA256 |
-| --- | --- |
-| English watch | `e0aeb4ed79c8528c145b1793c0defa407c0c432e8452a255685a960bffa54a29` |
-| Japanese watch | `fd5adc19e57f5674590332a51ffe954db763a1bbabc5f010e8ab479baa0f9a15` |
-| Village notices | `cecbaa730f00da08d15baeab0be9e085ff4c6c743ec0a40ab81a5d5f49a0fe50` |
-| Sailboat at dusk | `bce1253eafe0ff1cfaebc0b91ec7b992df0e3efa05718feb2f0c84231dbe58a1` |
-| Sailboat and pine at dusk | `ad08d4ff31081c735962b11cde128ce6b08f1c7d1795dcf97c3036a11fe9963d` |
-| Curtain call | `7ca1a8465390ba0b0e6104ca265e1a0cf830325cb65f0ecc7be1318878faf70d` |
+| Capture | Core | Cartridge SHA256 |
+| --- | --- | --- |
+| [cape-orion](screens/cape-orion.png) | Mesen-S | `57656cdca0da8e8dd64cc3d83de98a2dfcdd5db79ab0b1b22e8d81664e8009df` |
+| [cape-orion-ja](screens/cape-orion-ja.png) | Mesen-S | `0adc85a698c49fbe501242d6a75dcb2265a3d4fa658ee0267c99d999e4b7226c` |
+| [notices](screens/notices.png) | Mesen-S | `0ed17bd38a6063113b6b975004673395c948c5465bf83634cffb62af951a7a88` |
+| [picture-letters](screens/picture-letters.png) | Snes9x | `0f8a4440076196bed72679ae49386bb81c26f50ef0eae62e93885a94e1c33c38` |
+| [picture-pair](screens/picture-pair.png) | Snes9x | `01db6787e7bd49c03bad6809364e1223153e108bacee69b74d030c2329ac6712` |
+| [vanishing-act](screens/vanishing-act.png) | Snes9x | `bf2082e3719ca68f36da60d2b92ee9fc203051db7a8a989ec19df57a12f01e45` |
+| [intermission-matinee](screens/intermission-matinee.png) | Snes9x | `e98831102f4ac62d63926b9259dbe96c331dcd37fd55c495ef9e09a2815999dc` |
+| [turtle-dive](screens/turtle-dive.png) | Snes9x | `51f27794e353cf6b1f235f16ddbb094c66ddcce1305946c008bc8a8471daaf5f` |
+| [comet-dispatch](screens/comet-dispatch.png) | Snes9x | `0b1ab728d3bb3e0597416d94e98a2a5010d8cf27cfaed30f1172927a97000647` |
+| [measure-yard](screens/measure-yard.png) | Snes9x | `5954d031f8c45568e03898323cdd0714a701eef6516b9ffa5bdbf8abab33e765` |
 
 ```sh
 cli=tools/tokens4snes-cli/target/release/tokens4snes-cli
-core=/usr/lib/libretro/mesen-s_libretro.so
-snes9x=/usr/lib/libretro/snes9x_libretro.so
-shots=$(mktemp -d)
-"$cli" midnight-check --core "$core" --capture "$shots/cape-orion.png"
-"$cli" midnight-check --language ja --core "$core" --capture "$shots/cape-orion-ja.png"
-"$cli" notice-check --core "$core" --capture "$shots/notices.png"
-"$cli" console-bench --suite picture --prompt "a little sailboat at dusk" --core "$snes9x" --capture "$shots/picture-letters.png"
-"$cli" console-bench --suite stage --core "$snes9x" --capture "$shots/vanishing-act.png"
-for frame in "$shots"/*.png; do cmp "$frame" "docs/screens/${frame##*/}" || exit 1; done
+"$cli" ci gallery-mesen --core /usr/lib/libretro/mesen-s_libretro.so
+for power in zero random:1 random:2; do
+  "$cli" --power-on "$power" ci gallery-snes9x --core /usr/lib/libretro/snes9x_libretro.so || exit 1
+done
 ```
 
 The four boot and pad diagnostics are generated with `TOKENS4SNES_SHOT_DIR="$shots" "$cli" emu`. Their checked-in PNGs are compressed differently and match the new captures pixel for pixel. The [terminal inspector](#terminal-cache-inspector) uses the real model and a separate cancel-and-edit replay.
