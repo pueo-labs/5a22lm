@@ -90,6 +90,8 @@ jobs:
           "$cli" console-bench --suite comet --fixture-model --core "$core"
           "$cli" museum-check --fixture-model --core "$core"
           "$cli" ci gallery-mesen --core "$core"
+          "$cli" playtest-kit --authored-only --out-dir "$RUNNER_TEMP/playtest"
+          "$cli" playtest-check --authored-only --out-dir "$RUNNER_TEMP/playtest" --core "$core"
           "$cli" voice-pronounce --core "$core"
           "$cli" voice-duration --listen --fixture --core "$core"
           "$cli" console-bench --suite measure --core "$core"

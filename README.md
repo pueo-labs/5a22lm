@@ -37,7 +37,7 @@ cli=tools/tokens4snes-cli/target/release/tokens4snes-cli
 
 Open `build/midnight.sfc` or `build/good-measure.sfc` in any SNES emulator. To add the live model, put the pinned `stories260K.bin` and `tok512.bin` in `models/` ([upstream files](https://huggingface.co/karpathy/tinyllamas/tree/main/stories260K)). The builder checks both against their SHA-256 digests. Then build with `--model-on`. [Midnight Signal guide](docs/midnight-signal.md) · [Every build command](docs/games.md)
 
-`"$cli" playtest-kit` builds every cartridge into `build/playtest/` with a manifest for a hardware playtest.
+`"$cli" playtest-kit` builds every cartridge into `build/playtest/` with a portable [playtest guide](docs/playtest.md). Use `"$cli" playtest-check` to verify the copied kit. For a kit without external checkpoints, add `--authored-only` to both commands.
 
 ## Games
 

@@ -88,6 +88,8 @@ Related issues: rights manifest and release gate #49, save slots #82, picture ca
 
 ## The improvement loop
 
+For a hands-on walkthrough with commands that have run end to end (teacher server, teacher data, judge, corpus, GPU training, sampling, integer eval and the two-emulator replay), see [Make your own model](make-your-own.md). It is the place to start if you want a custom model for one game idea.
+
 Every model is made the same way: make, eval, refine, repeat.
 
 1. **Recipe and fit.** Write the recipe (use case, budget row from spec section 1, board). `model fit` rejects any shape that breaks the budget before training: matrix input width against the 8 KiB low mirror, WRAM, SRAM, ROM, accumulator bounds.
