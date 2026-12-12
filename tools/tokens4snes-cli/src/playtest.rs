@@ -82,7 +82,7 @@ const CARTS: &[Cart] = &[
     build("22-pulse-deck.sfc", "Super Pulse Deck", "four voices", &["pulse-deck"], false, None, "super-pulse-deck"),
     build("23-pulse-deck-echo.sfc", "Super Pulse Deck", "glass echo", &["pulse-deck", "--echo"], false, None, "super-pulse-deck"),
     build("24-afterimage-sessions.sfc", "Afterimage Sessions", "authored set", &["afterimage-sessions"], false, None, "afterimage-sessions"),
-    build("25-good-measure.sfc", "A Good Measure", "studio and backyard", &["good-measure"], false, None, "a-good-measure"),
+    build("25-good-measure.sfc", "A Good Measure", "rule songwriter and backyard set", &["good-measure"], false, None, "a-good-measure"),
     build("26-good-measure-composition.sfc", "A Good Measure", "learned bass audition", &["good-measure", "--composition"], false, None, "a-good-measure"),
     build("27-terminal.sfc", "Super story terminal", "eleven positions, SlowROM", &["terminal"], true, None, "super-story-terminal"),
     build("28-terminal-fast.sfc", "Super story terminal", "eleven positions, FastROM", &["terminal", "--fastrom"], true, None, "super-story-terminal"),

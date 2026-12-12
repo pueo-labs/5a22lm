@@ -165,10 +165,12 @@ jobs:
           run museum-check --core "$core" --capture "$out/ferry-chest.png" --turn-capture "$out/ferry-turntable.png"
           run console-bench --suite comet --core "$core" --capture "$out/comet-dispatch.png"
           cmp "$out/comet-dispatch.png" docs/screens/comet-dispatch.png
-          run console-bench --suite measure --core "$core" --capture "$out/measure-studio.png" --yard-capture "$out/measure-yard.png" --rest-capture "$out/measure-rest.png" --wav "$out/measure-session.wav"
+          run console-bench --suite measure --core "$core" --capture "$out/measure-studio.png" --yard-capture "$out/measure-yard.png" --rest-capture "$out/measure-rest.png" --word-capture "$out/measure-idea-word.png" --lick-capture "$out/measure-idea-lick.png" --wav "$out/measure-session.wav"
           cmp "$out/measure-studio.png" docs/screens/measure-studio.png
           cmp "$out/measure-yard.png" docs/screens/measure-yard.png
           cmp "$out/measure-rest.png" docs/screens/measure-rest.png
+          cmp "$out/measure-idea-word.png" docs/screens/measure-idea-word.png
+          cmp "$out/measure-idea-lick.png" docs/screens/measure-idea-lick.png
           cmp "$out/measure-session.wav" docs/audio/measure-session.wav
           run console-bench --suite measure --composition --core "$core" --capture "$out/measure-cadence.png" --wav "$out/measure-bass-answer.wav" --space-wav "$out/measure-leave-space.wav"
           cmp "$out/measure-cadence.png" docs/screens/measure-cadence.png

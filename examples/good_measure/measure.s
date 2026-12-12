@@ -1,32 +1,128 @@
-; One evening. A keeper and the pending take live only in powered WRAM.
+; A Good Measure. A guitarist writes a song in his notebook, one page at a
+; time, then takes it to the backyard and plays it for the neighbors with
+; the words on screen. Hand him a word or hum him a lick and he runs with
+; it. The songwriter is a set of rules on the 65816 and the band is an
+; SPC700 driver; both are original. Songs live only in powered WRAM.
 .p816
 .smart
 .include "hw.inc"
 .include "ppu_init.inc"
+.include "measure_data.inc"
+
+; Direct page. Every variable owns two bytes so 16-bit index loads of
+; byte values see a zero high byte.
+FRAME      = $00
+PAD        = $02
+LAST_PAD   = $04
+EPOCH      = $06
+VENUE      = $08
+MODE       = $0a
+CARD       = $0c
+TIMER      = $0e
+STAGE      = $10
+NSTAGES    = $12
+SEED       = $14
+NEXT_SEED  = $16
+RNG        = $18
+FEEL       = $1a
+LICK_N16   = $1c
+BASE       = $1e
+T0         = $20
+T1         = $22
+T2         = $24
+T3         = $26
+T4         = $28
+T5         = $2a
+T6         = $2c
+T7         = $2e
+T8         = $30
+T0W        = T0
+T1W        = T1
+T3W        = T3
+PLAN       = $32
+OUT        = $34
+RAISE      = $36
+PHRASE     = $38
+PHRASE16   = PHRASE
+KIND       = $3a
+SLOT       = $3c
+LOCAL      = $3e
+CHORD_A    = $40
+CHORD_B    = $42
+COUNT      = $44
+RHYTHM     = $46
+PREV       = $48
+MASK       = $4a           ; four bytes
+I16        = $4e
+STEP8      = $50
+STEP8_16   = STEP8
+DEG        = $52
+CHECK      = $54
+SLOT_A     = $56
+SLOT_A16   = SLOT_A
+SLOT_B     = $58
+SLOT_B16   = SLOT_B
+PTR        = $5a           ; three bytes
+SKETCH_LICK = $5e
+IDEA_KIND  = $60
+IDEA_WORD  = $62
+IDEA_N     = $64
+IDEA_N16   = IDEA_N
+BAND_BAR   = $66
+BAND_STEP  = $68
+BAND_ONSETS = $6a
+STARTED    = $6c
+ENDED      = $6e
+ROOM       = $70           ; 0 studio, 1 yard
+SHOWN_ROOM = $72
+POSE       = $74
+SHOWN_POSE = $76
+HAND_TIMER = $78
+LAST_STEP  = $7a
+ROW        = $7c
+PAL        = $7e
+HIGHLIGHT  = $80
+BUF_N      = $82
+QUEUED     = $84
+BOOK_N     = $86
+BOOK_HEAD  = $88
+BOOK_SEL   = $8a
+CHEER      = $8c
+SONGS      = $8e
+SKETCHED   = $90
+CROWD_BEAT = $92
+SECTION    = $94
+CARD_SEL   = $96
+SRC        = $98           ; three bytes
+COUNT_IPL  = $9c
+SPOKEN     = $9e
+COUNT_ALIAS = COUNT_IPL
+
+; Work areas in low WRAM.
+RECIPE     = $0300
+STAGES     = $0330         ; up to 16 pages of (code, slot)
+USED       = $0350
+CDEG       = $0368
+WORK       = $0374
+IDEA_DEG   = $0380
+IDEA_STEP  = $0388
+STAGE_LOG  = $0390         ; frame each page opened, 16 words
+BOOK       = $0400         ; four recipes
+SONG       = $0500
+PANEL      = $0800         ; map rows 19 to 27
+OAM        = $0a40
+LINEBUF    = $0c60
+
+MODE_STUDIO = 0
+MODE_STAGE  = 1
+MODE_YARD   = 2
+MODE_CLAP   = 3
+MODE_REST   = 4
+
+PAGE_FRAMES = 168
+CLAP_FRAMES = 300
+
 .segment "CODE"
-LAST_PAD=$30
-MAP=$0800
-VENUE=$40
-TAKE=$42
-KEEPER=$44
-HEARD=$46
-ACTIVE=$48
-SLEEPING=$4a
-BOOK=$4c
-EPOCH=$4e
-STEP=$50
-NOTE=$52
-RUNS=$56
-FRAME=$58
-PAD=$5a
-POSE=$5c
-OLD_POSE=$5e
-DIRTY=$60
-BEGAN=$62
-COMPLETED=$64
-STRUM=$68
-TRACE_N=$66
-TRACE=$0600             ; last play: 12 pairs of elapsed frame and note ID
 .proc reset
     sei
     clc
@@ -41,11 +137,7 @@ TRACE=$0600             ; last play: 12 pairs of elapsed frame and note ID
     plb
     lda #0
     tcd
-.ifdef COMPOSITION
-    ldx #$84
-.else
-    ldx #STRUM
-.endif
+    ldx #$1ffe
 @clear:
     stz a:0,x
     dex
@@ -53,11 +145,7 @@ TRACE=$0600             ; last play: 12 pairs of elapsed frame and note ID
     bpl @clear
     ; A button held through power-on is not a press until it is released.
     lda #$ffff
-    sta a:LAST_PAD
-.ifdef COMPOSITION
-    lda #255
-    sta a:EDIT
-.endif
+    sta z:LAST_PAD
     sep #$20
     .a8
     lda #$8f
@@ -66,11 +154,11 @@ TRACE=$0600             ; last play: 12 pairs of elapsed frame and note ID
     stz NMITIMEN
     stz HDMAEN
     stz TS
-    jsr install_station_audio
-    sta a:EPOCH
     lda #1
     sta BGMODE
+    lda #$11
     sta TM
+    lda #$01
     sta BG12NBA
     stz BG1SC
     stz BG1HOFS
@@ -78,13 +166,122 @@ TRACE=$0600             ; last play: 12 pairs of elapsed frame and note ID
     lda #$ff
     sta BG1VOFS
     stz BG1VOFS
-    jsr colors
-    lda #28
-    sta CGADD
-    lda palette+24
-    sta CGDATA
-    lda palette+25
-    sta CGDATA
+    lda #$03
+    sta OBJSEL
+    jsr load_tiles
+    jsr text_colors
+    jsr apu_boot
+    sta z:EPOCH
+    rep #$20
+    .a16
+    lda #$ace1
+    sta z:SEED
+    sep #$20
+    .a8
+    lda #$ff
+    sta z:SHOWN_ROOM
+    sta z:SHOWN_POSE
+    sta z:LAST_STEP
+    jsr hide_crowd
+    jsr new_song
+    jsr room_now
+    jsr draw_panel
+    jsr vblank_work
+    lda #1
+    sta NMITIMEN
+    lda #$0f
+    sta INIDISP
+@frame:
+    jsr wait_vblank
+    jsr vblank_work
+    jsr read_pad
+    rep #$20
+    .a16
+    inc z:FRAME
+    sep #$20
+    .a8
+    jsr band_poll
+    jsr logic
+    jsr hand_pose
+    jsr crowd
+    jsr draw_panel
+    jmp @frame
+.endproc
+
+; ------------------------------------------------------------------ frame
+
+.proc wait_vblank
+    .a8
+    lda a:$4210
+@wait:
+    lda a:$4210
+    bpl @wait
+    rts
+.endproc
+
+; Panel text, sprites, room and hand changes, all inside vertical blank.
+.proc vblank_work
+    .a8
+    .i16
+    lda z:ROOM
+    cmp z:SHOWN_ROOM
+    beq :+
+    jsr room_now
+:
+    lda #$80
+    sta VMAIN
+    ldx #19*32
+    stx VMADD
+    lda #1
+    sta a:$4300
+    lda #$18
+    sta a:$4301
+    ldx #PANEL
+    stx a:$4302
+    stz a:$4304
+    ldx #9*64
+    stx a:$4305
+    lda #1
+    sta a:$420b
+    stz OAMADDL
+    stz OAMADDH
+    stz a:$4300
+    lda #$04
+    sta a:$4301
+    ldx #OAM
+    stx a:$4302
+    stz a:$4304
+    ldx #544
+    stx a:$4305
+    lda #1
+    sta a:$420b
+    jmp hand_now
+.endproc
+
+.proc read_pad
+    .a8
+@busy:
+    lda a:$4212
+    and #1
+    bne @busy
+    rep #$20
+    .a16
+    lda z:LAST_PAD
+    eor #$ffff
+    and a:$4218
+    sta z:PAD
+    lda a:$4218
+    sta z:LAST_PAD
+    sep #$20
+    .a8
+    rts
+.endproc
+
+; ----------------------------------------------------------------- loading
+
+.proc load_tiles
+    .a8
+    .i16
     lda #$80
     sta VMAIN
     ldx #$1000
@@ -93,344 +290,146 @@ TRACE=$0600             ; last play: 12 pairs of elapsed frame and note ID
     sta a:$4300
     lda #$18
     sta a:$4301
-    ldx #tiles
+    ldx #.loword(bg_tiles)
     stx a:$4302
-    stz a:$4304
-    ldx #17408
+    lda #^bg_tiles
+    sta a:$4304
+    ldx #BG_TILE_BYTES
     stx a:$4305
     lda #1
     sta a:$420b
-    ldx #0
+    ldx #$6000
     stx VMADD
-    ldx #1024
+    ldx #.loword(obj_tiles)
+    stx a:$4302
+    lda #^obj_tiles
+    sta a:$4304
+    ldx #OBJ_TILE_BYTES
+    stx a:$4305
+    lda #1
+    sta a:$420b
+    ; Sprite palettes: CGRAM 128 to 255.
+    lda #128
+    sta CGADD
+    stz a:$4300
+    lda #$22
+    sta a:$4301
+    ldx #.loword(obj_colors)
+    stx a:$4302
+    lda #^obj_colors
+    sta a:$4304
+    ldx #256
+    stx a:$4305
+    lda #1
+    sta a:$420b
+    ; The panel rows start blank.
+    ldx #0
+    rep #$20
+    .a16
 @blank:
-    stz VMDATAL
-    stz VMDATAL+1
-    dex
+    stz a:PANEL,x
+    inx
+    inx
+    cpx #9*64
     bne @blank
-    rep #$20
-    .a16
-    jsr room
-    jsr begin
-    jsr captions
     sep #$20
     .a8
-    lda #1
-    sta NMITIMEN
-@frame:
-    jsr pad_edge
-    .a16
-    sta a:PAD
-    inc a:FRAME
-    jsr listen
-    lda a:PAD
-    bit #$1000
-    beq @awake
-    lda a:SLEEPING
-    eor #1
-    sta a:SLEEPING
-    sep #$20
-    .a8
-    jsr colors
-    rep #$20
-    .a16
-    lda a:SLEEPING
-    beq @wake
-    lda #5
-    jsr send
-    stz a:ACTIVE
-    stz a:POSE
-    jmp @changed
-@wake:
-    jsr begin
-    jmp @changed
-@awake:
-    lda a:SLEEPING
-    beq :+
-    jmp @paint
-:
-    lda a:PAD
-    bit #$0040
-    beq @choice
-    lda a:BOOK
-    eor #1
-    sta a:BOOK
-.ifdef COMPOSITION
-    jmp @changed
-.else
-    bra @changed
-.endif
-@choice:
-.ifdef COMPOSITION
-    jsr cadence_input
-    beq :+
-    jmp @paint
-:
-.endif
-    lda a:ACTIVE
-    bne @paint
-    lda a:PAD
-    bit #$8000
-    beq @keep
-    lda a:VENUE
-    beq @cull
-    stz a:VENUE
-    stz a:BOOK
-    jsr room
-    bra @changed
-@cull:
-    lda a:HEARD
-    beq @paint
-    lda a:TAKE
-    eor #1
-    sta a:TAKE
-    stz a:KEEPER
-.ifdef COMPOSITION
-    lda #255
-    sta a:EDIT
-    stz a:PROPOSALS
-.endif
-    stz a:HEARD
-    jsr begin
-    bra @changed
-@keep:
-    ; After a take the choice waits for A or B. Nothing replays on its own.
-    bit #$0080
-    beq @paint
-    lda a:VENUE
-    bne @replay
-    lda a:HEARD
-    beq @paint
-    lda a:KEEPER
-    bne @show
-    inc a:KEEPER
-    bra @changed
-@show:
-    inc a:VENUE
-    stz a:BOOK
-    jsr room
-@replay:
-    jsr begin
-    bra @changed
-@changed:
-    lda #1
-    sta a:DIRTY
-@paint:
-    jsr hand
-    lda a:DIRTY
-    beq :+
-    jsr captions
-:
-    jmp @frame
+    rts
 .endproc
 
-.proc colors
+; Text palettes 1 to 3: cream ink, gold for the sung words, dusk for the
+; next line. Index 0 of each is the room's panel color.
+.proc text_colors
     .a8
-    stz CGADD
+    .i16
+    lda #16
+    sta CGADD
     ldx #0
-    lda a:SLEEPING
-    beq :+
-    ldx #32
-:
-    ldy #32
 @write:
-    lda palette,x
+    lda f:text_colors_data,x
     sta CGDATA
     inx
-    dey
+    cpx #96
     bne @write
     rts
 .endproc
 
-.proc begin
-    .a16
-    lda a:EPOCH
-    beq @failed
-.ifdef COMPOSITION
-    sep #$20
+; Map rows 0 to 18 and the room palette. Called in vertical blank.
+.proc room_now
     .a8
-    lda a:EDIT
-    sta a:$2142
-    rep #$20
-    .a16
-.endif
-    lda a:VENUE
-    asl
-    inc a
-    clc
-    adc a:TAKE
-    jsr send
-    lda #1
-    sta a:ACTIVE
-    sta a:DIRTY
-    lda #$ffff
-    sta a:STEP
-    stz a:POSE
-    stz a:TRACE_N
-    inc a:RUNS
-    lda a:FRAME
-    sta a:BEGAN
-    rts
-@failed:
-    lda #1
-    sta a:DIRTY
-    rts
-.endproc
-.proc send
-    .a16
-    ldx a:EPOCH
-    beq @done
-    sep #$20
-    .a8
-    sta a:$2141
-    lda a:EPOCH
-    inc a
-    bne :+
-    inc a
-:
-    sta a:EPOCH
-    sta a:$2140
-    rep #$20
-    .a16
-@done:
-    rts
-.endproc
-.proc listen
-    .a16
-    lda a:STRUM
-    beq :+
-    dec a:STRUM
-    bne :+
-    stz a:POSE
-:
-
-    lda a:ACTIVE
-.ifdef COMPOSITION
-    bne :+
-    rts
-:
-.else
-    beq @done
-.endif
-    sep #$20
-    .a8
-    lda a:$2140
-    cmp a:EPOCH
-    bne @leave
-    lda a:$2142
-    cmp #$ff
-    bne @note
-    lda a:STEP
-    cmp #$ff               ; command acknowledged before its first timer tick
-    beq @leave
-    rep #$20
-    .a16
-    stz a:ACTIVE
-    stz a:POSE
-    lda #1
-    sta a:DIRTY
-    sta a:HEARD
-    inc a:COMPLETED
-    rts
-@note:
-    .a8
-    cmp a:STEP
-    beq @leave
-    sta a:STEP
-    lda a:$2143
-    sta a:NOTE
-    rep #$20
-    .a16
-    lda a:NOTE
-    and #255
-    beq :+
-    ldx #4
-    stx a:STRUM
-    lda #1
-:
-    sta a:POSE
-    lda a:TRACE_N
-.ifdef COMPOSITION
-    cmp #16
-.else
-    cmp #12
-.endif
-    bcs @done
-    asl
-    asl
-    tax
-    lda a:FRAME
-    sec
-    sbc a:BEGAN
-    sta a:TRACE,x
-    lda a:NOTE
-    sta a:TRACE+2,x
-.ifdef COMPOSITION
-    cpx #12*4
-    bne :+
-    ldy a:EDIT
-    cpy #255
-    bne :+
-    sta a:SOURCE_PITCH
-:
-.endif
-    inc a:TRACE_N
-    rts
-@leave:
-    rep #$20
-    .a16
-@done:
-    rts
-.endproc
-
-; Both scenes share the tileset. Transfer the 19 scenery rows on a scene cut.
-.proc room
-    .a16
-    sep #$20
-    .a8
+    .i16
+    lda z:ROOM
+    sta z:SHOWN_ROOM
     lda #$80
-    sta INIDISP
+    sta VMAIN
     ldx #0
     stx VMADD
-    ldx #art_map
-    lda a:VENUE
+    lda #1
+    sta a:$4300
+    lda #$18
+    sta a:$4301
+    ldx #.loword(studio_map)
+    lda z:ROOM
     beq :+
-    ldx #art_map+1216
+    ldx #.loword(yard_map)
 :
     stx a:$4302
-    ldx #1216
+    lda #^studio_map
+    sta a:$4304
+    ldx #19*64
     stx a:$4305
     lda #1
     sta a:$420b
-    rep #$20
-    .a16
-    stz a:OLD_POSE
+    stz CGADD
+    stz a:$4300
+    lda #$22
+    sta a:$4301
+    ldx #.loword(studio_colors)
+    lda z:ROOM
+    beq :+
+    ldx #.loword(yard_colors)
+:
+    stx a:$4302
+    lda #^studio_colors
+    sta a:$4304
+    ldx #32
+    stx a:$4305
+    lda #1
+    sta a:$420b
+    lda #$ff
+    sta z:SHOWN_POSE
     rts
 .endproc
 
-; Each record is a map word address plus two tile IDs. Only the picking
-; hand changes when the SPC reports a note or rest.
-.proc hand
+; The picking hand. Records are map address, rest tile, pluck tile.
+.proc hand_now
+    .a8
+    .i16
+    lda z:POSE
+    cmp z:SHOWN_POSE
+    beq @done
+    sta z:SHOWN_POSE
+    lda #$80
+    sta VMAIN
+    rep #$20
     .a16
-    lda a:POSE
-    cmp a:OLD_POSE
-    beq @done
-    sta a:OLD_POSE
-    ldx #0
-    lda a:VENUE
+    ldx #.loword(studio_hand)
+    lda z:ROOM
+    and #$00ff
     beq @record
-    ldx #96
+    ldx #.loword(yard_hand)
 @record:
-    lda motion,x
+    lda f:hand_bank_base,x
     cmp #$ffff
-    beq @done
+    beq @end
     sta VMADD
-    lda a:POSE
-    beq @idle
-    lda motion+4,x
+    lda z:POSE
+    and #$00ff
+    beq @rest
+    lda f:hand_bank_base+4,x
     bra @write
-@idle:
-    lda motion+2,x
+@rest:
+    lda f:hand_bank_base+2,x
 @write:
     sta VMDATAL
     txa
@@ -438,198 +437,872 @@ TRACE=$0600             ; last play: 12 pairs of elapsed frame and note ID
     adc #6
     tax
     bra @record
+@end:
+    sep #$20
+    .a8
 @done:
     rts
 .endproc
 
-.proc captions
-    .a16
-    stz a:DIRTY
-    lda #20*32+2
-    sta VMADD
-    ldx #studio
-    lda a:VENUE
-    beq :+
-    ldx #yard
-:
-    jsr line
-    lda #22*32+2
-    sta VMADD
-    lda a:EPOCH
-    beq @silent
-    lda a:SLEEPING
-    bne @sleep
-    lda a:BOOK
-    beq @status
-.ifdef COMPOSITION
-    lda a:ACTIVE
-    beq @label
-    lda a:PROPOSALS
-    beq @label
-    ldx #wrote_rest
-    lda a:EDIT
-    beq @write
-    ldx #wrote_g
-    cmp #4
-    beq @write
-    ldx #wrote_a
-    bra @write
-@label:
-    ldx #model_name
-    lda a:POLICY
-    beq @write
-    ldx #rule_name
-    cmp #1
-    beq @write
-    ldx #hand_name
-    bra @write
-.endif
-    ldx #rain
-    lda a:TAKE
-    beq @write
-    ldx #hollow
-    bra @write
-@silent:
-    ldx #no_sound
-    bra @write
-@sleep:
-    ldx #sleep
-    bra @write
-@status:
-    lda a:ACTIVE
-    beq @complete
-    ldx #listening
-    lda a:VENUE
-    beq @write
-    ldx #family
-    bra @write
-@complete:
-    lda a:VENUE
-    bne @quiet
-    lda a:KEEPER
-    beq @heard
-    ldx #kept
-    bra @write
-@heard:
-    ldx #heard
-    bra @write
-@quiet:
-    ldx #quiet
-@write:
-    jsr line
-    lda #25*32+2
-    sta VMADD
-    lda a:SLEEPING
-    bne @wake
-    lda a:ACTIVE
-    bne @playing
-    lda a:VENUE
-    bne @again
-    lda a:KEEPER
-    bne @show
-.ifdef COMPOSITION
-    ldx #edit_keys
-    lda a:BOOK
-    bne @end
-.endif
-    ldx #choose
-    bra @end
-@wake:
-    ldx #wake
-    bra @end
-@playing:
-    ldx #watch
-    bra @end
-@show:
-    ldx #show
-    bra @end
-@again:
-    ldx #again
-@end:
-    jsr line
-    ; With the notebook open after a take, the second footer row keeps the
-    ; way to finish in view. Every other screen leaves it blank.
-    lda #26*32+2
-    sta VMADD
-    ldx #blank
-.ifdef COMPOSITION
-    lda a:SLEEPING
-    ora a:ACTIVE
-    ora a:VENUE
-    ora a:KEEPER
-    bne :+
-    lda a:BOOK
-    beq :+
-    ldx #choose
-:
-.endif
-    jsr line
-    sep #$20
+; ------------------------------------------------------------------ logic
+
+.proc logic
     .a8
-    lda #15
-    sta INIDISP
+    .i16
     rep #$20
     .a16
-    rts
-.endproc
-.proc line
-    .a16
-    ldy #28
-@char:
-    lda a:0,x
-    and #255
-    beq @blank
-    inx
-    cmp #32
+    lda z:PAD
+    bit #$1000
+    sep #$20
+    .a8
+    beq @no_start
+    jmp rest_toggle
+@no_start:
+    lda z:MODE
+    cmp #MODE_REST
     bne :+
-    lda #64
-:
-    sec
-    sbc #64
-    ora #$0400     ; text has its own cream ink while the room is dark
-    sta VMDATAL
-    dey
-    bne @char
     rts
-@blank:
-    lda #0
-@pad:
-    sta VMDATAL
-    dey
-    bne @pad
+:
+    lda z:CARD
+    beq :+
+    jmp card_input
+:
+    rep #$20
+    .a16
+    lda z:PAD
+    bit #$0040
+    sep #$20
+    .a8
+    beq @no_idea
+    lda #1
+    sta z:CARD
+    stz z:CARD_SEL
+    stz z:IDEA_N
+    rts
+@no_idea:
+    rep #$20
+    .a16
+    lda z:PAD
+    bit #$2000
+    sep #$20
+    .a8
+    beq @run
+    lda z:MODE
+    cmp #MODE_STAGE
+    bne @run
+    lda z:BOOK_N
+    beq @run
+    lda #3
+    sta z:CARD
+    stz z:BOOK_SEL
+    rts
+@run:
+    lda z:MODE
+    cmp #MODE_STAGE
+    bne :+
+    jmp notebook
+:
+    cmp #MODE_YARD
+    bne :+
+    jmp perform
+:
+    cmp #MODE_CLAP
+    bne :+
+    jmp applause
+:
     rts
 .endproc
-.ifdef COMPOSITION
-.include "cadence.inc"
-.endif
-.include "pad_map.inc"
-.include "station_audio.inc"
-studio: .asciiz "A GOOD MEASURE   HOME STUDIO"
-yard: .asciiz "A GOOD MEASURE   BACK YARD"
-listening: .asciiz "GUITAR RIFF   BASS ANSWERS"
-family: .asciiz "THE FIRST ROW IS FAMILY"
-heard: .asciiz "LET THE LAST NOTE SETTLE"
-kept: .asciiz "ONE KEEPER FOR TONIGHT"
-quiet: .asciiz "A LITTLE QUIET AFTER THE SET"
-rain: .asciiz "NOTEBOOK   RAIN ON TIN"
-hollow: .asciiz "NOTEBOOK   HOLLOW OAK"
-sleep: .asciiz "THE ROOM IS RESTING"
-wake: .asciiz "START WAKE"
-choose: .asciiz "A KEEP   B TRY ANOTHER"
-watch: .asciiz "X NOTEBOOK   START REST"
-show: .asciiz "A PLAY THE YARD   B CULL"
-again: .asciiz "A PLAY AGAIN   B GO HOME"
-no_sound: .asciiz "SOUND UNIT DID NOT ANSWER"
-blank: .byte 0
+
+.proc rest_toggle
+    .a8
+    lda z:MODE
+    cmp #MODE_REST
+    beq @wake
+    jsr band_stop
+    lda #MODE_REST
+    sta z:MODE
+    stz z:CARD
+    stz z:POSE
+    lda #4
+    sta INIDISP
+    rts
+@wake:
+    lda #$0f
+    sta INIDISP
+    stz z:IDEA_KIND
+    jsr new_song
+    rts
+.endproc
+
+; Write a song from SEED and the idea, push it into the songbook and open
+; the notebook at its first page.
+.proc new_song
+    .a8
+    stz z:IDEA_KIND
+    jmp write_and_open
+.endproc
+
+.proc open_page
+    .a8
+    .i16
+    stz z:TIMER
+    stz z:SKETCHED
+    lda z:STAGE
+    asl a
+    rep #$20
+    .a16
+    and #$00ff
+    tax
+    lda z:FRAME
+    sta a:STAGE_LOG,x
+    sep #$20
+    .a8
+    jsr page_code
+    cmp #3
+    beq @chords
+    cmp #4
+    beq @lick
+    rts
+@chords:
+    stz z:SKETCH_LICK
+    bra @play
+@lick:
+    lda #1
+    sta z:SKETCH_LICK
+@play:
+    jsr sketch
+    jsr band_load
+    lda #0
+    sta z:VENUE
+    jsr band_play
+    lda #1
+    sta z:SKETCHED
+    rts
+.endproc
+
+; Out: A = the current page's code.
+.proc page_code
+    .a8
+    .i16
+    lda z:STAGE
+    asl a
+    rep #$20
+    .a16
+    and #$00ff
+    tax
+    sep #$20
+    .a8
+    lda a:STAGES,x
+    rts
+.endproc
+
+.proc notebook
+    .a8
+    .i16
+    lda z:TIMER
+    cmp #PAGE_FRAMES
+    bcs :+
+    inc z:TIMER
+    rts
+:
+    ; An audition finishes before the page turns.
+    lda z:SKETCHED
+    beq @turn
+    lda z:ENDED
+    bne @turn
+    lda z:EPOCH
+    beq @turn
+    rts
+@turn:
+    inc z:STAGE
+    lda z:STAGE
+    cmp z:NSTAGES
+    beq @outside
+    jmp open_page
+@outside:
+    jmp take_outside
+.endproc
+
+.proc take_outside
+    .a8
+    .i16
+    jsr compile
+    jsr band_load
+    lda #1
+    sta z:ROOM
+    sta z:VENUE
+    lda #MODE_YARD
+    sta z:MODE
+    stz z:TIMER
+    stz z:CHEER
+    rep #$20
+    .a16
+    inc z:SONGS
+    lda z:FRAME
+    sta a:STAGE_LOG+30
+    sep #$20
+    .a8
+    jmp band_play
+.endproc
+
+.proc perform
+    .a8
+    lda z:ENDED
+    bne @done
+    lda z:EPOCH
+    bne :+
+    ; Without sound the page still turns after a short wait.
+    inc z:TIMER
+    lda z:TIMER
+    cmp #240
+    beq @done
+:
+    rts
+@done:
+    lda #MODE_CLAP
+    sta z:MODE
+    stz z:TIMER
+    stz z:TIMER+1
+    rts
+.endproc
+
+.proc applause
+    .a8
+    .i16
+    rep #$20
+    .a16
+    inc z:TIMER
+    lda z:TIMER
+    cmp #CLAP_FRAMES
+    sep #$20
+    .a8
+    bcs :+
+    rts
+:
+    stz z:TIMER+1
+    lda z:QUEUED
+    sta z:IDEA_KIND
+    jsr write_and_open
+    rts
+.endproc
+
+; Like new_song, but keeps the idea in IDEA_* that the caller set.
+.proc write_and_open
+    .a8
+    jsr write
+    jsr book_push
+    rep #$20
+    .a16
+    lda z:NEXT_SEED
+    sta z:SEED
+    sep #$20
+    .a8
+    stz z:QUEUED
+    stz z:IDEA_KIND
+    stz z:STAGE
+    stz z:ROOM
+    stz z:POSE
+    lda #MODE_STAGE
+    sta z:MODE
+    jmp open_page
+.endproc
+
+; Songbook: a ring of the last four recipes, for an encore.
+.proc book_push
+    .a8
+    .i16
+    lda z:BOOK_HEAD
+    jsr book_slot
+    ldy #0
+@copy:
+    lda a:RECIPE,y
+    sta a:BOOK,x
+    inx
+    iny
+    cpy #RECIPE_BYTES
+    bne @copy
+    lda z:BOOK_HEAD
+    inc a
+    and #3
+    sta z:BOOK_HEAD
+    lda z:BOOK_N
+    cmp #4
+    beq :+
+    inc z:BOOK_N
+:
+    rts
+.endproc
+
+; A8: A = ring slot. Out: X = its offset in BOOK.
+.proc book_slot
+    .a8
+    rep #$20
+    .a16
+    and #$0003
+    sta z:T4
+    asl a
+    clc
+    adc z:T4
+    asl a
+    asl a
+    asl a
+    asl a
+    tax
+    sep #$20
+    .a8
+    rts
+.endproc
+
+; Out: A = the ring slot of book entry BOOK_SEL counted back from newest.
+.proc book_pick
+    .a8
+    lda z:BOOK_HEAD
+    sec
+    sbc #1
+    sec
+    sbc z:BOOK_SEL
+    and #3
+    rts
+.endproc
+
+; ------------------------------------------------------------------ cards
+
+.proc card_input
+    .a8
+    .i16
+    lda z:CARD
+    cmp #3
+    bne :+
+    jmp encore_input
+:
+    rep #$20
+    .a16
+    lda z:PAD
+    bit #$8000
+    sep #$20
+    .a8
+    beq @no_back
+    stz z:CARD
+    rts
+@no_back:
+    rep #$20
+    .a16
+    lda z:PAD
+    bit #$4000
+    sep #$20
+    .a8
+    beq @no_swap
+    lda z:CARD
+    eor #3
+    sta z:CARD
+    stz z:IDEA_N
+    rts
+@no_swap:
+    lda z:CARD
+    cmp #2
+    beq lick_input
+    rep #$20
+    .a16
+    lda z:PAD
+    bit #$0100
+    beq :+
+    sep #$20
+    .a8
+    lda z:CARD_SEL
+    inc a
+    cmp #TOPIC_COUNT
+    bne @set
+    lda #0
+    bra @set
+:
+    .a16
+    bit #$0200
+    beq :+
+    sep #$20
+    .a8
+    lda z:CARD_SEL
+    bne @down
+    lda #TOPIC_COUNT
+@down:
+    dec a
+@set:
+    sta z:CARD_SEL
+    rts
+:
+    .a16
+    bit #$0080
+    sep #$20
+    .a8
+    beq @wait
+    lda #1
+    sta z:IDEA_KIND
+    lda z:CARD_SEL
+    sta z:IDEA_WORD
+    jmp hand_over
+@wait:
+    rts
+.endproc
+
+; Pad Down, Left, Up and Right hum degrees 0, 2, 4 and 6 of the
+; pentatonic scale, one per eighth note. A hands it over.
+.proc lick_input
+    .a8
+    .i16
+    rep #$20
+    .a16
+    ldy #3
+@button:
+    tya
+    asl a
+    tax
+    lda z:PAD
+    and f:lick_buttons,x
+    bne @hum
+    dey
+    bpl @button
+    lda z:PAD
+    bit #$0080
+    sep #$20
+    .a8
+    beq @done
+    lda z:IDEA_N
+    beq @done
+    lda #2
+    sta z:IDEA_KIND
+    jmp hand_over
+@done:
+    rts
+@hum:
+    .a16
+    sep #$20
+    .a8
+    lda z:IDEA_N
+    cmp #8
+    beq @done
+    rep #$20
+    .a16
+    and #$00ff
+    tax
+    sep #$20
+    .a8
+    tya
+    asl a
+    sta a:IDEA_DEG,x
+    txa
+    asl a
+    sta a:IDEA_STEP,x
+    inc z:IDEA_N
+    ; Play the hummed note on the clean lead.
+    lda a:IDEA_DEG,x
+    rep #$20
+    .a16
+    and #$00ff
+    tax
+    sep #$20
+    .a8
+    lda f:penta,x
+    clc
+    adc #28
+    sta z:T0
+    lda #5
+    sta z:T0+1
+    ldx z:T0
+    lda #4
+    jmp band_command
+.endproc
+
+; The idea is his now. In the studio he starts over with it; during a
+; song it waits for the next one.
+.proc hand_over
+    .a8
+    stz z:CARD
+    lda z:MODE
+    cmp #MODE_STAGE
+    beq @now
+    lda z:IDEA_KIND
+    sta z:QUEUED
+    rts
+@now:
+    jsr band_stop
+    jmp write_and_open
+.endproc
+
+.proc encore_input
+    .a8
+    .i16
+    rep #$20
+    .a16
+    lda z:PAD
+    bit #$8000
+    beq :+
+    sep #$20
+    .a8
+    stz z:CARD
+    rts
+:
+    .a16
+    bit #$2000
+    beq :+
+    sep #$20
+    .a8
+    lda z:BOOK_SEL
+    inc a
+    cmp z:BOOK_N
+    bne @set
+    lda #0
+@set:
+    sta z:BOOK_SEL
+    rts
+:
+    .a16
+    bit #$0080
+    sep #$20
+    .a8
+    beq @wait
+    stz z:CARD
+    jsr band_stop
+    jsr book_pick
+    jsr book_slot
+    ldy #0
+@copy:
+    lda a:BOOK,x
+    sta a:RECIPE,y
+    inx
+    iny
+    cpy #RECIPE_BYTES
+    bne @copy
+    jmp take_outside
+@wait:
+    rts
+.endproc
+
+; -------------------------------------------------------------- animation
+
+; The picking hand moves on each strum beat and on each sung note.
+.proc hand_pose
+    .a8
+    lda z:HAND_TIMER
+    beq :+
+    dec z:HAND_TIMER
+    bne :+
+    stz z:POSE
+:
+    lda z:STARTED
+    beq @done
+    lda z:BAND_STEP
+    cmp z:LAST_STEP
+    beq @done
+    sta z:LAST_STEP
+    and #3
+    bne @done
+    lda #1
+    sta z:POSE
+    lda #5
+    sta z:HAND_TIMER
+@done:
+    rts
+.endproc
+
+.proc hide_crowd
+    .a8
+    .i16
+    ldx #0
+@low:
+    stz a:OAM,x
+    lda #$f0
+    sta a:OAM+1,x
+    stz a:OAM+2,x
+    stz a:OAM+3,x
+    inx
+    inx
+    inx
+    inx
+    cpx #512
+    bne @low
+@high:
+    stz a:OAM,x
+    inx
+    cpx #544
+    bne @high
+    rts
+.endproc
+
+; The neighbors. Each person is two 16 by 16 sprites. Their pose follows
+; the song: they sway in the verses, clap in the choruses, and cheer for
+; the solo and after the last chord.
+.proc crowd
+    .a8
+    .i16
+    lda z:ROOM
+    bne :+
+    jmp hide_crowd
+:
+    jsr section_now
+    ldx #0
+    stz z:T8
+@person:
+    lda z:T8
+    cmp #PERSON_COUNT
+    bne :+
+    jmp @tail
+:
+    jsr person_pose
+    ; Record: x, y, palette, flip, then four poses of (top, bottom) words.
+    lda z:T8
+    rep #$20
+    .a16
+    and #$00ff
+    sta z:T4
+    asl a
+    asl a
+    clc
+    adc z:T4
+    asl a
+    asl a
+    sta z:T5
+    lda z:T2
+    and #$00ff
+    asl a
+    asl a
+    clc
+    adc z:T5
+    tay
+    sep #$20
+    .a8
+    phx
+    tyx
+    lda f:people+4,x
+    sta z:T6
+    lda f:people+5,x
+    sta z:T6+1
+    lda f:people+6,x
+    sta z:T7
+    lda f:people+7,x
+    sta z:T7+1
+    ldx z:T5
+    lda f:people+2,x
+    asl a
+    ora #$30
+    sta z:T3
+    lda f:people+3,x
+    beq :+
+    lda z:T3
+    ora #$40
+    sta z:T3
+:
+    lda f:people,x
+    sta z:T0
+    lda f:people+1,x
+    sta z:T1
+    plx
+    ; Top sprite.
+    lda z:T0
+    sta a:OAM,x
+    lda z:T1
+    sec
+    sbc z:T2+1
+    sta a:OAM+1,x
+    lda z:T6
+    sta a:OAM+2,x
+    lda z:T6+1
+    and #1
+    ora z:T3
+    sta a:OAM+3,x
+    ; Bottom sprite.
+    lda z:T0
+    sta a:OAM+4,x
+    lda z:T1
+    clc
+    adc #16
+    sta a:OAM+5,x
+    lda z:T7
+    sta a:OAM+6,x
+    lda z:T7+1
+    and #1
+    ora z:T3
+    sta a:OAM+7,x
+    inx
+    inx
+    inx
+    inx
+    inx
+    inx
+    inx
+    inx
+    inc z:T8
+    jmp @person
+@tail:
+    cpx #512
+    beq @size
+    stz a:OAM,x
+    lda #$f0
+    sta a:OAM+1,x
+    inx
+    inx
+    inx
+    inx
+    bra @tail
+@size:
+    ; Every crowd sprite is the large size.
+    ldx #0
+@bits:
+    lda #$aa
+    sta a:OAM+512,x
+    inx
+    cpx #32
+    bne @bits
+    rts
+.endproc
+
+; SECTION: 0 quiet, 1 verse, 2 chorus, 3 solo or lick, 4 cheer.
+.proc section_now
+    .a8
+    .i16
+    lda z:MODE
+    cmp #MODE_CLAP
+    bne :+
+    lda #4
+    sta z:SECTION
+    rts
+:
+    stz z:SECTION
+    lda z:STARTED
+    beq @done
+    lda z:BAND_BAR
+    jsr bar_phrase
+    cmp #$ff
+    beq @done
+    lsr a
+    beq @lick
+    cmp #5
+    bcc @verse
+    cmp #9
+    bcc @chorus
+    cmp #13
+    bcc @verse
+    cmp #15
+    bcc @verse
+@lick:
+    lda #3
+    bra @set
+@verse:
+    lda #1
+    bra @set
+@chorus:
+    lda #2
+@set:
+    sta z:SECTION
+@done:
+    rts
+.endproc
+
+; A8: A = bar. Out: A = the bar's phrase byte.
+.proc bar_phrase
+    .a8
+    .i16
+    rep #$20
+    .a16
+    and #$00ff
+    asl a
+    asl a
+    tax
+    sep #$20
+    .a8
+    lda a:SONG+SONG_HEADER+2,x
+    rts
+.endproc
+
+; Person T8 -> T2 = pose (0 rest, 1 sway, 2 clap, 3 cheer), T2+1 = lift.
+.proc person_pose
+    .a8
+    stz z:T2+1
+    lda z:BAND_STEP
+    lsr a
+    lsr a
+    clc
+    adc z:T8
+    sta z:T4
+    lda z:SECTION
+    bne :+
+    ; Between songs: an easy sway on a slow clock.
+    rep #$20
+    .a16
+    lda z:FRAME
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    sep #$20
+    .a8
+    clc
+    adc z:T8
+    and #1
+    sta z:T2
+    rts
+:
+    cmp #1
+    bne :+
+    lda z:T4
+    and #1
+    sta z:T2
+    rts
+:
+    cmp #2
+    bne :+
+    lda z:T4
+    and #1
+    asl a
+    sta z:T2
+    rts
+:
+    cmp #3
+    bne @cheer
+    lda z:T8
+    and #1
+    beq :+
+    lda #3
+    sta z:T2
+    rts
+:
+    lda z:T4
+    and #1
+    sta z:T2
+    rts
+@cheer:
+    rep #$20
+    .a16
+    lda z:FRAME
+    lsr a
+    lsr a
+    lsr a
+    sep #$20
+    .a8
+    clc
+    adc z:T8
+    and #1
+    beq :+
+    lda #3
+    sta z:T2
+    lda #1
+    sta z:T2+1
+    rts
+:
+    lda #2
+    sta z:T2
+    rts
+.endproc
+
+.include "band.inc"
+.include "writer.inc"
+.include "panel.inc"
+
 rti_stub: rti
-.byte "TOKENS4SNES-MEASURE",0
-palette: .res 64
-art_map: .res 2432
-motion: .res 192
-tiles: .res 17408
+.byte "TOKENS4SNES-MEASURE-SONGS",0
+
 .segment "HEADER"
 .byte "A GOOD MEASURE       "
-.byte $20,0,5,0,1,0,0
+.byte $20,0,8,0,1,0,0
 .word 0,0
 .segment "VECTORS"
 .word 0,0,rti_stub,rti_stub,rti_stub,rti_stub,0,rti_stub

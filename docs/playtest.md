@@ -182,13 +182,13 @@ Image 24. A sixteen-bar house set over a pixel river. Decide whether the kick co
 
 ## A Good Measure
 
-Images 25 and 26. A guitarist chooses a take in the studio and plays it for the family outdoors.
+Image 25. A guitarist writes a song in his notebook, then plays it for the neighbors in the backyard with the words on screen. Image 26 is the earlier cadence cartridge with a learned bass answer.
 
-**Controls:** Start rests or wakes. X opens the notebook while a take plays. After a take: A keeps it, B culls it and plays the other riff. The choice waits for you. With a keeper, A goes outside. Outside, A plays again and B goes home. Image 26, after a take with the notebook open: Y chooses FITTED, CONTOUR RULE or AUTHORED, Left leaves space and Right answers. The bottom line still shows A KEEP and B TRY ANOTHER.
+**Controls:** image 25 plays by itself. X opens the idea card: Left and Right choose a word, A hands it over, B closes it, and Y switches to humming. When humming, Down, Left, Up and Right hum four notes, up to eight, and A hands the lick over. In the notebook, Select opens the songbook: Select steps through the last four songs and A plays one again. Start rests or wakes. Image 26, after a take with the notebook open: Y chooses FITTED, CONTOUR RULE or AUTHORED, Left leaves space and Right answers.
 
-**Try this:** cull the first take, keep the second, play it outdoors, then go home. Image 26: audition all three bass choices.
+**Try this:** image 25: watch one whole song without touching the pad. Then hand him the word STARS, and later hum a lick that climbs. Does each song sound like a guitar song? Do the words fit the tune? Image 26: audition all three bass choices.
 
-**Battery** none. **Waits** none. After a take ends, nothing replays until you choose. To hear the same take again, press Start twice.
+**Battery** none. **Waits** about 30 s of notebook pages before each song. Each song lasts 2 to 3 minutes.
 
 ## Super story terminal
 

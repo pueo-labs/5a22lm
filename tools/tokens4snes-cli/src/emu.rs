@@ -2297,6 +2297,11 @@ pub(crate) struct AudioTrace {
 }
 static RECORD_AUDIO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PCM: Mutex<Vec<[i16; 2]>> = Mutex::new(Vec::new());
+/// Stereo frames one run may record. A whole song raises it for its run.
+static PCM_CAP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(SHORT_PCM_CAP);
+const SHORT_PCM_CAP: usize = 1_000_000;
+/// Six minutes at the highest rate a pinned core reports.
+const SONG_PCM_CAP: usize = 6 * 60 * 96_000;
 
 pub(crate) fn drive_audio(
     core: &Path,
@@ -2336,6 +2341,35 @@ pub(crate) fn drive_audio_window(
         rom,
         None,
         Budget::Audio(frames, prefix, &mut trace, checkpoints),
+        false,
+        Some(buttons),
+    );
+    Ok((run?, trace))
+}
+
+/// Record a whole song from power-on: at most 24000 fields (400 s) and 64
+/// checkpoints. The PCM cap returns to the short default afterwards.
+pub(crate) fn drive_audio_song(
+    core: &Path, rom: &[u8], frames: u32,
+    buttons: impl Fn(u32) -> u16, checkpoints: &[u32],
+) -> Result<(EmuRun, AudioTrace), String> {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            PCM_CAP.store(SHORT_PCM_CAP, std::sync::atomic::Ordering::Release);
+        }
+    }
+    if frames > 24_000 || checkpoints.len() > 64 || checkpoints.iter().any(|&f| f == 0 || f > frames) {
+        return Err("invalid song recording request".into());
+    }
+    let _restore = Restore;
+    PCM_CAP.store(SONG_PCM_CAP, std::sync::atomic::Ordering::Release);
+    let mut trace = AudioTrace::default();
+    let run = drive_with_budget(
+        core,
+        rom,
+        None,
+        Budget::Audio(frames, 0, &mut trace, checkpoints),
         false,
         Some(buttons),
     );
@@ -2738,7 +2772,7 @@ fn run_loaded(
         }
         trace.sample_rate = info.sample_rate;
         trace.samples = std::mem::take(&mut *PCM.lock().map_err(|_| "audio lock")?);
-        if trace.samples.len() >= 1_000_000 {
+        if trace.samples.len() >= PCM_CAP.load(std::sync::atomic::Ordering::Acquire) {
             return Err("emulator audio exceeded sample cap".into());
         }
     }
@@ -3080,7 +3114,7 @@ unsafe extern "C" fn video(data: *const c_void, width: u32, height: u32, pitch: 
 unsafe extern "C" fn audio(left: i16, right: i16) {
     if RECORD_AUDIO.load(std::sync::atomic::Ordering::Acquire)
         && let Ok(mut pcm) = PCM.lock()
-        && pcm.len() < 1_000_000
+        && pcm.len() < PCM_CAP.load(std::sync::atomic::Ordering::Acquire)
     {
         pcm.push([left, right]);
     }
@@ -3091,7 +3125,7 @@ unsafe extern "C" fn audio_batch(data: *const i16, frames: usize) -> usize {
         && !data.is_null()
         && let Ok(mut pcm) = PCM.lock()
     {
-        let n = frames.min(1_000_000 - pcm.len());
+        let n = frames.min(PCM_CAP.load(std::sync::atomic::Ordering::Acquire).saturating_sub(pcm.len()));
         // libretro supplies interleaved signed stereo, two i16 values per frame.
         pcm.extend_from_slice(unsafe { std::slice::from_raw_parts(data.cast::<[i16; 2]>(), n) });
     }
