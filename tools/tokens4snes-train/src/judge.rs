@@ -97,6 +97,9 @@ pub fn run(args: &[String]) -> Result<String, String> {
         let f: Vec<&str> = line.splitn(5, '\t').collect();
         if f.len() == 5 {
             let index: u64 = f[0].parse().map_err(|_| "bad gen.tsv index")?;
+            if crate::ckpt::sha256_hex(teach::spec(seed, index).prompt.as_bytes()) != f[3] {
+                return Err(format!("index {index}: the spec this build makes differs from the one recorded in gen.tsv"));
+            }
             if !done.contains(&index) {
                 todo.push((index, f[1].to_string(), teach::unescape(f[4])));
             }

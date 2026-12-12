@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 
 /// Bump when any list or template below changes, so a resumed run with a
 /// different grammar is refused.
-pub const GRAMMAR: &str = "t4s-scenes-3";
+pub const GRAMMAR: &str = "t4s-scenes-4";
 
 struct Rng(u64);
 impl Rng {
@@ -217,8 +217,18 @@ pub fn spec(seed: u64, index: u64) -> Spec {
         Spec { kind: "dialogue", family, prompt, need: "" }
     } else if roll < 86 {
         let n = 2 + r.below(3);
-        let a = format!("a {} {}", r.pick(COLORS), r.pick(THINGS));
-        let b = format!("a {} {}", r.pick(COLORS), r.pick(THINGS));
+        // Three different things: two placed objects and one counted kind.
+        let ta = r.pick(THINGS);
+        let mut tb = r.pick(THINGS);
+        while tb == ta {
+            tb = r.pick(THINGS);
+        }
+        let mut tc = r.pick(THINGS);
+        while tc == ta || tc == tb {
+            tc = r.pick(THINGS);
+        }
+        let a = format!("a {} {ta}", r.pick(COLORS));
+        let b = format!("a {} {tb}", r.pick(COLORS));
         let count = ["two", "three", "four", "five"][r.below(4)];
         let prompt = format!(
             "Write the caption for a single picture, like the text under a scene in a storybook or a game. Use \
@@ -228,7 +238,7 @@ pub fn spec(seed: u64, index: u64) -> Spec {
              about sounds, smells or feelings. {RULES}",
             r.pick(SETTINGS),
             r.pick(RELATIONS),
-            r.pick(THINGS),
+            tc,
         );
         Spec { kind: "caption", family, prompt, need: count }
     } else {
