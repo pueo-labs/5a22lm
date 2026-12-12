@@ -21,6 +21,12 @@ pub(crate) fn device(name: &str) -> Result<Device, String> {
     let base = match name {
         #[cfg(feature = "cuda")]
         "cuda" => Device::cuda(0),
+        #[cfg(feature = "rocm")]
+        "rocm" => Device::rocm(0),
+        #[cfg(feature = "vulkan")]
+        "vulkan" => Device::vulkan(burn::tensor::DeviceKind::DefaultDevice),
+        #[cfg(feature = "metal")]
+        "metal" => Device::metal(burn::tensor::DeviceKind::DefaultDevice),
         #[cfg(feature = "flex")]
         "cpu" => Device::flex(),
         _ => return Err(format!("backend {name} is not compiled in")),
@@ -29,7 +35,17 @@ pub(crate) fn device(name: &str) -> Result<Device, String> {
 }
 
 pub(crate) fn default_backend() -> &'static str {
-    if cfg!(feature = "cuda") { "cuda" } else { "cpu" }
+    if cfg!(feature = "cuda") {
+        "cuda"
+    } else if cfg!(feature = "rocm") {
+        "rocm"
+    } else if cfg!(feature = "metal") {
+        "metal"
+    } else if cfg!(feature = "vulkan") {
+        "vulkan"
+    } else {
+        "cpu"
+    }
 }
 
 pub(crate) fn flag(args: &[String], name: &str) -> Option<String> {
