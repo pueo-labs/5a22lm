@@ -29,7 +29,7 @@
     bne @first
     lda #^sound_one
     sta z:SRC+2
-    ldx #.loword(sound_one)
+    ldx #sound_one & $ffff
     stx z:SRC
     ldx #SOUND_ONE_BYTES
     jsr send_block
@@ -45,7 +45,7 @@
     bne @second
     lda #^sound_two
     sta z:SRC+2
-    ldx #.loword(sound_two)
+    ldx #sound_two & $ffff
     stx z:SRC
     ldx #SOUND_TWO_BYTES
     jsr send_block

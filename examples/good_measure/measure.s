@@ -290,7 +290,7 @@ CLAP_FRAMES = 300
     sta a:$4300
     lda #$18
     sta a:$4301
-    ldx #.loword(bg_tiles)
+    ldx #bg_tiles & $ffff
     stx a:$4302
     lda #^bg_tiles
     sta a:$4304
@@ -300,7 +300,7 @@ CLAP_FRAMES = 300
     sta a:$420b
     ldx #$6000
     stx VMADD
-    ldx #.loword(obj_tiles)
+    ldx #obj_tiles & $ffff
     stx a:$4302
     lda #^obj_tiles
     sta a:$4304
@@ -314,7 +314,7 @@ CLAP_FRAMES = 300
     stz a:$4300
     lda #$22
     sta a:$4301
-    ldx #.loword(obj_colors)
+    ldx #obj_colors & $ffff
     stx a:$4302
     lda #^obj_colors
     sta a:$4304
@@ -368,10 +368,10 @@ CLAP_FRAMES = 300
     sta a:$4300
     lda #$18
     sta a:$4301
-    ldx #.loword(studio_map)
+    ldx #studio_map & $ffff
     lda z:ROOM
     beq :+
-    ldx #.loword(yard_map)
+    ldx #yard_map & $ffff
 :
     stx a:$4302
     lda #^studio_map
@@ -384,10 +384,10 @@ CLAP_FRAMES = 300
     stz a:$4300
     lda #$22
     sta a:$4301
-    ldx #.loword(studio_colors)
+    ldx #studio_colors & $ffff
     lda z:ROOM
     beq :+
-    ldx #.loword(yard_colors)
+    ldx #yard_colors & $ffff
 :
     stx a:$4302
     lda #^studio_colors
@@ -413,11 +413,11 @@ CLAP_FRAMES = 300
     sta VMAIN
     rep #$20
     .a16
-    ldx #.loword(studio_hand)
+    ldx #studio_hand & $ffff
     lda z:ROOM
     and #$00ff
     beq @record
-    ldx #.loword(yard_hand)
+    ldx #yard_hand & $ffff
 @record:
     lda f:hand_bank_base,x
     cmp #$ffff

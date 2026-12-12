@@ -621,7 +621,7 @@ mod tests {
         let unmute = writes.last().unwrap();
         assert!(unmute.0 == 0x6c && unmute.1 & 0x60 == 0 && unmute.2, "unmute comes after the ring is cleared");
         for r in [0x2c, 0x3c, 0x4d] {
-            assert!(writes.iter().any(|w| *w == (r, 0, false)), "DSP ${r:02x} zeroed while muted");
+            assert!(writes.contains(&(r, 0, false)), "DSP ${r:02x} zeroed while muted");
         }
         assert!(writes.iter().any(|w| w.0 == 0x7d), "EDL set while echo writes are off");
         assert!(!writes.iter().any(|w| w.0 == 0x4c && w.1 != 0), "no voice keyed before unmute");

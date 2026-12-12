@@ -180,7 +180,7 @@ Use the repository CLI and the path to a staged SNES libretro core.
 applause for each route. `--songs` writes the three performances in full.
 
 The cartridge is a 256 KiB (2 Mbit) SlowROM LoROM with no SRAM:
-`SHA_PLACEHOLDER`.
+`d27204275612593ca4cad2a0af77958f6e7ac981ab72981f948e506f97fbfa25`.
 Code and text are in bank 0, the two halves of the sound bank in banks 1
 and 2, the songwriter's tables and words in bank 3, the 619 background tiles
 in bank 4, and the maps, palettes and the 160 crowd sprite tiles in bank 5.
@@ -211,11 +211,11 @@ The bench plays the real cartridge in the core. It checks:
 
 | Route | Song | Feel | Length | Pages | Melody heard | Peak |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
-| His idea | PORCH LIGHT ON | Steel string | RESULT_A | 10 | RESULT_A_MEL | RESULT_A_PEAK |
-| Word STARS | BIG DIPPER BLUES | Driven electric | RESULT_B | 9 | RESULT_B_MEL | RESULT_B_PEAK |
-| Hummed lick | PUDDLE LIGHT | Clean electric | RESULT_C | 9 | RESULT_C_MEL | RESULT_C_PEAK |
+| His idea | PORCH LIGHT ON | Steel string | 169.4 s (2:49) | 10 | 84% of 43 | 24664 |
+| Word STARS | BIG DIPPER BLUES | Driven electric | 143.4 s (2:23) | 9 | 97% of 101 | 28844 |
+| Hummed lick | PUDDLE LIGHT | Clean electric | 149.4 s (2:29) | 9 | 91% of 47 | 25442 |
 
-The semitone-sharp control was heard on RESULT_SOUR of the same notes.
+The semitone-sharp control was heard on 7% of 43 of the same notes.
 Snes9x 1.63 and Mesen-S both passed every route. The pictures and the
 recording come from Snes9x. The checks show that the notes, words and pages
 are the ones the rules wrote. Whether the songs are good is for a listener

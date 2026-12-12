@@ -285,7 +285,7 @@ PAL_DIM  = $0c
     asl a
     asl a
     clc
-    adc #.loword(titles)
+    adc #titles & $ffff
     sta z:PTR
     sep #$20
     .a8
@@ -306,7 +306,7 @@ PAL_DIM  = $0c
     asl a
     asl a
     clc
-    adc #.loword(topic_names)
+    adc #topic_names & $ffff
     sta z:PTR
     sep #$20
     .a8
@@ -326,7 +326,7 @@ PAL_DIM  = $0c
     asl a
     asl a
     clc
-    adc #.loword(topic_words)
+    adc #topic_words & $ffff
     sta z:PTR
     sep #$20
     .a8
