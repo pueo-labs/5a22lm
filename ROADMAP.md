@@ -31,7 +31,7 @@ Each family has a baseline that already ships, a target, a sealed set and a game
 
 | Family | Baseline on the cart today | Target | Issues | First game |
 | --- | --- | --- | --- | --- |
-| Text | `stories260K` int8 transformer | Harbor-2 ternary recurrent chat; Elite tier for watched text | #76, #90, #23, #80 | Midnight Signal, Midnight Desk (#6) |
+| Text | `stories260K` int8 transformer | Near term: a stock-shape student trained for the games, which runs on today's kernels. Then Harbor-2 ternary recurrent chat, and an Elite tier for watched text | #39, #76, #90, #23, #80 | Midnight Signal, Midnight Desk (#6) |
 | Pictures | Keyword planner, seeded tile solver, exact critic | Fast caption-to-plan planner, learned critic, shape-program writer | #73, #75, #74, #7 | Scene Composer, Picture Letters |
 | Speech | BRR units with a 128-byte duration model | Text to phones, stress and timing for any English word, then kana | #77, #8, #80 | Voice Workshop, Signal Voice |
 | Music | Rule songwriter, learned bass answer | Song writer model that fills the same recipe fields | #83, #42, #52, #13 | A Good Measure, Pulse Deck, Afterimage |
@@ -52,7 +52,7 @@ Waves run in order. A later wave can start its host-only parts early, but nothin
 
 ### Wave 13: the custom-model foundation
 - Cartridge side: ternary and recurrent kernel receipts (#87), sealed sets (#88), model package and generic runtime (#104), 4 MiB HiROM board (#105), single-rounding quantizer (#94), intervals and stage ablation (#96).
-- Training side: model maker and GPU trainer (#39, #71), teachers, data recipes.
+- Training side: model maker and GPU trainer (#39, #71), teachers and data recipes (#108), and a stock-shape text student that needs no new kernels and already replays on both cores.
 - **Exit:** a synthetic package of every family runs byte for byte on both cores in CI. #87 has a go or no-go. The trainer has the sealed digests.
 
 ### Wave 14: pictures
