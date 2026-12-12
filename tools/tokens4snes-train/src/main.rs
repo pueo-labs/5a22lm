@@ -7,6 +7,7 @@
 mod ckpt;
 mod corpus;
 mod model;
+mod teach;
 mod tok;
 mod train;
 
@@ -81,6 +82,8 @@ fn leaves(families: &[Vec<f32>], device: &Device) -> Vec<Flat> {
 
 /// The gradient fixture documented in docs/model-lab.md and checked by
 /// the CLI's `student-gradient` against an independent PyTorch reference.
+// `!(d <= tol)` is deliberate: a NaN difference must fail, never pass.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
 fn check(args: &[String]) -> Result<String, String> {
     let backend = flag(args, "--backend").unwrap_or(default_backend().into());
     let dev = device(&backend)?;
@@ -139,6 +142,7 @@ fn sgd_step(flat: Vec<Flat>, loss: Tensor<1>, lr: f64) -> Result<(Vec<Flat>, f64
 
 /// The CLI's eight-row wiring run: 100 cyclic SGD updates at 0.01 with
 /// clip 1, scoring only the last token of each row.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
 fn smoke(args: &[String]) -> Result<String, String> {
     let backend = flag(args, "--backend").unwrap_or(default_backend().into());
     let dev = device(&backend)?;
@@ -248,6 +252,9 @@ fn main() {
         Some("corpus") => corpus::build(&args),
         Some("stats") => corpus::stats(&args),
         Some("train") => train::run(&args),
+        Some("teach") => teach::run(&args),
+        Some("specs") => teach::specs(&args),
+        Some("teach-export") => teach::export(&args),
         _ => Err("usage: tokens4snes-train check|smoke|bench [--backend cuda|cpu] [--parent models/stories260K.bin] [--out file]".into()),
     };
     match result {

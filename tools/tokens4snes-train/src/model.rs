@@ -23,6 +23,7 @@ pub struct Params {
 }
 
 /// Shapes of the eleven families in file order.
+#[cfg(test)]
 pub const SHAPES: [&[usize]; 11] = [
     &[VOCAB, DIM],
     &[LAYERS, DIM],
@@ -76,11 +77,11 @@ impl Params {
 
 fn layer(w: &Tensor<3>, l: usize, rows: usize, cols: usize) -> Tensor<2> {
     // Transposed so that x [N, cols] @ W^T [cols, rows] gives [N, rows].
-    w.clone().slice([l..l + 1]).reshape([rows, cols]).transpose()
+    w.clone().slice(l..l + 1).reshape([rows, cols]).transpose()
 }
 
 fn gain(g: &Tensor<2>, l: usize) -> Tensor<2> {
-    g.clone().slice([l..l + 1])
+    g.clone().slice(l..l + 1)
 }
 
 fn rmsnorm(x: Tensor<2>, g: Tensor<2>) -> Tensor<2> {
@@ -172,4 +173,14 @@ pub fn loss(logits: Tensor<2>, targets: Tensor<1, Int>, weights: Tensor<1>) -> T
     let n = targets.dims()[0];
     let logp = log_softmax(logits, 1).gather(1, targets.reshape([n, 1])).reshape([n]);
     (logp * weights).sum().neg()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn shapes_match_the_checkpoint_families() {
+        for (shape, (name, n)) in super::SHAPES.iter().zip(crate::ckpt::FAMILIES.iter()) {
+            assert_eq!(shape.iter().product::<usize>(), *n, "{name}");
+        }
+    }
 }

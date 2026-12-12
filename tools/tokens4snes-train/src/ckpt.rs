@@ -30,6 +30,7 @@ pub const FAMILIES: [(&str, usize); 12] = [
 ];
 
 /// Every trainable scalar: everything except the legacy RoPE block.
+#[cfg(test)]
 pub const TRAINABLE: usize = 260_032;
 
 pub struct Checkpoint {
@@ -43,7 +44,7 @@ impl Checkpoint {
             return Err(format!("expected {} bytes, read {}", 28 + 4 * words, raw.len()));
         }
         let header: Vec<i32> =
-            raw[..28].chunks_exact(4).map(|b| i32::from_le_bytes(b.try_into().unwrap())).collect();
+            raw[..28].as_chunks::<4>().0.iter().map(|b| i32::from_le_bytes(*b)).collect();
         if header != HEADER {
             return Err(format!("unsupported header {header:?}"));
         }
@@ -51,7 +52,7 @@ impl Checkpoint {
     }
 
     pub fn floats(&self) -> Vec<f32> {
-        self.raw[28..].chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect()
+        self.raw[28..].as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect()
     }
 
     /// The trainable families, split in file order.

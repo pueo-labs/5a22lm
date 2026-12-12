@@ -135,9 +135,9 @@ impl Split {
     pub fn read(dir: &std::path::Path, name: &str) -> Result<Self, String> {
         let raw = std::fs::read(dir.join(format!("{name}.tok"))).map_err(|e| format!("{name}.tok: {e}"))?;
         let index = std::fs::read(dir.join(format!("{name}.idx"))).map_err(|e| format!("{name}.idx: {e}"))?;
-        let tokens = raw.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+        let tokens = raw.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes(*b)).collect();
         let (mut starts, mut bytes) = (Vec::new(), Vec::new());
-        for rec in index.chunks_exact(12) {
+        for rec in index.as_chunks::<12>().0 {
             starts.push(u64::from_le_bytes(rec[..8].try_into().unwrap()));
             bytes.push(u32::from_le_bytes(rec[8..].try_into().unwrap()));
         }
@@ -293,13 +293,31 @@ fn build_text(
         text.split("<|endoftext|>").map(str::trim).filter(|s| !s.is_empty()).take(max_docs).collect();
     let threads = std::thread::available_parallelism().map_or(8, |n| n.get());
     let chunk = stories.len().div_ceil(threads).max(1);
-    let encoded: Vec<Vec<([u8; 32], Vec<u16>, usize)>> = std::thread::scope(|s| {
+    // (text digest, split bucket, token IDs, UTF-8 bytes) per document.
+    type Encoded = ([u8; 32], u16, Vec<u16>, usize);
+    let encoded: Vec<Vec<Encoded>> = std::thread::scope(|s| {
         let handles: Vec<_> = stories
             .chunks(chunk)
             .map(|part| {
                 s.spawn(move || {
                     part.iter()
-                        .map(|t| (Sha256::digest(t.as_bytes()).into(), tok.encode(t, true, true), t.len()))
+                        .map(|t| {
+                            // Generated documents carry `<|family:K|>` on their first line:
+                            // the split follows the family, so paired twins never straddle it.
+                            let (key, t) = match t.strip_prefix("<|family:").and_then(|r| r.split_once("|>")) {
+                                Some((k, rest)) => (Some(k), rest.trim()),
+                                None => (None, *t),
+                            };
+                            let digest: [u8; 32] = Sha256::digest(t.as_bytes()).into();
+                            let bucket = match key {
+                                Some(k) => {
+                                    let d = Sha256::digest(format!("family:{k}").as_bytes());
+                                    u16::from_be_bytes([d[0], d[1]]) % 100
+                                }
+                                None => u16::from_be_bytes([digest[0], digest[1]]) % 100,
+                            };
+                            (digest, bucket, tok.encode(t, true, true), t.len())
+                        })
                         .collect()
                 })
             })
@@ -310,7 +328,7 @@ fn build_text(
     let mut seen = std::collections::HashSet::new();
     let (mut train, mut dev, mut test) = (Split::new(), Split::new(), Split::new());
     let (mut dupes, mut excluded) = (0, 0);
-    for (digest, ids, bytes) in encoded.into_iter().flatten() {
+    for (digest, bucket, ids, bytes) in encoded.into_iter().flatten() {
         if exclude.contains(&digest) {
             excluded += 1;
             continue;
@@ -319,7 +337,7 @@ fn build_text(
             dupes += 1;
             continue;
         }
-        match u16::from_be_bytes([digest[0], digest[1]]) % 100 {
+        match bucket {
             0 => dev.push(&ids, bytes),
             1 => test.push(&ids, bytes),
             _ => train.push(&ids, bytes),

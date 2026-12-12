@@ -161,7 +161,7 @@ fn load_state(path: &Path, config: &str) -> Result<State, String> {
         .and_then(|l| l.strip_prefix("step="))
         .and_then(|v| v.parse().ok())
         .ok_or("state step")?;
-    let mut floats = rest[second + 1..].chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap()));
+    let mut floats = rest[second + 1..].as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b));
     let mut group = || -> Vec<Vec<f32>> {
         ckpt::FAMILIES[..11].iter().map(|&(_, n)| floats.by_ref().take(n).collect()).collect()
     };
