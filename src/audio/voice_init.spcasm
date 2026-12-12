@@ -1,16 +1,16 @@
 ; Voice workshop. One bounded sound command at a time. Directory at $0300.
 clrp
-mov $f2,#$6c
-mov $f3,#$20
-; Power-on EVOL, EDL and ESA are undefined. FLG is written first and keeps
-; echo writes off, so a garbage ring at ESA never overwrites code or samples.
-; Zero EVOL to silence the echo return and EDL to shrink the ring.
+; Power-on EVOL, EDL and ESA are undefined. Reset leaves FLG muted with echo
+; writes off, so a garbage ring at ESA never overwrites code or samples. Zero
+; EVOL and EDL while muted, then unmute, so the ring never reaches the output.
 mov $f2,#$2c
 mov $f3,#$00
 mov $f2,#$3c
 mov $f3,#$00
 mov $f2,#$7d
 mov $f3,#$00
+mov $f2,#$6c
+mov $f3,#$20
 mov $f2,#$0c
 mov $f3,#$60
 mov $f2,#$1c

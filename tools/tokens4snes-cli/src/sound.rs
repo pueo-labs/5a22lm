@@ -351,11 +351,14 @@ mod tests {
     /// before any voice is keyed on.
     fn echo_is_quiet_before_key_on(name: &str, code: &[u8]) {
         let writes = dsp_writes(code);
-        let kon = writes.iter().position(|&(r, _)| r == 0x4c).unwrap_or(writes.len());
-        assert_eq!(writes.first(), Some(&(0x6c, 0x20)), "{name}: FLG is not the first DSP write");
+        // Reset leaves FLG muted with echo writes off. The first FLG write
+        // must keep echo writes off, and the echo return must already be
+        // silent when it unmutes, or one sample of the power-on ring plays.
+        let flg = writes.iter().position(|&(r, _)| r == 0x6c).unwrap_or(writes.len());
+        assert_eq!(writes.get(flg), Some(&(0x6c, 0x20)), "{name}: first FLG write");
         for reg in [0x2c, 0x3c, 0x7d] {
             let at = writes.iter().position(|&(r, _)| r == reg);
-            assert!(at.is_some_and(|at| at < kon), "{name}: DSP ${reg:02x} is not written before KON");
+            assert!(at.is_some_and(|at| at < flg), "{name}: DSP ${reg:02x} is not written before FLG unmutes");
             assert_eq!(writes[at.unwrap()].1, 0, "{name}: DSP ${reg:02x}");
         }
     }

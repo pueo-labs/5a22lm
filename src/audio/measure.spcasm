@@ -1,11 +1,9 @@
 ; The timer owns the complete twelve-step phrase. $f4 is the acknowledged
 ; epoch, $f6 the actual event table index, and $f7 the note that keyed the DSP.
 clrp
-mov $f2,#$6c
-mov $f3,#$20
-; Power-on EVOL, EDL and ESA are undefined. FLG is written first and keeps
-; echo writes off, so a garbage ring at ESA never overwrites code or samples.
-; Zero EVOL to silence the echo return and EDL to shrink the ring. MOVW
+; Power-on EVOL, EDL and ESA are undefined. Reset leaves FLG muted with echo
+; writes off, so a garbage ring at ESA never overwrites code or samples. Zero
+; EVOL and EDL while muted, then unmute, so the ring never reaches the output. MOVW
 ; writes A to $f2 and then Y to $f3, which keeps this driver inside $0200-$02ff.
 mov y,#$00
 mov a,#$2c
@@ -14,6 +12,8 @@ mov a,#$3c
 movw $f2,ya
 mov a,#$7d
 movw $f2,ya
+mov $f2,#$6c
+mov $f3,#$20
 mov a,#$05
 movw $f2,ya
 mov a,#$2d
