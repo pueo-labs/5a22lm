@@ -218,22 +218,21 @@ weight:
     .a8
     lda #$80
     sta INIDISP
-    ppu_quiet
     stz HDMAEN
+    lda #FAST
+    sta a:$420d
+    jml f:@caller+CODE_BANK*$10000
+@caller:
+    ; The FastROM proof must stay in the first 96 reset bytes.
+    ppu_quiet
 .if ::NMI_TEST
     lda #1
     sta a:$2105
     stz a:$212c
     stz a:$212d
-    stz a:$2130
-    stz a:$2131
     lda #15
     sta INIDISP
 .endif
-    lda #FAST
-    sta a:$420d
-    jml f:@caller+CODE_BANK*$10000
-@caller:
     lda #$80
     sta NMITIMEN
     ldx #0

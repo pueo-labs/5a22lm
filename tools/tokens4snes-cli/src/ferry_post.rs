@@ -295,6 +295,7 @@ pub(crate) fn run(repo: &Path, args: &[String], check: bool) -> Result<String, S
         return Err("filed ferry card differs".into());
     }
     let saved = battery.clone();
+    battery_faults(&core, &rom, &saved, &erased)?;
     let backed = emu::drive_battery(
         &core,
         &rom,
@@ -459,11 +460,101 @@ pub(crate) fn run(repo: &Path, args: &[String], check: bool) -> Result<String, S
         crate::scene_tiles::publish_capture(&visible, &out)?;
     }
     Ok(format!(
-        "Ferry Post {} on {}, filed {:?}, radio {ids:?} = {expected_line:?}, 2040 KV bytes; dock ready at fields {} uninterrupted and {} on restart, dock pixels match, radio dots {dots:?} at fields 1200 and 1216, B cancels at sea, stale pier refused, East receipt survived reset",
+        "Ferry Post {} on {}, filed {:?}, radio {ids:?} = {expected_line:?}, 2040 KV bytes; dock ready at fields {} uninterrupted and {} on restart, dock pixels match, radio dots {dots:?} at fields 1200 and 1216, B cancels at sea, stale pier refused, East receipt survived reset; power cuts at all 56 commit bytes and 4 receipt bytes, 64 inverted bytes and 3 random batteries booted a fresh route, the sealed card or the receipt",
         sfc::sha256_hex(&rom),
         core.display(),
         &inputs[..5],
         first_live_dock.frames,
         first_dock.frames
     ))
+}
+
+/// Page index the desk shows after a cold boot on `battery` with no input.
+fn boot_page(core: &Path, rom: &[u8], battery: &[u8]) -> Result<u8, String> {
+    let mut copy = battery.to_vec();
+    let run = emu::drive_battery(core, rom, 20, |_| 0, &mut copy)?;
+    run.wram.get(0x3740).copied().ok_or_else(|| "ferry desk exposed no page byte".into())
+}
+
+/// Byte stores in the order the cartridge commits a route card: the
+/// commit word is cleared first and written last, so a power cut at any
+/// byte leaves a record the boot check rejects.
+fn commit_order(saved: &[u8]) -> Vec<(usize, u8)> {
+    let mut words = vec![(0, 0u16), (52, 0)];
+    let word = |at: usize| u16::from_le_bytes([saved[at], saved[at + 1]]);
+    words.extend([48, 50].map(|at| (at, word(at))));
+    words.extend((2..46).step_by(2).map(|at| (at, word(at))));
+    words.push((46, word(46)));
+    words.push((0, word(0)));
+    words
+        .into_iter()
+        .flat_map(|(at, value)| [(at, value as u8), (at + 1, (value >> 8) as u8)])
+        .collect()
+}
+
+/// Power cuts at every byte of the route card commit and the delivery
+/// receipt, single-byte corruption of the record, and random SRAM. Every
+/// boot must land on a defined page: a fresh route (1), the sealed card (5)
+/// or the delivery receipt (9), and never resume a damaged record.
+fn battery_faults(core: &Path, rom: &[u8], saved: &[u8], erased: &[u8]) -> Result<(), String> {
+    const FRESH: u8 = 1;
+    const SEALED: u8 = 5;
+    const DELIVERED: u8 = 9;
+    if boot_page(core, rom, saved)? != SEALED {
+        return Err("a complete route card did not boot to the sealed card".into());
+    }
+    let order = commit_order(saved);
+    let mut cut = erased.to_vec();
+    for (done, &(at, value)) in order.iter().enumerate() {
+        let page = boot_page(core, rom, &cut)?;
+        if page != FRESH {
+            return Err(format!("power cut after {done} of {} commit bytes booted page {page}", order.len()));
+        }
+        cut[at] = value;
+    }
+    if order.len() != 56 {
+        return Err(format!("commit order has {} bytes", order.len()));
+    }
+    if cut[..56] != saved[..56] {
+        return Err("commit order does not rebuild the filed record".into());
+    }
+    // The dock stores the receipt CRC, then the delivered word.
+    let crc = [saved[46], saved[47]];
+    let receipt = [(54, crc[0]), (55, crc[1]), (52, 0x7e), (53, 0xd1)];
+    let mut cut = saved.to_vec();
+    for (done, &(at, value)) in receipt.iter().enumerate() {
+        let page = boot_page(core, rom, &cut)?;
+        if page != SEALED {
+            return Err(format!("power cut after {done} of 4 receipt bytes booted page {page}"));
+        }
+        cut[at] = value;
+    }
+    if boot_page(core, rom, &cut)? != DELIVERED {
+        return Err("a complete receipt did not boot to the delivery page".into());
+    }
+    for at in 0..64 {
+        let mut bad = saved.to_vec();
+        bad[at] ^= 0xff;
+        let page = boot_page(core, rom, &bad)?;
+        let allowed: &[u8] = if at < 52 { &[FRESH] } else { &[SEALED, DELIVERED] };
+        if !allowed.contains(&page) {
+            return Err(format!("SRAM byte {at} inverted booted page {page}"));
+        }
+    }
+    let mut noise = 0x2545_f491_4f6c_dd1du64;
+    for _ in 0..3 {
+        let garbage: Vec<u8> = (0..saved.len())
+            .map(|_| {
+                noise ^= noise << 13;
+                noise ^= noise >> 7;
+                noise ^= noise << 17;
+                noise as u8
+            })
+            .collect();
+        let page = boot_page(core, rom, &garbage)?;
+        if page != FRESH {
+            return Err(format!("random SRAM booted page {page}"));
+        }
+    }
+    Ok(())
 }

@@ -118,72 +118,79 @@ jobs:
             tools/tokens4snes-cli/target/release/tokens4snes-cli console-bench --suite picture --prompt "$prompt" --core "$HOME/.local/libretro/snes9x_libretro.so"
           done
 
-      - name: Check the published picture and curtain call against native frames
+      - name: Check the published picture and curtain call against native frames from zeroed and random power-on memory
         run: |
           cli=tools/tokens4snes-cli/target/release/tokens4snes-cli
           core="$HOME/.local/libretro/snes9x_libretro.so"
-          "$cli" console-bench --suite picture --prompt "a little sailboat at dusk" --core "$core" --capture "$RUNNER_TEMP/picture-letters.png"
-          "$cli" console-bench --suite picture --prompt "a sailboat and a pine tree at dusk" --core "$core" --capture "$RUNNER_TEMP/picture-pair.png"
-          cmp "$RUNNER_TEMP/picture-pair.png" docs/screens/picture-pair.png
-          "$cli" console-bench --suite picture --prints test/painter/wharf.txt --prompt "lamp at the wharf" --core "$core" --capture "$RUNNER_TEMP/wharf-lantern.png"
-          cmp "$RUNNER_TEMP/wharf-lantern.png" docs/screens/wharf-lantern.png
-          "$cli" console-bench --suite picture --turntable --core "$core" --turn-capture "$RUNNER_TEMP/picture-turntable.png"
-          cmp "$RUNNER_TEMP/picture-turntable.png" docs/screens/picture-turntable.png
-          "$cli" console-bench --suite picture --ordered-features --prints test/painter/signal-flags.txt --prompt "the diamond flag over the bars flag" --core "$core" --capture "$RUNNER_TEMP/signal-flags.png"
-          cmp "$RUNNER_TEMP/signal-flags.png" docs/screens/signal-flags.png
-          "$cli" pulse-check --core "$core" --capture "$RUNNER_TEMP/pulse-deck.png" --wav "$RUNNER_TEMP/pulse-deck.wav"
-          cmp "$RUNNER_TEMP/pulse-deck.png" docs/screens/pulse-deck.png
-          cmp "$RUNNER_TEMP/pulse-deck.wav" docs/audio/pulse-deck.wav
-          "$cli" pulse-check --echo --core "$core" --wav "$RUNNER_TEMP/pulse-glass-echo.wav"
-          "$cli" composer-check --core "$core"
-          "$cli" afterimage-check --core "$core" --capture "$RUNNER_TEMP/afterimage-sessions.png" --wav "$RUNNER_TEMP/afterimage-return.wav"
-          cmp "$RUNNER_TEMP/afterimage-sessions.png" docs/screens/afterimage-sessions.png
-          cmp "$RUNNER_TEMP/afterimage-return.wav" docs/audio/afterimage-return.wav
-          cmp "$RUNNER_TEMP/pulse-glass-echo.wav" docs/audio/pulse-glass-echo.wav
-          "$cli" console-bench --suite intermission --core "$core" --capture "$RUNNER_TEMP/intermission-matinee.png" --late-capture "$RUNNER_TEMP/intermission-cabaret.png" --wav "$RUNNER_TEMP/intermission-matinee.wav"
-          "$cli" console-bench --suite intermission --fixture-model --core "$core"
-          "$cli" console-bench --suite intermission --fixture-model --long-set --core "$core"
-          cmp "$RUNNER_TEMP/intermission-matinee.png" docs/screens/intermission-matinee.png
-          cmp "$RUNNER_TEMP/intermission-cabaret.png" docs/screens/intermission-cabaret.png
-          cmp "$RUNNER_TEMP/intermission-matinee.wav" docs/audio/intermission-matinee.wav
-          "$cli" console-bench --suite turtle --fixture-model --core "$core"
-          "$cli" console-bench --suite turtle --core "$core" --capture "$RUNNER_TEMP/turtle-spring.png" --return-capture "$RUNNER_TEMP/turtle-autumn.png" --dive-capture "$RUNNER_TEMP/turtle-dive.png" --close-capture "$RUNNER_TEMP/turtle-dive-close.png" --wav "$RUNNER_TEMP/turtle-walk.wav"
-          cmp "$RUNNER_TEMP/turtle-spring.png" docs/screens/turtle-spring.png
-          cmp "$RUNNER_TEMP/turtle-autumn.png" docs/screens/turtle-autumn.png
-          cmp "$RUNNER_TEMP/turtle-dive.png" docs/screens/turtle-dive.png
-          cmp "$RUNNER_TEMP/turtle-dive-close.png" docs/screens/turtle-dive-close.png
-          cmp "$RUNNER_TEMP/turtle-walk.wav" docs/audio/turtle-walk.wav
-          "$cli" console-bench --suite picture --prints test/painter/gatehouses.txt --prompt "domed roof over barred door" --core "$core" --capture "$RUNNER_TEMP/gatehouse.png"
-          cmp "$RUNNER_TEMP/gatehouse.png" docs/screens/gatehouse.png
-          "$cli" console-bench --suite stage --core "$core" --capture "$RUNNER_TEMP/vanishing-act.png"
-          "$cli" museum-check --core "$core" --capture "$RUNNER_TEMP/ferry-chest.png" --turn-capture "$RUNNER_TEMP/ferry-turntable.png"
-          "$cli" console-bench --suite comet --core "$core" --capture "$RUNNER_TEMP/comet-dispatch.png"
-          cmp "$RUNNER_TEMP/comet-dispatch.png" docs/screens/comet-dispatch.png
-          "$cli" console-bench --suite measure --core "$core" --capture "$RUNNER_TEMP/measure-studio.png" --yard-capture "$RUNNER_TEMP/measure-yard.png" --rest-capture "$RUNNER_TEMP/measure-rest.png" --wav "$RUNNER_TEMP/measure-session.wav"
-          cmp "$RUNNER_TEMP/measure-studio.png" docs/screens/measure-studio.png
-          cmp "$RUNNER_TEMP/measure-yard.png" docs/screens/measure-yard.png
-          cmp "$RUNNER_TEMP/measure-rest.png" docs/screens/measure-rest.png
-          cmp "$RUNNER_TEMP/measure-session.wav" docs/audio/measure-session.wav
-          "$cli" console-bench --suite measure --composition --core "$core" --capture "$RUNNER_TEMP/measure-cadence.png" --wav "$RUNNER_TEMP/measure-bass-answer.wav" --space-wav "$RUNNER_TEMP/measure-leave-space.wav"
-          cmp "$RUNNER_TEMP/measure-cadence.png" docs/screens/measure-cadence.png
-          cmp "$RUNNER_TEMP/measure-bass-answer.wav" docs/audio/measure-bass-answer.wav
-          cmp "$RUNNER_TEMP/measure-leave-space.wav" docs/audio/measure-leave-space.wav
-          "$cli" notice-check --fixture-model --core "$core"
-          "$cli" layout --sliced --fixture-model --core "$core"
-          "$cli" mac-check --bus-split --fixture-model --core "$core"
-          "$cli" lifecycle --core "$core"
-          "$cli" mac-check --row-costs --fixture-model --core "$core"
-          "$cli" audit --native-names --core "$core"
-          "$cli" voice-duration --listen --fixture --core "$core" --screenshot "$RUNNER_TEMP/kana-timing.png"
-          cmp "$RUNNER_TEMP/kana-timing.png" docs/screens/kana-timing.png
-          "$cli" console-bench --suite comet --fixture-model --core "$core"
-          "$cli" museum-check --fixture-model --core "$core"
-          cmp "$RUNNER_TEMP/ferry-chest.png" docs/screens/ferry-chest.png
-          cmp "$RUNNER_TEMP/ferry-turntable.png" docs/screens/ferry-turntable.png
-          cmp "$RUNNER_TEMP/picture-letters.png" docs/screens/picture-letters.png
-          cmp "$RUNNER_TEMP/vanishing-act.png" docs/screens/vanishing-act.png
-          "$cli" console-bench --suite stage-policies --core "$core" --playset "$RUNNER_TEMP/rehearsal"
-          for show in "$RUNNER_TEMP"/rehearsal/show-{A,B,C}.sfc; do "$cli" rom-check "$show" --vanishing-act; done
+          # A console powers on with WRAM, VRAM and ARAM holding noise. Every
+          # replay and published byte must be the same from all three starts.
+          for power in zero random:1 random:2; do
+          out="$RUNNER_TEMP/power-${power/:/-}"
+          mkdir -p "$out"
+          run() { "$cli" --power-on "$power" "$@"; }
+          run console-bench --suite picture --prompt "a little sailboat at dusk" --core "$core" --capture "$out/picture-letters.png"
+          run console-bench --suite picture --prompt "a sailboat and a pine tree at dusk" --core "$core" --capture "$out/picture-pair.png"
+          cmp "$out/picture-pair.png" docs/screens/picture-pair.png
+          run console-bench --suite picture --prints test/painter/wharf.txt --prompt "lamp at the wharf" --core "$core" --capture "$out/wharf-lantern.png"
+          cmp "$out/wharf-lantern.png" docs/screens/wharf-lantern.png
+          run console-bench --suite picture --turntable --core "$core" --turn-capture "$out/picture-turntable.png"
+          cmp "$out/picture-turntable.png" docs/screens/picture-turntable.png
+          run console-bench --suite picture --ordered-features --prints test/painter/signal-flags.txt --prompt "the diamond flag over the bars flag" --core "$core" --capture "$out/signal-flags.png"
+          cmp "$out/signal-flags.png" docs/screens/signal-flags.png
+          run pulse-check --core "$core" --capture "$out/pulse-deck.png" --wav "$out/pulse-deck.wav"
+          cmp "$out/pulse-deck.png" docs/screens/pulse-deck.png
+          cmp "$out/pulse-deck.wav" docs/audio/pulse-deck.wav
+          run pulse-check --echo --core "$core" --wav "$out/pulse-glass-echo.wav"
+          run composer-check --core "$core"
+          run afterimage-check --core "$core" --capture "$out/afterimage-sessions.png" --wav "$out/afterimage-return.wav"
+          cmp "$out/afterimage-sessions.png" docs/screens/afterimage-sessions.png
+          cmp "$out/afterimage-return.wav" docs/audio/afterimage-return.wav
+          cmp "$out/pulse-glass-echo.wav" docs/audio/pulse-glass-echo.wav
+          run console-bench --suite intermission --core "$core" --capture "$out/intermission-matinee.png" --late-capture "$out/intermission-cabaret.png" --wav "$out/intermission-matinee.wav"
+          run console-bench --suite intermission --fixture-model --core "$core"
+          run console-bench --suite intermission --fixture-model --long-set --core "$core"
+          cmp "$out/intermission-matinee.png" docs/screens/intermission-matinee.png
+          cmp "$out/intermission-cabaret.png" docs/screens/intermission-cabaret.png
+          cmp "$out/intermission-matinee.wav" docs/audio/intermission-matinee.wav
+          run console-bench --suite turtle --fixture-model --core "$core"
+          run console-bench --suite turtle --core "$core" --capture "$out/turtle-spring.png" --return-capture "$out/turtle-autumn.png" --dive-capture "$out/turtle-dive.png" --close-capture "$out/turtle-dive-close.png" --wav "$out/turtle-walk.wav"
+          cmp "$out/turtle-spring.png" docs/screens/turtle-spring.png
+          cmp "$out/turtle-autumn.png" docs/screens/turtle-autumn.png
+          cmp "$out/turtle-dive.png" docs/screens/turtle-dive.png
+          cmp "$out/turtle-dive-close.png" docs/screens/turtle-dive-close.png
+          cmp "$out/turtle-walk.wav" docs/audio/turtle-walk.wav
+          run console-bench --suite picture --prints test/painter/gatehouses.txt --prompt "domed roof over barred door" --core "$core" --capture "$out/gatehouse.png"
+          cmp "$out/gatehouse.png" docs/screens/gatehouse.png
+          run console-bench --suite stage --core "$core" --capture "$out/vanishing-act.png"
+          run museum-check --core "$core" --capture "$out/ferry-chest.png" --turn-capture "$out/ferry-turntable.png"
+          run console-bench --suite comet --core "$core" --capture "$out/comet-dispatch.png"
+          cmp "$out/comet-dispatch.png" docs/screens/comet-dispatch.png
+          run console-bench --suite measure --core "$core" --capture "$out/measure-studio.png" --yard-capture "$out/measure-yard.png" --rest-capture "$out/measure-rest.png" --wav "$out/measure-session.wav"
+          cmp "$out/measure-studio.png" docs/screens/measure-studio.png
+          cmp "$out/measure-yard.png" docs/screens/measure-yard.png
+          cmp "$out/measure-rest.png" docs/screens/measure-rest.png
+          cmp "$out/measure-session.wav" docs/audio/measure-session.wav
+          run console-bench --suite measure --composition --core "$core" --capture "$out/measure-cadence.png" --wav "$out/measure-bass-answer.wav" --space-wav "$out/measure-leave-space.wav"
+          cmp "$out/measure-cadence.png" docs/screens/measure-cadence.png
+          cmp "$out/measure-bass-answer.wav" docs/audio/measure-bass-answer.wav
+          cmp "$out/measure-leave-space.wav" docs/audio/measure-leave-space.wav
+          run notice-check --fixture-model --core "$core"
+          run layout --sliced --fixture-model --core "$core"
+          run mac-check --bus-split --fixture-model --core "$core"
+          run lifecycle --core "$core"
+          run mac-check --row-costs --fixture-model --core "$core"
+          run audit --native-names --core "$core"
+          run voice-duration --listen --fixture --core "$core" --screenshot "$out/kana-timing.png"
+          cmp "$out/kana-timing.png" docs/screens/kana-timing.png
+          run console-bench --suite comet --fixture-model --core "$core"
+          run museum-check --fixture-model --core "$core"
+          cmp "$out/ferry-chest.png" docs/screens/ferry-chest.png
+          cmp "$out/ferry-turntable.png" docs/screens/ferry-turntable.png
+          cmp "$out/picture-letters.png" docs/screens/picture-letters.png
+          cmp "$out/vanishing-act.png" docs/screens/vanishing-act.png
+          run console-bench --suite stage-policies --core "$core" --playset "$out/rehearsal"
+          for show in "$out"/rehearsal/show-{A,B,C}.sfc; do run rom-check "$show" --vanishing-act; done
+          done
 
       - name: Check native playback of a quantized four-part audio envelope
         run: tools/tokens4snes-cli/target/release/tokens4snes-cli console-bench --suite voice --core "$HOME/.local/libretro/snes9x_libretro.so"

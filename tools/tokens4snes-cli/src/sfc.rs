@@ -241,6 +241,13 @@ pub fn inspect(rom: &[u8]) -> Result<SfcReport, String> {
 /// ends that path too. The same bytes later in the image do not count. HDMA
 /// tables, bank-crossing weights, and the save layout are reported as not
 /// checked. An execution trace is issue #17.
+///
+/// The reset path must also write the window, color-math, mosaic and
+/// SETINI registers before it stores a display-on value to INIDISP, because
+/// a console powers on with them undefined. That walk follows calls, jumps
+/// and both sides of every branch, tracks M/X width, the data bank, direct
+/// page and immediate loads, and reports a path it cannot finish as not
+/// checked. See `display_init.rs`.
 pub fn preflight(rom: &[u8]) -> Result<Vec<String>, String> {
     let report = inspect(rom)?;
     check_reset_cld(rom, report.reset)?;

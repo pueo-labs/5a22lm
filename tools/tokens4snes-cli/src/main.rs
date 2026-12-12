@@ -84,7 +84,13 @@ fn main() -> ExitCode {
 }
 
 fn dispatch() -> Result<(), String> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // Global: every emulator run in this process uses this power-on memory.
+    if let Some(at) = args.iter().position(|a| a == "--power-on") {
+        let value = args.get(at + 1).ok_or("--power-on requires zero, ones or random:SEED")?;
+        emu::set_power_on(emu::parse_power_on(value)?);
+        args.drain(at..at + 2);
+    }
     if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
         return print_help();
     }
@@ -876,6 +882,10 @@ VERBS:
 
 See README.md for playable cartridges and ROADMAP.md for the remaining waves.
 Pass --repo-root <dir> when the checkout is not the default.
+Pass --power-on zero|ones|random:SEED before or after any verb to fill
+power-on memory for every emulator run. Snes9x fills WRAM, VRAM and ARAM
+from SEED. Mesen-S uses its own random or all-ones option for WRAM, VRAM,
+CGRAM, OAM and ARAM and does not take a seed.
 --json prints one object and still uses the exit code."
     ))
 }
