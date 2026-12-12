@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 
 /// Bump when any list or template below changes, so a resumed run with a
 /// different grammar is refused.
-const GRAMMAR: &str = "t4s-scenes-2";
+pub const GRAMMAR: &str = "t4s-scenes-3";
 
 struct Rng(u64);
 impl Rng {
@@ -153,6 +153,8 @@ pub struct Spec {
     /// Paired documents share a family; the facts kind flips one fact.
     pub family: u64,
     pub prompt: String,
+    /// A word the output must contain, such as the caption's stated count.
+    pub need: &'static str,
 }
 
 const RULES: &str = "Use plain ASCII text only: straight quotes, no dashes longer than a hyphen, no emoji, \
@@ -176,7 +178,6 @@ pub fn spec(seed: u64, index: u64) -> Spec {
         }
         let other_kind = r.pick(KINDS);
         let two = r.below(2) == 0;
-        let age = 4 + r.below(6);
         let words = [120, 180, 250, 320][r.below(4)];
         let cast = if two {
             format!("{name}, a {who}, and {other}, a {other_kind}")
@@ -184,17 +185,20 @@ pub fn spec(seed: u64, index: u64) -> Spec {
             format!("{name}, a {who}")
         };
         let prompt = format!(
-            "Write a story for a child of about {age} to read alone. About {words} words. Use common words a \
-             child of {age} knows; keep sentences short. Setting: {}. Characters: {cast}. Important object: {}. \
-             Problem: {}. Include {}. The ending should be {}. Make every sentence follow from the one before, \
-             and keep the facts consistent from start to end. {RULES}",
+            "Write a short story of about {words} words in the voice of a good picture book or the story text of \
+             a gentle adventure game: plain everyday words, but natural sentences of varied length, never choppy. \
+             Setting: {}. Characters: {cast}. Important object: {}. Problem: {}. Include {}. The ending should be \
+             {}. Plan the story first in your head: a clear start, a middle where someone tries something and it \
+             changes things, and an end that resolves the problem. Every event must be caused by an earlier one, \
+             objects stay where they were put, and characters want things and act on them. No sentence may be \
+             there only to fill space. {RULES}",
             r.pick(SETTINGS),
             r.pick(OBJECTS),
             r.pick(PROBLEMS),
             r.pick(FEATURES),
             r.pick(ENDINGS),
         );
-        Spec { kind: "story", family, prompt }
+        Spec { kind: "story", family, prompt, need: "" }
     } else if roll < 74 {
         let role = r.pick(ROLES);
         let name = r.pick(NAMES);
@@ -210,21 +214,23 @@ pub fn spec(seed: u64, index: u64) -> Spec {
             r.pick(SETTINGS),
             r.pick(SITUATIONS),
         );
-        Spec { kind: "dialogue", family, prompt }
+        Spec { kind: "dialogue", family, prompt, need: "" }
     } else if roll < 86 {
         let n = 2 + r.below(3);
         let a = format!("a {} {}", r.pick(COLORS), r.pick(THINGS));
         let b = format!("a {} {}", r.pick(COLORS), r.pick(THINGS));
-        let count = 2 + r.below(4);
+        let count = ["two", "three", "four", "five"][r.below(4)];
         let prompt = format!(
-            "Describe a single picture in {n} short sentences, as a caption a child could read. Setting: {}. \
-             The picture shows {a} {} {b}, and {count} {}s somewhere in the scene. State where things are and \
-             what color they are. Say only what can be seen. {RULES}",
+            "Write the caption for a single picture, like the text under a scene in a storybook or a game. Use \
+             exactly {n} sentences. Setting: {}. The picture shows {a} {} {b}. There are exactly {count} {}s in \
+             the scene; write the word \"{count}\" once when you mention them and never give a different number. \
+             Say where things are and what color they are, in plain words. Say only what can be seen, nothing \
+             about sounds, smells or feelings. {RULES}",
             r.pick(SETTINGS),
             r.pick(RELATIONS),
             r.pick(THINGS),
         );
-        Spec { kind: "caption", family, prompt }
+        Spec { kind: "caption", family, prompt, need: count }
     } else {
         let station = r.pick(STATIONS);
         let entries = 3 + r.below(4);
@@ -237,7 +243,7 @@ pub fn spec(seed: u64, index: u64) -> Spec {
             r.pick(EVENTS),
             r.pick(EVENTS),
         );
-        Spec { kind: "log", family, prompt }
+        Spec { kind: "log", family, prompt, need: "" }
     }
 }
 
@@ -262,7 +268,7 @@ fn facts(seed: u64, index: u64) -> Spec {
          once. End with these two lines exactly:\nQ: Where is the {item}?\nA: {cap}.\n{RULES}",
         cap = capitalize(place),
     );
-    Spec { kind: "facts", family: family | (1 << 63), prompt }
+    Spec { kind: "facts", family: family | (1 << 63), prompt, need: "" }
 }
 
 fn capitalize(s: &str) -> String {
@@ -301,7 +307,10 @@ pub fn clean(text: &str) -> Result<String, &'static str> {
     Ok(out)
 }
 
-fn check_kind(kind: &str, text: &str) -> Result<(), &'static str> {
+pub fn check_kind(kind: &str, need: &str, text: &str) -> Result<(), &'static str> {
+    if !need.is_empty() && !text.to_ascii_lowercase().contains(need) {
+        return Err("missing-need");
+    }
     match kind {
         "dialogue" => {
             if text.lines().filter(|l| !l.trim().is_empty()).all(|l| l.contains(": ")) {
@@ -397,12 +406,12 @@ fn json_number(body: &str, key: &str) -> Option<u64> {
     rest.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().ok()
 }
 
-struct Server {
-    host: String,
-    model: String,
-    temperature: f64,
-    top_p: f64,
-    max_tokens: u32,
+pub struct Server {
+    pub host: String,
+    pub model: String,
+    pub temperature: f64,
+    pub top_p: f64,
+    pub max_tokens: u32,
 }
 
 impl Server {
@@ -430,7 +439,7 @@ impl Server {
         Ok(text)
     }
 
-    fn complete(&self, prompt: &str, seed: u64) -> Result<(String, u64), String> {
+    pub fn complete(&self, prompt: &str, seed: u64) -> Result<(String, u64), String> {
         let body = format!(
             "{{\"model\":{},\"messages\":[{{\"role\":\"user\",\"content\":{}}}],\"temperature\":{},\"top_p\":{},\
              \"max_tokens\":{},\"seed\":{seed},\"enable_thinking\":false}}",
@@ -490,7 +499,7 @@ fn manifest(args: &[String], seed: u64, srv: &Server) -> Result<String, String> 
     ))
 }
 
-fn done_indices(path: &Path) -> HashSet<u64> {
+pub fn done_indices(path: &Path) -> HashSet<u64> {
     let mut set = HashSet::new();
     if let Ok(f) = std::fs::File::open(path) {
         for line in BufReader::new(f).lines().map_while(Result::ok) {
@@ -562,7 +571,7 @@ pub fn run(args: &[String]) -> Result<String, String> {
                     }
                 };
                 let (row, sink, ok, toks) = match result {
-                    Ok((raw, toks)) => match clean(&raw).and_then(|t| check_kind(sp.kind, &t).map(|_| t)) {
+                    Ok((raw, toks)) => match clean(&raw).and_then(|t| check_kind(sp.kind, sp.need, &t).map(|_| t)) {
                         Ok(text) => (format!("{index}\t{}\t{}\t{digest}\t{}\n", sp.kind, sp.family, escape(&text)), &keep, true, toks),
                         Err(why) => (format!("{index}\t{}\t{}\t{why}\t{}\n", sp.kind, sp.family, escape(&raw)), &rej, false, toks),
                     },
@@ -654,6 +663,16 @@ mod tests {
                 assert_ne!(twin.prompt, s.prompt);
             }
         }
+    }
+
+    #[test]
+    fn captions_must_state_their_count() {
+        let cap = (0..400).map(|i| spec(7, i)).find(|s| s.kind == "caption").unwrap();
+        assert!(!cap.need.is_empty() && cap.prompt.contains(cap.need));
+        let ok = format!("A red kite sits by a blue door. There are {} shells on the sand.", cap.need);
+        assert_eq!(check_kind("caption", cap.need, &ok), Ok(()));
+        assert_eq!(check_kind("caption", cap.need, "A red kite sits by a blue door."), Err("missing-need"));
+        assert!((0..400).map(|i| spec(7, i)).filter(|s| s.kind != "caption").all(|s| s.need.is_empty()));
     }
 
     #[test]
