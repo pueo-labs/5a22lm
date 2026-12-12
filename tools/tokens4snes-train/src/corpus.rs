@@ -346,3 +346,38 @@ fn build_text(
     crate::write_new(&out.join("manifest.tsv").to_string_lossy(), manifest.as_bytes())?;
     Ok(report)
 }
+
+/// Count rows by (format, audience, seed_data) across parquet files, to see
+/// which seeds a subset was generated from before choosing it.
+pub fn stats(args: &[String]) -> Result<String, String> {
+    use parquet::file::reader::{FileReader, SerializedFileReader};
+    use parquet::record::RowAccessor;
+    let dir = PathBuf::from(flag(args, "--input").ok_or("missing --input directory")?);
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .map_err(|e| e.to_string())?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "parquet"))
+        .collect();
+    files.sort();
+    let limit: usize = flag(args, "--files").and_then(|v| v.parse().ok()).unwrap_or(files.len());
+    let mut counts: std::collections::BTreeMap<(String, String, String), (usize, i64)> = Default::default();
+    for path in files.iter().take(limit) {
+        let reader = SerializedFileReader::new(std::fs::File::open(path).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+        let schema = reader.metadata().file_metadata().schema_descr();
+        let col = |name: &str| schema.columns().iter().position(|c| c.name() == name);
+        let (fi, ai, si, li) = (col("format"), col("audience"), col("seed_data"), col("text_token_length"));
+        for row in reader.get_row_iter(None).map_err(|e| e.to_string())? {
+            let row = row.map_err(|e| e.to_string())?;
+            let get = |i: Option<usize>| i.and_then(|i| row.get_string(i).ok().cloned()).unwrap_or_default();
+            let e = counts.entry((get(fi), get(ai), get(si))).or_default();
+            e.0 += 1;
+            e.1 += li.and_then(|i| row.get_long(i).ok()).unwrap_or(0);
+        }
+    }
+    let mut out = format!("{} files\nformat\taudience\tseed_data\trows\tsource_tokens\n", limit.min(files.len()));
+    for ((f, a, s), (n, t)) in counts {
+        writeln!(out, "{f}\t{a}\t{s}\t{n}\t{t}").unwrap();
+    }
+    Ok(out)
+}

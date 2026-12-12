@@ -246,6 +246,7 @@ fn main() {
         Some("warmup-tsv") => corpus::warmup_tsv(&args),
         Some("inspect") => corpus::inspect(&args),
         Some("corpus") => corpus::build(&args),
+        Some("stats") => corpus::stats(&args),
         Some("train") => train::run(&args),
         _ => Err("usage: tokens4snes-train check|smoke|bench [--backend cuda|cpu] [--parent models/stories260K.bin] [--out file]".into()),
     };
