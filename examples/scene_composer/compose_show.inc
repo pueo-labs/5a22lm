@@ -93,7 +93,7 @@ CL_S2 = $07c4
     jsr dress
     jsr upload_scene
     jsr panel_start
-    jsr paint_init
+    jsr p_start                ; the show runs beside the solver from here
     ; PLAN
     lda #S_PLAN
     jsr plain_step
@@ -116,9 +116,9 @@ CL_S2 = $07c4
     .a16
     lda #S_BLOCK
     jsr plain_step
-    ; The host talks the plan over the sketch while both layers are
-    ; solved out of sight.
-    jsr talk_plan
+    lda #EV_PLAN
+    jsr snap
+    ; FAR and NEAR layers
     stz FILL_PLACED
     stz FILL_BT
     lda #0
@@ -131,22 +131,25 @@ CL_S2 = $07c4
     jsr fill
     lda #S_NEAR
     jsr plain_step
-    jsr paint_show
+    lda #EV_NEAR
+    jsr snap
     ; PLACE
     jsr place_all
+    jsr s_yield
     jsr critic
     sta SCORE
     sta LG_BEFORE
     sta LG_AFTER
     lda #S_PLACE
     jsr step_full
-    jsr place_show
-    jsr show_score
+    lda #EV_PLACE
+    jsr snap
     ; SCATTER
     lda #0
     ldx #0
     jsr scatter
     sta ADDED
+    jsr s_yield
     jsr critic
     sta SCORE
     sta LG_BEFORE
@@ -155,10 +158,8 @@ CL_S2 = $07c4
     sta LG_OBJ
     lda #S_SCATTER
     jsr step_full
-    jsr render_scene
-    jsr touch_show
-    jsr show_score
-    jsr look_show
+    lda #EV_SCATTER
+    jsr snap
     jsr critic_loop
     lda SCORE
     sta LG_BEFORE
@@ -166,7 +167,12 @@ CL_S2 = $07c4
     stz LG_OBJ
     lda #S_FINAL
     jsr step_full
-    jsr sign_off
+    lda #EV_FINAL
+    jsr snap
+@show:
+    jsr s_yield                ; the show catches up and signs
+    lda a:P_DONE
+    beq @show
     jmp finish
 .endproc
 
@@ -233,6 +239,7 @@ CL_S2 = $07c4
     stz NTRIED
     stz CL_ITER
 @pass:
+    jsr s_yield
     lda CL_ITER
     cmp #10
     bcc :+
@@ -281,7 +288,12 @@ CL_S2 = $07c4
     bne :+
     rts
 :   inc TRIED_TOTAL
-    jsr crit_finding
+    ldx CL_BEST
+    lda a:ISSUES,x
+    and #$00ff
+    sta a:SN_ISSUE
+    lda #EV_FIND
+    jsr snap
     jsr save_a
     ldx CL_BEST
     jsr revise
@@ -332,10 +344,10 @@ CL_S2 = $07c4
     lda #S_CRITIC
     jsr step_full
     inc CRITICS
-    jsr render_scene
-    jsr show_score
     pla
-    jsr crit_verdict
+    sta a:SN_KEPT
+    lda #EV_VERDICT
+    jsr snap
     inc CL_ITER
     jmp @pass
 .endproc
@@ -469,13 +481,21 @@ CL_S2 = $07c4
     sta a:$4371
     rep #$20
     .a16
-    lda PX
-    clc
-    adc #128
+    ldy #128                   ; the sky table into WRAM, where the show rebuilds it
+@sky:
+    lda [PX],y
+    tyx
+    sta f:$7e0000+SKYBUF-128,x
+    iny
+    iny
+    cpy #128+64
+    bcc @sky
+    lda #SKYBUF
     sta a:$4372
+    sta f:$7e0000+SKY_PTR
     sep #$20
     .a8
-    lda PX+2
+    lda #$7e
     sta a:$4374
     ; Enable the channel inside a vertical blank so the first transfer
     ; follows the frame-start table load on every core.
@@ -562,10 +582,10 @@ CL_S2 = $07c4
     .a16
     .i16
     lda #0
-    jsr set_layer
+    jsr p_set_layer
     jsr blockout_layer
     lda #1
-    jsr set_layer
+    jsr p_set_layer
     jmp blockout_layer
 .endproc
 
@@ -671,20 +691,21 @@ CL_S2 = $07c4
 
 
 ; ---------------------------------------------------------------- shadows
-; Both map shadows, the BG props and the sprite table from the state.
+; Both map shadows, the BG props and the sprite table from the show's
+; copy of the state.
 .proc render_scene
     .a16
     .i16
     lda #0
-    jsr set_layer
+    jsr p_set_layer
     jsr render_layer
     lda #1
-    jsr set_layer
+    jsr p_set_layer
     jsr render_layer
     ; BG props are BG1 tilemap entries.
     stz RS_I
 @prop:
-    lda NOBJ
+    lda VNOBJ
     and #$00ff
     cmp RS_I
     bne *+5
@@ -694,11 +715,11 @@ CL_S2 = $07c4
     bcc *+5
     jmp @nextp                 ; not set down yet
     OBJOFF
-    lda a:OBJS+O_FLAGS,x
+    lda a:VOBJS+O_FLAGS,x
     and #F_TILES
     bne *+5
     jmp @nextp
-    lda a:OBJS+O_X,x
+    lda a:VOBJS+O_X,x
     cmp #$8000
     ror a
     cmp #$8000
@@ -706,7 +727,7 @@ CL_S2 = $07c4
     cmp #$8000
     ror a
     sta RS_X
-    lda a:OBJS+O_Y,x
+    lda a:VOBJS+O_Y,x
     cmp #$8000
     ror a
     cmp #$8000
@@ -714,7 +735,7 @@ CL_S2 = $07c4
     cmp #$8000
     ror a
     sta RS_Y
-    lda a:OBJS+O_VOFF,x
+    lda a:VOBJS+O_VOFF,x
     sta RS_AT
     clc
     adc #4
@@ -777,7 +798,7 @@ CL_S2 = $07c4
     stz RS_I
 @loop:
     lda RS_I
-    jsr grid_at
+    jsr pgrid_at
     ldx RS_I
     jsr put_cell
     inc RS_I
@@ -811,7 +832,7 @@ CL_S2 = $07c4
     bne @high
     lda #1
     sta RS_IDX
-    lda NOBJ
+    lda VNOBJ
     and #$00ff
     cmp SHOW_OBJ
     bcc @count
@@ -824,12 +845,12 @@ CL_S2 = $07c4
     dec RS_I
     lda RS_I
     OBJOFF
-    lda a:OBJS+O_FLAGS,x
+    lda a:VOBJS+O_FLAGS,x
     and #F_TILES
     bne @obj
-    lda a:OBJS+O_X,x
+    lda a:VOBJS+O_X,x
     sta RS_X
-    lda a:OBJS+O_Y,x
+    lda a:VOBJS+O_Y,x
     sta RS_Y
     lda RS_I
     cmp CARRY_I
@@ -843,16 +864,16 @@ CL_S2 = $07c4
     adc CARRY_DY
     sta RS_Y
 @placed:
-    lda a:OBJS+O_PAL,x
+    lda a:VOBJS+O_PAL,x
     and #$00ff
     sta RS_PAL
-    lda a:OBJS+O_VOFF,x
+    lda a:VOBJS+O_VOFF,x
     jsr sprite_parts
     bra @obj
 @dets:
     stz RS_I
 @det:
-    lda NDET
+    lda VNDET
     and #$00ff
     cmp RS_I
     beq @done
@@ -861,17 +882,17 @@ CL_S2 = $07c4
     asl a
     asl a
     tax
-    lda a:DETS+D_X,x
+    lda a:VDETS+D_X,x
     sta RS_X
     sec
     sbc DET_LIM
     BGES @skip                 ; details left to right, as the brush passes
-    lda a:DETS+D_Y,x
+    lda a:VDETS+D_Y,x
     sta RS_Y
-    lda a:DETS+D_PAL,x
+    lda a:VDETS+D_PAL,x
     and #$00ff
     sta RS_PAL
-    lda a:DETS+D_VOFF,x
+    lda a:VDETS+D_VOFF,x
     jsr sprite_parts
 @skip:
     inc RS_I

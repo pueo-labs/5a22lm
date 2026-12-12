@@ -117,6 +117,7 @@ RV_J = $0794
 .proc critic
     .a16
     .i16
+    jsr s_yield                ; the show gets its field
     inc EVALS
     stz ISSUE_N
     ; Rule of thirds for the primary subject.

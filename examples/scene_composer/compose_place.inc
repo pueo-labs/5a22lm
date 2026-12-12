@@ -171,6 +171,7 @@ ground_need: .byte M_LAND, M_WATER, M_FLOOR, M_E, M_WALL
 .proc ground_place
     .a16
     .i16
+    jsr s_yield                ; the show gets its field
     sta GP_I
     stx GP_X
     OBJOFF
@@ -1342,6 +1343,7 @@ ground_need: .byte M_LAND, M_WATER, M_FLOOR, M_E, M_WALL
 .proc try_x
     .a16
     .i16
+    jsr s_yield                ; the show gets its field
     sta PA_X
     lda #0
     sec
@@ -1670,6 +1672,7 @@ SC_LIM = SC_SIDE+44
 .proc scatter_ok
     .a16
     .i16
+    jsr s_yield                ; the show gets its field
     lda SC_FY
     sec
     sbc SC_H

@@ -327,6 +327,7 @@ RM_G = $fa
 .proc pick
     .a16
     .i16
+    jsr s_yield                ; the show gets its field
     stx PK_C
     sta PK_STRICT
     lda #NONE
@@ -619,6 +620,7 @@ RM_G = $fa
 .proc domain
     .a16
     .i16
+    jsr s_yield                ; the show gets its field
     sta DM_CLS
     tay
     lda [PT],y
@@ -908,7 +910,7 @@ RM_G = $fa
 .proc show_cell
     .a16
     .i16
-    jmp nar_tick               ; the solver works out of sight; the host talks
+    jmp s_yield                ; the solver works out of sight; the show runs
 .endproc
 
 ; Neighbour of cell SV_C in direction SV_D (0 N, 2 E, 4 S, 6 W) in A,
@@ -968,6 +970,7 @@ RM_G = $fa
 .proc recount
     .a16
     .i16
+    jsr s_yield                ; the show gets its field
     tax
     lda a:INREG,x
     and #$00ff

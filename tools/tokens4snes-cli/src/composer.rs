@@ -36,6 +36,8 @@ pub(crate) const TENTHS_STEP: u32 = 10905;
 
 // WRAM addresses shared with examples/scene_composer/composer.s.
 const W_DONE: usize = 0x0010;
+/// Counts narration rows that ran past column 29 or pages past two rows.
+const W_NAR_OVF: usize = 0x0118;
 const W_FRAMES: usize = 0x0104;
 const W_NSTEP: usize = 0x0200;
 const W_CAPTION: usize = 0x0212;
@@ -660,6 +662,10 @@ fn check_core(args: &[String], img: &Image, digest: &str) -> Result<String, Stri
         if chosen != caption {
             return Err(format!("the menu chose caption {chosen}, expected {caption}"));
         }
+        let overflow = u16::from_le_bytes([run.wram[W_NAR_OVF], run.wram[W_NAR_OVF + 1]]);
+        if overflow != 0 {
+            return Err(format!("{}: {overflow} narration rows ran past the panel", CAPTIONS[caption]));
+        }
         let first_diff = (0..run.steps.len().max(r.steps.len())).find(|&i| run.steps.get(i).map(|s| &s.0) != r.steps.get(i));
         if let Some(i) = first_diff {
             return Err(format!(
@@ -717,6 +723,58 @@ fn check_core(args: &[String], img: &Image, digest: &str) -> Result<String, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Narration rows hold 28 characters (columns 2 to 29) and a page two
+    /// rows. Every row the show composes, with the longest subject name in
+    /// each name slot, must fit, and every word must be one the font draws.
+    #[test]
+    fn narration_rows_fit_the_panel() {
+        let src = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/scene_composer/compose_paint.inc"),
+        )
+        .unwrap();
+        let mut msg = std::collections::HashMap::new();
+        for line in src.lines() {
+            if let Some((label, rest)) = line.split_once(": .byte \"")
+                && label.starts_with("msg_")
+            {
+                let text = rest.split('"').next().unwrap();
+                assert!(text.bytes().all(|b| b == b' ' || text_tile(b) != 0), "{label} has a character the font lacks");
+                msg.insert(label.to_string(), text.to_string());
+            }
+        }
+        let name = art::NAMES.iter().map(|n| n.len()).max().unwrap();
+        for (label, text) in &msg {
+            assert!(text.len() <= 28, "{label} is {} characters", text.len());
+        }
+        // Rows built from pieces: N is the longest name, other entries
+        // are labels.
+        let rows: &[&[&str]] = &[
+            &["N", "msg_support"],
+            &["msg_the", "N", "msg_sits_on"],
+            &["msg_the", "N", "msg_goes_in"],
+            &["msg_the", "N", "msg_sits_high"],
+            &["msg_the", "N", "msg_keeps"],
+            &["msg_the", "N", "msg_up_high"],
+            &["msg_the", "N", "msg_goes_on"],
+            &["N", "msg_dot"],
+            &["msg_in_goes", "N", "msg_on_the"],
+            &["msg_third_right", "msg_star"],
+            &["msg_third_left", "msg_star"],
+            &["msg_side_mid", "msg_to_balance"],
+            &["msg_a", "N", "msg_sets"],
+            &["msg_slide", "N", "msg_over_dot"],
+            &["msg_set", "N", "msg_again"],
+            &["msg_touches", "msg_right_dot"],
+        ];
+        for row in rows {
+            let width: usize = row
+                .iter()
+                .map(|p| if *p == "N" { name } else { msg.get(*p).unwrap_or_else(|| panic!("no {p}")).len() })
+                .sum();
+            assert!(width <= 28, "{row:?} is {width} characters");
+        }
+    }
 
     #[test]
     fn reference_runs_every_caption() {

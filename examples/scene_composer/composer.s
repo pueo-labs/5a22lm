@@ -122,6 +122,20 @@ MENU_SEL = $0110
 PAINT_T = $0114               ; painter tile, low byte
 PAINT_A = $0115               ; painter attribute: palette, priority, flip
 PAINT_M = $0116               ; NMI_COUNT bit that swaps the two frames
+NAR_OVF = $0118               ; nonzero once a narration row overflowed
+SKY_PTR = $011a               ; channel 7 table address, written by the NMI
+S_SP = $011c                  ; saved stack pointers of the two threads
+P_SP = $011e
+P_FIELD = $0120               ; field in which the show last ran
+P_DONE = $0122                ; 1 once the show has signed
+EV_HEAD = $0124               ; snapshot queue: next for the show
+EV_TAIL = $0126               ; next for the solver
+SN_ISSUE = $0128              ; snapshot fields the solver fills in
+SN_KEPT = $012a
+SN_T = $012c
+P_DP = $0d00                  ; the show's direct page
+P_STACK = $0eff               ; the show's stack, $0E00 to $0EFF
+EV_META = $7f0380             ; 32 snapshot slots of 1 KiB in bank $7F
 
 ; Composer globals.
 NSTEP = $0200
@@ -675,6 +689,8 @@ zero_word: .word 0
     rep #$20
     .a16
     stz a:$2102
+    lda a:SKY_PTR              ; the sky table for the next frame
+    sta a:$4372
     ldx #0
     lda a:NMI_COUNT            ; even fields send BG1, odd fields BG2 and labels
     lsr a

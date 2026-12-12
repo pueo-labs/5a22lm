@@ -5,11 +5,15 @@
 ; here writes the composer state or the step log, so every hash and the
 ; final state are exactly the hidden solver's.
 ;
-; The host is Wren, an original character. Narration pages are three
-; text rows (22 to 24) in a ring of sixteen 192-byte pages. nar_tick types
-; the page on screen one character per field and starts the next page
-; once the current one has been read. The display loops call it every
-; field and the solver's cell hook calls it while the solver works.
+; The host is Wren, an original character. The show runs as a second
+; thread with its own stack and direct page. The solver thread hands it a
+; snapshot of the state at every step through a queue in bank $7F and
+; yields to it once per field from its cell hook and its loops, so the
+; painter keeps moving while the solver works. The show draws only from
+; its own copy of the state (VSTATE). Narration pages are two text rows
+; (22 and 23) in a ring of sixteen 192-byte pages. nar_tick types the page
+; on screen one character per field and starts the next page once the
+; current one has been read.
 
 CARRY_I = $07c6               ; object travelling with the painter, or $ffff
 CARRY_DX = $07c8
@@ -69,11 +73,35 @@ NAR_LEN = $e6a0               ; 16 words
 NAR_HOLD = $e6c0              ; 16 words
 SW_T = $e6e0
 PAGES = $e800                 ; 16 x 192 bytes
+PL_LAY = $e6e2                ; layer of the show's set_layer
+PL_T = $e6e4
+EV_KIND = $e6e6               ; the event the show is presenting
+EV_ISSUE = $e6e8
+EV_ACT = $e6ea
+EV_P1 = $e6ec
+EV_P2 = $e6ee
+EV_KEPT = $e6f0
+EV_SCORE = $e6f2
+CARRY_FIX = $e6f4             ; 1 while a carried object keeps its offset
+IDLE_X = $e6f6                ; idle walk target
+IDLE_ON = $e6fc
+CW_STAGE = $e6f8              ; critic wait stage; $8000 while landing
+CW_T0 = $e6fa
+VSTATE = $f880                ; the show's copy of the hashed state
+VG0 = VSTATE
+VOBJS = VSTATE+(OBJS-STATE)
+VDETS = VSTATE+(DETS-STATE)
+VNOBJ = VSTATE+(NOBJ-STATE)
+VNDET = VSTATE+(NDET-STATE)
+VBLOCK = VSTATE+(BLOCKOUT-STATE)
+VIEW_LEN = BLOCKOUT-STATE+2
+OLDG = $fc00                  ; grids before the last event
+OLDO = $fe80                  ; objects before the last event
 SKYBUF = $f400                ; two 160-byte HDMA sky tables
 
 CANVAS = $573a                ; primed canvas where the sky is not washed yet
-HOLD = 75                     ; fields a typed page stays before the next
-CRIT_HOLD = 60                ; a verdict follows a finding already read
+HOLD = 65                     ; fields a typed page stays before the next
+CRIT_HOLD = 50                ; a verdict follows a finding already read
 WALK = 4                      ; walking speed, pixels per field
 BRUSH = 6                     ; stroke speed
 ROLE_ROOT = 0
@@ -104,6 +132,9 @@ SIG_COL = 26
     stz NAR_MAX
     stz SW_N
     stz HB
+    stz CARRY_FIX
+    stz CW_STAGE
+    stz a:NAR_OVF
     lda #WALK
     sta SPEED
     lda #236
@@ -135,6 +166,163 @@ SIG_COL = 26
     cpx #1280
     bne @loop
     rts
+.endproc
+
+; ---------------------------------------------------------------- threads
+; The solver and the show each keep A, X, Y, P, DB and D on their own
+; stack. to_p and to_s save one thread and resume the other where it last
+; switched.
+.proc to_p
+    php
+    rep #$30
+    pha
+    phx
+    phy
+    phb
+    phd
+    tsc
+    sta f:S_SP
+    lda f:P_SP
+    tcs
+    pld
+    plb
+    ply
+    plx
+    pla
+    plp
+    rts
+.endproc
+
+.proc to_s
+    php
+    rep #$30
+    pha
+    phx
+    phy
+    phb
+    phd
+    tsc
+    sta f:P_SP
+    lda f:S_SP
+    tcs
+    pld
+    plb
+    ply
+    plx
+    pla
+    plp
+    rts
+.endproc
+
+; Solver side: once per field, let the show run until it waits for the
+; next field. Every register and flag survives.
+.proc s_yield
+    php
+    rep #$20
+    pha
+    lda f:P_DONE
+    bne @stay
+    lda f:NMI_COUNT
+    cmp f:P_FIELD
+    beq @stay
+    pla
+    plp
+    jmp to_p
+@stay:
+    pla
+    plp
+    rts
+.endproc
+
+; Start the show thread: its direct page starts as a copy of the
+; solver's, for the kit pointers, and its stack holds a switch frame
+; that resumes at p_main.
+.proc p_start
+    .a16
+    .i16
+    ldx #0
+    ldy #P_DP
+    lda #255
+    mvn #$7e,#$7e
+    stz a:EV_HEAD
+    stz a:EV_TAIL
+    stz a:P_DONE
+    stz a:SN_ISSUE
+    stz a:SN_KEPT
+    lda a:NMI_COUNT
+    sta a:P_FIELD
+    tsc
+    sta a:S_SP
+    lda #P_STACK
+    tcs
+    pea p_main-1
+    sep #$20
+    .a8
+    lda #$00                   ; 16-bit registers
+    pha
+    rep #$20
+    .a16
+    pea 0
+    pea 0
+    pea 0
+    sep #$20
+    .a8
+    lda #$7e
+    pha
+    rep #$20
+    .a16
+    pea P_DP
+    tsc
+    sta a:P_SP
+    lda a:S_SP
+    tcs
+    rts
+.endproc
+
+; Solver side: queue a snapshot of the state with event kind A and the
+; step's fields for the show.
+.proc snap
+    .a16
+    .i16
+    pha
+@room:
+    lda a:EV_TAIL
+    sec
+    sbc a:EV_HEAD
+    cmp #31
+    bcc @ok
+    jsr s_yield
+    bra @room
+@ok:
+    lda a:EV_TAIL
+    and #31
+    xba
+    asl a
+    asl a
+    sta a:SN_T
+    tay
+    ldx #STATE
+    lda #VIEW_LEN-1
+    phb
+    mvn #$7e,#$7f
+    plb
+    ldx a:SN_T
+    pla
+    sta f:EV_META,x
+    lda a:SN_ISSUE
+    sta f:EV_META+2,x
+    lda LAST_ACT
+    sta f:EV_META+4,x
+    lda LAST_P1
+    sta f:EV_META+6,x
+    lda LAST_P2
+    sta f:EV_META+8,x
+    lda a:SN_KEPT
+    sta f:EV_META+10,x
+    lda SCORE
+    sta f:EV_META+12,x
+    inc a:EV_TAIL
+    jmp s_yield
 .endproc
 
 ; ---------------------------------------------------------------- narration
@@ -257,11 +445,14 @@ SIG_COL = 26
     rts
 .endproc
 
-; One displayed field: the vertical blank, then narration.
+; One displayed field: let the solver work until the next field, then
+; type narration.
 .proc frame_wait
     .a16
     .i16
-    jsr next_frame
+    lda a:NMI_COUNT
+    sta a:P_FIELD
+    jsr to_s
     jmp nar_tick
 .endproc
 
@@ -328,7 +519,7 @@ SIG_COL = 26
     ldx NB_X
     jsr put_rom
     stx NB_X
-    rts
+    jmp nar_check
 .endproc
 
 ; Concept name for key A onto the page.
@@ -338,6 +529,33 @@ SIG_COL = 26
     ldx NB_X
     jsr put_name
     stx NB_X
+    jmp nar_check
+.endproc
+
+; Flag a row that runs past column 29 or a page past two rows.
+; composer-check fails on the flag.
+.proc nar_check
+    .a16
+    .i16
+    lda NB_SLOT
+    jsr slot_addr
+    eor #$ffff
+    sec
+    adc NB_X                   ; offset in the page
+    sta PL_T
+    lda NB_ROW
+    cmp #2
+    bcs @over
+    xba
+    lsr a
+    lsr a                      ; row * 64
+    clc
+    adc #60
+    cmp PL_T
+    bcs @ok
+@over:
+    inc a:NAR_OVF
+@ok:
     rts
 .endproc
 
@@ -346,7 +564,7 @@ SIG_COL = 26
     .a16
     .i16
     OBJOFF
-    lda a:OBJS+O_KEY,x
+    lda a:VOBJS+O_KEY,x
     jmp say_key
 .endproc
 
@@ -357,7 +575,7 @@ SIG_COL = 26
     ldx NB_X
     jsr put_table
     stx NB_X
-    rts
+    jmp nar_check
 .endproc
 
 .proc nar_len
@@ -437,7 +655,7 @@ SIG_COL = 26
     cmp NAR_CURHOLD
     bcs @done
 @frame:
-    jsr next_frame
+    jsr frame_wait
     bra @loop
 @done:
     rts
@@ -563,6 +781,8 @@ SIG_COL = 26
     lda CARRY_I
     cmp #$ffff
     beq @done
+    lda CARRY_FIX
+    bne @draw
     lda P_BX
     sec
     sbc WK_TX
@@ -571,6 +791,7 @@ SIG_COL = 26
     sec
     sbc WK_TY
     sta CARRY_DY
+@draw:
     jmp render_oam
 @done:
     rts
@@ -717,18 +938,14 @@ SIG_COL = 26
     rts
 .endproc
 
-; Call right after a vertical blank starts.
+; The NMI writes SKY_PTR to the channel 7 table address every field, so
+; the new table starts with the next frame. One build per field keeps the
+; table being written off the screen.
 .proc sky_commit
     .a16
     .i16
-    sep #$20
-    .a8
-    lda #$7e
-    sta f:$004374
-    rep #$20
-    .a16
     lda SKY_OUT
-    sta f:$004372
+    sta a:SKY_PTR
     rts
 .endproc
 
@@ -737,8 +954,8 @@ SIG_COL = 26
     .a16
     .i16
     jsr sky_build
-    jsr next_frame
-    jmp sky_commit
+    jsr sky_commit
+    jmp frame_wait
 .endproc
 
 ; Two broad passes over the sky band, top to bottom, full width.
@@ -781,9 +998,8 @@ SIG_COL = 26
     bcc :+
     lda #160
 :   jsr sky_build
-    jsr next_frame
     jsr sky_commit
-    jsr nar_tick
+    jsr frame_wait
     lda P_BX
     cmp SW_END
     bne @sweep
@@ -806,7 +1022,7 @@ SIG_COL = 26
 .proc reveal_layer
     .a16
     .i16
-    jsr set_layer
+    jsr p_set_layer
     stz SW_BAND
 @band:
     jsr band_dirty
@@ -874,6 +1090,56 @@ SIG_COL = 26
     rts
 .endproc
 
+; Grid value of cell A in the show's copy of the current layer.
+.proc pgrid_at
+    .a16
+    .i16
+    asl a
+    clc
+    adc GOFF
+    tay
+    lda a:VG0,y
+    rts
+.endproc
+
+; set_layer for the show: its own pointers, from its copy of the state.
+.proc p_set_layer
+    .a16
+    .i16
+    sta PL_LAY
+    asl a
+    asl a
+    tax
+    lda P_META0,x
+    sta PM
+    lda P_META0+2,x
+    sta PM+2
+    lda VBLOCK
+    and #$00ff
+    ldx #3200
+    jsr mul16
+    sta T0
+    lda PL_LAY
+    beq :+
+    lda #1600
+:   clc
+    adc T0
+    adc P_BLOCK
+    sta PT
+    lda P_BLOCK+2
+    sta PT+2
+    stz GOFF
+    lda #BG2SH
+    sta SHBASE
+    lda PL_LAY
+    beq :+
+    lda #320
+    sta GOFF
+    lda #BG1SH
+    sta SHBASE
+:   rts
+.endproc
+
 ; Both cells of column SW_Y in band SW_BAND.
 .proc paint_col
     .a16
@@ -887,14 +1153,14 @@ SIG_COL = 26
     clc
     adc SW_Y
     sta SW_T
-    jsr grid_at
+    jsr pgrid_at
     ldx SW_T
     jsr put_cell
     lda SW_T
     clc
     adc #16
     sta SW_T
-    jsr grid_at
+    jsr pgrid_at
     ldx SW_T
     jmp put_cell
 .endproc
@@ -930,8 +1196,19 @@ SIG_COL = 26
     .a16
     .i16
     sta T3
-    jsr grid_at
+    jsr pgrid_at
     sta T0
+    lda CW_STAGE
+    cmp #$8000
+    bne @shadow
+    lda T0                     ; landing a revision: compare with the grid before it
+    cmp a:OLDG,y
+    beq :+
+    sec
+    rts
+:   clc
+    rts
+@shadow:
     lda T3
     and #$00f0
     asl a
@@ -998,7 +1275,7 @@ gmat: .byte M_LAND, M_WATER, M_FLOOR, 0, M_WALL
     .a16
     .i16
     jsr sample_layers
-    lda NOBJ
+    lda VNOBJ
     and #$00ff
     sta PS_N
     stz PS_I
@@ -1014,21 +1291,21 @@ gmat: .byte M_LAND, M_WATER, M_FLOOR, 0, M_WALL
     lda #$ffff
     sta a:PLAN_TGT,y
     sta a:SKYREF,y
-    lda a:OBJS+O_W,x
+    lda a:VOBJS+O_W,x
     jsr tiles_of
     sta a:PLAN_WT,y
-    lda a:OBJS+O_H,x
+    lda a:VOBJS+O_H,x
     jsr tiles_of
     cmp #17
     bcc :+
     lda #16
 :   sta a:PLAN_HT,y
-    lda a:OBJS+O_FLAGS,x
+    lda a:VOBJS+O_FLAGS,x
     and #F_PROP
     beq :+
     lda #ROLE_PROP
     bra @set
-:   lda a:OBJS+O_GROUND,x
+:   lda a:VOBJS+O_GROUND,x
     and #$00ff
     cmp #G_SKY
     bne :+
@@ -1350,7 +1627,7 @@ gmat: .byte M_LAND, M_WATER, M_FLOOR, 0, M_WALL
     .i16
     phy
     OBJOFF
-    lda a:OBJS+O_GROUND,x
+    lda a:VOBJS+O_GROUND,x
     and #$00ff
     tax
     lda f:gmat,x
@@ -1403,7 +1680,7 @@ gmat: .byte M_LAND, M_WATER, M_FLOOR, 0, M_WALL
     .a16
     .i16
     lda #1
-    jsr set_layer
+    jsr p_set_layer
     lda PT
     sec
     sbc #1600
@@ -1550,7 +1827,7 @@ gmat: .byte M_LAND, M_WATER, M_FLOOR, 0, M_WALL
     .i16
     lda #$2400
     sta TEXT_ATTR
-    lda NOBJ
+    lda VNOBJ
     and #$00ff
     sta PS_N
     stz PS_I
@@ -1659,7 +1936,7 @@ box_tiles: .byte BOX_TILE, BOX_TILE+1, BOX_TILE+2, BOX_TILE+3, 0, BOX_TILE+4, BO
     .i16
     lda PS_I
     OBJOFF
-    lda a:OBJS+O_KEY,x
+    lda a:VOBJS+O_KEY,x
     and #$00ff
     sta PS_V
     jsr name_len
@@ -1779,6 +2056,8 @@ box_tiles: .byte BOX_TILE, BOX_TILE+1, BOX_TILE+2, BOX_TILE+3, 0, BOX_TILE+4, BO
     jsr plan_layout
     jsr show_blockout
     jsr draw_labels
+    lda #1
+    sta IDLE_ON
     ; tonight's subject
     jsr nar_new
     lda TIME
@@ -1803,11 +2082,6 @@ box_tiles: .byte BOX_TILE, BOX_TILE+1, BOX_TILE+2, BOX_TILE+3, 0, BOX_TILE+4, BO
     ldy #light_b
     jsr say_table
     jsr nar_push
-    ; the setting
-    lda KIT
-    ldx #set_a
-    ldy #set_b
-    jsr say_two
     ; where the eye lands; the plan boxes go up with this page
     jsr nar_new
     lda NB_SLOT
@@ -1817,14 +2091,11 @@ box_tiles: .byte BOX_TILE, BOX_TILE+1, BOX_TILE+2, BOX_TILE+3, 0, BOX_TILE+4, BO
     jsr nar_row
     lda PRIMARY
     jsr say_obj
-    lda #msg_dot
-    jsr say
-    jsr nar_row
     lda #msg_support
     jsr say
     jsr nar_push
-    ; up to two more subjects
-    lda NOBJ
+    ; one more subject
+    lda VNOBJ
     and #$00ff
     sta PS_N
     stz PS_K
@@ -1841,8 +2112,7 @@ box_tiles: .byte BOX_TILE, BOX_TILE+1, BOX_TILE+2, BOX_TILE+3, 0, BOX_TILE+4, BO
     cmp #ROLE_PROP
     beq @next
     lda PS_K
-    cmp #2
-    bcs @done
+    bne @done
     inc PS_K
     jsr plan_line
 @next:
@@ -1944,6 +2214,7 @@ box_tiles: .byte BOX_TILE, BOX_TILE+1, BOX_TILE+2, BOX_TILE+3, 0, BOX_TILE+4, BO
     .a16
     .i16
     jsr nar_wait
+    stz IDLE_ON
     jsr clear_labels           ; the notes come off as the paint goes on
     ldx #BG1SH
     jsr clear_map
@@ -1982,7 +2253,7 @@ box_tiles: .byte BOX_TILE, BOX_TILE+1, BOX_TILE+2, BOX_TILE+3, 0, BOX_TILE+4, BO
     .a16
     .i16
     stz SHOW_OBJ
-    lda NOBJ
+    lda VNOBJ
     and #$00ff
     sta PS_N
     stz PS_I
@@ -1995,22 +2266,22 @@ box_tiles: .byte BOX_TILE, BOX_TILE+1, BOX_TILE+2, BOX_TILE+3, 0, BOX_TILE+4, BO
     ; carry it from where the painter stands and set it down
     lda PS_I
     OBJOFF
-    lda a:OBJS+O_H,x
+    lda a:VOBJS+O_H,x
     and #$00ff
     clc
-    adc a:OBJS+O_Y,x
+    adc a:VOBJS+O_Y,x
     sec
     sbc #16
     jsr clamp_y
     sta WK_TY
-    lda a:OBJS+O_W,x
+    lda a:VOBJS+O_W,x
     and #$00ff
     lsr a
     clc
-    adc a:OBJS+O_X,x
+    adc a:VOBJS+O_X,x
     jsr clamp_x
     sta WK_TX
-    lda a:OBJS+O_FLAGS,x
+    lda a:VOBJS+O_FLAGS,x
     and #F_TILES
     bne @walk                  ; tile props appear when set down
     lda PS_I
@@ -2090,11 +2361,11 @@ box_tiles: .byte BOX_TILE, BOX_TILE+1, BOX_TILE+2, BOX_TILE+3, 0, BOX_TILE+4, BO
     .i16
     lda PS_I
     OBJOFF
-    lda a:OBJS+O_W,x
+    lda a:VOBJS+O_W,x
     and #$00ff
     lsr a
     clc
-    adc a:OBJS+O_X,x
+    adc a:VOBJS+O_X,x
     jmp third_of
 .endproc
 
@@ -2187,7 +2458,7 @@ box_tiles: .byte BOX_TILE, BOX_TILE+1, BOX_TILE+2, BOX_TILE+3, 0, BOX_TILE+4, BO
 .proc touch_show
     .a16
     .i16
-    lda NDET
+    lda VNDET
     and #$00ff
     bne :+
     rts
@@ -2204,7 +2475,7 @@ box_tiles: .byte BOX_TILE, BOX_TILE+1, BOX_TILE+2, BOX_TILE+3, 0, BOX_TILE+4, BO
     ldx #0
     ldy PS_N
 @sum:
-    lda a:DETS+D_Y,x
+    lda a:VDETS+D_Y,x
     clc
     adc PS_T
     sta PS_T
@@ -2248,6 +2519,171 @@ box_tiles: .byte BOX_TILE, BOX_TILE+1, BOX_TILE+2, BOX_TILE+3, 0, BOX_TILE+4, BO
     jmp nar_wait
 .endproc
 
+; ---------------------------------------------------------------- events
+EV_PLAN = 1
+EV_NEAR = 2
+EV_PLACE = 3
+EV_SCATTER = 4
+EV_FIND = 5
+EV_VERDICT = 6
+EV_FINAL = 7
+
+; Next event from the solver: waits for it, keeps the grids and objects
+; on screen in OLDG and OLDO, then loads the snapshot into VSTATE and its
+; fields into EV_*. Returns the kind in A.
+.proc wait_event
+    .a16
+    .i16
+@wait:
+    lda a:EV_HEAD
+    cmp a:EV_TAIL
+    bne @ready
+    jsr idle_step
+    jsr frame_wait
+    bra @wait
+@ready:
+    ldx #VSTATE
+    ldy #OLDG
+    lda #640-1
+    mvn #$7e,#$7e
+    ldx #VOBJS
+    ldy #OLDO
+    lda #128-1
+    mvn #$7e,#$7e
+    lda a:EV_HEAD
+    and #31
+    xba
+    asl a
+    asl a
+    pha
+    tax
+    ldy #VSTATE
+    lda #VIEW_LEN-1
+    mvn #$7f,#$7e              ; DB ends on $7E
+    plx
+    lda f:EV_META,x
+    sta EV_KIND
+    lda f:EV_META+2,x
+    sta EV_ISSUE
+    lda f:EV_META+4,x
+    sta EV_ACT
+    lda f:EV_META+6,x
+    sta EV_P1
+    lda f:EV_META+8,x
+    sta EV_P2
+    lda f:EV_META+10,x
+    sta EV_KEPT
+    lda f:EV_META+12,x
+    sta EV_SCORE
+    inc a:EV_HEAD
+    lda EV_KIND
+    rts
+.endproc
+
+; Wait for event kind A, skipping the ones the show does not present.
+.proc wait_for
+    .a16
+    .i16
+    sta PL_T
+@next:
+    jsr wait_event
+    cmp PL_T
+    bne @next
+    rts
+.endproc
+
+; While IDLE_ON, the painter strolls along its row between the thirds.
+.proc idle_step
+    .a16
+    .i16
+    lda IDLE_ON
+    bne :+
+    rts
+:   lda #1
+    sta SPEED
+    lda IDLE_X
+    bne :+
+    lda #64
+    sta IDLE_X
+:   sec
+    sbc P_BX
+    bne :+
+    lda IDLE_X                 ; turn at either end
+    eor #(64 ^ 192)
+    sta IDLE_X
+    lda #0
+:   jsr toward
+    pha
+    jsr face
+    pla
+    clc
+    adc P_BX
+    sta P_BX
+    jsr painter_put
+    lda #WALK
+    sta SPEED
+    rts
+.endproc
+
+; Score on the panel from the event.
+.proc p_score
+    .a16
+    .i16
+    ldx #ROW25+34
+    ldy #15
+@clear:
+    stz a:0,x
+    inx
+    inx
+    dey
+    bne @clear
+    ldx #ROW25+34
+    lda #msg_score
+    jsr put_rom
+    lda EV_SCORE
+    jmp put_num
+.endproc
+
+; The show: every stage waits for its snapshot from the solver.
+.proc p_main
+    .a16
+    .i16
+    jsr paint_init
+    lda #EV_PLAN
+    jsr wait_for
+    jsr talk_plan
+    lda #EV_NEAR
+    jsr wait_for
+    jsr paint_show
+    lda #EV_PLACE
+    jsr wait_for
+    jsr place_show
+    jsr p_score
+    lda #EV_SCATTER
+    jsr wait_for
+    jsr touch_show
+    jsr p_score
+    jsr look_show
+@critic:
+    jsr wait_event
+    cmp #EV_FINAL
+    beq @final
+    cmp #EV_FIND
+    bne @critic
+    jsr crit_finding
+    jsr crit_wait
+    jsr wait_event             ; the verdict
+    jsr crit_verdict
+    bra @critic
+@final:
+    jsr sign_off
+    lda #1
+    sta a:P_DONE
+@park:
+    jsr frame_wait
+    bra @park
+.endproc
+
 ; The host steps back to look before the critic passes.
 .proc look_show
     .a16
@@ -2257,6 +2693,8 @@ box_tiles: .byte BOX_TILE, BOX_TILE+1, BOX_TILE+2, BOX_TILE+3, 0, BOX_TILE+4, BO
     jsr say
     jsr nar_push
     jsr step_back
+    lda #1
+    sta IDLE_ON
     jmp nar_wait
 .endproc
 
@@ -2265,24 +2703,85 @@ box_tiles: .byte BOX_TILE, BOX_TILE+1, BOX_TILE+2, BOX_TILE+3, 0, BOX_TILE+4, BO
     .a16
     .i16
     jsr nar_new
-    ldx CL_BEST
-    lda a:ISSUES,x
+    lda EV_ISSUE
     and #$00ff
     ldy #find_words
     jsr say_table
-    jsr nar_push
-    jmp nar_tick
+    lda #CRIT_HOLD
+    jsr nar_push_hold
+    stz CW_STAGE
+    lda a:NMI_COUNT
+    sta CW_T0
+    rts
 .endproc
 
-; What the host tried and whether it stays. A = 1 when kept.
+; While the solver revises, the painter works along the scene and the
+; host talks over the work.
+.proc crit_wait
+    .a16
+    .i16
+@loop:
+    lda a:EV_HEAD
+    cmp a:EV_TAIL
+    beq :+
+    rts
+:   jsr idle_step
+    jsr frame_wait
+    lda a:NMI_COUNT
+    sec
+    sbc CW_T0
+    ldx CW_STAGE
+    bne @second
+    cmp #90
+    bcc @loop
+    lda #1                     ; first work line under the finding
+    sta NB_ROW
+    jsr nar_at
+    lda EV_ISSUE
+    and #$00ff
+    ldy #work_a
+    jsr say_table
+    lda #CRIT_HOLD
+    jsr nar_hold_more
+    inc CW_STAGE
+    bra @loop
+@second:
+    cpx #1
+    bne @loop
+    cmp #300
+    bcc @loop
+    jsr nar_new                ; second work line, a fresh page
+    lda EV_ISSUE
+    and #$00ff
+    ldy #work_b
+    jsr say_table
+    lda #CRIT_HOLD
+    jsr nar_push_hold
+    inc CW_STAGE
+    bra @loop
+.endproc
+
+; The revision lands: the host says what changed while the painter
+; carries moved subjects and restrokes changed bands, then the score.
 .proc crit_verdict
     .a16
     .i16
-    pha
+    lda CW_STAGE
+    cmp #1
+    bne @row
+    jsr nar_new                ; the finding page is full
+    bra @say
+@row:
     lda #1
     sta NB_ROW
     jsr nar_at
-    lda LAST_ACT
+@say:
+    lda EV_KEPT
+    bne :+
+    lda #msg_undo
+    jsr say
+    bra @queued
+:   lda EV_ACT
     cmp #1
     bne :+
     lda #msg_slide
@@ -2291,30 +2790,30 @@ box_tiles: .byte BOX_TILE, BOX_TILE+1, BOX_TILE+2, BOX_TILE+3, 0, BOX_TILE+4, BO
     jsr say_obj
     lda #msg_over_dot
     jsr say
-    bra @verdict
+    bra @queued
 :   cmp #4
     bne :+
     lda #msg_slide
     jsr say
-    lda LAST_P1
+    lda EV_P1
     jsr say_key
     lda #msg_over_dot
     jsr say
-    bra @verdict
+    bra @queued
 :   cmp #6
     bne :+
     lda #msg_set
     jsr say
-    lda LAST_P1
+    lda EV_P1
     jsr say_key
     lda #msg_again
     jsr say
-    bra @verdict
+    bra @queued
 :   cmp #8
     bne :+
     lda #msg_touches
     jsr say
-    lda LAST_P2
+    lda EV_P2
     beq @right
     lda #msg_left_dot
     bra @side
@@ -2322,39 +2821,163 @@ box_tiles: .byte BOX_TILE, BOX_TILE+1, BOX_TILE+2, BOX_TILE+3, 0, BOX_TILE+4, BO
     lda #msg_right_dot
 @side:
     jsr say
-    bra @verdict
+    bra @queued
 :   cmp #9
-    bcs @verdict
+    bcs @queued
     ldy #act_words
     jsr say_table
-@verdict:
-    lda #2
-    sta NB_ROW
-    jsr nar_at
-    pla
-    beq :+
-    lda #msg_better
+@queued:
+    lda CW_STAGE
+    cmp #1
+    bne :+
+    lda #CRIT_HOLD
+    jsr nar_push_hold
     bra :++
-:   lda #msg_undo
-:   jsr say
+:   lda #CRIT_HOLD
+    jsr nar_hold_more
+:   stz IDLE_ON
+    jsr crit_land
+    jsr p_score
+    jsr nar_wait
+    lda #1
+    sta IDLE_ON
+    rts
+.endproc
+
+; Queue the page with a hold of A fields.
+.proc nar_push_hold
+    .a16
+    .i16
+    pha
+    jsr nar_push
+    lda NQ_TAIL
+    dec a
+    and #15
+    asl a
+    tax
+    pla
+    sta a:NAR_HOLD,x
+    rts
+.endproc
+
+; The current page grew; hold A fields once typed.
+.proc nar_hold_more
+    .a16
+    .i16
+    pha
     lda NB_SLOT
     asl a
     tax
-    lda #CRIT_HOLD
+    pla
     sta a:NAR_HOLD,x
-    jsr nar_more
-    jmp nar_wait
+    jmp nar_more
+.endproc
+
+; Carry each moved subject from where it was, then restroke every band
+; whose cells changed, then the full scene.
+.proc crit_land
+    .a16
+    .i16
+    lda VNOBJ
+    and #$00ff
+    sta PS_N
+    stz PS_I
+@obj:
+    lda PS_I
+    cmp PS_N
+    bcc :+
+    jmp @strokes
+:   OBJOFF
+    lda a:VOBJS+O_FLAGS,x
+    and #F_TILES
+    beq :+
+    jmp @next
+:   lda a:VOBJS+O_X,x
+    cmp a:OLDO+O_X,x
+    bne @moved
+    lda a:VOBJS+O_Y,x
+    cmp a:OLDO+O_Y,x
+    bne @moved
+    jmp @next
+@moved:
+    lda PS_I
+    sta CARRY_I
+    lda a:OLDO+O_X,x
+    sec
+    sbc a:VOBJS+O_X,x
+    sta CARRY_DX
+    lda a:OLDO+O_Y,x
+    sec
+    sbc a:VOBJS+O_Y,x
+    sta CARRY_DY
+    lda #1
+    sta CARRY_FIX
+    phx
+    jsr render_oam
+    plx
+    lda a:OLDO+O_W,x           ; to where it was
+    and #$00ff
+    lsr a
+    clc
+    adc a:OLDO+O_X,x
+    jsr clamp_x
+    sta WK_TX
+    lda a:OLDO+O_H,x
+    and #$00ff
+    clc
+    adc a:OLDO+O_Y,x
+    sec
+    sbc #16
+    jsr clamp_y
+    sta WK_TY
+    phx
+    jsr walk_to
+    plx
+    stz CARRY_FIX              ; and on to where it goes
+    lda a:VOBJS+O_W,x
+    and #$00ff
+    lsr a
+    clc
+    adc a:VOBJS+O_X,x
+    jsr clamp_x
+    sta WK_TX
+    lda a:VOBJS+O_H,x
+    and #$00ff
+    clc
+    adc a:VOBJS+O_Y,x
+    sec
+    sbc #16
+    jsr clamp_y
+    sta WK_TY
+    jsr carry_update
+    jsr walk_to
+    lda #$ffff
+    sta CARRY_I
+@next:
+    inc PS_I
+    jmp @obj
+@strokes:
+    lda #$8000
+    sta CW_STAGE
+    lda #0
+    jsr reveal_layer
+    lda #1
+    jsr reveal_layer
+    stz CW_STAGE
+    jmp render_scene
 .endproc
 
 ; Sign-off, then Wren signs the corner.
 .proc sign_off
     .a16
     .i16
+    stz IDLE_ON
     lda #$00ff
     sta SHOW_OBJ
     lda #$7fff
     sta DET_LIM
     jsr render_scene
+    jsr p_score
     jsr nar_new
     lda #msg_bye_a
     jsr say
@@ -2404,8 +3027,6 @@ sig_text: .byte "WREN", 0
 open_words: .addr msg_open_day, msg_open_dusk, msg_open_night
 light_a: .addr msg_light_day_a, msg_light_dusk_a, msg_light_night_a, msg_light_room_a, msg_light_hall_a
 light_b: .addr msg_light_day_b, msg_light_dusk_b, msg_light_night_b, msg_light_room_b, msg_light_hall_b
-set_a: .addr msg_set_coast_a, msg_set_pond_a, msg_set_room_a
-set_b: .addr msg_set_coast_b, msg_set_pond_b, msg_set_room_b
 wash_a: .addr msg_wash_a
 wash_b: .addr msg_wash_b
 far_a: .addr msg_far_coast_a, msg_far_pond_a, msg_far_room_a
@@ -2417,6 +3038,8 @@ touch_b: .addr msg_touch_day_b, msg_touch_glow_b
 third_words: .addr msg_third_left, msg_third_mid, msg_third_right
 side_words: .addr msg_side_left, msg_side_mid, msg_side_right
 find_words: .addr msg_f_look, msg_f_thirds, msg_f_horizon, msg_f_ground, msg_f_edge, msg_f_overlap, msg_f_relation, msg_f_seam, msg_f_repeat, msg_f_balance
+work_a: .addr msg_w_look, msg_w_thirds_a, msg_w_horizon_a, msg_w_ground_a, msg_w_edge_a, msg_w_overlap_a, msg_w_relation_a, msg_w_seam_a, msg_w_repeat_a, msg_w_balance_a
+work_b: .addr msg_w_look, msg_w_thirds_b, msg_w_horizon_b, msg_w_ground_b, msg_w_edge_b, msg_w_overlap_b, msg_w_relation_b, msg_w_seam_b, msg_w_repeat_b, msg_w_balance_b
 act_words: .addr msg_a_try, msg_a_try, msg_a_nothird, msg_a_horizon, msg_a_try, msg_a_nospot, msg_a_try, msg_a_mend, msg_a_try
 
 msg_open_day: .byte "THIS MORNING WE PAINT THE", 0
@@ -2432,14 +3055,8 @@ msg_light_room_a: .byte "A QUIET ROOM AND", 0
 msg_light_room_b: .byte "WARM LAMPLIGHT.", 0
 msg_light_hall_a: .byte "A HUSHED GALLERY.", 0
 msg_light_hall_b: .byte "SOFT LIGHT ON THE CASE.", 0
-msg_set_coast_a: .byte "SKY ON TOP, SEA BELOW.", 0
-msg_set_coast_b: .byte "BIG SHAPES FIRST.", 0
-msg_set_pond_a: .byte "A GRASSY BANK, STILL WATER.", 0
-msg_set_pond_b: .byte "BIG SHAPES FIRST.", 0
-msg_set_room_a: .byte "WALL BEHIND, FLOOR IN FRONT.", 0
-msg_set_room_b: .byte "BIG SHAPES FIRST.", 0
 msg_eye: .byte "THE EYE SHOULD LAND ON THE", 0
-msg_support: .byte "EVERYTHING ELSE HELPS IT.", 0
+msg_support: .byte ". THE REST HELPS.", 0
 msg_third_left: .byte "THE LEFT THIRD.", 0
 msg_third_mid: .byte "THE MIDDLE.", 0
 msg_third_right: .byte "THE RIGHT THIRD.", 0
@@ -2503,8 +3120,26 @@ msg_a_nothird: .byte "NO BETTER THIRD FOR IT.", 0
 msg_a_horizon: .byte "LET'S SHIFT THE HORIZON.", 0
 msg_a_nospot: .byte "NO BETTER SPOT FOR IT.", 0
 msg_a_mend: .byte "A FEW STROKES TO MEND IT.", 0
-msg_better: .byte "THERE, THAT IS BETTER.", 0
-msg_undo: .byte "NO, I LIKED IT BEFORE.", 0
+msg_undo: .byte "TRIED IT. I LIKED IT BEFORE.", 0
+msg_w_look: .byte "LET ME THINK ABOUT THAT.", 0
+msg_w_thirds_a: .byte "LET'S FIND IT A BETTER SPOT.", 0
+msg_w_thirds_b: .byte "TRYING A FEW PLACES.", 0
+msg_w_horizon_a: .byte "LET'S MOVE IT A LITTLE.", 0
+msg_w_horizon_b: .byte "SCRAPING THE OLD LINE BACK.", 0
+msg_w_ground_a: .byte "IT NEEDS SOMETHING UNDER IT.", 0
+msg_w_ground_b: .byte "LET'S GIVE IT GROUND.", 0
+msg_w_edge_a: .byte "LET'S BRING IT IN A BIT.", 0
+msg_w_edge_b: .byte "THE EDGE PULLS THE EYE.", 0
+msg_w_overlap_a: .byte "LET'S GIVE THEM ROOM.", 0
+msg_w_overlap_b: .byte "A LITTLE AIR BETWEEN THEM.", 0
+msg_w_relation_a: .byte "LET'S PUT IT BACK IN PLACE.", 0
+msg_w_relation_b: .byte "CHECKING THE PLAN AGAIN.", 0
+msg_w_seam_a: .byte "LET'S SOFTEN THAT EDGE.", 0
+msg_w_seam_b: .byte "BLENDING IT IN SLOWLY.", 0
+msg_w_repeat_a: .byte "LET'S BREAK IT UP A BIT.", 0
+msg_w_repeat_b: .byte "A LITTLE VARIETY HELPS.", 0
+msg_w_balance_a: .byte "LET'S EVEN IT OUT.", 0
+msg_w_balance_b: .byte "WEIGHING LEFT AGAINST RIGHT.", 0
 msg_bye_a: .byte "THAT IS OUR PAINTING.", 0
 msg_bye_b: .byte "I'LL SIGN IT. TAKE CARE.", 0
 msg_l_sky: .byte "SKY", 0
