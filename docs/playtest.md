@@ -265,3 +265,13 @@ Image 37. A native SPC700 stereo check. The screen lists the three controls and 
 **Controls:** A plays a low tone, X a higher tone and B mutes.
 
 **Battery** none. **Waits** none.
+
+## Scene Composer
+
+Image 38. A menu of eight captions. The cartridge plays a short painting show hosted by Wren, an original painter. Wren first talks the plan over a pencil sketch on bare canvas: the light, where the eye should land and the planned boxes for each subject. The solver fills both layers out of sight while Wren talks. Then Wren washes the sky in two broad strokes, lays in the distance and sweeps the water or floor band by band, carries each subject to its spot with a line about why it goes there, adds the small details, steps back for the critic, repaints whatever the critic changes while talking it through, and signs the corner. A timer counts seconds and tenths. The final panel shows the step count, the fixes kept, the TOTAL time and the score.
+
+**Controls:** Up and Down choose a caption and A or Start builds it. After the final panel, B or Start returns to the menu.
+
+**What to check:** each caption gives the same picture, score and step count every time. The painter never jumps, and narration stays inside the panel. The timer stops at TOTAL.
+
+**Battery** none. **Waits** about 27 to 52 seconds per caption.

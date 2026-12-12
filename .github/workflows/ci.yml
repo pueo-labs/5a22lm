@@ -106,7 +106,7 @@ jobs:
         run: |
           cli=tools/tokens4snes-cli/target/release/tokens4snes-cli
           "$cli" playtest-kit --authored-only --out-dir "$RUNNER_TEMP/playtest"
-          test "$(wc -l < "$RUNNER_TEMP/playtest/SHA256SUMS")" -eq 21
+          test "$(wc -l < "$RUNNER_TEMP/playtest/SHA256SUMS")" -eq 22
           for set in "" --long-set; do
             "$cli" build --target intermission-club --fixture-model $set --out "$RUNNER_TEMP/club-fixture.sfc" --force
             "$cli" rom-check "$RUNNER_TEMP/club-fixture.sfc" --intermission
@@ -135,6 +135,7 @@ jobs:
           cmp "$RUNNER_TEMP/pulse-deck.png" docs/screens/pulse-deck.png
           cmp "$RUNNER_TEMP/pulse-deck.wav" docs/audio/pulse-deck.wav
           "$cli" pulse-check --echo --core "$core" --wav "$RUNNER_TEMP/pulse-glass-echo.wav"
+          "$cli" composer-check --core "$core"
           "$cli" afterimage-check --core "$core" --capture "$RUNNER_TEMP/afterimage-sessions.png" --wav "$RUNNER_TEMP/afterimage-return.wav"
           cmp "$RUNNER_TEMP/afterimage-sessions.png" docs/screens/afterimage-sessions.png
           cmp "$RUNNER_TEMP/afterimage-return.wav" docs/audio/afterimage-return.wav
