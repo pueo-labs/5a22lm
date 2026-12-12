@@ -1,0 +1,685 @@
+//! Teacher data generation from project-authored scene specs.
+//!
+//! Every document is generated from a spec drawn deterministically from
+//! (seed, index), so a run can resume and any document can be traced back to
+//! the spec that asked for it. The teacher is a local OpenAI-compatible
+//! server (mistral.rs, a pinned Rust binary run as external tooling like
+//! ca65). No hosted service is called: the server address must be loopback.
+//!
+//! Output, per run directory:
+//! - `manifest.tsv`: teacher, revision, license, runtime, quantization,
+//!   sampling and spec-grammar digest. Checked on resume.
+//! - `gen.tsv`: index, kind, family, spec digest, then the escaped text.
+//! - `rejects.tsv`: the same for outputs the filter refused, with the reason.
+
+use crate::flag;
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+use std::fs::OpenOptions;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// Bump when any list or template below changes, so a resumed run with a
+/// different grammar is refused.
+const GRAMMAR: &str = "t4s-scenes-2";
+
+struct Rng(u64);
+impl Rng {
+    fn new(seed: u64, index: u64) -> Self {
+        let mut h = Sha256::new();
+        h.update(GRAMMAR.as_bytes());
+        h.update(seed.to_le_bytes());
+        h.update(index.to_le_bytes());
+        let d = h.finalize();
+        Rng(u64::from_le_bytes(d[0..8].try_into().unwrap()) | 1)
+    }
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545F4914F6CDD1D)
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+    fn pick<'a>(&mut self, xs: &[&'a str]) -> &'a str {
+        xs[self.below(xs.len())]
+    }
+}
+
+const SETTINGS: &[&str] = &[
+    "a lighthouse on a foggy island", "a busy harbor at dawn", "a small signal station on a cliff",
+    "a market square on a rainy morning", "a stone gatehouse at the edge of a town", "an old wooden wharf",
+    "a castle kitchen before a feast", "a pine forest after the first snow", "a farm at harvest time",
+    "a desert caravan camp at night", "a narrow mountain pass", "a snowy village with one bakery",
+    "a quiet train station in the hills", "a river ferry crossing", "a library with a leaking roof",
+    "a windmill on a windy hill", "a ship's deck during a calm night", "a garden behind a tall wall",
+    "a toy workshop in winter", "a fishing village during a storm", "a clock tower above a town square",
+    "an orchard in spring", "a cave behind a waterfall", "a bridge over a wide river",
+    "a schoolhouse on the last day of term", "a night market full of lanterns", "a beach covered in shells",
+    "a forest path at sunset", "a post office in a small town", "a hot air balloon over green fields",
+    "an island with one tall palm tree", "a museum after closing time", "a frozen lake with a skating rink",
+    "a radio room at midnight", "a greenhouse full of tomatoes", "a mine cart track inside a hill",
+];
+
+const NAMES: &[&str] = &[
+    "Mara", "Tom", "Lily", "Ben", "Rosa", "Finn", "Ada", "Leo", "Nell", "Sam", "Ivy", "Jack", "Ruth", "Otto",
+    "Mina", "Hugo", "Tess", "Kai", "Elsa", "Max", "June", "Ned", "Pia", "Abe", "Cora", "Gus", "Wren", "Theo",
+    "Zara", "Milo", "Bea", "Jonah", "Lena", "Rex", "Dot", "Eli", "Hana", "Ravi", "Yuki", "Omar", "Sofia", "Amos",
+];
+
+const KINDS: &[&str] = &[
+    "girl", "boy", "old keeper", "baker", "fisherman", "young sailor", "mail carrier", "farmer", "guard",
+    "inventor", "radio operator", "ferryman", "shopkeeper", "grandmother", "grandfather", "painter",
+    "small grey gull", "brave little mouse", "sleepy cat", "curious fox", "loyal dog", "old tortoise",
+    "tiny robot", "young dragon", "patient owl", "busy beaver", "lost duckling", "clever crow",
+];
+
+const OBJECTS: &[&str] = &[
+    "a brass bell", "a red kite", "a silver key", "a map with a torn corner", "a lantern", "a wooden box",
+    "a blue scarf", "a jar of honey", "a pocket watch", "a paper boat", "a spyglass", "a loaf of warm bread",
+    "a music box", "a basket of apples", "a compass", "a letter with no name on it", "a pair of red boots",
+    "a smooth white stone", "a fishing net", "a toy drum", "a little green seed", "an old radio",
+    "a feather", "a kettle", "a rope ladder", "a bag of coins", "a painted shell", "a glass bottle",
+];
+
+const PROBLEMS: &[&str] = &[
+    "something important is lost", "a storm is coming", "a friend is sad", "two friends want the same thing",
+    "someone is scared of the dark", "a promise is hard to keep", "a path is blocked", "the light goes out",
+    "a message must arrive before night", "a new friend does not speak the same way", "something breaks",
+    "someone tells a small lie", "a gift goes missing", "the boat will not start", "nobody listens",
+    "a job is too big for one", "a secret must be kept", "the way home is forgotten",
+];
+
+const FEATURES: &[&str] = &[
+    "two lines of dialogue", "a surprise near the end", "a small lesson that is shown, not told",
+    "a phrase that repeats three times", "a hint early on that matters at the end", "a hard choice",
+    "a funny moment", "a kind act from a stranger", "a mistake that gets fixed", "a counting game",
+    "a sound word like clang or splash", "a wish that comes true in an unexpected way",
+];
+
+const ENDINGS: &[&str] = &["calm and happy", "warm and funny", "quiet and sleepy", "proud and bright", "gentle and hopeful"];
+
+const ROLES: &[&str] = &[
+    "harbor master", "gate guard", "lighthouse keeper", "shopkeeper", "ferryman", "old sailor", "baker",
+    "radio operator", "innkeeper", "librarian", "farmer", "blacksmith", "station master", "fisher",
+    "mapmaker", "tailor", "beekeeper", "captain",
+];
+
+const SITUATIONS: &[&str] = &[
+    "the traveler asks for directions", "the traveler wants to buy something", "a storm warning",
+    "the traveler asks about a lost item", "the traveler asks when the boat leaves", "a trade of two items",
+    "the traveler asks about a strange light", "the gate is closed for the night", "a request for help",
+    "the traveler returns with good news", "a rumor about the old tower", "the traveler asks for a room",
+];
+
+const PLACES: &[&str] = &[
+    "under the blue stone", "behind the bakery", "on the top shelf", "at the end of the pier",
+    "inside the bell tower", "next to the well", "in the red boat", "under the old bridge",
+    "by the north gate", "in the cellar", "on the hill with one tree", "inside the lighthouse",
+];
+
+const TIMES: &[&str] = &["at dawn", "at noon", "at dusk", "at midnight", "after the rain", "on market day", "when the bell rings twice"];
+
+const COLORS: &[&str] = &["red", "blue", "green", "yellow", "white", "black", "brown", "grey", "orange", "purple"];
+
+const THINGS: &[&str] = &[
+    "boat", "house", "tree", "cat", "dog", "lamp", "cart", "tower", "flag", "barrel", "horse", "bird", "fence",
+    "bench", "kite", "tent", "well", "wagon", "sheep", "door", "window", "chair", "basket", "ladder",
+];
+
+const RELATIONS: &[&str] = &[
+    "to the left of", "to the right of", "in front of", "behind", "on top of", "under", "next to", "far from",
+];
+
+const STATIONS: &[&str] = &[
+    "Gull Point", "North Light", "Harbor Nine", "Ridge Station", "Lantern Rock", "Mill Bay", "Grey Cove",
+    "Bell Island", "Station Six", "Cedar Watch",
+];
+
+const EVENTS: &[&str] = &[
+    "a ship's lamp seen far out", "the fog horn sounds", "a strange signal on the radio", "a storm passes",
+    "the beam turns slower than usual", "a lost boat asks for the way", "the batteries run low",
+    "birds circle the tower", "a message in a bottle washes up", "the sea goes very still",
+    "the mail boat is late", "music on an empty channel",
+];
+
+pub struct Spec {
+    pub kind: &'static str,
+    /// Paired documents share a family; the facts kind flips one fact.
+    pub family: u64,
+    pub prompt: String,
+}
+
+const RULES: &str = "Use plain ASCII text only: straight quotes, no dashes longer than a hyphen, no emoji, \
+no markdown, no title, no headings, no lists unless asked. Output only the requested text.";
+
+pub fn spec(seed: u64, index: u64) -> Spec {
+    // The facts kind works in pairs: even and odd index share a family.
+    let slot = Rng::new(seed, index / 2).next() % 100;
+    let mut r = Rng::new(seed, index);
+    if slot < 12 {
+        return facts(seed, index);
+    }
+    let roll = r.below(88) + 12;
+    let family = index;
+    if roll < 52 {
+        let name = r.pick(NAMES);
+        let who = r.pick(KINDS);
+        let mut other = r.pick(NAMES);
+        while other == name {
+            other = r.pick(NAMES);
+        }
+        let other_kind = r.pick(KINDS);
+        let two = r.below(2) == 0;
+        let age = 4 + r.below(6);
+        let words = [120, 180, 250, 320][r.below(4)];
+        let cast = if two {
+            format!("{name}, a {who}, and {other}, a {other_kind}")
+        } else {
+            format!("{name}, a {who}")
+        };
+        let prompt = format!(
+            "Write a story for a child of about {age} to read alone. About {words} words. Use common words a \
+             child of {age} knows; keep sentences short. Setting: {}. Characters: {cast}. Important object: {}. \
+             Problem: {}. Include {}. The ending should be {}. Make every sentence follow from the one before, \
+             and keep the facts consistent from start to end. {RULES}",
+            r.pick(SETTINGS),
+            r.pick(OBJECTS),
+            r.pick(PROBLEMS),
+            r.pick(FEATURES),
+            r.pick(ENDINGS),
+        );
+        Spec { kind: "story", family, prompt }
+    } else if roll < 74 {
+        let role = r.pick(ROLES);
+        let name = r.pick(NAMES);
+        let lines = 4 + r.below(7);
+        let fact_a = format!("the {} is {}", r.pick(&["key", "map", "boat", "letter", "lamp", "bell", "coin purse"]), r.pick(PLACES));
+        let fact_b = format!("the {} leaves {}", r.pick(&["ferry", "mail boat", "caravan", "night train"]), r.pick(TIMES));
+        let prompt = format!(
+            "Write a short scene of dialogue from a friendly adventure video game. The speakers are {name}, a \
+             {role}, and the Traveler (the player). Setting: {}. Situation: {}. These facts are true and any line \
+             that mentions them must agree: {fact_a}; {fact_b}. Write exactly {lines} lines. Each line starts with \
+             the speaker's name and a colon, like \"{name}: \" or \"Traveler: \", and has at most 15 words. Simple \
+             words, warm tone, a little personality. {RULES}",
+            r.pick(SETTINGS),
+            r.pick(SITUATIONS),
+        );
+        Spec { kind: "dialogue", family, prompt }
+    } else if roll < 86 {
+        let n = 2 + r.below(3);
+        let a = format!("a {} {}", r.pick(COLORS), r.pick(THINGS));
+        let b = format!("a {} {}", r.pick(COLORS), r.pick(THINGS));
+        let count = 2 + r.below(4);
+        let prompt = format!(
+            "Describe a single picture in {n} short sentences, as a caption a child could read. Setting: {}. \
+             The picture shows {a} {} {b}, and {count} {}s somewhere in the scene. State where things are and \
+             what color they are. Say only what can be seen. {RULES}",
+            r.pick(SETTINGS),
+            r.pick(RELATIONS),
+            r.pick(THINGS),
+        );
+        Spec { kind: "caption", family, prompt }
+    } else {
+        let station = r.pick(STATIONS);
+        let entries = 3 + r.below(4);
+        let night = 1 + r.below(30);
+        let prompt = format!(
+            "Write the logbook of the night keeper at {station}, a lonely radio and lighthouse station. Write \
+             {entries} short entries, starting with night {night} and counting up. Each entry starts with \
+             \"Night N.\" and has two to four short sentences. Events to include, in any order: {}; {}. The tone \
+             is quiet, curious and kind, never scary. Keep details consistent between entries. {RULES}",
+            r.pick(EVENTS),
+            r.pick(EVENTS),
+        );
+        Spec { kind: "log", family, prompt }
+    }
+}
+
+/// A paired fact family: both members share every choice except one fact,
+/// so a model must read the passage to answer the closing question.
+fn facts(seed: u64, index: u64) -> Spec {
+    let family = index / 2;
+    let mut r = Rng::new(seed ^ 0xFAC7, family);
+    let name = r.pick(NAMES);
+    let item = r.pick(&["key", "map", "lantern", "letter", "kite", "compass", "bell", "basket"]);
+    let a = r.below(PLACES.len());
+    let mut b = r.below(PLACES.len());
+    while b == a {
+        b = r.below(PLACES.len());
+    }
+    let place = PLACES[if index.is_multiple_of(2) { a } else { b }];
+    let setting = r.pick(SETTINGS);
+    let words = [80, 120, 160][r.below(3)];
+    let prompt = format!(
+        "Write a short passage of about {words} words for a young reader. Setting: {setting}. {name} puts the \
+         {item} {place} early in the passage, then other small things happen. Mention where the {item} is only \
+         once. End with these two lines exactly:\nQ: Where is the {item}?\nA: {cap}.\n{RULES}",
+        cap = capitalize(place),
+    );
+    Spec { kind: "facts", family: family | (1 << 63), prompt }
+}
+
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_ascii_uppercase().to_string() + c.as_str()).unwrap_or_default()
+}
+
+/// Map common typographic characters to ASCII; refuse anything else.
+pub fn clean(text: &str) -> Result<String, &'static str> {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.trim().chars() {
+        match ch {
+            '\u{2018}' | '\u{2019}' | '\u{02BC}' => out.push('\''),
+            '\u{201C}' | '\u{201D}' => out.push('"'),
+            '\u{2013}' | '\u{2014}' => out.push_str(", "),
+            '\u{2026}' => out.push_str("..."),
+            '\u{00A0}' => out.push(' '),
+            '\r' => {}
+            '\n' | ' '..='~' => out.push(ch),
+            _ => return Err("non-ascii"),
+        }
+    }
+    let mut out = out.replace(" ,", ",").replace(",,", ",");
+    while out.contains("  ") {
+        out = out.replace("  ", " ");
+    }
+    if out.contains("<think>") || out.contains("</think>") {
+        return Err("thinking");
+    }
+    if out.contains('*') || out.contains('#') || out.contains('_') || out.contains('`') {
+        return Err("markdown");
+    }
+    if out.len() < 40 {
+        return Err("short");
+    }
+    Ok(out)
+}
+
+fn check_kind(kind: &str, text: &str) -> Result<(), &'static str> {
+    match kind {
+        "dialogue" => {
+            if text.lines().filter(|l| !l.trim().is_empty()).all(|l| l.contains(": ")) {
+                Ok(())
+            } else {
+                Err("dialogue-format")
+            }
+        }
+        "log" => if text.starts_with("Night ") { Ok(()) } else { Err("log-format") },
+        "facts" => {
+            let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+            let n = lines.len();
+            if n >= 3 && lines[n - 2].starts_with("Q: ") && lines[n - 1].starts_with("A: ") { Ok(()) } else { Err("facts-format") }
+        }
+        _ => Ok(()),
+    }
+}
+
+pub fn escape(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('\t', "\\t").replace('\n', "\\n")
+}
+
+pub fn unescape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars();
+    while let Some(c) = it.next() {
+        if c == '\\' {
+            match it.next() {
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some(o) => out.push(o),
+                None => {}
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn json_str(s: &str) -> String {
+    let mut o = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            '\n' => o.push_str("\\n"),
+            '\t' => o.push_str("\\t"),
+            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c => o.push(c),
+        }
+    }
+    o.push('"');
+    o
+}
+
+/// Read the JSON string value that follows `key` (searched from `from`).
+fn json_field(body: &str, key: &str, from: usize) -> Option<String> {
+    let at = body[from..].find(&format!("\"{key}\""))? + from + key.len() + 2;
+    let rest = body[at..].trim_start().strip_prefix(':')?.trim_start();
+    let rest = rest.strip_prefix('"')?;
+    let mut out = String::new();
+    let mut it = rest.chars();
+    while let Some(c) = it.next() {
+        match c {
+            '"' => return Some(out),
+            '\\' => match it.next()? {
+                'n' => out.push('\n'),
+                't' => out.push('\t'),
+                'r' => out.push('\r'),
+                'b' | 'f' => {}
+                'u' => {
+                    let hex: String = (&mut it).take(4).collect();
+                    let mut cp = u32::from_str_radix(&hex, 16).ok()?;
+                    if (0xD800..0xDC00).contains(&cp) {
+                        let lo: String = (&mut it).skip(2).take(4).collect();
+                        let lo = u32::from_str_radix(&lo, 16).ok()?;
+                        cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                    }
+                    out.push(char::from_u32(cp)?);
+                }
+                o => out.push(o),
+            },
+            c => out.push(c),
+        }
+    }
+    None
+}
+
+fn json_number(body: &str, key: &str) -> Option<u64> {
+    let at = body.find(&format!("\"{key}\""))? + key.len() + 2;
+    let rest = body[at..].trim_start().strip_prefix(':')?.trim_start();
+    rest.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().ok()
+}
+
+struct Server {
+    host: String,
+    model: String,
+    temperature: f64,
+    top_p: f64,
+    max_tokens: u32,
+}
+
+impl Server {
+    fn post(&self, path: &str, body: &str) -> Result<String, String> {
+        let mut s = TcpStream::connect(&self.host).map_err(|e| format!("connect {}: {e}", self.host))?;
+        s.set_read_timeout(Some(Duration::from_secs(900))).ok();
+        let req = format!(
+            "POST {path} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            self.host,
+            body.len()
+        );
+        s.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
+        let mut raw = Vec::new();
+        s.read_to_end(&mut raw).map_err(|e| e.to_string())?;
+        let split = raw.windows(4).position(|w| w == b"\r\n\r\n").ok_or("no http header")?;
+        let head = String::from_utf8_lossy(&raw[..split]).to_string();
+        let mut payload = raw[split + 4..].to_vec();
+        if head.to_ascii_lowercase().contains("transfer-encoding: chunked") {
+            payload = dechunk(&payload)?;
+        }
+        let text = String::from_utf8(payload).map_err(|_| "response is not utf-8".to_string())?;
+        if !head.starts_with("HTTP/1.1 200") && !head.starts_with("HTTP/1.0 200") {
+            return Err(format!("{}: {}", head.lines().next().unwrap_or(""), &text[..text.len().min(300)]));
+        }
+        Ok(text)
+    }
+
+    fn complete(&self, prompt: &str, seed: u64) -> Result<(String, u64), String> {
+        let body = format!(
+            "{{\"model\":{},\"messages\":[{{\"role\":\"user\",\"content\":{}}}],\"temperature\":{},\"top_p\":{},\
+             \"max_tokens\":{},\"seed\":{seed},\"enable_thinking\":false}}",
+            json_str(&self.model),
+            json_str(prompt),
+            self.temperature,
+            self.top_p,
+            self.max_tokens
+        );
+        let resp = self.post("/v1/chat/completions", &body)?;
+        let msg = resp.find("\"message\"").ok_or_else(|| format!("no message in {}", &resp[..resp.len().min(300)]))?;
+        let content = json_field(&resp, "content", msg).ok_or("no content")?;
+        let finish = json_field(&resp, "finish_reason", 0).unwrap_or_default();
+        if finish == "length" {
+            return Err("length".into());
+        }
+        Ok((content, json_number(&resp, "completion_tokens").unwrap_or(0)))
+    }
+}
+
+fn dechunk(mut b: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    loop {
+        let eol = b.windows(2).position(|w| w == b"\r\n").ok_or("bad chunk")?;
+        let size_txt = String::from_utf8_lossy(&b[..eol]);
+        let size = usize::from_str_radix(size_txt.split(';').next().unwrap().trim(), 16).map_err(|_| "bad chunk size")?;
+        b = &b[eol + 2..];
+        if size == 0 {
+            return Ok(out);
+        }
+        out.extend_from_slice(&b[..size.min(b.len())]);
+        b = &b[(size + 2).min(b.len())..];
+    }
+}
+
+fn manifest(args: &[String], seed: u64, srv: &Server) -> Result<String, String> {
+    let get = |name: &str| flag(args, name).ok_or(format!("missing {name} (teacher provenance is required)"));
+    let mut all = String::new();
+    for i in 0..4096u64 {
+        all.push_str(&spec(seed, i).prompt);
+    }
+    Ok(format!(
+        "grammar\t{GRAMMAR}\ngrammar_sha256_first4096\t{}\nseed\t{seed}\nteacher\t{}\nteacher_revision\t{}\n\
+         teacher_license\t{}\nruntime\t{}\nquantization\t{}\nmodel_id\t{}\ntemperature\t{}\ntop_p\t{}\nmax_tokens\t{}\n\
+         thinking\toff\nrole\t{}\n",
+        crate::ckpt::sha256_hex(all.as_bytes()),
+        get("--teacher")?,
+        get("--teacher-revision")?,
+        get("--teacher-license")?,
+        get("--runtime")?,
+        get("--quant")?,
+        srv.model,
+        srv.temperature,
+        srv.top_p,
+        srv.max_tokens,
+        get("--role")?,
+    ))
+}
+
+fn done_indices(path: &Path) -> HashSet<u64> {
+    let mut set = HashSet::new();
+    if let Ok(f) = std::fs::File::open(path) {
+        for line in BufReader::new(f).lines().map_while(Result::ok) {
+            if let Some(i) = line.split('\t').next().and_then(|x| x.parse().ok()) {
+                set.insert(i);
+            }
+        }
+    }
+    set
+}
+
+pub fn run(args: &[String]) -> Result<String, String> {
+    let out = PathBuf::from(flag(args, "--out").ok_or("--out <dir> is required")?);
+    let host = flag(args, "--server").unwrap_or("127.0.0.1:1234".into());
+    let ip = host.rsplit_once(':').map(|(h, _)| h).unwrap_or(&host);
+    if !matches!(ip, "127.0.0.1" | "localhost" | "[::1]") {
+        return Err("the teacher server must be on loopback; no remote services".into());
+    }
+    let seed: u64 = flag(args, "--seed").unwrap_or("1".into()).parse().map_err(|_| "bad --seed")?;
+    let start: u64 = flag(args, "--start").unwrap_or("0".into()).parse().map_err(|_| "bad --start")?;
+    let count: u64 = flag(args, "--count").ok_or("--count is required")?.parse().map_err(|_| "bad --count")?;
+    let parallel: usize = flag(args, "--parallel").unwrap_or("16".into()).parse().map_err(|_| "bad --parallel")?;
+    let srv = Arc::new(Server {
+        host,
+        model: flag(args, "--model").unwrap_or("default".into()),
+        temperature: flag(args, "--temperature").unwrap_or("0.8".into()).parse().map_err(|_| "bad --temperature")?,
+        top_p: flag(args, "--top-p").unwrap_or("0.95".into()).parse().map_err(|_| "bad --top-p")?,
+        max_tokens: flag(args, "--max-tokens").unwrap_or("900".into()).parse().map_err(|_| "bad --max-tokens")?,
+    });
+    std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    let man = manifest(args, seed, &srv)?;
+    let man_path = out.join("manifest.tsv");
+    match std::fs::read_to_string(&man_path) {
+        Ok(old) if old != man => return Err(format!("{} differs from this run's settings; use a new --out", man_path.display())),
+        Ok(_) => {}
+        Err(_) => std::fs::write(&man_path, &man).map_err(|e| e.to_string())?,
+    }
+    let gen_path = out.join("gen.tsv");
+    let rej_path = out.join("rejects.tsv");
+    let mut skip = done_indices(&gen_path);
+    skip.extend(done_indices(&rej_path));
+    let todo: Vec<u64> = (start..start + count).filter(|i| !skip.contains(i)).collect();
+    let total = todo.len();
+    let todo = Arc::new(todo);
+    let next = Arc::new(AtomicU64::new(0));
+    let open = |p: &Path| OpenOptions::new().create(true).append(true).open(p).map_err(|e| e.to_string());
+    let keep = Arc::new(Mutex::new(open(&gen_path)?));
+    let rej = Arc::new(Mutex::new(open(&rej_path)?));
+    let stats = Arc::new(Mutex::new((0u64, 0u64, 0u64))); // kept, rejected, completion tokens
+    let t0 = Instant::now();
+    let mut handles = Vec::new();
+    for _ in 0..parallel.max(1) {
+        let (todo, next, keep, rej, stats, srv) = (todo.clone(), next.clone(), keep.clone(), rej.clone(), stats.clone(), srv.clone());
+        handles.push(std::thread::spawn(move || -> Result<(), String> {
+            loop {
+                let k = next.fetch_add(1, Ordering::SeqCst) as usize;
+                let Some(&index) = todo.get(k) else { return Ok(()) };
+                let sp = spec(seed, index);
+                let digest = crate::ckpt::sha256_hex(sp.prompt.as_bytes());
+                let mut attempt = 0;
+                let result = loop {
+                    match srv.complete(&sp.prompt, seed.wrapping_mul(1_000_003).wrapping_add(index)) {
+                        Err(e) if e != "length" && attempt < 5 => {
+                            attempt += 1;
+                            eprintln!("index {index}: {e}; retry {attempt}");
+                            std::thread::sleep(Duration::from_secs(5 * attempt));
+                        }
+                        other => break other,
+                    }
+                };
+                let (row, sink, ok, toks) = match result {
+                    Ok((raw, toks)) => match clean(&raw).and_then(|t| check_kind(sp.kind, &t).map(|_| t)) {
+                        Ok(text) => (format!("{index}\t{}\t{}\t{digest}\t{}\n", sp.kind, sp.family, escape(&text)), &keep, true, toks),
+                        Err(why) => (format!("{index}\t{}\t{}\t{why}\t{}\n", sp.kind, sp.family, escape(&raw)), &rej, false, toks),
+                    },
+                    Err(e) if e == "length" => (format!("{index}\t{}\t{}\tlength\t\n", sp.kind, sp.family), &rej, false, 0),
+                    Err(e) => return Err(format!("index {index}: {e}")),
+                };
+                {
+                    let mut f = sink.lock().unwrap();
+                    f.write_all(row.as_bytes()).map_err(|e| e.to_string())?;
+                    f.flush().map_err(|e| e.to_string())?;
+                }
+                let mut s = stats.lock().unwrap();
+                if ok { s.0 += 1 } else { s.1 += 1 }
+                s.2 += toks;
+                let n = s.0 + s.1;
+                if n % 50 == 0 || n as usize == total {
+                    let secs = t0.elapsed().as_secs_f64();
+                    eprintln!("{n}/{total} kept {} rejected {} | {:.0} tok/s | {:.2} docs/s", s.0, s.1, s.2 as f64 / secs, n as f64 / secs);
+                }
+            }
+        }));
+    }
+    for h in handles {
+        h.join().map_err(|_| "worker panicked")??;
+    }
+    let s = stats.lock().unwrap();
+    Ok(format!("{}: kept {} rejected {} in {:.0}s ({} completion tokens)", out.display(), s.0, s.1, t0.elapsed().as_secs_f64(), s.2))
+}
+
+/// Print the specs for a range of indices, to review the grammar by eye.
+pub fn specs(args: &[String]) -> Result<String, String> {
+    let seed: u64 = flag(args, "--seed").unwrap_or("1".into()).parse().map_err(|_| "bad --seed")?;
+    let start: u64 = flag(args, "--start").unwrap_or("0".into()).parse().map_err(|_| "bad --start")?;
+    let count: u64 = flag(args, "--count").unwrap_or("10".into()).parse().map_err(|_| "bad --count")?;
+    let mut out = String::new();
+    let mut kinds = std::collections::BTreeMap::new();
+    for i in start..start + count {
+        let s = spec(seed, i);
+        *kinds.entry(s.kind).or_insert(0u64) += 1;
+        if count <= 50 {
+            out.push_str(&format!("[{i} {} {}]\n{}\n\n", s.kind, s.family, s.prompt));
+        }
+    }
+    out.push_str(&format!("{kinds:?}"));
+    Ok(out)
+}
+
+/// Join the kept documents of one or more runs into a plain-text file with
+/// `<|endoftext|>` separators, the input `corpus --text` reads.
+pub fn export(args: &[String]) -> Result<String, String> {
+    let out = PathBuf::from(flag(args, "--out").ok_or("--out <file> is required")?);
+    let runs: Vec<&String> = args.iter().skip_while(|a| *a != "--runs").skip(1).take_while(|a| !a.starts_with("--")).collect();
+    if runs.is_empty() {
+        return Err("--runs <dir>... is required".into());
+    }
+    let mut f = std::fs::File::create(&out).map_err(|e| e.to_string())?;
+    let mut n = 0u64;
+    for run in runs {
+        let man = std::fs::read_to_string(Path::new(run).join("manifest.tsv")).map_err(|e| format!("{run}: {e}"))?;
+        let seed = man.lines().find_map(|l| l.strip_prefix("seed\t")).ok_or("manifest has no seed")?;
+        let grammar = man.lines().find_map(|l| l.strip_prefix("grammar\t")).ok_or("manifest has no grammar")?;
+        let run_key = format!("{grammar}/{seed}");
+        let kept = std::fs::File::open(Path::new(run).join("gen.tsv")).map_err(|e| format!("{run}: {e}"))?;
+        for line in BufReader::new(kept).lines() {
+            let line = line.map_err(|e| e.to_string())?;
+            let cols: Vec<&str> = line.splitn(5, '\t').collect();
+            let [_, _, family, _, text] = cols[..] else { return Err("short gen.tsv row".into()) };
+            // The family key carries the run and the seed, so two runs never share one by accident.
+            write!(f, "<|family:{run_key}/{family}|>\n{}\n<|endoftext|>\n", unescape(text)).map_err(|e| e.to_string())?;
+            n += 1;
+        }
+    }
+    Ok(format!("{}: {n} documents", out.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn specs_are_deterministic_and_pairs_share_a_family() {
+        for i in 0..2000u64 {
+            assert_eq!(spec(7, i).prompt, spec(7, i).prompt);
+            let s = spec(7, i);
+            if s.kind == "facts" {
+                let twin = spec(7, i ^ 1);
+                assert_eq!(twin.kind, "facts");
+                assert_eq!(twin.family, s.family);
+                assert_ne!(twin.prompt, s.prompt);
+            }
+        }
+    }
+
+    #[test]
+    fn clean_maps_typography_and_refuses_markdown() {
+        assert_eq!(clean("\u{201C}Hi,\u{201D} she said \u{2014} softly. And then she went home to bed.").unwrap(),
+            "\"Hi,\" she said, softly. And then she went home to bed.");
+        assert_eq!(clean("**Title**\nOnce upon a time there was a cat who sat."), Err("markdown"));
+        assert_eq!(clean("Caf\u{00E9} was the name of the little shop by the sea."), Err("non-ascii"));
+    }
+
+    #[test]
+    fn json_field_reads_escapes_and_surrogates() {
+        let body = r#"{"choices":[{"message":{"role":"assistant","content":"a\"b\nc \u00e9 \ud83d\ude00"},"finish_reason":"stop"}]}"#;
+        let at = body.find("\"message\"").unwrap();
+        assert_eq!(json_field(body, "content", at).unwrap(), "a\"b\nc \u{e9} \u{1F600}");
+        assert_eq!(json_field(body, "finish_reason", 0).unwrap(), "stop");
+    }
+
+    #[test]
+    fn escape_roundtrips() {
+        let s = "a\tb\nc\\d";
+        assert_eq!(unescape(&escape(s)), s);
+    }
+
+    #[test]
+    fn dechunk_joins_chunks() {
+        assert_eq!(dechunk(b"3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n").unwrap(), b"abcde");
+    }
+}

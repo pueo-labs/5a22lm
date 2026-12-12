@@ -1,0 +1,23 @@
+[package]
+name = "tokens4snes-train"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Optional GPU trainer for Tokens4SNES stock-fit students (decision D21)"
+publish = false
+
+# Separate from the CLI so the CLI keeps its sha2-only dependency rule.
+# The default build trains on the CPU; GPU backends are opt-in features.
+[features]
+default = ["flex"]
+flex = ["burn/flex"]
+cuda = ["burn/cuda"]
+vulkan = ["burn/vulkan"]
+rocm = ["burn/rocm"]
+metal = ["burn/metal"]
+
+[dependencies]
+burn = { version = "0.22.1", default-features = false, features = ["std", "autodiff"] }
+sha2 = "0.11"
+bytes = "1"
+parquet = { version = "60.2.0", default-features = false, features = ["snap", "zstd"] }
