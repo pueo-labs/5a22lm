@@ -44,6 +44,8 @@ pub(super) mod ram {
     pub const STARTED: usize = 0x6c;
     pub const ROOM: usize = 0x70;
     pub const SONGS: usize = 0x8e;
+    pub const GUITAR: usize = 0xa0;
+    pub const COZY: usize = 0xa4;
     pub const RECIPE: usize = 0x300;
     pub const STAGES: usize = 0x330;
     pub const STAGE_LOG: usize = 0x390;
@@ -95,8 +97,11 @@ fn planar(pixels: &[u8; 64]) -> [u8; 32] {
 /// character map.
 pub(super) struct Tiles {
     pub tiles: Vec<[u8; 32]>,
-    pub maps: [Vec<u16>; 2],
-    pub hands: [Vec<[u16; 3]>; 2],
+    /// Six rest maps, room * 3 + guitar, and their picking-hand patches.
+    pub maps: Vec<Vec<u16>>,
+    pub hands: Vec<Vec<[u16; 3]>>,
+    /// Matt's mouth, closed and open, in the same record form.
+    pub mouths: Vec<Vec<[u16; 3]>>,
     pub charmap: [u8; 128],
 }
 
@@ -140,23 +145,33 @@ pub(super) fn tiles() -> Result<Tiles, String> {
         }
         map
     };
-    let studio = [map_of(&art::studio(false)), map_of(&art::studio(true))];
-    let yard = [map_of(&art::yard(false)), map_of(&art::yard(true))];
+    // Rooms in the order the cartridge indexes them: room * 3 + guitar.
+    let mut rooms = Vec::new();
+    for room in [art::studio as fn(bool, art::Guitar, bool) -> art::Canvas, art::yard] {
+        for guitar in art::Guitar::ALL {
+            rooms.push([
+                map_of(&room(false, guitar, false)),
+                map_of(&room(true, guitar, false)),
+                map_of(&room(false, guitar, true)),
+            ]);
+        }
+    }
     if tiles.len() > 1024 || tiles.len() * 32 > 0x8000 {
         return Err(format!("{} background tiles overflow a bank", tiles.len()));
     }
-    let hands = [&studio, &yard].map(|pair| {
-        pair[0]
-            .iter()
-            .zip(&pair[1])
+    // Patch records: map index, rest tile, changed tile.
+    let patch = |rest: &[u16], other: &[u16]| {
+        rest.iter()
+            .zip(other)
             .enumerate()
             .filter(|(_, (a, b))| a != b)
             .map(|(i, (&a, &b))| [i as u16, a, b])
             .collect::<Vec<_>>()
-    });
-    let [studio_rest, _] = studio;
-    let [yard_rest, _] = yard;
-    Ok(Tiles { tiles, maps: [studio_rest, yard_rest], hands, charmap })
+    };
+    let hands = rooms.iter().map(|r| patch(&r[0], &r[1])).collect();
+    let mouths = rooms.iter().map(|r| patch(&r[0], &r[2])).collect();
+    let maps = rooms.into_iter().map(|[rest, _, _]| rest).collect();
+    Ok(Tiles { tiles, maps, hands, mouths, charmap })
 }
 
 fn line_record(line: &str) -> [u8; LINE_RECORD] {
@@ -323,14 +338,29 @@ pub(super) fn data(repo: &Path) -> Result<String, String> {
     let _ = writeln!(s, ".segment \"ART\"");
     let _ = writeln!(s, "hand_bank_base := $050000");
     bytes(&mut s, "charmap", &t.charmap);
-    words16(&mut s, "studio_map", &t.maps[0]);
-    words16(&mut s, "yard_map", &t.maps[1]);
+    for (i, map) in t.maps.iter().enumerate() {
+        words16(&mut s, &format!("room_map_{i}"), map);
+    }
     words16(&mut s, "studio_colors", &art::STUDIO_RGB.map(bgr));
     words16(&mut s, "yard_colors", &art::YARD_RGB.map(bgr));
-    for (name, hand) in ["studio_hand", "yard_hand"].iter().zip(&t.hands) {
-        let mut flat: Vec<u16> = hand.iter().flatten().copied().collect();
-        flat.push(0xffff);
-        words16(&mut s, name, &flat);
+    for (name, lists) in [("room_hand", &t.hands), ("room_mouth", &t.mouths)] {
+        for (i, list) in lists.iter().enumerate() {
+            let mut flat: Vec<u16> = list.iter().flatten().copied().collect();
+            flat.push(0xffff);
+            words16(&mut s, &format!("{name}_{i}"), &flat);
+        }
+    }
+    let _ = writeln!(s, "room_maps:");
+    for i in 0..t.maps.len() {
+        let _ = writeln!(s, "    .word room_map_{i} & $ffff");
+    }
+    let _ = writeln!(s, "room_hands:");
+    for i in 0..t.hands.len() {
+        let _ = writeln!(s, "    .word room_hand_{i} & $ffff");
+    }
+    let _ = writeln!(s, "room_mouths:");
+    for i in 0..t.mouths.len() {
+        let _ = writeln!(s, "    .word room_mouth_{i} & $ffff");
     }
     let mut text = Vec::new();
     for ink in TEXT_INKS {

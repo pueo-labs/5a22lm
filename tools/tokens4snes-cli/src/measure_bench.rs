@@ -17,6 +17,7 @@ const LEFT: u16 = 1 << 6;
 const RIGHT: u16 = 1 << 7;
 const A: u16 = 1 << 8;
 const X: u16 = 1 << 9;
+const R: u16 = 1 << 11;
 
 const FIRST_SEED: u16 = 0xace1;
 /// Fields between observations of a route.
@@ -79,7 +80,7 @@ fn page_rows(r: &[u8], stages: &[Stage], page: usize) -> Vec<Row> {
     let topic = &words::TOPICS[usize::from(r[R_TOPIC])];
     let mut rows = vec![
         row(20, format!("PAGE {}  {name}", page + 1), Ink::Cream),
-        row(25, "X IDEA   SELECT ENCORE", Ink::Cream),
+        row(25, "X IDEA  SELECT SONGS  R COZY", Ink::Cream),
         row(26, "RULE WRITER   MODEL OFF", Ink::Dusk),
     ];
     let (a, b) = match &stages[page] {
@@ -340,7 +341,7 @@ fn check_yard(seen: &Observed, song_index: u16, want: &song::Song, report: &mut 
         check_row(picture, art::YARD_RGB[0], &row(22, text, Ink::Cream), gold)?;
         lines += 1;
         if crowd.is_none() && phrase >> 1 >= 5 && phrase >> 1 <= 8 {
-            crowd = Some(check_crowd(picture)?);
+            crowd = Some(check_crowd(picture, want.recipe[song::R_FEEL])?);
         }
     }
     if lines < 20 {
@@ -353,9 +354,9 @@ fn check_yard(seen: &Observed, song_index: u16, want: &song::Song, report: &mut 
 
 /// Every neighbor in the yard is lit: their box holds bright, colored
 /// pixels that are not the backyard behind them, and no black silhouette.
-fn check_crowd(picture: &emu::RgbImage) -> Result<String, String> {
+fn check_crowd(picture: &emu::RgbImage, feel: u8) -> Result<String, String> {
     let crowd = art::crowd();
-    let yard = art::yard(false);
+    let yard = art::yard(false, art::Guitar::ALL[usize::from(feel)], false);
     let mut lit_total = 0;
     for (i, p) in crowd.people.iter().enumerate() {
         let (mut lit, mut dark) = (0, 0);
@@ -750,6 +751,38 @@ pub(super) fn run(repo: &Path, args: &[String], rom: &[u8], core: &Path) -> Resu
     check_row(card, art::STUDIO_RGB[0], &row(22, title(&first.recipe), Ink::Gold), 0)?;
     check_row(card, art::STUDIO_RGB[0], &row(23, "SONG 2 OF 2", Ink::Dusk), 0)?;
     report.push("rest, wake and songbook encore".into());
+
+    // 5. Cozy off. R turns it off and says so; the last notebook page then
+    // holds with READY FOR THE CONCERT? until A takes him outside with the
+    // song's guitar.
+    let cozy_pad = |f| if f == 400 { R } else { 0 };
+    let seen = observe(core, rom, 4_800, cozy_pad, |f, w| w[ram::MODE] != 0 && f % 12 == 0)?;
+    let note = &seen.pictures.iter().find(|(f, _)| *f == 420).ok_or("missing cozy note picture")?.1;
+    check_row(note, art::STUDIO_RGB[0], &row(24, "COZY OFF  HE ASKS FIRST", Ink::Gold), 0)?;
+    if seen.states.iter().any(|(_, w)| matches!(w[ram::MODE], ram::YARD_MODE | ram::CLAP_MODE) || word(w, ram::SONGS) != 0) {
+        return Err("with cozy off he went outside without being asked".into());
+    }
+    let on_last = |w: &[u8]| w[ram::STAGE] + 1 == w[ram::NSTAGES] && w[ram::COZY] == 0;
+    let reached = seen.states.iter().find(|(_, w)| on_last(w)).ok_or("cozy off never reached the last page")?.0;
+    let (held_at, _) = seen.states.last().ok_or("no cozy states")?;
+    if !on_last(&seen.states.last().ok_or("no cozy states")?.1) || held_at - reached < 600 {
+        return Err(format!("the concert page held only from field {reached} to {held_at}"));
+    }
+    let held = &seen.pictures.last().ok_or("missing held picture")?.1;
+    check_row(held, art::STUDIO_RGB[0], &row(24, "READY FOR THE CONCERT?", Ink::Gold), 0)?;
+    check_row(held, art::STUDIO_RGB[0], &row(25, "A TAKE IT OUTSIDE   X IDEA", Ink::Cream), 0)?;
+    let go = reached + 700;
+    let go_pad = move |f| match f {
+        400 => R,
+        f if f == go => A,
+        _ => 0,
+    };
+    let seen = observe(core, rom, go + 60, go_pad, |f, _| f >= go)?;
+    let out = seen.states.last().ok_or("missing state after A")?;
+    if out.1[ram::MODE] != ram::YARD_MODE || out.1[ram::ROOM] != 1 || out.1[ram::GUITAR] != first.recipe[song::R_FEEL] {
+        return Err("A on the concert page did not take him outside with the song's guitar".into());
+    }
+    report.push(format!("cozy off held the concert page {} fields until A", go - reached));
 
     // Documented pictures: the chords page, a chorus in the yard, rest.
     if let Some(path) = flag_path(args, "--rest-capture") {

@@ -369,8 +369,20 @@ PAL_DIM  = $0c
     cmp #MODE_STAGE
     bne :+
     jsr draw_page
-    lda #25
     ldx #studio_keys
+    jsr last_page
+    bne @keys
+    lda z:COZY
+    bne @keys
+    lda #24
+    sta z:ROW
+    lda #PAL_GOLD
+    sta z:PAL
+    ldx #concert_ask
+    jsr show_cstr
+    ldx #concert_keys
+@keys:
+    lda #25
     jsr ink_line
     bra @footer
 :
@@ -387,6 +399,7 @@ PAL_DIM  = $0c
     ldx #after_song
     jsr ink_line
 @footer:
+    jsr cozy_note
     lda #26
     sta z:ROW
     lda #PAL_DIM
@@ -402,6 +415,25 @@ PAL_DIM  = $0c
     ldx #queued_text
 @show:
     jmp show_cstr
+.endproc
+
+; For a moment after R, row 24 says what cozy mode does now.
+.proc cozy_note
+    .a8
+    lda z:NOTE_TIMER
+    beq @done
+    lda #24
+    sta z:ROW
+    lda #PAL_GOLD
+    sta z:PAL
+    ldx #cozy_on
+    lda z:COZY
+    bne :+
+    ldx #cozy_off
+:
+    jmp show_cstr
+@done:
+    rts
 .endproc
 
 .proc draw_title
@@ -1225,7 +1257,11 @@ nothing_to_fix: .asciiz "NOTHING TO FIX"
 min_word: .asciiz " MIN "
 sec_word: .asciiz " SEC   "
 bars_word: .asciiz " BARS"
-studio_keys: .asciiz "X IDEA   SELECT ENCORE"
+studio_keys: .asciiz "X IDEA  SELECT SONGS  R COZY"
+concert_ask: .asciiz "READY FOR THE CONCERT?"
+concert_keys: .asciiz "A TAKE IT OUTSIDE   X IDEA"
+cozy_on: .asciiz "COZY ON  HE PLAYS WHEN READY"
+cozy_off: .asciiz "COZY OFF  HE ASKS FIRST"
 model_off: .asciiz "RULE WRITER   MODEL OFF"
 no_sound: .asciiz "SOUND UNIT DID NOT ANSWER"
 resting: .asciiz "THE ROOM IS RESTING"
