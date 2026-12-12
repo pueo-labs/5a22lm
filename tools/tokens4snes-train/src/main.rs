@@ -5,7 +5,10 @@
 //! Parity with the CLI's CPU reference is checked by `check` and `smoke`.
 
 mod ckpt;
+mod corpus;
 mod model;
+mod tok;
+mod train;
 
 use burn::tensor::{Device, Int, Tensor, TensorData};
 use ckpt::Checkpoint;
@@ -13,7 +16,7 @@ use model::{Flat, Params, Rope};
 use std::path::PathBuf;
 use std::time::Instant;
 
-fn device(name: &str) -> Result<Device, String> {
+pub(crate) fn device(name: &str) -> Result<Device, String> {
     let base = match name {
         #[cfg(feature = "cuda")]
         "cuda" => Device::cuda(0),
@@ -24,22 +27,22 @@ fn device(name: &str) -> Result<Device, String> {
     Ok(base.autodiff())
 }
 
-fn default_backend() -> &'static str {
+pub(crate) fn default_backend() -> &'static str {
     if cfg!(feature = "cuda") { "cuda" } else { "cpu" }
 }
 
-fn flag(args: &[String], name: &str) -> Option<String> {
+pub(crate) fn flag(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
 }
 
-fn load_parent(args: &[String]) -> Result<Checkpoint, String> {
+pub(crate) fn load_parent(args: &[String]) -> Result<Checkpoint, String> {
     let path = PathBuf::from(flag(args, "--parent").unwrap_or("models/stories260K.bin".into()));
     let raw = std::fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
     Checkpoint::parse(raw)
 }
 
 /// One batch of equal-length rows: token IDs [b, t], targets and weights [b*t].
-struct Batch {
+pub(crate) struct Batch {
     tokens: Tensor<2, Int>,
     targets: Tensor<1, Int>,
     weights: Tensor<1>,
@@ -48,7 +51,7 @@ struct Batch {
 /// Rows of IDs with the first scored transition index: row r position p
 /// predicts ids[p + 1] when p + 1 >= first. Each scored target gets
 /// weight `norm`; shorter rows pad with ID 0 at weight 0.
-fn batch(rows: &[(&[usize], usize)], norm: f32, device: &Device) -> Batch {
+pub(crate) fn batch(rows: &[(&[usize], usize)], norm: f32, device: &Device) -> Batch {
     let t = rows.iter().map(|r| r.0.len() - 1).max().unwrap();
     let (mut tok, mut tgt, mut w) = (Vec::new(), Vec::new(), Vec::new());
     for (ids, first) in rows {
@@ -67,7 +70,7 @@ fn batch(rows: &[(&[usize], usize)], norm: f32, device: &Device) -> Batch {
     }
 }
 
-fn loss_of(flat: &[Flat], b: &Batch, rope: &Rope) -> Tensor<1> {
+pub(crate) fn loss_of(flat: &[Flat], b: &Batch, rope: &Rope) -> Tensor<1> {
     let logits = model::forward(&Params::view(flat), b.tokens.clone(), rope);
     model::loss(logits, b.targets.clone(), b.weights.clone())
 }
@@ -224,7 +227,7 @@ fn bench(args: &[String]) -> Result<String, String> {
     ))
 }
 
-fn write_new(path: &str, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn write_new(path: &str, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
     let mut f = std::fs::OpenOptions::new()
         .write(true)
@@ -240,6 +243,10 @@ fn main() {
         Some("check") => check(&args),
         Some("smoke") => smoke(&args),
         Some("bench") => bench(&args),
+        Some("warmup-tsv") => corpus::warmup_tsv(&args),
+        Some("inspect") => corpus::inspect(&args),
+        Some("corpus") => corpus::build(&args),
+        Some("train") => train::run(&args),
         _ => Err("usage: tokens4snes-train check|smoke|bench [--backend cuda|cpu] [--parent models/stories260K.bin] [--out file]".into()),
     };
     match result {

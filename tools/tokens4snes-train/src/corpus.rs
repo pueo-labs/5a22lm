@@ -1,0 +1,246 @@
+//! Corpus preparation: tokenized, split and hashed training data.
+
+use crate::ckpt::sha256_hex;
+use crate::tok::{EXPECTED_SHA256, Tokenizer};
+use crate::flag;
+use std::fmt::Write as _;
+use std::path::PathBuf;
+
+pub fn tokenizer(args: &[String]) -> Result<Tokenizer, String> {
+    let path = PathBuf::from(flag(args, "--tokenizer").unwrap_or("models/tok512.bin".into()));
+    let raw = std::fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    if sha256_hex(&raw) != EXPECTED_SHA256 {
+        return Err("tokenizer SHA-256 differs from the pinned tok512.bin".into());
+    }
+    Tokenizer::from_bytes(&raw)
+}
+
+/// Reproduce the CLI's `student-warmup` file for the same shard, so the two
+/// encoders can be compared byte for byte on real stories.
+pub fn warmup_tsv(args: &[String]) -> Result<String, String> {
+    let input = flag(args, "--input").ok_or("missing --input")?;
+    let revision = flag(args, "--revision").ok_or("missing --revision")?;
+    let raw = std::fs::read(&input).map_err(|e| format!("read {input}: {e}"))?;
+    let hash = sha256_hex(&raw);
+    let tok = tokenizer(args)?;
+    let text = std::str::from_utf8(&raw).map_err(|_| "shard needs UTF-8")?;
+    let mut stories: Vec<&str> = text.split("<|endoftext|>").map(str::trim).collect();
+    if stories.pop() != Some("") {
+        return Err("incomplete final story".into());
+    }
+    let mut out = format!(
+        "t4s-warmup-v1\ttrain\troneneldan/TinyStories/TinyStoriesV2-GPT4-train.txt\t{revision}\t{hash}\t{EXPECTED_SHA256}\n"
+    );
+    for (id, story) in stories.iter().enumerate() {
+        let ids = tok.encode(story, true, true);
+        let starts = (0..ids.len().saturating_sub(1)).step_by(63);
+        for (index, start) in starts.enumerate() {
+            write!(out, "{id}\t{index}").unwrap();
+            for t in &ids[start..ids.len().min(start + 64)] {
+                write!(out, "\t{t}").unwrap();
+            }
+            out.push('\n');
+        }
+    }
+    let digest = sha256_hex(out.as_bytes());
+    if let Some(path) = flag(args, "--out") {
+        crate::write_new(&path, out.as_bytes())?;
+    }
+    Ok(format!("{} stories, warmup TSV SHA-256 {digest}", stories.len()))
+}
+
+/// Print the schema and a few values of one parquet file.
+pub fn inspect(args: &[String]) -> Result<String, String> {
+    use parquet::file::reader::{FileReader, SerializedFileReader};
+    let input = flag(args, "--input").ok_or("missing --input")?;
+    let file = std::fs::File::open(&input).map_err(|e| format!("open {input}: {e}"))?;
+    let reader = SerializedFileReader::new(file).map_err(|e| e.to_string())?;
+    let meta = reader.metadata();
+    let mut out = format!("{} rows in {} row groups\n", meta.file_metadata().num_rows(), meta.num_row_groups());
+    for col in meta.file_metadata().schema_descr().columns() {
+        writeln!(out, "column {} {:?}", col.name(), col.physical_type()).unwrap();
+    }
+    if let Some(rg) = meta.row_groups().first() {
+        writeln!(out, "compression {:?}", rg.column(0).compression()).unwrap();
+    }
+    let rows: usize = flag(args, "--rows").and_then(|v| v.parse().ok()).unwrap_or(2);
+    for row in reader.get_row_iter(None).map_err(|e| e.to_string())?.take(rows) {
+        let row = row.map_err(|e| e.to_string())?;
+        for (name, field) in row.get_column_iter() {
+            let mut text = field.to_string();
+            if text.len() > 300 {
+                let mut cut = 300;
+                while !text.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                text.truncate(cut);
+                text.push_str("...");
+            }
+            writeln!(out, "  {name}: {text}").unwrap();
+        }
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+/// One split's documents: concatenated token IDs, each document BOS..EOS,
+/// plus the start offset of every document and its UTF-8 byte count.
+pub struct Split {
+    pub tokens: Vec<u16>,
+    pub starts: Vec<u64>,
+    pub bytes: Vec<u32>,
+}
+
+impl Split {
+    fn new() -> Self {
+        Self { tokens: Vec::new(), starts: Vec::new(), bytes: Vec::new() }
+    }
+
+    fn push(&mut self, ids: &[u16], bytes: usize) {
+        self.starts.push(self.tokens.len() as u64);
+        self.tokens.extend_from_slice(ids);
+        self.bytes.push(bytes as u32);
+    }
+
+    fn write(&self, dir: &std::path::Path, name: &str) -> Result<String, String> {
+        let mut raw = Vec::with_capacity(self.tokens.len() * 2);
+        for t in &self.tokens {
+            raw.extend_from_slice(&t.to_le_bytes());
+        }
+        let mut index = Vec::with_capacity(self.starts.len() * 12);
+        for (s, b) in self.starts.iter().zip(&self.bytes) {
+            index.extend_from_slice(&s.to_le_bytes());
+            index.extend_from_slice(&b.to_le_bytes());
+        }
+        crate::write_new(&dir.join(format!("{name}.tok")).to_string_lossy(), &raw)?;
+        crate::write_new(&dir.join(format!("{name}.idx")).to_string_lossy(), &index)?;
+        Ok(format!("{}\t{}\t{}", sha256_hex(&raw), sha256_hex(&index), self.tokens.len()))
+    }
+
+    pub fn read(dir: &std::path::Path, name: &str) -> Result<Self, String> {
+        let raw = std::fs::read(dir.join(format!("{name}.tok"))).map_err(|e| format!("{name}.tok: {e}"))?;
+        let index = std::fs::read(dir.join(format!("{name}.idx"))).map_err(|e| format!("{name}.idx: {e}"))?;
+        let tokens = raw.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+        let (mut starts, mut bytes) = (Vec::new(), Vec::new());
+        for rec in index.chunks_exact(12) {
+            starts.push(u64::from_le_bytes(rec[..8].try_into().unwrap()));
+            bytes.push(u32::from_le_bytes(rec[8..].try_into().unwrap()));
+        }
+        Ok(Self { tokens, starts, bytes })
+    }
+
+    pub fn doc(&self, i: usize) -> &[u16] {
+        let end = self.starts.get(i + 1).map_or(self.tokens.len(), |&e| e as usize);
+        &self.tokens[self.starts[i] as usize..end]
+    }
+}
+
+/// Build a corpus from Cosmopedia parquet shards.
+/// Keeps rows whose `format` is in --formats (default story_children),
+/// drops exact duplicate texts, and assigns each text to dev (1%), test
+/// (1%, sealed) or train by the first byte pair of its SHA-256, so the split
+/// never depends on shard order or thread count.
+pub fn build(args: &[String]) -> Result<String, String> {
+    use parquet::file::reader::{FileReader, SerializedFileReader};
+    use parquet::record::RowAccessor;
+    let dir = PathBuf::from(flag(args, "--input").ok_or("missing --input directory")?);
+    let out = PathBuf::from(flag(args, "--out").ok_or("missing --out directory")?);
+    let formats: Vec<String> = flag(args, "--formats")
+        .unwrap_or("story_children".into())
+        .split(',')
+        .map(String::from)
+        .collect();
+    let max_docs: usize = flag(args, "--max-docs").and_then(|v| v.parse().ok()).unwrap_or(usize::MAX);
+    let tok = tokenizer(args)?;
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .map_err(|e| format!("read {}: {e}", dir.display()))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "parquet"))
+        .collect();
+    files.sort();
+    if files.is_empty() {
+        return Err("no parquet files".into());
+    }
+    std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(8, |n| n.get());
+    // Per file: (file hash, rows read, rows kept, encoded docs).
+    type Doc = ([u8; 32], Vec<u16>, usize);
+    type FileOut = Result<(String, usize, usize, Vec<Doc>), String>;
+    let results: Vec<std::sync::Mutex<Option<FileOut>>> =
+        files.iter().map(|_| std::sync::Mutex::new(None)).collect();
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(path) = files.get(i) else { break };
+                let result = (|| -> FileOut {
+                    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+                    let hash = sha256_hex(&bytes);
+                    let reader = SerializedFileReader::new(bytes::Bytes::from(bytes)).map_err(|e| e.to_string())?;
+                    let schema = reader.metadata().file_metadata().schema_descr();
+                    let col = |name: &str| schema.columns().iter().position(|c| c.name() == name);
+                    let (ti, fi) = (col("text").ok_or("no text column")?, col("format").ok_or("no format column")?);
+                    let (mut read, mut docs) = (0, Vec::new());
+                    for row in reader.get_row_iter(None).map_err(|e| e.to_string())? {
+                        let row = row.map_err(|e| e.to_string())?;
+                        read += 1;
+                        let format = row.get_string(fi).map_err(|e| e.to_string())?;
+                        if !formats.iter().any(|f| f == format) {
+                            continue;
+                        }
+                        let text = row.get_string(ti).map_err(|e| e.to_string())?.trim();
+                        if text.is_empty() {
+                            continue;
+                        }
+                        use sha2::{Digest, Sha256};
+                        let digest: [u8; 32] = Sha256::digest(text.as_bytes()).into();
+                        docs.push((digest, tok.encode(text, true, true), text.len()));
+                    }
+                    let kept = docs.len();
+                    Ok((hash, read, kept, docs))
+                })();
+                *results[i].lock().unwrap() = Some(result);
+            });
+        }
+    });
+    let mut seen = std::collections::HashSet::new();
+    let (mut train, mut dev, mut test) = (Split::new(), Split::new(), Split::new());
+    let mut manifest = String::from("file\tsha256\trows\tkept\n");
+    let (mut rows, mut kept, mut dupes, mut docs_total) = (0, 0, 0, 0);
+    for (path, slot) in files.iter().zip(results) {
+        let (hash, read, k, docs) = slot.into_inner().unwrap().unwrap()?;
+        writeln!(manifest, "{}\t{hash}\t{read}\t{k}", path.file_name().unwrap().to_string_lossy()).unwrap();
+        rows += read;
+        kept += k;
+        for (digest, ids, bytes) in docs {
+            if docs_total >= max_docs {
+                break;
+            }
+            if !seen.insert(digest) {
+                dupes += 1;
+                continue;
+            }
+            docs_total += 1;
+            let bucket = u16::from_be_bytes([digest[0], digest[1]]) % 100;
+            match bucket {
+                0 => dev.push(&ids, bytes),
+                1 => test.push(&ids, bytes),
+                _ => train.push(&ids, bytes),
+            }
+        }
+    }
+    let mut report = format!(
+        "{} files, {rows} rows, {kept} kept by format {formats:?}, {dupes} duplicates dropped\n",
+        files.len()
+    );
+    writeln!(manifest, "\nsplit\ttok_sha256\tidx_sha256\ttokens\tdocs").unwrap();
+    for (name, split) in [("train", &train), ("dev", &dev), ("test", &test)] {
+        let line = split.write(&out, name)?;
+        writeln!(manifest, "{name}\t{line}\t{}", split.starts.len()).unwrap();
+        writeln!(report, "{name}: {} docs, {} tokens", split.starts.len(), split.tokens.len()).unwrap();
+    }
+    writeln!(manifest, "\ntokenizer\t{EXPECTED_SHA256}\nformats\t{}\nsplit_rule\tsha256(text)[0..2] mod 100: 0 dev, 1 test, else train", formats.join(",")).unwrap();
+    crate::write_new(&out.join("manifest.tsv").to_string_lossy(), manifest.as_bytes())?;
+    Ok(report)
+}
