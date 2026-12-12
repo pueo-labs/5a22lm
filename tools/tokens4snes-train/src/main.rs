@@ -6,6 +6,7 @@
 
 mod ckpt;
 mod corpus;
+mod decide;
 mod g2p;
 mod judge;
 mod model;
@@ -280,7 +281,8 @@ fn main() {
         Some("g2p") => g2p::run(&args),
         Some("judge") => judge::run(&args),
         Some("judge-report") => judge::report(&args),
-        _ => Err("usage: tokens4snes-train check|smoke|bench [--backend cuda|cpu] [--parent models/stories260K.bin] [--out file]".into()),
+        Some("decide") => decide::run(&args),
+        _ => Err("usage: tokens4snes-train check|smoke|bench|decide [--backend cuda|cpu] [--parent models/stories260K.bin] [--out file]".into()),
     };
     match result {
         Ok(msg) => println!("{msg}"),
