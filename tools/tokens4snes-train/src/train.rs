@@ -387,3 +387,37 @@ pub fn run(args: &[String]) -> Result<String, String> {
     writeln!(out, "last: {summary}").unwrap();
     Ok(out)
 }
+
+/// `score --corpus DIR --models a.bin b.bin ... [--seq 256] [--eval-docs N]
+/// [--backend cpu]`: float dev-split bits per byte for any checkpoints on
+/// one corpus, the same metric `train` logs, so a parent and its students
+/// compare on identical windows. Float only: the integer path is judged by
+/// `tokens4snes-cli` and the emulator replay.
+pub fn score(args: &[String]) -> Result<String, String> {
+    let backend = flag(args, "--backend").unwrap_or(crate::default_backend().into());
+    let dev = device(&backend)?;
+    let corpus = PathBuf::from(flag(args, "--corpus").ok_or("missing --corpus directory")?);
+    let seq: usize = flag(args, "--seq").and_then(|v| v.parse().ok()).unwrap_or(256);
+    let docs: usize = flag(args, "--eval-docs").and_then(|v| v.parse().ok()).unwrap_or(usize::MAX);
+    let models: Vec<&String> = args.iter().skip_while(|a| *a != "--models").skip(1).take_while(|a| !a.starts_with("--")).collect();
+    if models.is_empty() {
+        return Err("--models <checkpoint>... is required".into());
+    }
+    let tok = crate::corpus::tokenizer(args)?;
+    let dev_split = Split::read(&corpus, "dev")?;
+    let wins = windows(&dev_split, seq, docs);
+    let mut out = format!("corpus {} dev windows {} seq {seq} backend {backend}\n", corpus.display(), wins.len());
+    for path in models {
+        let raw = std::fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
+        let sha = sha256_hex(&raw);
+        let ckpt = crate::ckpt::Checkpoint::parse(raw)?;
+        let flat = model::upload(&ckpt.families(), &dev).into_iter().map(|t| t.require_grad()).collect::<Vec<_>>();
+        let (nats, count, bytes) = evaluate(&flat, &dev_split, &wins, &tok.vocab, 64, seq, &dev);
+        out.push_str(&format!(
+            "{path}\tsha256 {sha}\tnats/token {:.5}\tfloat BPB {:.5}\n",
+            nats / count as f64,
+            nats / std::f64::consts::LN_2 / bytes as f64
+        ));
+    }
+    Ok(out)
+}

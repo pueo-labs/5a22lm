@@ -735,6 +735,16 @@ pub fn export(args: &[String]) -> Result<String, String> {
     if runs.is_empty() {
         return Err("--runs <dir>... is required".into());
     }
+    // --split dev|train writes plain documents of that split only, without
+    // family tags, for `tokens4snes-cli eval --corpus`. The sealed test split
+    // is never exported.
+    let split = flag(args, "--split");
+    let want: Option<fn(u16) -> bool> = match split.as_deref() {
+        None => None,
+        Some("dev") => Some(|b| b == 0),
+        Some("train") => Some(|b| b >= 2),
+        Some(other) => return Err(format!("--split {other}: expected dev or train (test stays sealed)")),
+    };
     let mut f = std::fs::File::create(&out).map_err(|e| e.to_string())?;
     let mut n = 0u64;
     for run in runs {
@@ -748,7 +758,13 @@ pub fn export(args: &[String]) -> Result<String, String> {
             let cols: Vec<&str> = line.splitn(5, '\t').collect();
             let [_, _, family, _, text] = cols[..] else { return Err("short gen.tsv row".into()) };
             // The family key carries the run and the seed, so two runs never share one by accident.
-            write!(f, "<|family:{run_key}/{family}|>\n{}\n<|endoftext|>\n", unescape(text)).map_err(|e| e.to_string())?;
+            let key = format!("{run_key}/{family}");
+            match want {
+                None => write!(f, "<|family:{key}|>\n{}\n<|endoftext|>\n", unescape(text)),
+                Some(keep) if keep(crate::corpus::family_bucket(&key)) => write!(f, "{}\n<|endoftext|>\n", unescape(text)),
+                Some(_) => continue,
+            }
+            .map_err(|e| e.to_string())?;
             n += 1;
         }
     }
