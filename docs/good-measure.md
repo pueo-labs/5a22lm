@@ -1,6 +1,7 @@
 # A Good Measure
 
-Put the controller down and watch a guitarist write a song. He opens his
+Put the controller down and watch Matt, a bald, red-bearded guitarist in
+wire glasses and a green flannel, write a song. He opens his
 notebook in the home studio and works through it one page at a time: a
 topic, a title, a key and a feel, the chords, a hook lick and a melody, the
 words, and a read-back where he fixes what does not rhyme. Then he takes the
@@ -11,6 +12,16 @@ back inside and starts the next one.
 If you want, hand him an idea. Press X for the idea card and give him a
 topic word, or press Y on the card and hum a short lick with the pad. He
 runs with it.
+
+He keeps three guitars on the studio rack: a steel-string acoustic, a lake
+blue offset electric he plays clean, and an oxblood single-cut he plays
+through the drive. When the KEY AND FEEL page opens he takes the song's
+guitar down, its hook stays empty, and he carries it out to the yard.
+
+Cozy mode is on at power-on: when the song is ready he walks out and plays
+it. Press R to turn it off, and the last notebook page waits with READY FOR
+THE CONCERT? until you press A. A on that page takes him outside early in
+either mode.
 
 | The notebook | The backyard |
 | --- | --- |
@@ -34,7 +45,7 @@ seconds each; the chord and lick pages also play a short audition.
 | Melody and lick | The hook lick as note names, and the verse and chorus tunes. The hook opens every chorus. |
 | Words to the tune | The chorus hook and the first verse line. Every line has one note per syllable. |
 | Read it back | One page for each rhyme that missed and the line that replaced it, or EVERY RHYME LANDS. If the chorus sits under the verse he lifts it. |
-| Take it outside | The title and the song's length. |
+| Take it outside | The title and the song's length. With cozy mode off, READY FOR THE CONCERT? and A TAKE IT OUTSIDE. |
 
 The song itself has an intro on the hook lick, two verses, three choruses
 (four for a driven song), a bridge with a guitar solo, and an outro that
@@ -42,11 +53,15 @@ lands on the home chord. Over 2,000 seeds his own songs ran from 2 minutes
 17 seconds to 3 minutes 10 seconds. The panel shows the title, the line being sung with the sung
 syllables in gold, the next line in dusk blue, and the section and chord.
 The neighbors sway through the verses, clap in the choruses and cheer for
-the solo and at the end.
+the solo and at the end. Matt's mouth stays closed until he sings: it opens on each sung note of
+a verse or chorus and closes between notes and through the licks and the
+solo.
 
 | When | Controller action |
 | --- | --- |
 | Any time | Start rests or wakes him. Resting stops the band and dims the room. Waking starts a new song. |
+| Awake | R switches cozy mode. The panel says COZY ON  HE PLAYS WHEN READY or COZY OFF  HE ASKS FIRST for a few seconds. |
+| Last notebook page | A takes the song outside. With cozy mode off the page waits for it. |
 | Writing or playing | X opens the idea card. Left and Right choose a topic word, A hands it over and B closes the card. Y switches to humming. |
 | Humming | Down, Left, Up and Right hum four notes of the scale, one per eighth note, up to eight. A hands it over. Y switches back to a word. |
 | In the notebook | Select opens the songbook. Select steps back through the last four songs, A plays one again outside and B closes it. |
@@ -180,9 +195,9 @@ Use the repository CLI and the path to a staged SNES libretro core.
 applause for each route. `--songs` writes the three performances in full.
 
 The cartridge is a 256 KiB (2 Mbit) SlowROM LoROM with no SRAM:
-`d27204275612593ca4cad2a0af77958f6e7ac981ab72981f948e506f97fbfa25`.
+`5954d031f8c45568e03898323cdd0714a701eef6516b9ffa5bdbf8abab33e765`.
 Code and text are in bank 0, the two halves of the sound bank in banks 1
-and 2, the songwriter's tables and words in bank 3, the 619 background tiles
+and 2, the songwriter's tables and words in bank 3, the 679 background tiles
 in bank 4, and the maps, palettes and the 160 crowd sprite tiles in bank 5.
 Banks 6 and 7 are fill.
 
@@ -208,15 +223,18 @@ The bench plays the real cartridge in the core. It checks:
   same listener must fail.
 - **Rest, wake and the songbook.** Rest must go quiet and dim. Wake must
   write the next song. The songbook must replay the first song.
+- **Cozy mode.** R must show COZY OFF  HE ASKS FIRST. The last page must
+  then hold READY FOR THE CONCERT? for 700 fields without going outside,
+  and A must take him to the yard holding the song's guitar.
 
 | Route | Song | Feel | Length | Pages | Melody heard | Peak |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
 | His idea | PORCH LIGHT ON | Steel string | 169.4 s (2:49) | 10 | 84% of 43 | 24664 |
-| Word STARS | BIG DIPPER BLUES | Driven electric | 143.4 s (2:23) | 9 | 97% of 101 | 28844 |
+| Word STARS | BIG DIPPER BLUES | Driven electric | 143.4 s (2:23) | 9 | 97% of 101 | 28801 |
 | Hummed lick | PUDDLE LIGHT | Clean electric | 149.4 s (2:29) | 9 | 91% of 47 | 25442 |
 
 The semitone-sharp control was heard on 7% of 43 of the same notes.
-Snes9x 1.63 and Mesen-S both passed every route. The pictures and the
+Snes9x 1.63 passed every route on this revision. Mesen-S passed the same routes on the previous revision and has not been rerun on this one. The pictures and the
 recording come from Snes9x. The checks show that the notes, words and pages
 are the ones the rules wrote. Whether the songs are good is for a listener
 to decide; no listening study has been run yet (#41).

@@ -7,6 +7,7 @@
 mod ckpt;
 mod corpus;
 mod g2p;
+mod judge;
 mod model;
 mod teach;
 mod tok;
@@ -273,6 +274,8 @@ fn main() {
         Some("specs") => teach::specs(&args),
         Some("teach-export") => teach::export(&args),
         Some("g2p") => g2p::run(&args),
+        Some("judge") => judge::run(&args),
+        Some("judge-report") => judge::report(&args),
         _ => Err("usage: tokens4snes-train check|smoke|bench [--backend cuda|cpu] [--parent models/stories260K.bin] [--out file]".into()),
     };
     match result {
